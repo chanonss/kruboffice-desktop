@@ -186,7 +186,7 @@ jobs:
           $p = Start-Process msiexec -ArgumentList "/i `"$msi`" /qn /l*v install.log" -Wait -PassThru
           if ($p.ExitCode -ne 0) { Get-Content install.log -Tail 60; throw "install failed: $($p.ExitCode)" }
           $dir = Join-Path $env:ProgramFiles 'KrubOffice'
-          foreach ($f in 'kruboffice.exe', 'khiankrub.exe', 'khitkrub.exe', 'phutkrub.exe', 'LICENSE-MIT.txt', 'LICENSE-APACHE.txt', 'THIRD-PARTY-NOTICES.txt', 'fonts\Sarabun-Regular.ttf', 'icons\khitkrub-192.png') {
+          foreach ($f in 'kruboffice.exe', 'khiankrub.exe', 'khitkrub.exe', 'phutkrub.exe', 'LICENSE-MIT.txt', 'LICENSE-APACHE.txt', 'THIRD-PARTY-NOTICES.txt', 'fonts\Sarabun-Regular.ttf', 'fonts\Lomaputta.ttf', 'icons\khitkrub-192.png') {
             if (-not (Test-Path (Join-Path $dir $f))) { throw "missing after install: $f" }
           }
           if (-not (Get-ItemProperty 'HKLM:\Software\RegisteredApplications' -Name KrubOffice -ErrorAction SilentlyContinue)) { throw 'KrubOffice is not in Default apps' }
@@ -207,7 +207,7 @@ jobs:
           $out = Join-Path $env:RUNNER_TEMP 'portable-check'
           Expand-Archive -Path $zip -DestinationPath $out -Force
           $dir = Join-Path $out 'KrubOffice'
-          foreach ($f in 'portable', 'kruboffice.exe', 'khiankrub.exe', 'khitkrub.exe', 'phutkrub.exe', 'LICENSE-MIT.txt', 'THIRD-PARTY-NOTICES.txt', 'fonts\Sarabun-Regular.ttf', 'icons\khitkrub-192.png') {
+          foreach ($f in 'portable', 'kruboffice.exe', 'khiankrub.exe', 'khitkrub.exe', 'phutkrub.exe', 'LICENSE-MIT.txt', 'THIRD-PARTY-NOTICES.txt', 'fonts\Sarabun-Regular.ttf', 'fonts\Lomaputta.ttf', 'icons\khitkrub-192.png') {
             if (-not (Test-Path (Join-Path $dir $f))) { throw "missing in the portable zip: $f" }
           }
           if (-not (Test-Path (Join-Path $dir 'portable') -PathType Leaf)) { throw 'the portable marker is not a file' }
@@ -262,7 +262,7 @@ jobs:
           sudo apt-get install -y "./$deb"
           kruboffice --version
           test "$(kruboffice --list-types)" = "$(cat packaging/types.txt)"
-          for f in khiankrub khitkrub phutkrub fonts/Sarabun-Regular.ttf icons/khitkrub-192.png; do test -e "/usr/lib/kruboffice/$f"; done
+          for f in khiankrub khitkrub phutkrub fonts/Sarabun-Regular.ttf fonts/Lomaputta.ttf icons/khitkrub-192.png; do test -e "/usr/lib/kruboffice/$f"; done
           for d in /usr/share/applications/kruboffice*.desktop; do desktop-file-validate "$d" || echo "::warning::$d did not validate"; done
           sudo apt-get remove -y kruboffice
           test ! -e /usr/lib/kruboffice
@@ -276,7 +276,7 @@ jobs:
           "./$app" --appimage-extract-and-run --version
           test "$("./$app" --appimage-extract-and-run --list-types)" = "$(cat packaging/types.txt)"
           (cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/$app" --appimage-extract >/dev/null)
-          for f in AppRun kruboffice.desktop kruboffice.png usr/lib/kruboffice/khiankrub usr/lib/kruboffice/khitkrub usr/lib/kruboffice/phutkrub usr/lib/kruboffice/fonts/Sarabun-Regular.ttf; do test -e "$RUNNER_TEMP/squashfs-root/$f"; done
+          for f in AppRun kruboffice.desktop kruboffice.png usr/lib/kruboffice/khiankrub usr/lib/kruboffice/khitkrub usr/lib/kruboffice/phutkrub usr/lib/kruboffice/fonts/Sarabun-Regular.ttf usr/lib/kruboffice/fonts/Lomaputta.ttf; do test -e "$RUNNER_TEMP/squashfs-root/$f"; done
       - name: Build the .rpm
         run: packaging/linux/build-rpm.sh
       - name: Install, check, and remove the .rpm on Fedora
@@ -290,7 +290,7 @@ jobs:
               dnf install -y --setopt=install_weak_deps=False /dist/$rpm
               kruboffice --version
               test \"\$(kruboffice --list-types)\" = \"\$(cat /types.txt)\"
-              for f in khiankrub khitkrub phutkrub fonts/Sarabun-Regular.ttf icons/khitkrub-192.png; do test -e /usr/lib/kruboffice/\$f; done
+              for f in khiankrub khitkrub phutkrub fonts/Sarabun-Regular.ttf fonts/Lomaputta.ttf icons/khitkrub-192.png; do test -e /usr/lib/kruboffice/\$f; done
               test -e /usr/share/applications/kruboffice.desktop
               dnf remove -y kruboffice
               test ! -e /usr/lib/kruboffice"
