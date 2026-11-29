@@ -20,6 +20,7 @@ mod chart;
 mod cond_format;
 mod links;
 pub mod objects;
+mod shape_text;
 mod table;
 
 pub(super) use chart::update_data_table;
@@ -168,7 +169,16 @@ pub fn specs() -> Vec<CommandSpec> {
             s,
             &with(p, "kind", json!("textBox"))
         )),
-        cmd!("shape.setText", "Edit Text Box", [], None, "{id: textBox id, text: string}", has_doc, shape_set_text),
+        cmd!("shape.setText", "Edit Text Box", [], None, "{id: text box, WordArt or shape id, text: string}", has_doc, shape_set_text),
+        cmd!(
+            "shape.textFormat",
+            "Format Shape Text",
+            [],
+            None,
+            "{id: text box, WordArt or shape id, font?: name|null (null: the workbook's body font), fontSize?: pt 1..409|null (null: 11 pt), step?: up|down (the next standard size), bold?: bool, italic?: bool, color?: color|auto} → {font, fontSize, bold, italic}",
+            has_doc,
+            shape_text::shape_text_format
+        ),
         cmd!(
             "shape.format",
             "Format Shape",
@@ -183,7 +193,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Arrange Order",
             [],
             None,
-            "{kind: shape, id, op: bringToFront|bringForward|sendBackward|sendToBack} (among the sheet's shapes)",
+            "{kind: shape|image|chart|equation|slicer (default shape), id, op: bringToFront|bringForward|sendBackward|sendToBack} (among the sheet's floating objects; form controls stay on top)",
             has_doc,
             object_order
         ),
@@ -201,7 +211,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Arrange Order",
             [],
             None,
-            "{kind: shape, id, op: bringToFront|bringForward|sendBackward|sendToBack} (among the sheet's shapes)",
+            "{kind: shape|image|chart|equation|slicer (default shape), id, op: bringToFront|bringForward|sendBackward|sendToBack} (among the sheet's floating objects; form controls stay on top)",
             has_doc,
             object_order
         ),
@@ -447,7 +457,7 @@ mod tests {
             assert!(s.execute("shape.format", bad.clone()).is_err(), "{bad}");
             assert_eq!(get(&s, a), was, "{bad} changed nothing");
         }
-        let order = |s: &Session| s.active().unwrap().wb.active().unwrap().shapes.iter().map(|x| u64::from(x.id)).collect::<Vec<_>>();
+        let order = |s: &Session| s.active().unwrap().wb.active().unwrap().stacking().iter().map(|x| u64::from(x.id)).collect::<Vec<_>>();
         assert_eq!(order(&s), [a, b]);
         s.execute("object.order", json!({"kind": "shape", "id": a, "op": "bringToFront"})).unwrap();
         assert_eq!(order(&s), [b, a]);

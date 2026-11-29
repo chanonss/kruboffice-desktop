@@ -24,6 +24,9 @@ mod symbol;
 pub use embed::{has_fallback_faces, has_font_family, set_fallback_faces, set_font_family};
 pub use symbol::{symbol_code, symbol_width};
 
+/// The shear of text slanted to stand in for a missing italic face: tan 12°.
+pub const SYNTHETIC_SLANT: f32 = 0.2126;
+
 /// Paragraph base direction. Context follows spreadsheet reading order: the first
 /// non-whitespace character determines direction, including digits and punctuation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -218,6 +221,19 @@ impl Font {
             Family::Serif
         } else {
             Family::Sans
+        }
+    }
+
+    /// The upright face of this one's family and weight.
+    pub fn upright(self) -> Font {
+        match self {
+            Font::HelveticaOblique => Font::Helvetica,
+            Font::HelveticaBoldOblique => Font::HelveticaBold,
+            Font::TimesItalic => Font::TimesRoman,
+            Font::TimesBoldItalic => Font::TimesBold,
+            Font::CourierOblique => Font::Courier,
+            Font::CourierBoldOblique => Font::CourierBold,
+            f => f,
         }
     }
 
@@ -1040,15 +1056,37 @@ impl Page {
         let direction = if direction == TextDirection::Context { direction.resolve(text) } else { direction };
         let (sn, cs) = if angle.is_finite() { angle.sin_cos() } else { (0.0, 1.0) };
         // Clockwise in y-down = counter-clockwise negated in PDF's y-up space.
-        let matrix = format!("{} {} {} {} {} {}", n(cs), n(-sn), n(sn), n(cs), n(origin.x), n(self.y(origin.y)));
+        let (x, y) = (n(origin.x), n(self.y(origin.y)));
+        let matrix = |k: f32| format!("{} {} {} {} {x} {y}", n(cs), n(-sn), n(k * cs + sn), n(cs - k * sn));
         let size = size.min(10_000.0);
         let shaping = arabic::shaping(font, text);
         self.missing_arabic_font |= shaping == arabic::Shaping::NoFont;
         if shaping == arabic::Shaping::Shaped {
-            self.shaped_text(&matrix, size, font, color, text, direction);
+            self.shaped_text(&matrix(0.0), size, font, color, text, direction);
+        } else if self.slants(font, family, text) {
+            // Italic text that an upright embedded face sets (the web's Sarabun has no italic) is
+            // slanted about 12°, as an oblique face is: the text matrix shears it before turning
+            // it, and the standard runs take the upright face so they slant once.
+            self.standard_text(&matrix(SYNTHETIC_SLANT), size, (font.upright(), family), color, text, direction);
         } else {
-            self.standard_text(&matrix, size, (font, family), color, text, direction);
+            self.standard_text(&matrix(0.0), size, (font, family), color, text, direction);
         }
+    }
+
+    /// Italic `text` that some upright embedded face sets: the named family has no italic face of
+    /// this weight, or characters it lacks go to the fallback faces, which are upright.
+    fn slants(&self, font: Font, family: Option<&str>, text: &str) -> bool {
+        if !font.is_italic() {
+            return false;
+        }
+        let bold = font.is_bold();
+        if family.is_some_and(|f| self.faces.lacks_italic(f, bold)) {
+            return true;
+        }
+        let own = family.and_then(|f| self.faces.family(f, bold, true));
+        let Some(fallback) = self.faces.fallback(bold) else { return false };
+        let has = |i: usize, c: char| self.faces.face(i).is_some_and(|f| f.glyph(c).is_some());
+        text.chars().any(|c| needs_cid(c) && !own.is_some_and(|i| has(i, c)) && has(fallback, c))
     }
 
     fn shaped_text(&mut self, matrix: &str, size: f32, font: Font, color: Rgb, text: &str, direction: TextDirection) {

@@ -73,7 +73,7 @@
 	Bold	ตัวหนา
 	Borders	เส้นขอบ
 	Bring Forward	นำขึ้นหนึ่งชั้น
-	Bring to Front	นำมาไว้ข้างหน้า
+	Bring to Front	นำไปไว้หน้าสุด
 	Bring\nForward	นำ\nขึ้นหนึ่งชั้น
 	Browse for Themes…	เลือกธีมจากไฟล์…
 	Bullets	หัวข้อย่อย
@@ -471,8 +471,8 @@
 	Select an object on the slide and add an animation from the Animations tab.	เลือกวัตถุบนสไลด์ แล้วเพิ่มภาพเคลื่อนไหวจากแท็บภาพเคลื่อนไหว
 	Selection Pane…	บานหน้าต่างการเลือก…
 	Selection\nPane	บานหน้าต่าง\nการเลือก
-	Send Backward	ส่งถอยหลังหนึ่งชั้น
-	Send to Back	ส่งไปไว้ข้างหลัง
+	Send Backward	ส่งลงหนึ่งชั้น
+	Send to Back	ส่งไปไว้หลังสุด
 	Send\nBackward	ส่ง\nถอยหลังหนึ่งชั้น
 	Set	ตั้งค่า
 	Set Transparent Color	กำหนดสีโปร่งใส
@@ -1678,3 +1678,8 @@ shapes	Freeform: Scribble	รูปอิสระ: ลายเส้น
 	Chick	ลูกเจี๊ยบ
 	Elephant	ช้าง
 	Changes only the arrow. The pointers for typing text, links and resizing stay the system's.	เปลี่ยนเฉพาะลูกศร ตัวชี้สำหรับพิมพ์ข้อความ ลิงก์ และปรับขนาด ยังเป็นแบบของระบบ
+	When creating new presentations	เมื่อสร้างงานนำเสนอใหม่
+	Default font:	ฟอนต์เริ่มต้น:
+	The theme's fonts	ฟอนต์ของธีม
+	Applies to new blank presentations. Open presentations and templates keep their own fonts.	ใช้กับงานนำเสนอเปล่าที่สร้างใหม่เท่านั้น งานนำเสนอที่เปิดอยู่และแม่แบบยังคงใช้ฟอนต์เดิมของตัวเอง
+	A computer without this font shows a similar one in its place.	เครื่องที่ไม่มีฟอนต์นี้จะแสดงด้วยฟอนต์ที่ใกล้เคียงแทน

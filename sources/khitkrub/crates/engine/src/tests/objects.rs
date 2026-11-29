@@ -91,9 +91,11 @@ fn selection_pane_lists_and_stacks_slicers() {
     let names: Vec<&str> = items.iter().map(|o| o["name"].as_str().unwrap()).collect();
     assert!(names.contains(&"Region") && names.contains(&"Qty"), "{names:?}");
     assert!(names.contains(&format!("Slider {}", objs[5].id).as_str()), "{names:?}");
-    assert_eq!(sheet(&s, 0).slicers.first().map(|c| c.id), Some(objs[3].id));
+    let first_slicer = |s: &Session| sheet(s, 0).stacking().into_iter().find(|o| o.kind == ObjKind::Slicer).map(|o| o.id);
+    assert_eq!(first_slicer(&s), Some(objs[3].id));
     s.execute("arrange.sendBackward", json!({"kind": "slicer", "id": second, "toBack": true})).unwrap();
-    assert_eq!(sheet(&s, 0).slicers.first().map(|c| c.id), Some(second));
+    assert_eq!(first_slicer(&s), Some(second));
+    assert_eq!(sheet(&s, 0).stacking().first().map(|o| o.id), Some(second), "under every other object, charts and shapes too");
 }
 
 #[test]
@@ -424,7 +426,9 @@ fn arrange_and_align_match_a_shape_id_to_its_kind() {
     let mut s = s();
     let objs = every_kind(&mut s);
     let (shape, equation) = (objs[2], objs[4]);
-    let order = |s: &Session| -> Vec<u32> { sheet(s, 0).shapes.iter().map(|c| c.id).collect() };
+    let order = |s: &Session| -> Vec<u32> {
+        sheet(s, 0).stacking().into_iter().filter(|o| matches!(o.kind, ObjKind::Shape | ObjKind::Equation)).map(|o| o.id).collect()
+    };
     assert_eq!(order(&s), vec![shape.id, equation.id]);
     assert!(s.execute("arrange.bringForward", json!({"kind": "equation", "id": shape.id, "toFront": true})).is_err());
     assert_eq!(order(&s), vec![shape.id, equation.id], "the shape is not reordered as an equation");
@@ -455,7 +459,9 @@ fn arrange_refuses_a_kind_that_is_present_but_not_a_name() {
     let mut s = s();
     let objs = every_kind(&mut s);
     let (shape, equation) = (objs[2], objs[4]);
-    let order = |s: &Session| -> Vec<u32> { sheet(s, 0).shapes.iter().map(|c| c.id).collect() };
+    let order = |s: &Session| -> Vec<u32> {
+        sheet(s, 0).stacking().into_iter().filter(|o| matches!(o.kind, ObjKind::Shape | ObjKind::Equation)).map(|o| o.id).collect()
+    };
     let before = (order(&s), anchor_of(&s, shape));
     for kind in [json!(null), json!(7), json!(["shape"]), json!({"kind": "shape"}), json!(true)] {
         assert!(s.execute("arrange.bringForward", json!({"kind": kind, "id": shape.id, "toFront": true})).is_err(), "{kind}");
@@ -515,4 +521,58 @@ fn align_refuses_ids_that_are_not_an_array() {
     s.execute("arrange.align", json!({"kind": "shape", "align": "left"})).unwrap();
     s.execute("arrange.group", json!({"kind": "shape"})).unwrap();
     assert_eq!((anchor_of(&s, shape), anchor_of(&s, equation)), before, "nothing moved");
+}
+
+/// Arrange › Bring to Front, Bring Forward, Send Backward, Send to Back (owner, 2026-11-28): one
+/// stacking order for shapes, pictures, charts, equations and slicers (form controls stay on top),
+/// listed by the Selection Pane, kept by undo and by a saved file.
+#[test]
+fn every_kind_shares_one_stacking_order_that_files_keep() {
+    let mut s = s();
+    let objs = every_kind(&mut s);
+    let [chart, image, shape, _slicer, equation, control] = objs;
+    let ids = |s: &Session| -> Vec<u32> { sheet(s, 0).stacking().into_iter().map(|o| o.id).collect() };
+    assert_eq!(ids(&s).first(), Some(&shape.id), "shapes at the bottom by default");
+    // A shape over the chart and the picture.
+    s.execute("object.order", json!({"kind": "shape", "id": shape.id, "op": "bringToFront"})).unwrap();
+    assert_eq!(ids(&s).last(), Some(&shape.id));
+    // A chart under everything.
+    s.execute("object.order", json!({"kind": "chart", "id": chart.id, "op": "sendToBack"})).unwrap();
+    assert_eq!(ids(&s).first(), Some(&chart.id));
+    // A picture one step at a time.
+    let pos = |s: &Session, id: u32| ids(s).iter().position(|x| *x == id).unwrap();
+    let at = pos(&s, image.id);
+    s.execute("object.order", json!({"kind": "image", "id": image.id, "op": "bringForward"})).unwrap();
+    assert_eq!(pos(&s, image.id), at + 1);
+    s.execute("object.order", json!({"kind": "image", "id": image.id, "op": "sendBackward"})).unwrap();
+    assert_eq!(pos(&s, image.id), at);
+    // The ribbon's Arrange commands move through the same order.
+    s.execute("arrange.bringForward", json!({"kind": "equation", "id": equation.id, "toFront": true})).unwrap();
+    assert_eq!(ids(&s).last(), Some(&equation.id));
+    let listed: Vec<u32> =
+        s.execute("arrange.selectionPane", json!({})).unwrap().as_array().unwrap().iter().map(|o| o["id"].as_u64().unwrap() as u32).collect();
+    assert_eq!(listed[..listed.len() - 1], ids(&s)[..], "the Selection Pane lists the stacking order, form controls last");
+    let now = ids(&s);
+    s.execute("edit.undo", json!({})).unwrap();
+    assert_ne!(ids(&s), now, "undo takes the move back");
+    s.execute("edit.redo", json!({})).unwrap();
+    assert_eq!(ids(&s), now);
+    // Form controls aren't in it; bad values are refused.
+    assert!(s.execute("object.order", json!({"kind": "control", "id": control.id, "op": "bringToFront"})).is_err());
+    assert!(s.execute("object.order", json!({"kind": "image", "id": shape.id, "op": "bringToFront"})).is_err(), "a shape's id is not a picture");
+    assert!(s.execute("object.order", json!({"kind": "image", "id": image.id, "op": "up"})).is_err());
+    // A saved file keeps the order of the objects its drawing holds (slicers are saved apart).
+    let wb = s.doc().unwrap().wb.clone();
+    let (back, _) = gridcraft_xlsx::read_xlsx(&gridcraft_xlsx::write_xlsx(&wb).unwrap()).unwrap();
+    let kinds_of = |sh: &Sheet| -> Vec<ObjKind> {
+        sh.stacking()
+            .into_iter()
+            .map(|o| o.kind)
+            .filter(|k| matches!(k, ObjKind::Chart | ObjKind::Image | ObjKind::Shape | ObjKind::Equation))
+            .collect()
+    };
+    assert_eq!(kinds_of(back.sheet(0).unwrap()), kinds_of(sheet(&s, 0)));
+    // A new object lands on top.
+    let new = id_of(&s.execute("insert.shape", json!({"kind": "rectangle", "at": "B30"})).unwrap(), "shape");
+    assert_eq!(ids(&s).last(), Some(&new));
 }

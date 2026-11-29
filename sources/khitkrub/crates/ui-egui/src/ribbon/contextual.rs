@@ -387,24 +387,26 @@ impl krub_icons::shape_pane::Host for KhitKrub<'_> {
         r.changed().then_some(v)
     }
 
-    fn button(&mut self, ui: &mut Ui, icon: &str, label: &str, name: &str) -> bool {
+    fn button(&mut self, ui: &mut Ui, icon: &str, label: &str, name: &str, width: f32) -> bool {
         let t = Tokens::get(ui.ctx());
         let icon = match icon {
             "flipVertical" => "flip-v",
             "flipHorizontal" => "flip-h",
-            "bringToFront" | "bringForward" => "bringForward",
-            "sendBackward" => "sendBackward",
+            "bringToFront" => "bring-to-front",
             "sendToBack" => "send-to-back",
             other => other,
         };
+        // Exactly the grid column's width (owner, 2026-11-22: pane buttons in even grids); a
+        // label too long for it is cut, the name keeps it whole.
+        let w = width.max(28.0);
         let galley = ui.painter().layout_no_wrap(label.to_string(), crate::theme::ui_font(11.5), t.text);
-        let (r, resp) = ui.allocate_exact_size(vec2(28.0 + galley.size().x + 8.0, 28.0), Sense::click());
+        let (r, resp) = ui.allocate_exact_size(vec2(w, 28.0), Sense::click());
         if resp.hovered() {
             ui.painter().rect_filled(r, 4.0, t.hover);
         }
         let ic = egui::Rect::from_center_size(egui::pos2(r.left() + 14.0, r.center().y), vec2(18.0, 18.0));
         krub_icons::paint_named(ui.painter(), ic, icon, t.text, true, false);
-        ui.painter().galley(egui::pos2(r.left() + 28.0, r.center().y - galley.size().y / 2.0), galley, t.text);
+        ui.painter().with_clip_rect(r.shrink(2.0)).galley(egui::pos2(r.left() + 28.0, r.center().y - galley.size().y / 2.0), galley, t.text);
         let name = name.to_string();
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
         resp.clicked()
@@ -413,8 +415,8 @@ impl krub_icons::shape_pane::Host for KhitKrub<'_> {
 
 /// The Picture and Shape panes (owner, 2026-11-16): the object pane shared by the three
 /// KrubOffice apps ([`krub_icons::shape_pane`]). A shape has Area, Line (with its transparency
-/// and arrows) and Position and Size (with rotation, flip and stacking order); a picture has
-/// Position and Size. Effects (shadow, glow, soft edges) and Align come with later engine work, so
+/// and arrows) and Position and Size (with rotation, flip and stacking order); a picture, chart or
+/// slicer has Position and Size with the stacking order (it stacks with the shapes). Effects (shadow, glow, soft edges) and Align come with later engine work, so
 /// they aren't shown (no buttons that would do nothing). Then KhitKrub's own Properties: how the
 /// object moves and sizes with the cells.
 pub(super) fn object_pane(app: &mut SheetApp, ui: &mut Ui) {
@@ -453,6 +455,9 @@ pub(super) fn object_pane(app: &mut SheetApp, ui: &mut Ui) {
             ..Caps::default()
         },
         Some(_) => Caps { arrange: true, ..Caps::default() },
+        // Pictures, charts and slicers stack with the shapes (owner, 2026-11-28); form controls
+        // stay above every object.
+        None if o.kind != gridcraft_engine::model::ObjKind::Control => Caps { arrange: true, ..Caps::default() },
         None => Caps::default(),
     };
     let mut v = Values {
@@ -539,7 +544,7 @@ pub(super) fn object_pane(app: &mut SheetApp, ui: &mut Ui) {
             Edit::CornerRadius(r) => act(app, "shape.format", fmt(json!({"cornerRadius": f64::from(r.max(0.0)) * per}))),
             Edit::FlipVertical => act(app, "shape.format", fmt(json!({"flipV": !shape.as_ref().is_some_and(|s| s.format.flip_v)}))),
             Edit::FlipHorizontal => act(app, "shape.format", fmt(json!({"flipH": !shape.as_ref().is_some_and(|s| s.format.flip_h)}))),
-            Edit::Order(op) => act(app, "object.order", json!({"kind": "shape", "id": o.id, "op": op})),
+            Edit::Order(op) => act(app, "object.order", json!({"kind": kind, "id": o.id, "op": op})),
             Edit::GlowRadius(r) => act(app, "shape.format", fmt(json!({"glowRadius": r.clamp(0.0, 150.0)}))),
             Edit::GlowTransparency(t) => act(app, "shape.format", fmt(json!({"glowTransparency": t.clamp(0.0, 100.0)}))),
             Edit::SoftEdge(r) => act(app, "shape.format", fmt(json!({"softEdge": r.clamp(0.0, 100.0)}))),

@@ -1362,3 +1362,20 @@ fn chart_budget_counts_path_points_and_drops_charts_that_do_not_fit() {
     assert!(pics.chart((0, 1), || vec![line(1000)]).is_none());
     assert!(pics.charts.is_empty() && pics.rejected_charts.contains(&(0, 1)));
 }
+
+#[test]
+fn rich_text_prints_each_run_in_its_own_font() {
+    let mut s = s();
+    let runs = json!([{"len": 6}, {"len": 4, "bold": true}, {"len": 1}, {"len": 6, "italic": true}]);
+    s.execute("cell.set", json!({"cell": "A1", "input": "Plain bold italic", "runs": runs})).unwrap();
+    s.execute("cell.set", json!({"cell": "A3", "input": "Wrapped bold words here", "runs": [{"len": 8}, {"len": 4, "bold": true}, {"len": 11}]}))
+        .unwrap();
+    s.execute("home.wrapText", json!({"range": "A3"})).unwrap();
+    let (pdf, _) = pdf_of(&mut s, json!({}));
+    assert!(contains(&pdf, "(Plain ) Tj"), "the plain run is its own piece");
+    assert!(contains(&pdf, "(bold) Tj"));
+    assert!(contains(&pdf, "(italic) Tj"));
+    assert!(contains(&pdf, "/Helvetica-Bold"));
+    assert!(contains(&pdf, "/Helvetica-Oblique"));
+    assert!(!contains(&pdf, "(Plain bold italic) Tj"), "the cell is not printed in one font");
+}

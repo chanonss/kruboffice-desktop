@@ -169,7 +169,7 @@ fn visible_tabs(app: &SlideApp) -> Vec<&'static str> {
 }
 
 /// The active tab: a white tab with rounded top corners whose bottom corners curve outward into the
-/// ribbon below, so the tab and the ribbon read as one shape. `bottom` is the strip's lower edge.
+/// ribbon below, so the tab and the ribbon read as one shape. `bottom` is the band's lower edge.
 fn active_tab_shape(painter: &egui::Painter, tab: Rect, bottom: f32, fill: Color32, band: Color32) {
     const R: f32 = 8.0;
     let body = Rect::from_min_max(tab.min, pos2(tab.max.x, bottom));
@@ -198,6 +198,9 @@ pub fn show(app: &mut SlideApp, ui: &mut Ui) {
     // tabs; on macOS they start after the traffic lights.
     let bar_h = krub_icons::chrome::ONE_BAR_H;
     let gap = krub_icons::chrome::ONE_BAR_GAP;
+    // As much room under the tabs' row as above it, so the row sits in the bar's middle; the
+    // active tab reaches down through it into the ribbon.
+    let foot = krub_icons::chrome::ONE_BAR_FOOT;
     let ribbon_h = krub_icons::chrome::RIBBON_H;
     let h = if app.ui.ribbon_collapsed { bar_h } else { bar_h + ribbon_h };
     let (_, left, _) = title_bar::title_geometry(app.integrated_titlebar);
@@ -206,7 +209,7 @@ pub fn show(app: &mut SlideApp, ui: &mut Ui) {
         // The coral band is the whole bar; the ribbon below it is white and has no outline, so the
         // active tab runs on into it.
         let band_rect = Rect::from_min_max(rect.min, pos2(rect.max.x, rect.min.y + bar_h));
-        let strip = Rect::from_min_max(pos2(rect.min.x, rect.min.y + gap), band_rect.right_bottom());
+        let strip = Rect::from_min_max(pos2(rect.min.x, rect.min.y + gap), pos2(rect.max.x, band_rect.bottom() - foot));
         ui.painter().rect_filled(band_rect, CornerRadius::ZERO, t.band);
         title_bar::window_drag(ui, band_rect);
         // Tabs. File comes first and opens the File tab's full-window view (Backstage), as in
@@ -270,7 +273,7 @@ pub fn show(app: &mut SlideApp, ui: &mut Ui) {
                 ui.painter().rect_filled(r.shrink2(vec2(2.0, 2.0)), CornerRadius::same(4), b.hover);
             }
             if joined {
-                active_tab_shape(ui.painter(), r, strip.max.y, t.card, t.band);
+                active_tab_shape(ui.painter(), r, band_rect.bottom(), t.card, t.band);
             }
             // Contextual tabs are gold on the band; the active tab is white with a coral name.
             let col = if joined {

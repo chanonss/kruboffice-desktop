@@ -806,6 +806,43 @@ impl Document {
         self.settings.minor_font = styles::THAI_FONT.into();
     }
 
+    /// A new document in the user's own default font and size (File › Options › General, or
+    /// Design › Set as Default): the body and heading fonts, wherever the styles use them, become
+    /// `font` (Thai text too), and body text is `size` points. Fonts a style chose for itself (a
+    /// code style's monospace font) stay. `None` leaves that part as it is.
+    pub fn apply_user_default_font(&mut self, font: Option<&str>, size: Option<f32>) {
+        if let Some(font) = font {
+            let theme = [self.settings.major_font.clone(), self.settings.minor_font.clone()];
+            let ours = |f: &str| theme.iter().any(|t| t == f) || [styles::BODY_FONT, styles::HEADING_FONT, styles::THAI_FONT].contains(&f);
+            let swap = |c: &mut props::CharProps| {
+                if c.font.as_deref().is_some_and(ours) {
+                    c.font = Some(font.into());
+                }
+                if c.font_cs.as_deref().is_some_and(ours) {
+                    c.font_cs = Some(font.into());
+                }
+            };
+            swap(&mut self.styles.default_chr);
+            for st in &mut self.styles.styles {
+                swap(&mut st.chr);
+            }
+            self.styles.default_chr.font = Some(font.into());
+            self.styles.default_chr.font_cs = Some(font.into());
+            self.settings.major_font = font.into();
+            self.settings.minor_font = font.into();
+        }
+        if let Some(size) = size {
+            self.styles.default_chr.size = Some(size);
+            self.styles.default_chr.size_cs = Some(size);
+            if let Some(normal) = self.styles.get_mut("Normal")
+                && normal.chr.size.is_some()
+            {
+                normal.chr.size = Some(size);
+                normal.chr.size_cs = Some(size);
+            }
+        }
+    }
+
     /// Settings for a new KhianKrub blank document. Imported files and templates retain their own formatting.
     pub fn apply_khiankrub_blank_defaults(&mut self) {
         self.apply_thai_defaults();

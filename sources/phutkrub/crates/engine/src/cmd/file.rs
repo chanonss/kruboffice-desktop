@@ -23,6 +23,15 @@ pub fn specs() -> Vec<CommandSpec> {
             always,
             new
         ),
+        cmd!(
+            noundo "options.defaultFont",
+            "Default Font",
+            ["File", "Options"],
+            None,
+            "{name?: font name | auto} → {name} (the font new blank presentations are written in; auto keeps each theme's own)",
+            always,
+            default_font
+        ),
         cmd!(query "file.templates", "Starter Templates", [], None, "{} → [{name, summary, theme, slides}]", always, templates),
         cmd!(noundo "file.open", "Open…", ["File"], Some("Cmd+O"), "{path}", always, open),
         cmd!(
@@ -122,6 +131,20 @@ fn templates(_s: &mut Session, _p: &Value) -> Result<Value> {
     }))
 }
 
+fn default_font(s: &mut Session, p: &Value) -> Result<Value> {
+    match p.get("name") {
+        None => {}
+        Some(Value::Null) => s.prefs.default_font = None,
+        Some(Value::String(n)) if n.trim().eq_ignore_ascii_case("auto") => s.prefs.default_font = None,
+        Some(Value::String(n)) => {
+            let name = crate::default_font_name(n).ok_or_else(|| bad("options.defaultFont", "`name` must be a font name, or auto"))?;
+            s.prefs.default_font = Some(name.to_string());
+        }
+        Some(_) => return Err(bad("options.defaultFont", "`name` must be a font name, or auto")),
+    }
+    Ok(json!({"name": s.prefs.default_font}))
+}
+
 fn new(s: &mut Session, p: &Value) -> Result<Value> {
     let template = str_param(p, "template").filter(|t| !t.is_empty());
     let theme_name = str_param(p, "theme").filter(|t| !t.is_empty());
@@ -138,7 +161,12 @@ fn new(s: &mut Session, p: &Value) -> Result<Value> {
         (doc, chosen)
     } else {
         let theme = theme_name.and_then(theme_named).unwrap_or_default();
-        (defaults::blank_presentation(size, theme, !bool_or(p, "blank", false)), None)
+        let mut doc = defaults::blank_presentation(size, theme, !bool_or(p, "blank", false));
+        // A blank presentation is written in the user's default font; templates keep theirs.
+        if let Some(face) = s.prefs.default_font.as_deref().and_then(crate::default_font_name) {
+            super::design::set_theme_fonts(&mut doc, face)?;
+        }
+        (doc, None)
     };
     let slides = doc.slides.len();
     let title = s.next_untitled();
@@ -946,3 +974,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+#[cfg(test)]
+#[path = "default_font_tests.rs"]
+mod default_font_tests;

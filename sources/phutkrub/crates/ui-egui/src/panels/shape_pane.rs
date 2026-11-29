@@ -74,7 +74,7 @@ impl Host for PhutKrub<'_> {
         }
     }
 
-    fn button(&mut self, ui: &mut Ui, icon: &str, label: &str, name: &str) -> bool {
+    fn button(&mut self, ui: &mut Ui, icon: &str, label: &str, name: &str, width: f32) -> bool {
         let (icon, id) = match icon {
             "flipVertical" => (Icon::FlipV, "arrange.flipVertical"),
             "flipHorizontal" => (Icon::FlipH, "arrange.flipHorizontal"),
@@ -90,7 +90,20 @@ impl Host for PhutKrub<'_> {
             _ => (Icon::SendToBack, "arrange.sendToBack"),
         };
         let enabled = crate::ribbon::enabled(self.app, id);
-        widgets::small_button_named(ui, icon, label, name, enabled, false, false).0.clicked()
+        // One cell of the pane's even grid (owner, 2026-11-22, KhianKrub's panes): `width` wide,
+        // a label too long for it cut at its edge (the name keeps it whole).
+        ui.allocate_ui(egui::vec2(width, 0.0), |ui| {
+            ui.set_min_width(width);
+            ui.set_max_width(width);
+            // Cut at the cell's sides only: the cell is allocated 0 high, so clipping to it
+            // would leave the button nothing to be clicked in.
+            let (cell, mut clip) = (ui.max_rect(), ui.clip_rect());
+            clip.min.x = clip.min.x.max(cell.min.x);
+            clip.max.x = clip.max.x.min(cell.max.x);
+            ui.set_clip_rect(clip);
+            widgets::small_button_named(ui, icon, label, name, enabled, false, false).0.clicked()
+        })
+        .inner
     }
 
     fn number(&mut self, ui: &mut Ui, n: Number) -> Option<f32> {

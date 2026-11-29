@@ -56,6 +56,9 @@ pub(super) fn options(app: &mut SheetApp, ui: &mut Ui, pane: &mut String) {
             _ => {
                 section(ui, lang, "Options|Interface");
                 general_options(app, ui, lang);
+                ui.add_space(10.0);
+                section(ui, lang, "When creating new workbooks");
+                new_workbook_options(app, ui, lang);
             }
         },
     );
@@ -150,10 +153,12 @@ fn general_options(app: &mut SheetApp, ui: &mut Ui, lang: Language) {
         let current = app.ui.pointer;
         ui.horizontal(|ui| {
             current.preview(ui, 20.0);
+            let width = crate::pointer::picker_width(ui, 20.0, crate::pointer::Pointer::ALL.map(|p| lang.tr(p.label())));
             craft_ui::ComboBox::from_id_salt("backstage_pointer")
-                .width(160.0)
+                .width(width)
                 .selected_text(lang.tr(current.label()))
                 .show_ui(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
                     for p in crate::pointer::Pointer::ALL {
                         let row = ui.horizontal(|ui| {
                             p.preview(ui, 20.0);
@@ -170,6 +175,48 @@ fn general_options(app: &mut SheetApp, ui: &mut Ui, lang: Language) {
         ui.end_row();
     });
     dim(ui, lang.tr("Changes only the arrow. The pointers for typing text, links and resizing stay the system's."));
+}
+
+/// The sizes the default font size box offers, as the Font Size box on the Home tab.
+const DEFAULT_FONT_SIZES: [f32; 16] = [8.0, 9.0, 10.0, 11.0, 12.0, 14.0, 16.0, 18.0, 20.0, 22.0, 24.0, 26.0, 28.0, 36.0, 48.0, 72.0];
+
+/// The font and size new workbooks start in (`options.defaultFont`), as Excel's General options.
+/// Only new workbooks change: open ones and files keep their own fonts.
+fn new_workbook_options(app: &mut SheetApp, ui: &mut Ui, lang: Language) {
+    let (font, size) = app.session.prefs.new_workbook_font();
+    egui::Grid::new("backstage_options_new_workbook").num_columns(2).spacing(vec2(18.0, 10.0)).show(ui, |ui| {
+        let label = ui.label(lang.tr("Use this as the default font"));
+        craft_ui::ComboBox::from_id_salt("backstage_default_font")
+            .width(220.0)
+            .selected_text(font.as_str())
+            .show_ui(ui, |ui| {
+                for family in crate::fonts::families() {
+                    if ui.selectable_label(family.eq_ignore_ascii_case(&font), family.as_str()).clicked() {
+                        app.run_or_alert("options.defaultFont", json!({"name": family}));
+                    }
+                }
+            })
+            .response
+            .labelled_by(label.id);
+        ui.end_row();
+        let label = ui.label(lang.tr("Font size"));
+        let shown = |v: f32| if v.fract() == 0.0 { format!("{}", v as i32) } else { format!("{v}") };
+        craft_ui::ComboBox::from_id_salt("backstage_default_font_size")
+            .width(80.0)
+            .selected_text(shown(size))
+            .show_ui(ui, |ui| {
+                for v in DEFAULT_FONT_SIZES {
+                    if ui.selectable_label(v == size, shown(v)).clicked() {
+                        app.run_or_alert("options.defaultFont", json!({"size": v}));
+                    }
+                }
+            })
+            .response
+            .labelled_by(label.id);
+        ui.end_row();
+    });
+    dim(ui, lang.tr("Applies to new workbooks. Open workbooks and files keep their own fonts."));
+    dim(ui, lang.tr("A computer without this font shows a similar one in its place."));
 }
 
 /// The interface language picker.

@@ -77,16 +77,22 @@ pub(super) fn arrange(s: &mut Session, p: &Json, forward: bool) -> Result<Json> 
         let sh = cx.sheet_mut(si)?;
         // An id that is not an object of this kind is an error, so a stale id, or a shape's id
         // given as an equation, never reorders something else or succeeds silently.
+        // Every object but form controls shares one stacking order (`Sheet::stacking`); form
+        // controls stay above them, in their own order.
         let found = match kind {
-            ObjKind::Chart => sh.charts.iter().position(|c| c.id == id).map(|i| reorder(&mut sh.charts, i, forward, extreme)),
-            ObjKind::Image => sh.images.iter().position(|c| c.id == id).map(|i| reorder(&mut sh.images, i, forward, extreme)),
-            ObjKind::Slicer => sh.slicers.iter().position(|c| c.id == id).map(|i| reorder(&mut sh.slicers, i, forward, extreme)),
-            ObjKind::Shape | ObjKind::Equation => {
-                sh.shapes.iter().position(|c| c.id == id && shape_is(kind, c)).map(|i| reorder(&mut sh.shapes, i, forward, extreme))
+            ObjKind::Chart => sh.charts.iter().any(|c| c.id == id),
+            ObjKind::Image => sh.images.iter().any(|c| c.id == id),
+            ObjKind::Slicer => sh.slicers.iter().any(|c| c.id == id),
+            ObjKind::Shape | ObjKind::Equation => sh.shapes.iter().any(|c| c.id == id && shape_is(kind, c)),
+            ObjKind::Control => {
+                let i = sh.controls.iter().position(|c| c.id == id).ok_or_else(|| bad("arrange", "no such object"))?;
+                reorder(&mut sh.controls, i, forward, extreme);
+                return Ok(Json::Null);
             }
-            ObjKind::Control => sh.controls.iter().position(|c| c.id == id).map(|i| reorder(&mut sh.controls, i, forward, extreme)),
         };
-        found.ok_or_else(|| bad("arrange", "no such object"))?;
+        if !found || !sh.restack(id, forward, extreme) {
+            return Err(bad("arrange", "no such object"));
+        }
         Ok(Json::Null)
     })
 }
@@ -95,20 +101,26 @@ pub(super) fn selection_pane(s: &mut Session, _: &Json) -> Result<Json> {
     let d = s.doc()?;
     let sh = d.wb.active().ok_or(EngineError::NoDocument)?;
     let mut v = Vec::new();
-    for c in &sh.shapes {
-        let kind = if c.kind == ShapeKind::Equation { "equation" } else { "shape" };
-        v.push(json!({"kind": kind, "id": c.id, "name": format!("{:?} {}", c.kind, c.id), "at": c.anchor.cell.a1(), "anchorMode": anchor_mode_name(c.anchor.mode)}));
-    }
-    for c in &sh.images {
-        v.push(json!({"kind": "image", "id": c.id, "name": format!("Picture {}", c.id), "at": c.anchor.cell.a1(), "anchorMode": anchor_mode_name(c.anchor.mode)}));
-    }
-    for c in &sh.charts {
-        v.push(json!({"kind": "chart", "id": c.id, "name": format!("Chart {}", c.id), "title": c.title, "at": c.anchor.cell.a1(), "anchorMode": anchor_mode_name(c.anchor.mode)}));
-    }
-    // Slicers paint above the other objects.
-    for c in &sh.slicers {
-        let name = if c.caption.is_empty() { &c.column } else { &c.caption };
-        v.push(json!({"kind": "slicer", "id": c.id, "name": name, "at": c.anchor.cell.a1(), "anchorMode": anchor_mode_name(c.anchor.mode)}));
+    // The sheet's stacking order, lowest first.
+    for (o, at) in sh.stacking_indexed() {
+        let item = match o.kind {
+            ObjKind::Shape | ObjKind::Equation => sh.shapes.get(at).map(|c| {
+                let kind = if c.kind == ShapeKind::Equation { "equation" } else { "shape" };
+                json!({"kind": kind, "id": c.id, "name": format!("{:?} {}", c.kind, c.id), "at": c.anchor.cell.a1(), "anchorMode": anchor_mode_name(c.anchor.mode)})
+            }),
+            ObjKind::Image => sh.images.get(at).map(|c| {
+                json!({"kind": "image", "id": c.id, "name": format!("Picture {}", c.id), "at": c.anchor.cell.a1(), "anchorMode": anchor_mode_name(c.anchor.mode)})
+            }),
+            ObjKind::Chart => sh.charts.get(at).map(|c| {
+                json!({"kind": "chart", "id": c.id, "name": format!("Chart {}", c.id), "title": c.title, "at": c.anchor.cell.a1(), "anchorMode": anchor_mode_name(c.anchor.mode)})
+            }),
+            ObjKind::Slicer => sh.slicers.get(at).map(|c| {
+                let name = if c.caption.is_empty() { &c.column } else { &c.caption };
+                json!({"kind": "slicer", "id": c.id, "name": name, "at": c.anchor.cell.a1(), "anchorMode": anchor_mode_name(c.anchor.mode)})
+            }),
+            ObjKind::Control => None,
+        };
+        v.extend(item);
     }
     // Form controls paint above everything else.
     for c in &sh.controls {

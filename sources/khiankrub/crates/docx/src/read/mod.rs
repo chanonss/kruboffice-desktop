@@ -303,6 +303,8 @@ pub(crate) fn read_opened(pkg: &Package) -> Result<Document, DocxError> {
     let mut doc = r.doc;
     doc.halve_book_fold_sheets();
     doc.ensure_nonempty();
+    // Stacking numbers that only repeat the document order are left unset (new objects go on top).
+    doc.drop_default_float_z();
     Ok(doc)
 }
 

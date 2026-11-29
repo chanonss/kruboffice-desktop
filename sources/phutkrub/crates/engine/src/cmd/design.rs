@@ -17,6 +17,7 @@ use super::{
 use crate::{Result, Session, Target};
 
 mod colors;
+pub(crate) use colors::set_theme_fonts;
 mod master_view;
 mod slide_background;
 mod slide_setup;

@@ -1447,3 +1447,42 @@ fn family_text_width_uses_the_family_advances() {
     // Unregistered: identical to the standard font.
     assert_eq!(text_width_in(Font::Helvetica, Some("No Such Font"), 10.0, "Hello"), text_width(Font::Helvetica, 10.0, "Hello"));
 }
+
+/// Italic text in a family registered without an italic face (the web's Sarabun) is slanted by
+/// the text matrix; upright text, and italic in a family that has its own italic, is not.
+#[test]
+fn italic_in_a_family_without_an_italic_face_is_slanted() -> Result<(), Box<dyn Error>> {
+    let Some(font) = thai_font() else {
+        eprintln!("skipped: no CRAFT_FONTS_DIR");
+        return Ok(());
+    };
+    let slanted = |faces: [Option<std::sync::Arc<[u8]>>; 4], font: Font| -> Result<bool, Box<dyn Error>> {
+        let mut d = PdfDoc::with_fallback_faces(None, None);
+        d.add_font_family("Thai Face", faces);
+        d.add_page(612.0, 792.0).text_in(72.0, 72.0, 12.0, Styled { font, family: "Thai Face" }, [0, 0, 0], "ตัวเอียง");
+        let pdf = d.finish()?;
+        Ok(find(&pdf, b"1 0 0.213 1 72 ").is_some())
+    };
+    let upright_only = [Some(font.clone()), None, None, None];
+    assert!(slanted(upright_only.clone(), Font::HelveticaOblique)?, "italic is slanted");
+    assert!(!slanted(upright_only, Font::Helvetica)?, "upright stays upright");
+    assert!(!slanted([Some(font.clone()), None, Some(font.clone()), None], Font::HelveticaOblique)?, "a real italic face is not slanted again");
+    // Thai in an italic cell of a font that isn't embedded comes from the upright fallback face:
+    // the line is slanted, its Latin in upright Helvetica so that it slants once.
+    let mut d = PdfDoc::with_fallback_faces(Some(font), None);
+    d.add_page(612.0, 792.0).text(72.0, 72.0, 12.0, Font::HelveticaOblique, [0, 0, 0], "ไทย Thai");
+    let pdf = d.finish()?;
+    assert!(find(&pdf, b"1 0 0.213 1 72 ").is_some());
+    assert!(
+        find(&pdf, b"/BaseFont /Helvetica\n").is_some()
+            || find(&pdf, b"/BaseFont /Helvetica ").is_some()
+            || find(&pdf, b"/BaseFont /Helvetica>").is_some()
+    );
+    assert!(find(&pdf, b"Helvetica-Oblique").is_none());
+    // Latin alone keeps the oblique face and no shear.
+    let mut d = PdfDoc::with_fallback_faces(thai_font(), None);
+    d.add_page(612.0, 792.0).text(72.0, 72.0, 12.0, Font::HelveticaOblique, [0, 0, 0], "Thai");
+    let pdf = d.finish()?;
+    assert!(find(&pdf, b"Helvetica-Oblique").is_some() && find(&pdf, b"0.213").is_none());
+    Ok(())
+}

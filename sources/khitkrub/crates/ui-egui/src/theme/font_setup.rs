@@ -110,6 +110,12 @@ pub fn cell_family(name: &str, bold: bool, italic: bool) -> FontFamily {
     )
 }
 
+/// Whether italic cell text in `name` is slanted when drawn: the face [`cell_family`] picks for it
+/// is upright, the family having no italic face (the web's Sarabun).
+pub fn cell_slanted(name: &str, bold: bool, italic: bool) -> bool {
+    italic && matches!(cell_family(name, bold, true), FontFamily::Name(role) if crate::fonts::is_upright(&role))
+}
+
 /// Width in points, at 100% zoom, of one line of cell text drawn as the grid draws it: in the
 /// face [`cell_family`] picks, which on a machine without the named font is a wider or narrower
 /// substitute (#1316). A family the active font set doesn't have yet (bound fonts apply from the
@@ -673,9 +679,16 @@ fn apply_host_faces(fonts: &mut FontDefinitions, language: crate::i18n::Language
     // Cells are drawn in Sarabun (Latin, digits and Thai from one family), so a mixed line such as
     // "ไทย 500 English" shares one baseline and one letter size; the stand-in (Ubuntu) stays behind it
     // for symbols and other scripts. Serif and monospace cells keep their own faces.
+    for role in [CELL_ITALIC, CELL_BOLD_ITALIC] {
+        crate::fonts::set_upright(role, false);
+    }
     for (role, face) in
         [(CELL, HostFace::Sarabun), (CELL_ITALIC, HostFace::Sarabun), (CELL_BOLD, HostFace::SarabunBold), (CELL_BOLD_ITALIC, HostFace::SarabunBold)]
     {
+        // Sarabun has no italic here: italic cells lead with the upright face, slanted when drawn.
+        if has(face) && matches!(role, CELL_ITALIC | CELL_BOLD_ITALIC) {
+            crate::fonts::set_upright(role, true);
+        }
         if has(face)
             && let Some(chain) = fonts.families.get_mut(&FontFamily::Name(role.into()))
         {
@@ -845,6 +858,7 @@ pub(super) fn font_definitions_impl(
     bind_cell_fallback(&mut fonts, &fallback);
     if system {
         bound.extend(apply_host_faces(&mut fonts, language, &host_faces()));
+        apply_linux_sarabun_ui(&mut fonts);
     }
     // Default proportional text in widgets uses the UI font.
     if let Some(ui) = fonts.families.get(&FontFamily::Name(UI.into())).cloned() {
@@ -866,6 +880,54 @@ pub(super) fn font_definitions_impl(
     bound.retain(|f| fonts.families.get(&FontFamily::Name(f.as_str().into())).is_some_and(|c| !c.is_empty()));
     crate::fonts::set_bound(bound);
     fonts
+}
+
+/// Whether the interface leads with the bundled Sarabun (Linux and the BSDs, never the web).
+const LINUX_SARABUN_UI: bool = cfg!(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")));
+
+/// Largest bundled interface face read (Sarabun is about 90 KB; a hostile file is refused).
+const MAX_BUNDLED_UI_FACE_BYTES: u64 = 4 << 20;
+
+/// On Linux the whole interface (Latin and Thai) is drawn in Sarabun from the `fonts` folder
+/// KrubOffice installs next to the program: the installed fonts are found differently on every
+/// distribution, and some (CachyOS, Arch, whose Noto Sans Thai sits in `/usr/share/fonts/noto`)
+/// left Thai menus as boxes (owner, 2026-11-28). Cells keep their own fonts. Without the folder
+/// (a build outside KrubOffice) the interface keeps the faces found above.
+fn apply_linux_sarabun_ui(fonts: &mut FontDefinitions) {
+    if !LINUX_SARABUN_UI {
+        return;
+    }
+    let Ok(exe) = std::env::current_exe() else { return };
+    if let Some(dir) = super::pdf_faces::bundled_dirs(&exe).into_iter().find(|d| d.join("Sarabun-Regular.ttf").is_file()) {
+        apply_sarabun_ui_from(fonts, &dir);
+    }
+}
+
+/// Puts `Sarabun-Regular.ttf` (and `Sarabun-SemiBold.ttf` for the bold interface family) from
+/// `dir` in front of the interface families. Returns whether the regular face was added.
+fn apply_sarabun_ui_from(fonts: &mut FontDefinitions, dir: &std::path::Path) -> bool {
+    let read = |file: &str| -> Option<Vec<u8>> {
+        let path = dir.join(file);
+        let meta = std::fs::metadata(&path).ok()?;
+        if !meta.is_file() || meta.len() > MAX_BUNDLED_UI_FACE_BYTES {
+            return None;
+        }
+        let bytes = std::fs::read(&path).ok()?;
+        // Only a face that parses and draws Thai: a damaged file must not blank the menus.
+        use skrifa::MetadataProvider;
+        let thai = skrifa::FontRef::new(&bytes).is_ok_and(|f| f.charmap().map('ก').is_some());
+        (font_parses(&bytes, 0) && thai).then_some(bytes)
+    };
+    let Some(regular) = read("Sarabun-Regular.ttf") else { return false };
+    let semibold = read("Sarabun-SemiBold.ttf").unwrap_or_else(|| regular.clone());
+    for (key, bytes, role) in [("krubui-sarabun", regular, UI), ("krubui-sarabun-semibold", semibold, UI_BOLD)] {
+        fonts.font_data.insert(key.into(), Arc::new(FontData::from_owned(bytes)));
+        if let Some(chain) = fonts.families.get_mut(&FontFamily::Name(role.into())) {
+            chain.retain(|n| n != key);
+            chain.insert(0, key.into());
+        }
+    }
+    true
 }
 
 /// Builds one role family's chain: the loaded system face (or its role fallback), egui's bundled
@@ -957,6 +1019,35 @@ fn append_craft_faces(fonts: &mut FontDefinitions) {
 #[cfg(test)]
 mod font_binding_tests {
     use super::*;
+
+    #[test]
+    fn the_bundled_sarabun_leads_the_interface_only_when_it_draws_thai() {
+        let dir = std::env::temp_dir().join(format!("gridcraft-sarabun-ui-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut fonts = pinned_font_definitions();
+        let before = fonts.families.clone();
+        // No folder: nothing changes.
+        assert!(!apply_sarabun_ui_from(&mut fonts, &dir));
+        assert_eq!(fonts.families, before);
+        // A file named like Sarabun that has no Thai (egui's Ubuntu) is refused.
+        assert!(std::fs::create_dir_all(&dir).is_ok());
+        assert!(std::fs::write(dir.join("Sarabun-Regular.ttf"), epaint_default_fonts::UBUNTU_LIGHT).is_ok());
+        assert!(!apply_sarabun_ui_from(&mut fonts, &dir));
+        assert_eq!(fonts.families, before);
+        // A Thai face (an embedded craft-fonts one standing in for Sarabun) leads the interface
+        // families, once however often it is applied; the cell families are left alone.
+        if let Some(thai) = craft_fonts::CRAFT_FONTS.iter().find(|f| f.scripts.contains(&"Thai")) {
+            assert!(std::fs::write(dir.join("Sarabun-Regular.ttf"), thai.bytes).is_ok());
+            assert!(apply_sarabun_ui_from(&mut fonts, &dir));
+            assert!(apply_sarabun_ui_from(&mut fonts, &dir));
+            let chain = |role: &str| fonts.families.get(&FontFamily::Name(role.into())).cloned().unwrap_or_default();
+            assert_eq!(chain(UI).first().map(String::as_str), Some("krubui-sarabun"));
+            assert_eq!(chain(UI_BOLD).first().map(String::as_str), Some("krubui-sarabun-semibold"));
+            assert_eq!(chain(UI).iter().filter(|n| n.starts_with("krubui-")).count(), 1);
+            assert_eq!(chain(CELL), before.get(&FontFamily::Name(CELL.into())).cloned().unwrap_or_default());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// Synthetic bytes make this metadata check independent of the host's installed fonts.
     #[test]

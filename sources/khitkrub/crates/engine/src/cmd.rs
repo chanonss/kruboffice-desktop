@@ -820,6 +820,13 @@ impl MergeSweep {
     }
 }
 
+/// The largest font size a cell's text is drawn at: its own, or a bigger rich text run's.
+fn text_size(cell: &gridcraft_model::Cell, own: f32) -> f32 {
+    cell.rich_text()
+        .map(|(_, r)| r.runs.iter().filter_map(|run| run.font.size).filter(|s| s.is_finite()).fold(own, f32::max).min(409.0))
+        .unwrap_or(own)
+}
+
 /// [`auto_row_height`] with the sheet's merges taken from `sweep`.
 pub(crate) fn fit_row_height(wb: &mut Workbook, si: usize, row: u32, sweep: &mut MergeSweep) {
     // Out of budget: the row keeps the height it has.
@@ -834,7 +841,7 @@ pub(crate) fn fit_row_height(wb: &mut Workbook, si: usize, row: u32, sweep: &mut
     // Fast path: rows of default-size, unwrapped content keep the default height.
     let plain = sh.cells.row(row, 0, gridcraft_core::MAX_COLS - 1).all(|(_, cell)| {
         let st = wb.styles.get(cell.style);
-        st.font.size <= gridcraft_model::DEFAULT_FONT_SIZE && !st.align.wrap
+        text_size(cell, st.font.size) <= gridcraft_model::DEFAULT_FONT_SIZE && !st.align.wrap
     });
     if plain {
         if sh.rows.get(&row).is_some_and(|i| i.size.is_some())
@@ -868,7 +875,7 @@ pub(crate) fn fit_row_height(wb: &mut Workbook, si: usize, row: u32, sweep: &mut
             continue;
         }
         let st = wb.styles.get(cell.style);
-        let size = st.font.size;
+        let size = text_size(cell, st.font.size);
         // Scaled from an 11pt row's height, not the sheet's default: a sheet whose default
         // already fits a bigger font (21pt rows for 16pt text) would otherwise scale it twice.
         let line = (size * 1.8).round().max(gridcraft_model::DEFAULT_ROW_HEIGHT * size / gridcraft_model::DEFAULT_FONT_SIZE);

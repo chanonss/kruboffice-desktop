@@ -348,12 +348,14 @@ fn template_tile(ui: &mut Ui, app: &mut WordApp, label: &str, template: &str, ne
 }
 
 /// The built-in templates in gallery order: display label and the `file.new` template id.
-const TEMPLATES: [(&str, &str); 8] = [
+const TEMPLATES: [(&str, &str); 9] = [
     ("Blank document", "blank"),
     ("Studio handbook (sample)", "sample"),
     ("Letter", "letter"),
     ("Résumé", "resume"),
     ("Report", "report"),
+    // The Thai official memo, บันทึกข้อความ (owner, 2026-11-28).
+    ("Official memo", "memo"),
     // The temple account forms (owner, 2026-11-21).
     ("Temple accounts, form 1: cash", "temple-cash"),
     ("Temple accounts, form 2: bank account", "temple-bank"),
@@ -1171,19 +1173,7 @@ fn info_page(app: &mut WordApp, ui: &mut Ui) {
 
 fn export_page(app: &mut WordApp, ui: &mut Ui) {
     if app.ui.backstage_page == "print" {
-        heading(ui, "Print");
-        // Print Markup (a print setting, as in Word): the comments beside each page.
-        let mut markup = app.session.prefs.print_markup;
-        if ui
-            .checkbox(&mut markup, tl!("Print Markup"))
-            .on_hover_text(tl!(
-                "Comments beside each page and tracked changes in PDFs, prints and images; a comment list at the end of web pages, Markdown and text."
-            ))
-            .changed()
-        {
-            let _ = app.run("file.printMarkup", json!({"value": markup}));
-        }
-        ui.add_space(12.0);
+        // The Print page draws its own heading, inside its settings panel.
         crate::print_page::show(app, ui);
         return;
     }
@@ -1319,6 +1309,8 @@ mod tests {
         assert_eq!(ids("  LETTER "), ["letter"]);
         assert_eq!(ids("re"), ["resume", "report", "temple-balance"]);
         assert_eq!(ids("temple"), ["temple-cash", "temple-bank", "temple-balance"]);
+        assert_eq!(ids("memo"), ["memo"]);
+        assert_eq!(ids("official"), ["memo"]);
         assert_eq!(ids("résumé"), ["resume"]);
         assert!(ids("no such template").is_empty());
     }

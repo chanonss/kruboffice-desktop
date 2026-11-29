@@ -220,6 +220,24 @@ pub struct Float {
     /// it is unlocked (`shape.lock`). Saved as DrawingML's `noMove`/`noResize`… locks.
     #[serde(skip_serializing_if = "is_false")]
     pub locked: bool,
+    /// Stacking order among the floating objects of its layer (behind the text, or over it):
+    /// higher is drawn on top (`wp:anchor/@relativeHeight`). 0 = not set: such objects sit above
+    /// every numbered one, in document order, so a new object lands on top. Arrange › Bring to
+    /// Front, Send to Back… number the layer's objects again.
+    #[serde(skip_serializing_if = "is_zero_u32")]
+    pub z: u32,
+}
+
+fn is_zero_u32(v: &u32) -> bool {
+    *v == 0
+}
+
+impl Float {
+    /// The key floating objects are stacked by, lowest first (ties keep document order): unset
+    /// ([`Float::z`] 0) over every numbered object.
+    pub fn stack_key(&self) -> u64 {
+        if self.z == 0 { u64::from(u32::MAX) + 1 } else { u64::from(self.z) }
+    }
 }
 
 /// Longest alternative text kept (characters): hostile files and commands are capped.

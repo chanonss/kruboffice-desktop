@@ -201,21 +201,33 @@ fn paint_objects(
         let r = Rect::from_min_size(origin + vec2(x * per_px, y * per_px), vec2(a.width.max(0.0) * per_px, a.height.max(0.0) * per_px));
         (r.is_finite() && r.is_positive() && r.intersects(page)).then_some(r)
     };
-    for sp in &sh.shapes {
-        if let Some(r) = place(&sp.anchor) {
-            crate::chartview::paint_shape(&p, wb, sp, r, per_px, true);
-        }
-    }
-    for im in &sh.images {
-        if let Some(r) = place(&im.anchor)
-            && let Some(tex) = crate::floating_pictures::texture(p.ctx(), doc, im, r)
-        {
-            p.image(tex.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), egui::Color32::WHITE);
-        }
-    }
-    for ch in &sh.charts {
-        if let Some(r) = place(&ch.anchor) {
-            crate::chartview::paint_chart(&p, r, wb, si, ch);
+    // In the sheet's stacking order, lowest first, as on the sheet.
+    for (o, at) in sh.stacking_indexed() {
+        use gridcraft_engine::model::ObjKind;
+        match o.kind {
+            ObjKind::Shape | ObjKind::Equation => {
+                if let Some(sp) = sh.shapes.get(at)
+                    && let Some(r) = place(&sp.anchor)
+                {
+                    crate::chartview::paint_shape(&p, wb, sp, r, per_px, true);
+                }
+            }
+            ObjKind::Image => {
+                if let Some(im) = sh.images.get(at)
+                    && let Some(r) = place(&im.anchor)
+                    && let Some(tex) = crate::floating_pictures::texture(p.ctx(), doc, im, r)
+                {
+                    p.image(tex.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), egui::Color32::WHITE);
+                }
+            }
+            ObjKind::Chart => {
+                if let Some(ch) = sh.charts.get(at)
+                    && let Some(r) = place(&ch.anchor)
+                {
+                    crate::chartview::paint_chart(&p, r, wb, si, ch);
+                }
+            }
+            ObjKind::Slicer | ObjKind::Control => {}
         }
     }
 }

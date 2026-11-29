@@ -1,7 +1,7 @@
 //! Formatting: Home › Font, Alignment, Number, Styles, Cells › Format.
 
 use gridcraft_core::{CellRef, RangeRef};
-use gridcraft_model::{BorderLine, BorderStyle, Borders, Color, Fill, HAlign, NumFmt, Style, StyleId, Theme, Underline, VAlign, VertAlign};
+use gridcraft_model::{BorderLine, BorderStyle, Borders, Cell, Color, Fill, HAlign, NumFmt, Style, StyleId, Theme, Underline, VAlign, VertAlign};
 use serde_json::{Value as Json, json};
 
 use super::{
@@ -260,6 +260,25 @@ pub(crate) fn apply_style(s: &mut Session, p: &Json, f: impl Fn(&mut Style)) -> 
             };
         }
         let mut cache: std::collections::HashMap<StyleId, StyleId> = std::collections::HashMap::new();
+        // A font part the format gives the whole cell replaces what its rich text runs say.
+        let parts = run_parts_set_by(&f);
+        if !parts.is_empty() {
+            for r in &ranges {
+                let rich: Vec<(CellRef, Cell)> = cx
+                    .wb
+                    .sheet(sheet)
+                    .map(|sh| sh.cells.iter_range(*r).filter(|(_, x)| x.rich.is_some()).map(|(c, x)| (c, x.clone())).collect())
+                    .unwrap_or_default();
+                for (c, mut cell) in rich {
+                    let mut runs = cell.rich.as_deref().cloned();
+                    for part in &parts {
+                        runs = runs.and_then(|r| r.without(*part));
+                    }
+                    cell.rich = runs.map(std::sync::Arc::new);
+                    cx.sheet_mut(sheet)?.cells.set(c, cell);
+                }
+            }
+        }
         for r in &ranges {
             let full_rows = r.is_full_rows();
             let full_cols = r.is_full_cols();
@@ -307,6 +326,48 @@ pub(crate) fn apply_style(s: &mut Session, p: &Json, f: impl Fn(&mut Style)) -> 
         }
         Ok(Json::Null)
     })
+}
+
+/// The font parts `f` sets to one value whatever the style had: run on two styles whose fonts
+/// differ in every part, it leaves them alike there.
+fn run_parts_set_by(f: &impl Fn(&mut Style)) -> Vec<gridcraft_model::RunPart> {
+    use gridcraft_model::RunPart;
+    let mut a = Style::default();
+    let font = gridcraft_model::Font {
+        name: format!("{}\u{1}", a.font.name),
+        size: a.font.size + 1.0,
+        bold: !a.font.bold,
+        italic: !a.font.italic,
+        underline: if a.font.underline == Underline::None { Underline::Single } else { Underline::None },
+        strike: !a.font.strike,
+        color: if a.font.color == gridcraft_model::Color::Rgb(0x0001_0203) {
+            gridcraft_model::Color::Auto
+        } else {
+            gridcraft_model::Color::Rgb(0x0001_0203)
+        },
+        vert: if a.font.vert == VertAlign::Baseline { VertAlign::Superscript } else { VertAlign::Baseline },
+        ..a.font.clone()
+    };
+    let mut b = Style { font, ..Style::default() };
+    f(&mut a);
+    f(&mut b);
+    let (a, b) = (a.font, b.font);
+    let mut parts = Vec::new();
+    for (same, part) in [
+        (a.bold == b.bold, RunPart::Bold),
+        (a.italic == b.italic, RunPart::Italic),
+        (a.underline == b.underline, RunPart::Underline),
+        (a.strike == b.strike, RunPart::Strike),
+        (a.color == b.color, RunPart::Color),
+        (a.size == b.size, RunPart::Size),
+        (a.name == b.name, RunPart::Name),
+        (a.vert == b.vert, RunPart::Vert),
+    ] {
+        if same {
+            parts.push(part);
+        }
+    }
+    parts
 }
 
 /// The style of the active cell (what toggles read).
@@ -358,7 +419,7 @@ fn font_size(s: &mut Session, p: &Json) -> Result<Json> {
     apply_style(s, p, |st| st.font.size = size)
 }
 
-const SIZES: [f32; 16] = [8.0, 9.0, 10.0, 11.0, 12.0, 14.0, 16.0, 18.0, 20.0, 24.0, 28.0, 36.0, 48.0, 72.0, 96.0, 409.0];
+pub(crate) const SIZES: [f32; 16] = [8.0, 9.0, 10.0, 11.0, 12.0, 14.0, 16.0, 18.0, 20.0, 24.0, 28.0, 36.0, 48.0, 72.0, 96.0, 409.0];
 
 fn step_font(s: &mut Session, p: &Json, up: bool) -> Result<Json> {
     let cur = active_style(s)?.font.size;
@@ -709,6 +770,36 @@ fn merge(s: &mut Session, p: &Json, how: &str) -> Result<Json> {
 /// The Thai long date (30 ธันวาคม 2569), in Excel's own code, so Excel shows it the same way.
 pub const THAI_LONG_DATE: &str = "[$-th-TH]d mmmm bbbb";
 
+/// Owner, 2026-11-28: the Thai date styles of Format Cells' "Thai Date" category (16 พ.ค. 68 and
+/// the rest), each written as it follows `[$-th-TH]`, with the Buddhist year as `bb`/`bbbb`.
+pub const THAI_DATE_BODIES: [&str; 10] = [
+    "d mmm bb",
+    "d mmm bbbb",
+    "d mmmm bbbb",
+    "dd/mm/bbbb",
+    "d/m/bb",
+    "ddd d mmm bb",
+    "dddd\"ที่\" d mmmm \"พ.ศ.\" bbbb",
+    "mmmm bbbb",
+    "mmm bb",
+    "d mmm bb h:mm \"น.\"",
+];
+
+/// The Excel code of a Thai date style. With Thai digits it is Excel's own Thai-digit form,
+/// `[$-D07041E]` (Thai digits, the Thai Buddhist calendar, Thai) with `yyyy`/`yy`, which that
+/// calendar shows as the Buddhist year: ๑๖ พ.ค. ๖๘.
+pub fn thai_date_code(body: &str, thai_digits: bool) -> String {
+    if thai_digits { format!("[$-D07041E]{}", body.replace('b', "y")) } else { format!("[$-th-TH]{body}") }
+}
+
+/// Which Thai date style and digits `code` is, if it is one of them.
+pub fn thai_date_style(code: &str) -> Option<(usize, bool)> {
+    THAI_DATE_BODIES
+        .iter()
+        .enumerate()
+        .find_map(|(i, b)| [false, true].into_iter().find(|&digits| thai_date_code(b, digits) == code).map(|digits| (i, digits)))
+}
+
 pub fn format_code_for(name: &str) -> &str {
     match name {
         "General" => "General",
@@ -940,5 +1031,24 @@ mod tests {
     fn width_units() {
         assert_eq!(chars_to_points(8.43), 64.0);
         assert!((points_to_chars(64.0) - 8.43).abs() < 0.01);
+    }
+}
+
+#[cfg(test)]
+mod thai_date_tests {
+    use super::*;
+
+    /// Owner, 2026-11-28: the Thai date styles, with Arabic or Thai digits, and back.
+    #[test]
+    fn thai_date_codes_round_trip_to_their_style() {
+        assert_eq!(thai_date_code(THAI_DATE_BODIES[0], false), "[$-th-TH]d mmm bb");
+        assert_eq!(thai_date_code(THAI_DATE_BODIES[0], true), "[$-D07041E]d mmm yy");
+        assert_eq!(thai_date_code(THAI_DATE_BODIES[2], false), THAI_LONG_DATE, "the ribbon's Thai long date is one of them");
+        for (i, body) in THAI_DATE_BODIES.iter().enumerate() {
+            for digits in [false, true] {
+                assert_eq!(thai_date_style(&thai_date_code(body, digits)), Some((i, digits)));
+            }
+        }
+        assert_eq!(thai_date_style("m/d/yyyy"), None);
     }
 }

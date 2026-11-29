@@ -38,8 +38,8 @@ fn a_host_can_leave_out_the_title_bar_and_the_file_tab() {
     // The ribbon tabs are painted text, so measure the move with the first ribbon control.
     let (with_bar, without) = (full.get_by_label("Paste").rect(), h.get_by_label("Paste").rect());
     let moved = with_bar.min.y - without.min.y;
-    let gap = krub_icons::chrome::ONE_BAR_GAP;
-    assert!((moved - gap).abs() < 0.5, "the ribbon moves up by the room above the tabs ({gap}), moved {moved}");
+    let gap = krub_icons::chrome::ONE_BAR_GAP + krub_icons::chrome::ONE_BAR_FOOT;
+    assert!((moved - gap).abs() < 0.5, "the ribbon moves up by the room above and under the tabs ({gap}), moved {moved}");
     assert_eq!(with_bar.min.x, without.min.x, "the ribbon's groups keep their place across");
 }
 

@@ -8950,3 +8950,106 @@ fn style_sets_make_thai_headings_bold_or_italic_too() {
     run(&mut s, "design.styleSet", json!({ "name": "casual" }));
     assert!(s.doc.styles.resolve_char(Some("Heading2"), &cs).italic_cs, "casual");
 }
+
+/// The Thai official memo template (บันทึกข้อความ) opens with its Garuda emblem, its heading
+/// fields and the guidance text, as a new untitled A4 document. (One page in TH Sarabun New; the
+/// page count isn't checked here, as a machine without it lays Thai out in a wider font.)
+#[test]
+fn the_memo_template_opens_with_its_emblem() {
+    let mut s = s();
+    run(&mut s, "file.new", json!({"template": "memo"}));
+    let body = text(&s);
+    for part in ["ส่วนราชการ", "วันที่", "เรื่อง", "เรียน", "(ภาคเหตุ)", "(ภาคสรุป)", "ตำแหน่งผู้จัดทำบันทึก"]
+    {
+        assert!(body.contains(part), "{part} in the memo");
+    }
+    assert_eq!(s.doc.media.len(), 1, "the Garuda emblem");
+    assert!(s.path.is_none() && !s.dirty);
+    assert_eq!((s.doc.last_section.page_w.round(), s.doc.last_section.page_h.round()), (595.0, 842.0), "A4");
+    assert!(crate::sample::TEMPLATE_IDS.contains(&"memo"));
+}
+
+/// File › Options › General › When creating new documents: blank documents (and opened plain
+/// text) start in the chosen font and size; open documents and templates keep theirs.
+#[test]
+fn new_documents_start_in_the_default_font_chosen_in_options() {
+    let mut s = s();
+    s.set_thai_defaults(true);
+    let r = run(&mut s, "file.options", json!({}));
+    assert_eq!((r["defaultFont"].as_str(), r["defaultFontSize"].as_f64()), (Some("TH Sarabun New"), Some(16.0)));
+    run(&mut s, "text.insert", json!({"text": "kept"}));
+    let r = run(&mut s, "file.options", json!({"defaultFont": " Sarabun ", "defaultFontSize": 14}));
+    assert_eq!((r["defaultFont"].as_str(), r["defaultFontSize"].as_f64(), r["opened"].as_bool()), (Some("Sarabun"), Some(14.0), Some(false)));
+    assert_eq!(s.doc.styles.default_chr.font.as_deref(), Some("TH Sarabun New"), "the open document keeps its font");
+
+    run(&mut s, "file.new", json!({}));
+    let d = &s.doc.styles.default_chr;
+    assert_eq!((d.font.as_deref(), d.font_cs.as_deref(), d.size), (Some("Sarabun"), Some("Sarabun"), Some(14.0)));
+    assert_eq!((s.doc.settings.major_font.as_str(), s.doc.settings.minor_font.as_str()), ("Sarabun", "Sarabun"));
+    let h1 = s.doc.styles.get("Heading1").unwrap();
+    assert_eq!(h1.chr.font.as_deref(), Some("Sarabun"), "headings follow");
+    assert!(!s.doc.styles.styles.iter().any(|st| st.chr.font.as_deref() == Some("TH Sarabun New")), "no style keeps the old font");
+
+    let data = crate::cmd::insert::base64_encode("บันทึก".as_bytes());
+    run(&mut s, "file.open", json!({"path": "note.txt", "data": data}));
+    assert_eq!(s.doc.styles.default_chr.font.as_deref(), Some("Sarabun"), "plain text gets a new document's font");
+
+    run(&mut s, "file.new", json!({"template": "letter"}));
+    assert_ne!(s.doc.styles.default_chr.font.as_deref(), Some("Sarabun"), "templates keep their fonts");
+
+    // auto: KhianKrub's own again.
+    let r = run(&mut s, "file.options", json!({"defaultFont": "auto", "defaultFontSize": "auto"}));
+    assert_eq!((r["defaultFont"].as_str(), r["defaultFontSize"].as_f64()), (Some("TH Sarabun New"), Some(16.0)));
+}
+
+#[test]
+fn the_default_font_refuses_what_cannot_be_a_font() {
+    let mut s = s();
+    for v in [
+        json!({"defaultFont": ""}),
+        json!({"defaultFont": "a\nb"}),
+        json!({"defaultFont": 3}),
+        json!({"defaultFont": "x".repeat(256)}),
+        json!({"defaultFontSize": 0}),
+        json!({"defaultFontSize": 2000}),
+        json!({"defaultFontSize": "big"}),
+        json!({"defaultFontSize": true}),
+    ] {
+        assert!(s.run("file.options", &v).is_err(), "{v}");
+    }
+    assert_eq!(s.prefs.default_font, None);
+    // A damaged saved value is not used.
+    s.prefs.default_font = Some("\u{0}".into());
+    s.prefs.default_font_size = Some(f32::NAN);
+    assert_eq!(s.prefs.user_default_font(), (None, None));
+}
+
+/// Design › Set as Default: this document's body font and size become the default for new ones,
+/// and the untouched blank document a session starts with picks up saved preferences.
+#[test]
+fn set_as_default_saves_this_documents_font_for_new_documents() {
+    let mut s = s();
+    s.set_thai_defaults(true);
+    run(&mut s, "design.themeFonts", json!({"heading": "Sarabun", "body": "Sarabun"}));
+    s.doc.styles.default_chr.size = Some(15.0);
+    if let Some(n) = s.doc.styles.get_mut("Normal") {
+        n.chr.size = None;
+    }
+    let r = run(&mut s, "design.setDefault", json!({}));
+    assert_eq!((r["defaultFont"].as_str(), r["defaultFontSize"].as_f64()), (Some("Sarabun"), Some(15.0)));
+    assert_eq!((s.prefs.default_font.as_deref(), s.prefs.default_font_size), (Some("Sarabun"), Some(15.0)));
+
+    let mut fresh = Session::new(crate::blank_document(&wordcraft_geom::Region::from_tag("th-TH")));
+    fresh.prefs = s.prefs.clone();
+    fresh.set_thai_defaults(true);
+    let d = &fresh.doc.styles.default_chr;
+    assert_eq!((d.font.as_deref(), d.size), (Some("Sarabun"), Some(15.0)), "the sizes are not stepped up twice");
+    assert!(!fresh.dirty && !fresh.can_undo());
+
+    // Preferences read back after the Thai defaults (the web) reach the blank document too.
+    let mut web = Session::new(crate::blank_document(&wordcraft_geom::Region::from_tag("th-TH")));
+    web.set_thai_defaults(true);
+    web.prefs = s.prefs.clone();
+    web.apply_default_font_to_blank();
+    assert_eq!(web.doc.styles.default_chr.font.as_deref(), Some("Sarabun"));
+}

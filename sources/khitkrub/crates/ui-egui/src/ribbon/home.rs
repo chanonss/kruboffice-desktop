@@ -27,7 +27,7 @@ const ACCOUNTING_SYMBOLS: &[(&str, &str)] = &[
 /// Draws the Home tab: clipboard/paste menu, font, alignment, number, style, cell and editing commands with keytips.
 pub(super) fn home(app: &mut SheetApp, ui: &mut Ui) {
     let t = Tokens::get(ui.ctx());
-    let st = active_style(app);
+    let st = font_style(app);
     // Clipboard
     // A split button, as in the other KrubOffice apps: the icon pastes, the label row opens the
     // Paste menu. A right-click on either half and the H, V keytips open the same menu.
@@ -569,6 +569,22 @@ pub(super) fn home(app: &mut SheetApp, ui: &mut Ui) {
             ],
         );
     });
+}
+
+/// The active cell's style, or, with a text box or shape selected, that style with the font of
+/// the object's text (what the Font group then changes).
+fn font_style(app: &SheetApp) -> Style {
+    let mut st = active_style(app);
+    if let Some(sp) = app.selected_text_shape() {
+        let f = &sp.format;
+        st.font.name = f.font.clone().unwrap_or_else(|| app.session.active().map(|d| d.wb.theme.minor_font.clone()).unwrap_or_default());
+        st.font.size = f.font_size.unwrap_or(gridcraft_engine::model::ShapeKind::DEFAULT_TEXT_SIZE);
+        st.font.bold = f.bold;
+        st.font.italic = f.italic;
+        st.font.underline = gridcraft_engine::model::Underline::None;
+        st.font.strike = false;
+    }
+    st
 }
 
 fn font_combo(app: &mut SheetApp, ui: &mut Ui, st: &Style) {

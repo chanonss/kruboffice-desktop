@@ -462,7 +462,8 @@ fn shape_text_edit_undo_redo_and_noop() {
 fn shape_text_rejects_invalid_targets_and_params() {
     let mut s = s();
     let id = s.execute("insert.textBox", json!({"text": "Original"})).unwrap()["shape"].clone();
-    let rectangle = s.execute("insert.shape", json!({"kind": "rectangle", "text": "Rectangle"})).unwrap()["shape"].clone();
+    // A rectangle takes text now (as in Excel); a line still holds none.
+    let line = s.execute("insert.shape", json!({"kind": "line"})).unwrap()["shape"].clone();
     let before = s.doc().unwrap().wb.clone();
     let undo_len = s.doc().unwrap().undo.len();
     for params in [
@@ -474,7 +475,7 @@ fn shape_text_rejects_invalid_targets_and_params() {
         json!({"id": 1.5, "text": "bad id"}),
         json!({"id": u64::from(u32::MAX) + 1, "text": "bad id"}),
         json!({"id": 999, "text": "unknown"}),
-        json!({"id": rectangle, "text": "not a text box"}),
+        json!({"id": line, "text": "a line holds no text"}),
     ] {
         assert!(matches!(s.execute("shape.setText", params), Err(crate::EngineError::BadParams { .. })));
         assert!(std::sync::Arc::ptr_eq(&s.doc().unwrap().wb, &before));
@@ -6747,6 +6748,7 @@ mod objects;
 mod python_cells;
 mod python_commands;
 mod python_files;
+mod rich_text;
 
 #[test]
 fn text_to_columns_keeps_a_mid_field_quote() {
@@ -7175,4 +7177,49 @@ fn rename_names_an_unsaved_workbook_and_renames_a_saved_file() {
     assert_eq!(std::fs::read(dir.join("Taken.xlsx")).unwrap(), b"other");
     assert!(renamed.exists());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn new_workbooks_start_in_the_default_font_set_in_options() {
+    let mut s = s();
+    assert_eq!(s.execute("options.defaultFont", json!({})).unwrap(), json!({"name": "Sarabun", "size": 11.0}));
+    s.execute("cell.set", json!({"cell": "A1", "input": "kept"})).unwrap();
+    assert_eq!(s.execute("options.defaultFont", json!({"name": "  Tahoma ", "size": 14.2})).unwrap(), json!({"name": "Tahoma", "size": 14.0}));
+
+    // The open workbook keeps its font; a new one starts in the chosen font.
+    let first = s.doc().unwrap().wb.styles.get(gridcraft_model::StyleId::DEFAULT).font.clone();
+    assert_eq!((first.name.as_str(), first.size), ("Sarabun", 11.0));
+    s.execute("file.new", json!({})).unwrap();
+    let wb = &s.doc().unwrap().wb;
+    let normal = &wb.styles.get(gridcraft_model::StyleId::DEFAULT).font;
+    assert_eq!((normal.name.as_str(), normal.size), ("Tahoma", 14.0));
+    assert_eq!((wb.theme.minor_font.as_str(), wb.theme.major_font.as_str()), ("Tahoma", "Tahoma"));
+
+    // Saved as the file's Normal font.
+    let bytes = crate::io::save_bytes(wb, "book.xlsx").unwrap();
+    let (reopened, _) = crate::io::open_bytes("book.xlsx", &bytes).unwrap();
+    let normal = &reopened.styles.get(gridcraft_model::StyleId::DEFAULT).font;
+    assert_eq!((normal.name.as_str(), normal.size), ("Tahoma", 14.0));
+
+    // Only the size: the name stays.
+    assert_eq!(s.execute("options.defaultFont", json!({"size": 16})).unwrap(), json!({"name": "Tahoma", "size": 16.0}));
+}
+
+#[test]
+fn the_default_font_refuses_what_cannot_be_a_font() {
+    let mut s = s();
+    for p in [json!({"name": ""}), json!({"name": "   "}), json!({"name": "a\nb"}), json!({"name": 3}), json!({"name": "x".repeat(256)})] {
+        assert!(s.execute("options.defaultFont", p.clone()).is_err(), "{p}");
+    }
+    for p in [json!({"size": 0}), json!({"size": 410}), json!({"size": "big"}), json!({"size": -1})] {
+        assert!(s.execute("options.defaultFont", p.clone()).is_err(), "{p}");
+    }
+    assert_eq!(s.execute("options.defaultFont", json!({})).unwrap(), json!({"name": "Sarabun", "size": 11.0}));
+
+    // Saved preferences read back with junk fall back to KhitKrub's own default.
+    s.prefs.default_font = "\u{0}".into();
+    s.prefs.default_font_size = f32::NAN;
+    s.execute("file.new", json!({})).unwrap();
+    let normal = &s.doc().unwrap().wb.styles.get(gridcraft_model::StyleId::DEFAULT).font;
+    assert_eq!((normal.name.as_str(), normal.size), (gridcraft_model::DEFAULT_FONT, gridcraft_model::DEFAULT_FONT_SIZE));
 }

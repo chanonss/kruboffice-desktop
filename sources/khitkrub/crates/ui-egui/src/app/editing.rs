@@ -68,7 +68,8 @@ impl SheetApp {
             Some(t) => (t, true),
             None => (current.clone(), false),
         };
-        let mut ed = editor::EditState::new(d.uid, d.wb.active_sheet(), at, text, replace, from_formula_bar).on_sheet(&d.wb);
+        let rich = if replace { None } else { sh.cell(at).and_then(|c| c.rich_text()).map(|(_, r)| r) };
+        let mut ed = editor::EditState::new(d.uid, d.wb.active_sheet(), at, text, replace, from_formula_bar).on_sheet(&d.wb).with_runs(rich);
         ed.window = self.session.active_window();
         ed.locale = locale;
         if replace && self.ui.autocomplete && !ed.is_formula() {
@@ -143,7 +144,7 @@ impl SheetApp {
             _ => ed.text.clone(),
         };
         // F2 then Enter (or a file command) on an untouched draft: nothing to write.
-        if !fill_selection && !array && ed.original.as_ref() == Some(&text) {
+        if !fill_selection && !array && !ed.fmt_dirty && ed.original.as_ref() == Some(&text) {
             if dr != 0 || dc != 0 {
                 self.move_after_enter(dr, dc);
             }
@@ -201,7 +202,12 @@ impl SheetApp {
         } else if fill_selection {
             self.session.run("range.fill", json!({"input": text}))
         } else {
-            self.session.run("cell.set", json!({"cell": ed.cell.a1(), "input": text, "array": array}))
+            let mut params = json!({"cell": ed.cell.a1(), "input": text, "array": array});
+            // Some characters bold or italic: the text goes in with its runs.
+            if !array && let Some(runs) = ed.runs_json(&text) {
+                params["runs"] = runs;
+            }
+            self.session.run("cell.set", params)
         };
         match r {
             Ok(_) => {
@@ -281,6 +287,44 @@ impl SheetApp {
         let ok = self.commit_edit(dr, dc, false, false);
         self.tab_run = if ok { None } else { run };
         ok
+    }
+
+    /// Bold, Italic, Underline or Strikethrough while a text draft is open: the selected
+    /// characters change (or the ones typed next), not the whole cell. False when the draft is a
+    /// formula, or there is none, and the command formats the cells as usual.
+    pub(crate) fn format_draft_chars(&mut self, part: editor::CharToggle) -> bool {
+        let Some(ed) = self.editor.as_ref() else { return false };
+        if !ed.can_format_chars() || self.view_key() != Some((ed.doc, ed.sheet)) {
+            return false;
+        }
+        let base =
+            self.session.active().and_then(|d| d.wb.sheet(ed.sheet).map(|sh| d.wb.styles.get(sh.style_id(ed.cell)).font.clone())).unwrap_or_default();
+        let Some(ed) = self.editor.as_mut() else { return false };
+        let took = ed.toggle_chars(part, &base);
+        if took {
+            // The editor takes the keyboard back from the button with the selection as it was.
+            ed.request_focus = true;
+            ed.keep_selection = true;
+        }
+        took
+    }
+
+    /// Font Color while a text draft is open: the selected characters (or the ones typed next)
+    /// take `color`. False when the draft is a formula, or there is none.
+    pub(crate) fn color_draft_chars(&mut self, color: gridcraft_engine::model::Color) -> bool {
+        let Some(ed) = self.editor.as_ref() else { return false };
+        if !ed.can_format_chars() || self.view_key() != Some((ed.doc, ed.sheet)) {
+            return false;
+        }
+        let base =
+            self.session.active().and_then(|d| d.wb.sheet(ed.sheet).map(|sh| d.wb.styles.get(sh.style_id(ed.cell)).font.clone())).unwrap_or_default();
+        let Some(ed) = self.editor.as_mut() else { return false };
+        let took = ed.color_chars(color, &base);
+        if took {
+            ed.request_focus = true;
+            ed.keep_selection = true;
+        }
+        took
     }
 
     pub fn cancel_edit(&mut self) {
@@ -568,5 +612,124 @@ mod merged_cell_enter_tests {
         // Row 4 is hidden: Enter lands on C5, the run's column, not B5.
         app.move_after_enter(1, 0);
         assert_eq!(sel(&app), "C5");
+    }
+}
+
+#[cfg(test)]
+mod rich_text_tests {
+    use super::*;
+    use gridcraft_engine::Session;
+    use gridcraft_engine::core::CellRef;
+    use gridcraft_engine::model::{RichText, RunFont};
+
+    fn app() -> SheetApp {
+        let mut session = Session::new();
+        session.new_workbook();
+        SheetApp::new(session, Default::default())
+    }
+
+    fn runs(app: &SheetApp, a1: &str) -> Option<RichText> {
+        let at = CellRef::parse(a1)?;
+        app.session.active()?.wb.sheet(0)?.cell(at)?.rich.as_deref().cloned()
+    }
+
+    fn select_chars(app: &mut SheetApp, from: usize, to: usize) {
+        if let Some(ed) = app.editor.as_mut() {
+            ed.anchor = from;
+            ed.caret = to;
+        }
+    }
+
+    #[test]
+    fn bold_while_editing_formats_only_the_selected_characters() {
+        let mut app = app();
+        app.run("cell.set", json!({"cell": "A1", "input": "สวัสดีครับ"})).unwrap();
+        app.begin_edit(None, false);
+        select_chars(&mut app, 0, 1);
+        app.run("home.bold", json!({})).unwrap();
+        select_chars(&mut app, 6, 10);
+        app.run("home.italic", json!({})).unwrap();
+        assert!(app.commit_edit(0, 0, false, false));
+        let bold = RunFont { bold: Some(true), ..RunFont::default() };
+        let italic = RunFont { italic: Some(true), ..RunFont::default() };
+        assert_eq!(runs(&app, "A1"), RichText::from_pieces([("ส", bold.clone()), ("วัสดี", RunFont::default()), ("ครับ", italic)]));
+        // The cell itself is not bold.
+        let d = app.session.active().unwrap();
+        assert!(!d.wb.styles.get(d.wb.sheet(0).unwrap().style_id(CellRef::new(0, 0))).font.bold);
+        // Editing again starts from the runs; bold on all of "ส" again takes it off.
+        app.begin_edit(None, false);
+        select_chars(&mut app, 0, 1);
+        app.run("home.bold", json!({})).unwrap();
+        assert!(app.commit_edit(0, 0, false, false));
+        assert_eq!(runs(&app, "A1").map(|r| r.runs.len()), Some(2));
+        // Undo brings the bold back.
+        app.run("edit.undo", json!({})).unwrap();
+        assert_eq!(runs(&app, "A1").map(|r| r.runs.len()), Some(3));
+    }
+
+    #[test]
+    fn font_color_and_italic_while_editing_format_only_the_selected_characters() {
+        use gridcraft_engine::model::Color;
+        let mut app = app();
+        app.run("cell.set", json!({"cell": "A1", "input": "abcd"})).unwrap();
+        app.begin_edit(None, false);
+        select_chars(&mut app, 1, 2);
+        app.run("home.fontColor", json!({"color": "#C00000"})).unwrap();
+        select_chars(&mut app, 2, 3);
+        app.run("home.italic", json!({})).unwrap();
+        assert!(app.commit_edit(0, 0, false, false));
+        let red = RunFont { color: Some(Color::Rgb(0xC0_0000)), ..RunFont::default() };
+        let italic = RunFont { italic: Some(true), ..RunFont::default() };
+        assert_eq!(runs(&app, "A1"), RichText::from_pieces([("a", RunFont::default()), ("b", red), ("c", italic), ("d", RunFont::default())]));
+        // The cell keeps its own colour.
+        let d = app.session.active().unwrap();
+        assert_eq!(d.wb.styles.get(d.wb.sheet(0).unwrap().style_id(CellRef::new(0, 0))).font.color, Color::Auto);
+        // Out of the editor, Font Color colours the whole cell and the run's colour gives way.
+        app.run("home.fontColor", json!({"range": "A1", "color": "#0000FF"})).unwrap();
+        let italic = RunFont { italic: Some(true), ..RunFont::default() };
+        assert_eq!(runs(&app, "A1"), RichText::from_pieces([("ab", RunFont::default()), ("c", italic), ("d", RunFont::default())]));
+    }
+
+    #[test]
+    fn typing_after_bold_with_nothing_selected_types_bold() {
+        let mut app = app();
+        app.begin_edit(Some("ab".into()), false);
+        select_chars(&mut app, 2, 2);
+        app.run("home.bold", json!({})).unwrap();
+        if let Some(ed) = app.editor.as_mut() {
+            ed.text.push_str("cd");
+            ed.sync_fmts();
+        }
+        assert!(app.commit_edit(0, 0, false, false));
+        let bold = RunFont { bold: Some(true), ..RunFont::default() };
+        assert_eq!(runs(&app, "A1"), RichText::from_pieces([("ab", RunFont::default()), ("cd", bold)]));
+    }
+
+    #[test]
+    fn a_formula_draft_bolds_the_whole_cell() {
+        let mut app = app();
+        app.begin_edit(Some("=1+2".into()), false);
+        select_chars(&mut app, 0, 2);
+        app.run("home.bold", json!({})).unwrap();
+        let d = app.session.active().unwrap();
+        assert!(d.wb.styles.get(d.wb.sheet(0).unwrap().style_id(CellRef::new(0, 0))).font.bold);
+        assert!(app.commit_edit(0, 0, false, false));
+        assert_eq!(runs(&app, "A1"), None);
+    }
+
+    #[test]
+    fn typing_keeps_the_runs_in_step_with_the_text() {
+        let mut ed = editor::EditState::new(0, 0, CellRef::new(0, 0), "abc".into(), false, false);
+        let base = gridcraft_engine::model::Font::default();
+        ed.anchor = 1;
+        ed.caret = 2;
+        assert!(ed.toggle_chars(editor::CharToggle::Bold, &base));
+        // Typing inside the bold "b" is bold; deleting before it shifts it.
+        ed.text = "abXc".into();
+        ed.sync_fmts();
+        ed.text = "bXc".into();
+        ed.sync_fmts();
+        let fmts = ed.fmts.clone().unwrap_or_default();
+        assert_eq!(fmts.iter().map(|f| f.bold == Some(true)).collect::<Vec<_>>(), vec![true, true, false]);
     }
 }

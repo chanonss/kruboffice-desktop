@@ -379,6 +379,9 @@ pub fn bind_faces(fonts: &mut egui::FontDefinitions, family: &str, faces: &[Face
         }
         chain.extend(base.iter().cloned());
         let role = role_key(family, bold, italic);
+        if italic {
+            set_upright(&role, !primary.italic);
+        }
         fonts.families.insert(egui::FontFamily::Name(role.clone().into()), chain);
         bound.push(role);
     }
@@ -401,6 +404,29 @@ pub fn set_bound(keys: impl IntoIterator<Item = String>) {
 /// Is this exact role family bound to font data?
 pub fn is_bound(role: &str) -> bool {
     bound().read().unwrap_or_else(std::sync::PoisonError::into_inner).contains(role)
+}
+
+/// Italic roles whose leading face is upright (the family has no italic face): their text is
+/// slanted when drawn ([`crate::theme::cell_slanted`]).
+static UPRIGHT: OnceLock<std::sync::RwLock<HashSet<String>>> = OnceLock::new();
+
+fn upright() -> &'static std::sync::RwLock<HashSet<String>> {
+    UPRIGHT.get_or_init(|| std::sync::RwLock::new(HashSet::new()))
+}
+
+/// Records whether the italic role `role` leads with an upright face.
+pub fn set_upright(role: &str, is_upright: bool) {
+    let mut set = upright().write().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if is_upright {
+        set.insert(role.to_string());
+    } else {
+        set.remove(role);
+    }
+}
+
+/// Whether the italic role `role` leads with an upright face.
+pub fn is_upright(role: &str) -> bool {
+    upright().read().unwrap_or_else(std::sync::PoisonError::into_inner).contains(role)
 }
 
 /// Serializes tests that mutate the process-wide bound-family registry.

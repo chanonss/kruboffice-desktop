@@ -186,7 +186,10 @@ pub fn title_bar(app: &mut SlideApp, ui: &mut Ui) {
         |ui| {
             let rect = ui.max_rect();
             window_drag(ui, rect);
-            let row = Rect::from_min_max(pos2(rect.min.x + left, rect.min.y + krub_icons::chrome::ONE_BAR_GAP), pos2(rect.max.x - 10.0, rect.max.y));
+            let row = Rect::from_min_max(
+                pos2(rect.min.x + left, rect.min.y + krub_icons::chrome::ONE_BAR_GAP),
+                pos2(rect.max.x - 10.0, rect.max.y - krub_icons::chrome::ONE_BAR_FOOT),
+            );
             let right = ui
                 .scope_builder(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| {
                     theme::band_ui(ui);

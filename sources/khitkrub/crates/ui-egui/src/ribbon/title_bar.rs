@@ -179,7 +179,7 @@ pub fn title_bar(app: &mut SheetApp, ui: &mut Ui) {
             window_drag(ui, rect);
             let row = egui::Rect::from_min_max(
                 pos2(rect.left() + TITLE_LEFT_PAD, rect.top() + krub_icons::chrome::ONE_BAR_GAP),
-                pos2(rect.right() - 8.0, rect.bottom()),
+                pos2(rect.right() - 8.0, rect.bottom() - krub_icons::chrome::ONE_BAR_FOOT),
             );
             let right = ui
                 .scope_builder(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| bar_right(app, ui))

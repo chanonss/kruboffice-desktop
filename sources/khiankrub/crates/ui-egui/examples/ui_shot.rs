@@ -17,7 +17,8 @@
 //! whose accessible label contains `label`; `{"drag": [[x0, y0], [x1, y1]]}` drags the primary
 //! button between two window points (logical, 1440×900 frame); with `"hold": true` the button
 //! stays down (a shot mid-drag) until `{"release": [x, y]}`. `{"rightClick": [x, y]}` right-clicks
-//! there (the context menu); `{"clickAt": [x, y]}` clicks there.
+//! there (the context menu); `{"clickAt": [x, y]}` clicks there. `"printHook": true` on the first
+//! line gives the host a print hook, so File › Print shows its Print button.
 
 use wordcraft_engine::Session;
 use wordcraft_ui_egui::{ControlRequest, Services, WordApp};
@@ -42,6 +43,10 @@ fn main() {
         wordcraft_engine::sample::sample_document()
     };
     let mut app = WordApp::new(Session::new(doc), Services::default()).with_control(rx);
+    // `"printHook": true` on the first line: a host that can print (the Print page's Print button).
+    if lines.first().is_some_and(|l| l.get("printHook").is_some()) {
+        app.services.print = Some(Box::new(|_| Ok(())));
+    }
     if thai {
         app.session.set_thai_defaults(true);
     }

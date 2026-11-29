@@ -230,6 +230,7 @@ struct CellWriteInput<'a> {
     header_override: Option<&'a String>,
     spill_value: Option<&'a Value>,
     dynamic_range: Option<&'a RangeRef>,
+    styles: &'a gridcraft_model::StyleTable,
 }
 
 fn write_sheet_extensions(s: &mut String, sheet: &Sheet, x14_cf: &str) {
@@ -354,6 +355,18 @@ fn write_sheet_drawing(s: &mut String, wb: &Workbook, si: usize, sheet: &Sheet, 
         }
         for sh in &sheet.shapes {
             objs.push(Obj::Shape(sh));
+        }
+        // In the sheet's stacking order: a drawing's objects are drawn in document order.
+        {
+            let rank: std::collections::HashMap<u32, usize> = sheet.stacking().iter().enumerate().map(|(i, o)| (o.id, i)).collect();
+            objs.sort_by_key(|o| {
+                let id = match o {
+                    Obj::Image(x, _) => x.id,
+                    Obj::Chart(x, _) => x.id,
+                    Obj::Shape(x) => x.id,
+                };
+                rank.get(&id).copied().unwrap_or(usize::MAX)
+            });
         }
         out.part(&format!("xl/drawings/drawing{dn}.xml"), Some(CT_DRAWING), crate::drawing::write_drawing(sheet, &wb.theme, &objs).into_bytes());
         if !drels.is_empty() {
@@ -685,6 +698,7 @@ fn write_sheet_data(s: &mut String, data: SheetCellData<'_>, sid: &dyn Fn(gridcr
                     header_override: ov,
                     spill_value: ex,
                     dynamic_range: array.as_ref(),
+                    styles: &workbook.styles,
                 },
                 sid,
                 out,
@@ -762,7 +776,7 @@ fn write_sheet_views(s: &mut String, sheet: &Sheet, selected: bool) {
 }
 
 fn write_cell(s: &mut String, input: CellWriteInput<'_>, sid: &dyn Fn(gridcraft_model::StyleId) -> u32, out: &mut Out) {
-    let CellWriteInput { reference: c, cell, picture, header_override: ov, spill_value: extra, dynamic_range: dynamic } = input;
+    let CellWriteInput { reference: c, cell, picture, header_override: ov, spill_value: extra, dynamic_range: dynamic, styles } = input;
     let style = cell.map(|x| sid(x.style)).unwrap_or(0);
     s.push_str("<c r=\"");
     push_a1(s, c);
@@ -859,7 +873,15 @@ fn write_cell(s: &mut String, input: CellWriteInput<'_>, sid: &dyn Fn(gridcraft_
             let _ = write!(s, "><v>{}</v></c>", num(*n));
         }
         Value::Text(t) => {
-            let i = out.sst.index(t);
+            // A cell's own rich text runs, unless its text is a table header's override.
+            let runs = cell
+                .filter(|_| ov.is_none() && extra.is_none())
+                .and_then(Cell::rich_text)
+                .and_then(|(text, rich)| crate::rich::runs_xml(text, rich, &styles.get(cell.map(|x| x.style).unwrap_or_default()).font));
+            let i = match runs {
+                Some(runs) => out.sst.index_rich(t, runs),
+                None => out.sst.index(t),
+            };
             let _ = write!(s, " t=\"s\"><v>{i}</v></c>");
         }
         Value::Bool(b) => {

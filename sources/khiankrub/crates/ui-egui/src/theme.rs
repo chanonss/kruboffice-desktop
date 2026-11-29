@@ -782,8 +782,58 @@ pub fn font_definitions_language(prefer_hans: bool, prefer_korean: bool, system_
         }
     }
     apply_web_system_ui_fonts(&mut fonts, wordcraft_fonts::FontDb::global());
+    apply_linux_sarabun_ui(&mut fonts);
     // Symbols and emoji fall back to egui's defaults (kept in the families).
     fonts
+}
+
+/// On Linux the whole interface (Latin and Thai) is drawn in Sarabun from the `fonts` folder
+/// KrubOffice installs next to the program: the installed fonts are found differently on every
+/// distribution, and some (CachyOS, Arch) left Thai menus as boxes (owner, 2026-11-28). Without
+/// the folder (a build outside KrubOffice) the interface keeps the faces found above.
+fn apply_linux_sarabun_ui(fonts: &mut FontDefinitions) {
+    if cfg!(test) || !LINUX_SARABUN_UI {
+        return;
+    }
+    let Some(dir) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|d| d.join("fonts"))) else { return };
+    apply_sarabun_ui_from(fonts, &dir);
+}
+
+/// Whether the interface leads with the bundled Sarabun (Linux and the BSDs, never the web).
+const LINUX_SARABUN_UI: bool = cfg!(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")));
+
+/// Largest bundled interface face read (Sarabun is about 90 KB; a hostile file is refused).
+const MAX_BUNDLED_UI_FACE_BYTES: u64 = 4 << 20;
+
+/// Puts `Sarabun-Regular.ttf` (and `Sarabun-SemiBold.ttf` for the semibold family) from `dir` in
+/// front of the interface families. Returns whether the regular face was added.
+fn apply_sarabun_ui_from(fonts: &mut FontDefinitions, dir: &std::path::Path) -> bool {
+    let read = |file: &str| -> Option<Vec<u8>> {
+        let path = dir.join(file);
+        let meta = std::fs::metadata(&path).ok()?;
+        if !meta.is_file() || meta.len() > MAX_BUNDLED_UI_FACE_BYTES {
+            return None;
+        }
+        let bytes = std::fs::read(&path).ok()?;
+        // Only a face that parses and draws Thai: a damaged file must not blank the menus.
+        use skrifa::MetadataProvider;
+        let face = skrifa::FontRef::new(&bytes).ok()?;
+        face.charmap().map('ก').is_some().then_some(bytes)
+    };
+    let Some(regular) = read("Sarabun-Regular.ttf") else { return false };
+    let semibold = read("Sarabun-SemiBold.ttf").unwrap_or_else(|| regular.clone());
+    let mut put = |key: &str, bytes: Vec<u8>, families: &[FontFamily]| {
+        fonts.font_data.insert(key.into(), Arc::new(FontData::from_owned(bytes)));
+        for family in families {
+            if let Some(chain) = fonts.families.get_mut(family) {
+                chain.retain(|n| n != key);
+                chain.insert(0, key.into());
+            }
+        }
+    };
+    put("krubui-sarabun", regular, &[FontFamily::Proportional, FontFamily::Name("medium".into())]);
+    put("krubui-sarabun-semibold", semibold, &[FontFamily::Name("semibold".into())]);
+    true
 }
 
 /// Thai UI fallback for browsers that cannot expose platform font bytes: Sarabun, as in PhutKrub
@@ -1067,6 +1117,36 @@ pub fn c32(c: wordcraft_doc::Rgb) -> Color32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_bundled_sarabun_leads_the_interface_only_when_it_draws_thai() {
+        use super::{FontFamily, apply_sarabun_ui_from, font_definitions};
+        let dir = std::env::temp_dir().join(format!("wordcraft-sarabun-ui-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // No folder: nothing changes.
+        let mut fonts = font_definitions(false, false);
+        let before = fonts.families.clone();
+        assert!(!apply_sarabun_ui_from(&mut fonts, &dir));
+        assert_eq!(fonts.families, before);
+        // A file named like Sarabun that has no Thai (the embedded Inter) is refused.
+        assert!(std::fs::create_dir_all(&dir).is_ok());
+        assert!(std::fs::write(dir.join("Sarabun-Regular.ttf"), include_bytes!("../../../assets/fonts/Inter-Regular.ttf")).is_ok());
+        assert!(!apply_sarabun_ui_from(&mut fonts, &dir));
+        assert_eq!(fonts.families, before);
+        // A Thai face (an embedded craft-fonts one standing in for Sarabun) leads every interface
+        // family, once however often it is applied.
+        if let Some(thai) = wordcraft_fonts::CRAFT_FONTS.iter().find(|f| f.scripts.contains(&"Thai")) {
+            assert!(std::fs::write(dir.join("Sarabun-Regular.ttf"), thai.bytes).is_ok());
+            assert!(apply_sarabun_ui_from(&mut fonts, &dir));
+            assert!(apply_sarabun_ui_from(&mut fonts, &dir));
+            let lead = |f: FontFamily| fonts.families.get(&f).and_then(|c| c.first().cloned()).unwrap_or_default();
+            assert_eq!(lead(FontFamily::Proportional), "krubui-sarabun");
+            assert_eq!(lead(FontFamily::Name("medium".into())), "krubui-sarabun");
+            assert_eq!(lead(FontFamily::Name("semibold".into())), "krubui-sarabun-semibold");
+            assert_eq!(fonts.families[&FontFamily::Proportional].iter().filter(|n| n.starts_with("krubui-")).count(), 1);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     use std::collections::BTreeSet;
 
     /// WCAG contrast ratio between two opaque colours.

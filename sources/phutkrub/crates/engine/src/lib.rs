@@ -363,6 +363,18 @@ pub struct Prefs {
     /// The unit the rulers, the Format pane and the size dialogs show (Preferences); the deck
     /// itself always stores points.
     pub units: deckcraft_geom::Unit,
+    /// The font new blank presentations are written in (File › Options › General): the theme's
+    /// heading and body fonts. `None` keeps the theme's own (the web writes TH Sarabun New).
+    pub default_font: Option<String>,
+}
+
+/// The longest font name a default font may have.
+pub const MAX_DEFAULT_FONT_CHARS: usize = 255;
+
+/// `name` trimmed, when it can name a default font: not blank, not overlong, no control characters.
+pub fn default_font_name(name: &str) -> Option<&str> {
+    let name = name.trim();
+    (!name.is_empty() && name.chars().count() <= MAX_DEFAULT_FONT_CHARS && !name.chars().any(char::is_control)).then_some(name)
 }
 
 impl Default for Prefs {
@@ -387,6 +399,7 @@ impl Default for Prefs {
             undo_limit: 500,
             recovery_minutes: 1.0,
             units: deckcraft_geom::Unit::Inches,
+            default_font: None,
         }
     }
 }
@@ -407,6 +420,7 @@ impl Prefs {
         if self.author.chars().count() > 256 {
             self.author = self.author.chars().take(256).collect();
         }
+        self.default_font = self.default_font.as_deref().and_then(default_font_name).map(str::to_string);
         self
     }
 }

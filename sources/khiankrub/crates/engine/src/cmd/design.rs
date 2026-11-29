@@ -78,16 +78,33 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("design.pageBorders", "Page Borders", "Design › Page Background", page_borders).params(
             r#"{"kind"?: "box|none", "width"?: pt, "color"?: "RRGGBB", "style"?: "single|double|dotted|dashed|thick|triple|dotDash|wave", "sides"?: {"top"|"left"|"bottom"|"right": {"style"?, "width"?: pt, "color"?: "RRGGBB"} | null} (exactly these sides, instead of `kind`), "applyTo"?: "section|document"}"#,
         ),
-        CommandSpec::new("design.setDefault", "Set as Default", "Design › Document Formatting", |s, _| {
-            s.status = "These settings will be used for new documents.".into();
-            sel_result(s)
-        })
-        .pure(),
+        CommandSpec::new("design.setDefault", "Set as Default", "Design › Document Formatting", set_default)
+            .params(r#"{} — new documents start in this document's body font and body text size (saved, as File › Options › General); returns {defaultFont, defaultFontSize}"#)
+            .pure(),
         CommandSpec::new("design.themes", "Theme List", "Design › Document Formatting", |_, _| {
             Ok(json!(THEMES.iter().map(|t| t.0).collect::<Vec<_>>()))
         })
         .pure(),
     ]
+}
+
+/// Design › Set as Default: this document's body font and text size become the ones new documents
+/// start in. A document whose body font or size can't be read (none set, or a damaged name) keeps
+/// that part of the default as it was.
+fn set_default(s: &mut Session, _: &Value) -> CmdResult {
+    let d = &s.doc.styles.default_chr;
+    let font = d.font.as_deref().or(Some(s.doc.settings.minor_font.as_str())).and_then(crate::session::default_font_name).map(str::to_string);
+    let normal = s.doc.styles.get("Normal").and_then(|n| n.chr.size);
+    let size = normal.or(d.size).and_then(|v| crate::session::default_font_size(f64::from(v)));
+    if let Some(f) = font {
+        s.prefs.default_font = Some(f);
+    }
+    if size.is_some() {
+        s.prefs.default_font_size = size;
+    }
+    s.status = "These settings will be used for new documents.".into();
+    let (font, size) = super::options::new_document_font(s);
+    Ok(json!({"defaultFont": font, "defaultFontSize": size}))
 }
 
 fn set_fonts(s: &mut Session, heading: &str, body: &str) {

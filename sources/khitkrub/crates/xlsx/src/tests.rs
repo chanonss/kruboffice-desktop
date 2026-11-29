@@ -28,6 +28,7 @@ mod pivot_tests;
 mod preset_shape_roundtrip;
 mod richdata_tests;
 mod roundtrip;
+mod shape_text_font;
 mod shape_text_rtl;
 mod shared_media;
 mod sheet_data_pin;

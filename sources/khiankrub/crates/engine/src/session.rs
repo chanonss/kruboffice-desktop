@@ -556,6 +556,33 @@ pub struct Prefs {
     /// in Word). A damaged saved value reads as the defaults.
     #[serde(deserialize_with = "crate::cmd::tools::lenient_autocorrect")]
     pub autocorrect: crate::cmd::tools::AutoCorrectPrefs,
+    /// The font new blank documents are written in (File › Options › General, Design › Set as
+    /// Default); `None` is KhianKrub's own (TH Sarabun New). Read back through
+    /// [`Prefs::user_default_font`], so a damaged saved name is not used.
+    pub default_font: Option<String>,
+    /// The body text size of new blank documents, points; `None` is KhianKrub's own (16 pt).
+    pub default_font_size: Option<f32>,
+}
+
+/// The longest font name a default font may have (the limit a Word file's font name holds).
+pub const MAX_DEFAULT_FONT_CHARS: usize = 255;
+
+/// `name` trimmed, when it can name a default font.
+pub fn default_font_name(name: &str) -> Option<&str> {
+    let name = name.trim();
+    (!name.is_empty() && name.chars().count() <= MAX_DEFAULT_FONT_CHARS && !name.chars().any(char::is_control)).then_some(name)
+}
+
+/// `size` rounded to half a point, when it is a font size (1 to 1638 points, as the Font dialog).
+pub fn default_font_size(size: f64) -> Option<f32> {
+    (1.0..=1638.0).contains(&size).then(|| ((size * 2.0).round() / 2.0) as f32)
+}
+
+impl Prefs {
+    /// The user's default font and size for new documents, each when set and usable.
+    pub fn user_default_font(&self) -> (Option<&str>, Option<f32>) {
+        (self.default_font.as_deref().and_then(default_font_name), self.default_font_size.and_then(|v| default_font_size(f64::from(v))))
+    }
 }
 
 impl Default for Prefs {
@@ -577,6 +604,8 @@ impl Default for Prefs {
             ignore_internet: true,
             detect_language: true,
             autocorrect: Default::default(),
+            default_font: None,
+            default_font_size: None,
         }
     }
 }
@@ -894,9 +923,34 @@ impl Session {
             return;
         }
         self.thai_defaults = on;
-        let untouched = self.path.is_none() && !self.dirty && self.history.is_empty() && self.redo.is_empty();
-        if on && untouched && self.doc.plain_text(StoryRef::Body).trim().is_empty() && self.doc.paragraph_count() <= 1 {
+        if on && self.untouched_blank() {
             self.doc.apply_khiankrub_blank_defaults();
+            let (font, size) = self.prefs.user_default_font();
+            self.doc.apply_user_default_font(font, size);
+            self.rev = self.rev.wrapping_add(1);
+            self.relayout();
+        }
+    }
+
+    /// The document is the untouched blank one a session starts with: never saved, edited or
+    /// undone, with no text.
+    fn untouched_blank(&self) -> bool {
+        self.path.is_none()
+            && !self.dirty
+            && self.history.is_empty()
+            && self.redo.is_empty()
+            && self.doc.plain_text(StoryRef::Body).trim().is_empty()
+            && self.doc.paragraph_count() <= 1
+    }
+
+    /// Writes the untouched blank document in the user's default font and size, once saved
+    /// preferences are read back after it was made (the web reads them after the session starts).
+    /// No undo step, as [`Session::set_thai_defaults`]. Before the Thai defaults are on it does
+    /// nothing: turning them on applies the default font itself, after the Thai sizes.
+    pub fn apply_default_font_to_blank(&mut self) {
+        let (font, size) = self.prefs.user_default_font();
+        if self.thai_defaults && (font.is_some() || size.is_some()) && self.untouched_blank() {
+            self.doc.apply_user_default_font(font, size);
             self.rev = self.rev.wrapping_add(1);
             self.relayout();
         }

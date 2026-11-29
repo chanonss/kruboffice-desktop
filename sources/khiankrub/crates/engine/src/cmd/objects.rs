@@ -319,8 +319,16 @@ pub fn specs() -> Vec<CommandSpec> {
         })
         .params(r#"{"preset"?: "topLeft|topCenter|topRight|middleLeft|middleCenter|middleRight|bottomLeft|bottomCenter|bottomRight", "x"?: pt, "y"?: pt}"#)
         .when(has_movable),
-        CommandSpec::new("arrange.bringForward", "Bring Forward", "Layout › Arrange", |s, _| with_float(s, |f| f.wrap = Wrap::InFrontOfText)).when(has_movable),
-        CommandSpec::new("arrange.sendBackward", "Send Backward", "Layout › Arrange", |s, _| with_float(s, |f| f.wrap = Wrap::BehindText)).when(has_movable),
+        CommandSpec::new("arrange.bringToFront", "Bring to Front", "Layout › Arrange › Bring Forward", |s, _| restack(s, Restack::Front)).when(has_floating),
+        CommandSpec::new("arrange.bringForward", "Bring Forward", "Layout › Arrange", |s, _| restack(s, Restack::Forward)).when(has_floating),
+        CommandSpec::new("arrange.sendBackward", "Send Backward", "Layout › Arrange", |s, _| restack(s, Restack::Backward)).when(has_floating),
+        CommandSpec::new("arrange.sendToBack", "Send to Back", "Layout › Arrange › Send Backward", |s, _| restack(s, Restack::Back)).when(has_floating),
+        CommandSpec::new("arrange.bringInFrontOfText", "Bring in Front of Text", "Layout › Arrange › Bring Forward", |s, _| {
+            with_float(s, |f| f.wrap = Wrap::InFrontOfText)
+        })
+        .when(has_movable),
+        CommandSpec::new("arrange.sendBehindText", "Send Behind Text", "Layout › Arrange › Send Backward", |s, _| with_float(s, |f| f.wrap = Wrap::BehindText))
+            .when(has_movable),
         CommandSpec::new("arrange.align", "Align", "Layout › Arrange", |s, v| {
             let h = p::str(v, "value").unwrap_or("center").to_string();
             let tw = super::page::sect(s).text_width();
@@ -1094,6 +1102,49 @@ fn edit_float(s: &mut Session, pos: &Pos, f: impl Fn(&mut Float)) -> Result<Inli
             f(float);
         }
     })
+}
+
+/// A move in the stacking order (Arrange).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Restack {
+    Front,
+    Forward,
+    Backward,
+    Back,
+}
+
+/// Arrange › Bring to Front, Bring Forward, Send Backward, Send to Back: the selected floating
+/// object moves in the stacking order of its layer (the objects behind the text, or those over
+/// it), and the layer's objects are numbered again from 1 ([`Float::z`]) so the order is saved.
+fn restack(s: &mut Session, how: Restack) -> CmdResult {
+    let (pos, obj) = selected(s).ok_or_else(|| CmdError::Disabled("no picture or shape selected".into()))?;
+    let behind = match obj.frame() {
+        Some((_, _, f)) if f.wrap != Wrap::Inline => f.wrap == Wrap::BehindText,
+        _ => return Err(CmdError::Disabled("an object in line with text isn't stacked: choose another Wrap Text first".into())),
+    };
+    if !movable_story(s, pos.story) {
+        return Err(CmdError::Disabled("objects here stay where their text is".into()));
+    }
+    let mut order = s.doc.float_stack(pos.story, behind, true);
+    let i = order.iter().position(|p| *p == pos).ok_or_else(|| CmdError::Failed("object vanished".into()))?;
+    let last = order.len().saturating_sub(1);
+    let to = match how {
+        Restack::Front => last,
+        Restack::Forward => (i + 1).min(last),
+        Restack::Backward => i.saturating_sub(1),
+        Restack::Back => 0,
+    };
+    let me = order.remove(i);
+    order.insert(to.min(order.len()), me);
+    for (n, p) in order.iter().enumerate() {
+        let z = u32::try_from(n).unwrap_or(u32::MAX - 1).saturating_add(1);
+        let now = s.doc.para(p.story, &p.path).and_then(|q| q.object_at(p.off)).and_then(InlineObject::frame).map(|(_, _, f)| f.z);
+        if now != Some(z) {
+            edit_float(s, p, |f| f.z = z)?;
+        }
+    }
+    let o = s.doc.para(pos.story, &pos.path).and_then(|q| q.object_at(pos.off)).cloned();
+    Ok(json!({"object": serde_json::to_value(o).unwrap_or(Value::Null), "index": to, "of": order.len()}))
 }
 
 fn with_float(s: &mut Session, f: impl Fn(&mut Float)) -> CmdResult {
@@ -2555,5 +2606,76 @@ mod tests {
         let mid = (cols[0].0 + cols[0].1) / 2.0;
         let got = anchor_paragraph(&s.doc, &layout, 1, (mid, top + 1.0), StoryRef::Body);
         assert_eq!(got, Some(wordcraft_doc::Path::top(plain)));
+    }
+
+    /// Arrange › Bring to Front, Bring Forward, Send Backward, Send to Back restack the floating
+    /// objects of a layer (pictures and shapes together), the page draws them in that order, and a
+    /// saved file keeps it (`relativeHeight`). A new object lands on top.
+    #[test]
+    fn stacking_order_moves_draws_and_saves() {
+        fn fills(s: &mut Session) -> Vec<String> {
+            let mut v = Vec::new();
+            for it in &s.layout().pages[0].items {
+                if let wordcraft_layout::Placed::Shape { fill: Some(c), .. } = it {
+                    v.push(c.hex());
+                }
+            }
+            v
+        }
+        fn pick(s: &mut Session, colour: &str) {
+            let at = all_objects(s)
+                .into_iter()
+                .find(|(_, o)| matches!(o, InlineObject::Shape { fill: Some(c), .. } if c.hex() == colour))
+                .map(|(p, _)| p)
+                .unwrap();
+            let end = Pos { off: at.off + wordcraft_doc::para::OBJ.len_utf8(), ..at.clone() };
+            s.run("select.range", &json!({"anchor": at, "focus": end})).unwrap();
+            assert!(selected(s).is_some_and(|(p, _)| p == at), "{colour} selected");
+        }
+        let mut s = Session::new(wordcraft_doc::Document::new());
+        for (i, c) in ["AA0000", "00AA00", "0000AA"].into_iter().enumerate() {
+            s.run("insert.shape", &json!({"kind": "rectangle"})).unwrap();
+            s.run("arrange.wrap", &json!({"wrap": "inFrontOfText"})).unwrap();
+            s.run("arrange.bounds", &json!({"page": 0, "x": 100 + 20 * i, "y": 100 + 20 * i, "width": 80, "height": 80})).unwrap();
+            s.run("shape.fill", &json!({"color": c})).unwrap();
+        }
+        assert_eq!(fills(&mut s), ["AA0000", "00AA00", "0000AA"], "document order at first");
+        pick(&mut s, "AA0000");
+        s.run("arrange.bringToFront", &json!({})).unwrap();
+        assert_eq!(fills(&mut s), ["00AA00", "0000AA", "AA0000"]);
+        s.run("arrange.sendBackward", &json!({})).unwrap();
+        assert_eq!(fills(&mut s), ["00AA00", "AA0000", "0000AA"]);
+        pick(&mut s, "0000AA");
+        s.run("arrange.sendToBack", &json!({})).unwrap();
+        assert_eq!(fills(&mut s), ["0000AA", "00AA00", "AA0000"]);
+        s.run("arrange.bringForward", &json!({})).unwrap();
+        assert_eq!(fills(&mut s), ["00AA00", "0000AA", "AA0000"]);
+        s.run("edit.undo", &json!({})).unwrap();
+        assert_eq!(fills(&mut s), ["0000AA", "00AA00", "AA0000"], "undo takes the move back");
+        // Saved and opened again: the same order.
+        let docx = crate::io::save_bytes("z.docx", &s.doc).unwrap();
+        let mut back = Session::new(crate::io::open_bytes("z.docx", &docx).unwrap());
+        assert_eq!(fills(&mut back), ["0000AA", "00AA00", "AA0000"], "the file keeps the order");
+        // A new object goes over the others.
+        s.run("insert.shape", &json!({"kind": "rectangle"})).unwrap();
+        s.run("arrange.wrap", &json!({"wrap": "inFrontOfText"})).unwrap();
+        s.run("shape.fill", &json!({"color": "777777"})).unwrap();
+        assert_eq!(fills(&mut s).last().map(String::as_str), Some("777777"));
+        // Behind the text: its own layer, under the text.
+        pick(&mut s, "AA0000");
+        s.run("arrange.sendBehindText", &json!({})).unwrap();
+        pick(&mut s, "00AA00");
+        s.run("arrange.sendBehindText", &json!({})).unwrap();
+        s.run("arrange.sendToBack", &json!({})).unwrap();
+        let f = fills(&mut s);
+        let at = |c: &str| f.iter().position(|x| x == c).unwrap();
+        assert!(at("00AA00") < at("AA0000"), "sent to the back of the objects behind the text: {f:?}");
+        s.run("arrange.bringToFront", &json!({})).unwrap();
+        let f = fills(&mut s);
+        let at = |c: &str| f.iter().position(|x| x == c).unwrap();
+        assert!(at("AA0000") < at("00AA00") && at("00AA00") < at("0000AA"), "still behind the objects over the text: {f:?}");
+        // In line with text: not stacked.
+        s.run("arrange.wrap", &json!({"wrap": "inline"})).unwrap();
+        assert!(s.run("arrange.bringToFront", &json!({})).is_err());
     }
 }

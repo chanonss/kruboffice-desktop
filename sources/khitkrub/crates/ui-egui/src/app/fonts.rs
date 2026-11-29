@@ -56,7 +56,10 @@ impl SheetApp {
         // before it handles input, so a font change requested now would consume the step without
         // applying it. Delay the change one frame; the hidden-paint request keeps it coming.
         let defer_font_change = self.synthetic_pending || !self.synthetic.is_empty();
-        if !defer_font_change && self.fonts_han.is_some_and(|key| key != theme::font_key(self.ui.language)) {
+        // A prepared (pinned) set is the same for every interface language and takes no host
+        // faces, so neither a language switch nor a face another app registered (the revision is
+        // process-wide) calls for rebuilding it. Rebuilding anyway dropped every cached chart.
+        if !defer_font_change && !self.prepared_fonts && self.fonts_han.is_some_and(|key| key != theme::font_key(self.ui.language)) {
             self.fonts_ready = false;
             self.fonts_set = false;
         }

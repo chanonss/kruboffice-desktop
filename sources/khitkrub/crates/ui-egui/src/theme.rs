@@ -35,9 +35,10 @@ use font_fallback::{covers_arabic, fontconfig_arabic, parse_fc_match};
 use font_setup::pick;
 pub use font_setup::{
     CELL, CELL_BOLD, CELL_BOLD_ITALIC, CELL_ITALIC, CraftFont, FontKey, HanOrder, HostFace, MATH, MATH_BOLD, MATH_ITALIC, MONO, SERIF, UI, UI_BOLD,
-    WEB_SYSTEM_UI_LATIN, WEB_SYSTEM_UI_THAI, add_host_faces, available_text, cell_family, cell_text_width, chinese_font_loaded, craft_font_scripts,
-    craft_fonts_cover, craft_fonts_loaded, craft_fonts_required, font_definitions, font_definitions_for_language, font_definitions_with, font_key,
-    pinned_font_definitions, set_host_faces, symbol_fallback, sync_pdf_faces, system_ui_fonts_loaded, ui_bold, ui_font,
+    WEB_SYSTEM_UI_LATIN, WEB_SYSTEM_UI_THAI, add_host_faces, available_text, cell_family, cell_slanted, cell_text_width, chinese_font_loaded,
+    craft_font_scripts, craft_fonts_cover, craft_fonts_loaded, craft_fonts_required, font_definitions, font_definitions_for_language,
+    font_definitions_with, font_key, pinned_font_definitions, set_host_faces, symbol_fallback, sync_pdf_faces, system_ui_fonts_loaded, ui_bold,
+    ui_font,
 };
 #[cfg(test)]
 use font_setup::{candidates, craft_font_faces, font_definitions_impl, try_load};

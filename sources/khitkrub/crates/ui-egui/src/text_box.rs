@@ -1,7 +1,11 @@
-//! In-place editing of a text box. The draft becomes one undoable engine command.
+//! In-place editing of a text box's, WordArt's or shape's text. The draft becomes one undoable
+//! engine command. The draft is shown in the object's own font, size, colour and alignment.
 
 use egui::{Color32, FontId, Key, Modifiers, Rect, TextEdit};
-use gridcraft_engine::{Mode, model::ShapeKind};
+use gridcraft_engine::{
+    Mode,
+    model::{ShapeKind, ShapeTextAlign},
+};
 use serde_json::json;
 
 use crate::{SheetApp, grid::Geo, theme};
@@ -33,7 +37,7 @@ impl SheetApp {
         }
         let Some(d) = self.session.active() else { return false };
         let Some(sh) = d.wb.active() else { return false };
-        let Some(shape) = sh.shapes.iter().find(|s| s.id == id && matches!(s.kind, ShapeKind::TextBox | ShapeKind::WordArt)) else {
+        let Some(shape) = sh.shapes.iter().find(|s| s.id == id && s.kind.holds_text()) else {
             return false;
         };
         // shape.setText refuses edits on a protected sheet; don't open an editor that can't commit.
@@ -85,6 +89,51 @@ impl SheetApp {
         self.session.mode = Mode::Ready;
     }
 
+    /// Typing with a text box or shape selected (not yet open for typing) adds the text to it, as
+    /// in Excel, instead of starting an edit of the active cell behind it. False when no such
+    /// object is selected or it cannot be edited.
+    pub(crate) fn type_into_selected_shape(&mut self) -> bool {
+        let Some(id) = self.selected_text_shape().map(|s| s.id) else { return false };
+        // The editor opens this frame with the keyboard and the caret after the text, and takes
+        // this same text event itself.
+        self.text_box_editor.is_none() && self.begin_text_box_edit(id)
+    }
+
+    /// The selected text box, WordArt or shape that holds text, on the active sheet.
+    pub(crate) fn selected_text_shape(&self) -> Option<&gridcraft_engine::model::Shape> {
+        let o = self.selected_object.filter(|o| o.kind == gridcraft_engine::model::ObjKind::Shape)?;
+        self.session.active()?.wb.active()?.shapes.iter().find(|s| s.id == o.id && s.kind.holds_text())
+    }
+
+    /// Home › Font (font, size, bigger/smaller, bold, italic, colour) with a text box or shape
+    /// selected formats its text, not the cells under it. `None` when the command is not one of
+    /// those, names a range, or no such object is selected.
+    pub(crate) fn run_shape_font_command(&mut self, id: &str, p: &serde_json::Value) -> Option<Result<serde_json::Value, String>> {
+        if p.get("range").is_some() {
+            return None;
+        }
+        let shape = self.selected_text_shape()?;
+        let (shape_id, bold, italic) = (shape.id, shape.format.bold, shape.format.italic);
+        let flip = |cur: bool| p.get("on").and_then(serde_json::Value::as_bool).unwrap_or(!cur);
+        let params = match id {
+            "home.fontName" => json!({"id": shape_id, "font": p.get("name")?}),
+            "home.fontSize" => json!({"id": shape_id, "fontSize": p.get("size")?}),
+            "home.increaseFontSize" => json!({"id": shape_id, "step": "up"}),
+            "home.decreaseFontSize" => json!({"id": shape_id, "step": "down"}),
+            "home.bold" => json!({"id": shape_id, "bold": flip(bold)}),
+            "home.italic" => json!({"id": shape_id, "italic": flip(italic)}),
+            "home.fontColor" => json!({"id": shape_id, "color": p.get("color")?}),
+            _ => return None,
+        };
+        // A draft still open (a key tip pressed while typing) is kept first.
+        if let Err(e) = self.commit_text_box_edit() {
+            return Some(Err(e));
+        }
+        let r = self.session.run("shape.textFormat", params);
+        self.after_engine();
+        Some(r)
+    }
+
     pub(crate) fn editing_text_box(&self, id: u32) -> bool {
         self.text_box_editor.as_ref().is_some_and(|ed| ed.id == id && self.view_key() == Some((ed.uid, ed.sheet)))
     }
@@ -93,9 +142,13 @@ impl SheetApp {
 /// Resolve outside clicks before the ribbon/tabs can save or switch the workbook.
 pub(crate) fn before_ui(app: &mut SheetApp, ctx: &egui::Context) {
     let Some(ed) = &app.text_box_editor else { return };
+    // Esc ends typing and keeps the text, with the box still selected, as in Excel (owner,
+    // 2026-11-28: Esc used to throw away what was just typed). Undo takes the text back.
     if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
-        app.cancel_text_box_edit();
-        ctx.memory_mut(|m| m.surrender_focus(editor_id()));
+        match app.commit_text_box_edit() {
+            Ok(()) => ctx.memory_mut(|m| m.surrender_focus(editor_id())),
+            Err(e) => app.message = Some(("Text Box".into(), crate::clean_error(&e))),
+        }
         return;
     }
     let outside = ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| ed.rect.is_none_or(|r| !r.contains(p))));
@@ -118,7 +171,7 @@ pub(crate) fn show(app: &mut SheetApp, ui: &mut egui::Ui, geo: &Geo, sh: &gridcr
         app.text_box_editor = Some(ed);
         return;
     }
-    let Some(shape) = sh.shapes.iter().find(|s| s.id == ed.id && matches!(s.kind, ShapeKind::TextBox | ShapeKind::WordArt)) else {
+    let Some(shape) = sh.shapes.iter().find(|s| s.id == ed.id && s.kind.holds_text()) else {
         app.session.mode = Mode::Ready;
         return;
     };
@@ -142,10 +195,32 @@ pub(crate) fn show(app: &mut SheetApp, ui: &mut egui::Ui, geo: &Geo, sh: &gridcr
     }
     ed.rect = Some(rect);
     let id = editor_id();
-    if ed.request_focus {
-        // A new editing session must not reuse the previous box's caret/undo history.
-        egui::text_edit::TextEditState::default().store(ui.ctx(), id);
+    // A new editing session starts with the caret after the text and none of the previous box's
+    // caret or undo history. It has the keyboard from this frame on, so a key typed straight after
+    // the double-click that opened it is not lost.
+    let caret_at_end = |ctx: &egui::Context, text: &str| {
+        let mut state = egui::text_edit::TextEditState::default();
+        state.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(text.chars().count()))));
+        state.store(ctx, id);
+    };
+    let opening = ed.request_focus;
+    if opening {
+        caret_at_end(ui.ctx(), &ed.text);
+        ui.memory_mut(|m| m.request_focus(id));
     }
+    // The object's own face, size (kept between 8 and 200 px at 100% so the box stays usable),
+    // colour and alignment, so the draft looks like the result.
+    let (font, color) = app.session.active().map_or((FontId::new(14.0 * geo.z, egui::FontFamily::Name(theme::CELL.into())), Color32::BLACK), |d| {
+        let (px, family) = crate::chartview::shape_text_font(&d.wb, shape, 1.0);
+        (FontId::new(px.clamp(8.0, 200.0) * geo.z, family), crate::chartview::shape_text_color(&d.wb, shape))
+    });
+    let align = match shape.format.align {
+        Some(ShapeTextAlign::Left) => egui::Align::LEFT,
+        Some(ShapeTextAlign::Center) => egui::Align::Center,
+        Some(ShapeTextAlign::Right) => egui::Align::RIGHT,
+        None if matches!(shape.kind, ShapeKind::TextBox | ShapeKind::WordArt) => egui::Align::LEFT,
+        None => egui::Align::Center,
+    };
     let mut child = ui.new_child(egui::UiBuilder::new().id_salt(id).max_rect(rect));
     child.set_clip_rect(rect);
     egui::ScrollArea::vertical().id_salt(id).max_height(rect.height()).auto_shrink([false, false]).show(&mut child, |ui| {
@@ -153,16 +228,9 @@ pub(crate) fn show(app: &mut SheetApp, ui: &mut egui::Ui, geo: &Geo, sh: &gridcr
             .add(
                 TextEdit::multiline(&mut ed.text)
                     .id(id)
-                    .font(FontId::new(
-                        // WordArt is edited at its own size (clamped so the box stays usable).
-                        if shape.kind == ShapeKind::WordArt {
-                            shape.format.font_size.map_or(14.0, |pt| (pt * 96.0 / 72.0).clamp(8.0, 200.0))
-                        } else {
-                            14.0
-                        } * geo.z,
-                        egui::FontFamily::Name(theme::CELL.into()),
-                    ))
-                    .text_color(Color32::BLACK)
+                    .font(font)
+                    .text_color(color)
+                    .align(egui::Align2([align, egui::Align::TOP]))
                     .frame(egui::Frame::NONE)
                     .margin(egui::Margin::ZERO)
                     .desired_width(rect.width())
@@ -173,9 +241,12 @@ pub(crate) fn show(app: &mut SheetApp, ui: &mut egui::Ui, geo: &Geo, sh: &gridcr
                     .lock_focus(true),
             )
             .accessible_name(app.ui.language.tr("Text Box"));
-        if ed.request_focus {
+        if opening {
             response.request_focus();
             ed.request_focus = false;
+            // The double-click that opened the box also reached the editor, which selects the
+            // word under it: typing would then replace it. Put the caret back after the text.
+            caret_at_end(ui.ctx(), &ed.text);
         }
     });
     app.text_box_editor = Some(ed);

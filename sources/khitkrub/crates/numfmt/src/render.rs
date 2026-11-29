@@ -129,9 +129,12 @@ pub(crate) fn render_date(sec: &Section, v: f64, sys: DateSystem) -> Option<Out>
         match t {
             Tok::Date(d) => {
                 let text = &mut out.text;
+                let start = text.len();
                 match *d {
                     DatePart::Year(n) => {
-                        let _ = if n <= 2 { write!(text, "{:02}", date.year.rem_euclid(100)) } else { write!(text, "{:04}", date.year) };
+                        // Under the Thai Buddhist calendar (`07`), `yyyy` counts the Buddhist Era.
+                        let year = if sec.year_be { date.year + 543 } else { date.year };
+                        let _ = if n <= 2 { write!(text, "{:02}", year.rem_euclid(100)) } else { write!(text, "{year:04}") };
                     }
                     // The Buddhist Era: the Gregorian year plus 543.
                     DatePart::YearBE(n) => {
@@ -179,12 +182,24 @@ pub(crate) fn render_date(sec: &Section, v: f64, sys: DateSystem) -> Option<Out>
                     DatePart::AmPm => text.push_str(if hour >= 12 { "PM" } else { "AM" }),
                     DatePart::AP(a, p) => text.push(if hour >= 12 { p } else { a }),
                 }
+                if sec.thai_digits {
+                    let shown = text.split_off(start);
+                    text.extend(shown.chars().map(thai_digit));
+                }
             }
             Tok::Fill(c) => out.fill(*c),
             other => out.push_tok(other),
         }
     }
     Some(out)
+}
+
+/// An ASCII digit as a Thai digit (๐–๙); anything else as it is.
+fn thai_digit(c: char) -> char {
+    match c.to_digit(10) {
+        Some(d) => char::from_u32(0x0E50 + d).unwrap_or(c),
+        None => c,
+    }
 }
 
 /// Appends `n`, zero padded to `w` digits (at most 20) when `w` is 2 or more.

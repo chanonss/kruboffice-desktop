@@ -3,7 +3,7 @@
 //!
 //! | part | height |
 //! |---|---|
-//! | the one bar: [`ONE_BAR_GAP`] above the tabs, then the tabs | [`ONE_BAR_H`] |
+//! | the one bar: [`ONE_BAR_GAP`] above the tabs, the tabs, [`ONE_BAR_FOOT`] under them | [`ONE_BAR_H`] |
 //! | ribbon (the buttons) | [`RIBBON_H`]: [`CONTENT_H`] of buttons and [`RIBBON_PAD`] above and below |
 //! | group names (optional) | [`GROUP_NAMES_H`] more |
 //!
@@ -26,12 +26,17 @@ pub const MAC_TITLE_H: f32 = 32.0;
 /// The tabs' row.
 pub const TAB_STRIP_H: f32 = 30.0;
 /// The space above the tabs, so they don't touch the top of the window.
-pub const ONE_BAR_GAP: f32 = 8.0;
-/// The one bar: the gap and the tabs.
-pub const ONE_BAR_H: f32 = ONE_BAR_GAP + TAB_STRIP_H;
+pub const ONE_BAR_GAP: f32 = 4.0;
+/// The space under the tabs' row, as much as above it, so the row sits in the middle of the bar
+/// (owner, 2026-11-28: the row looked low with all the room above it). The active tab reaches
+/// down through it into the ribbon.
+pub const ONE_BAR_FOOT: f32 = ONE_BAR_GAP;
+/// The one bar: the gap, the tabs and the foot.
+pub const ONE_BAR_H: f32 = ONE_BAR_GAP + TAB_STRIP_H + ONE_BAR_FOOT;
 /// Where the macOS traffic lights' centres go, below the top of the window: the middle of the
-/// tabs' row, in line with File, the tabs, the file pill and the user icon. AppKit puts them about
-/// 16 points down, which looked too high (owner, 2026-11-27), so the apps move them here.
+/// tabs' row (and of the bar), in line with File, the tabs, the file pill and the user icon.
+/// AppKit puts them about 16 points down, which looked too high (owner, 2026-11-27), so the apps
+/// move them here.
 pub const MAC_LIGHTS_CENTRE_Y: f32 = ONE_BAR_GAP + TAB_STRIP_H / 2.0;
 /// The buttons' area: two 28-point rows and the gap between them, or a large button.
 pub const CONTENT_H: f32 = 60.0;
@@ -249,5 +254,6 @@ mod tests {
     fn the_bar_keeps_the_ribbon_height() {
         assert_eq!(ONE_BAR_H, 38.0);
         assert_eq!(ONE_BAR_H, TITLE_H, "one bar is as tall as the old title bar alone");
+        assert_eq!(MAC_LIGHTS_CENTRE_Y, ONE_BAR_H / 2.0, "the row is centred in the bar");
     }
 }

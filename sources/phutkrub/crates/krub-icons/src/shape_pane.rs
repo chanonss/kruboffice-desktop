@@ -174,7 +174,7 @@ pub trait Host {
     fn shadow(&mut self, ui: &mut Ui);
     /// A button with `icon` (an id from [`ICONS`]) and the visible `label`, announced as `name`;
     /// `true` when clicked.
-    fn button(&mut self, ui: &mut Ui, icon: &str, label: &str, name: &str) -> bool;
+    fn button(&mut self, ui: &mut Ui, icon: &str, label: &str, name: &str, width: f32) -> bool;
     /// A number box; `Some(v)` when the person changed it. The app's own box, so typing in it
     /// works as everywhere else in the app; [`drag_number`] otherwise.
     fn number(&mut self, ui: &mut Ui, n: Number) -> Option<f32> {
@@ -603,48 +603,68 @@ fn size(ui: &mut Ui, v: &Values, caps: Caps, tr: &dyn Fn(&str) -> String, host: 
     });
 }
 
-/// Flip, Align and the stacking order, each a row of buttons after its label.
+/// The width of one of `cols` equal columns across `ui`, `gap` apart.
+fn col_w(ui: &Ui, cols: u8, gap: f32) -> f32 {
+    let n = f32::from(cols.max(1));
+    ((ui.available_width() - gap * (n - 1.0)) / n).floor().max(1.0)
+}
+
+/// Flip, Align and the stacking order, each its label over an even grid of buttons (owner,
+/// 2026-11-22: pane buttons in even grids).
 fn arrange(ui: &mut Ui, caps: Caps, tr: &dyn Fn(&str) -> String, host: &mut dyn Host, edits: &mut Vec<Edit>) {
-    if caps.flip {
+    const GAP: f32 = 6.0;
+    let grid = |ui: &mut Ui, add: &mut dyn FnMut(&mut Ui)| {
         ui.horizontal_wrapped(|ui| {
-            ui.label(tr("Flip:"));
-            if host.button(ui, "flipVertical", &tr("Vertically"), &tr("Vertically")) {
+            ui.spacing_mut().item_spacing = vec2(GAP, GAP);
+            add(ui);
+        });
+    };
+    let name = |ui: &mut Ui, s: String| {
+        ui.label(egui::RichText::new(s).small().weak());
+    };
+    if caps.flip {
+        name(ui, tr("Flip:"));
+        let w = col_w(ui, 2, GAP);
+        grid(ui, &mut |ui| {
+            if host.button(ui, "flipVertical", &tr("Vertically"), &tr("Vertically"), w) {
                 edits.push(Edit::FlipVertical);
             }
-            if host.button(ui, "flipHorizontal", &tr("Horizontally"), &tr("Horizontally")) {
+            if host.button(ui, "flipHorizontal", &tr("Horizontally"), &tr("Horizontally"), w) {
                 edits.push(Edit::FlipHorizontal);
             }
         });
     }
     if caps.align {
-        ui.horizontal_wrapped(|ui| {
-            ui.label(tr("Align:"));
-            let all = [
-                ("alignLeft", "Left", "Align Objects Left", "left"),
-                ("alignCenter", "Center", "Align Objects Center", "center"),
-                ("alignRight", "Right", "Align Objects Right", "right"),
-                ("alignTop", "Top", "Align Objects Top", "top"),
-                ("alignMiddle", "Middle", "Align Objects Middle", "middle"),
-                ("alignBottom", "Bottom", "Align Objects Bottom", "bottom"),
-            ];
-            let n = if caps.align_vertical { 6 } else { 3 };
+        name(ui, tr("Align:"));
+        let all = [
+            ("alignLeft", "Left", "Align Objects Left", "left"),
+            ("alignCenter", "Center", "Align Objects Center", "center"),
+            ("alignRight", "Right", "Align Objects Right", "right"),
+            ("alignTop", "Top", "Align Objects Top", "top"),
+            ("alignMiddle", "Middle", "Align Objects Middle", "middle"),
+            ("alignBottom", "Bottom", "Align Objects Bottom", "bottom"),
+        ];
+        let n = if caps.align_vertical { 6 } else { 3 };
+        let w = col_w(ui, 3, GAP);
+        grid(ui, &mut |ui| {
             for (icon, label, name, edge) in all.into_iter().take(n) {
-                if host.button(ui, icon, &tr(label), &tr(name)) {
+                if host.button(ui, icon, &tr(label), &tr(name), w) {
                     edits.push(Edit::Align(edge));
                 }
             }
         });
     }
     if caps.arrange {
-        ui.horizontal_wrapped(|ui| {
-            ui.label(tr("Arrange:"));
+        name(ui, tr("Arrange:"));
+        let w = col_w(ui, 2, GAP);
+        grid(ui, &mut |ui| {
             for (icon, label, op) in [
                 ("bringToFront", "Bring to Front", "bringToFront"),
                 ("bringForward", "Bring Forward", "bringForward"),
                 ("sendBackward", "Send Backward", "sendBackward"),
                 ("sendToBack", "Send to Back", "sendToBack"),
             ] {
-                if host.button(ui, icon, &tr(label), &tr(label)) {
+                if host.button(ui, icon, &tr(label), &tr(label), w) {
                     edits.push(Edit::Order(op));
                 }
             }

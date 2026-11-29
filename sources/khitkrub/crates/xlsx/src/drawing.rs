@@ -151,6 +151,8 @@ fn mime_for(name: &str) -> &'static str {
 pub fn read_drawing(cx: &mut Ctx<'_>, part: &str, sheet: &mut Sheet) -> Result<(), IoError> {
     let Some(x) = cx.optional_xml(part)? else { return Ok(()) };
     let rels = cx.pkg.rels(part)?;
+    // The objects in the order the drawing has them: its stacking order, lowest first.
+    let mut read: Vec<u32> = Vec::new();
     for (n, a) in x.children.iter().enumerate() {
         let Some(anchor) = read_anchor(a, sheet) else { continue };
         let n = n + 1;
@@ -190,6 +192,7 @@ pub fn read_drawing(cx: &mut Ctx<'_>, part: &str, sheet: &mut Sheet) -> Result<(
                     };
                     let alt = obj.path(&["nvPicPr", "cNvPr"]).and_then(|c| c.attr("descr")).unwrap_or("").to_string();
                     let id = cx.next_object_id();
+                    read.push(id);
                     sheet.images.push(Image { id, anchor, data: data.into(), mime: mime_for(&target).to_string(), alt });
                 }
                 "graphicFrame" => {
@@ -207,6 +210,7 @@ pub fn read_drawing(cx: &mut Ctx<'_>, part: &str, sheet: &mut Sheet) -> Result<(
                                 Some(mut ch) => {
                                     ch.id = cx.next_object_id();
                                     ch.anchor = anchor;
+                                    read.push(ch.id);
                                     sheet.charts.push(ch);
                                 }
                                 None => cx.warn(format!("chart {target} has no supported plot and was skipped")),
@@ -223,6 +227,7 @@ pub fn read_drawing(cx: &mut Ctx<'_>, part: &str, sheet: &mut Sheet) -> Result<(
                 "sp" | "cxnSp" => {
                     if let Some(s) = read_shape(obj, anchor) {
                         let id = cx.next_object_id();
+                        read.push(id);
                         sheet.shapes.push(Shape { id, ..s });
                     }
                 }
@@ -230,6 +235,15 @@ pub fn read_drawing(cx: &mut Ctx<'_>, part: &str, sheet: &mut Sheet) -> Result<(
                 _ => {}
             }
         }
+    }
+    // Kept only when it differs from the default order (shapes, pictures, charts).
+    let here: std::collections::HashSet<u32> = read.iter().copied().collect();
+    let stack = sheet.stacking();
+    let default: Vec<u32> = stack.iter().map(|o| o.id).filter(|id| here.contains(id)).collect();
+    if default != read {
+        let mut order: Vec<u32> = stack.iter().map(|o| o.id).filter(|id| !here.contains(id)).collect();
+        order.extend(read);
+        sheet.object_order = order;
     }
     Ok(())
 }
@@ -351,7 +365,9 @@ fn read_text_format(body: Option<&El>) -> ShapeFormat {
         f.font_size = r.attr_f64("sz").filter(|v| v.is_finite()).map(|v| (v / 100.0).clamp(1.0, 4000.0) as f32);
         f.bold = r.flag("b", false);
         f.italic = r.flag("i", false);
-        f.font = r.child("latin").and_then(|l| l.attr("typeface")).filter(|t| !t.is_empty() && !t.starts_with('+')).map(str::to_string);
+        // The Latin typeface, else the complex-script one (a Thai file may set only that).
+        let face = |name: &str| r.child(name).and_then(|l| l.attr("typeface")).filter(|t| !t.is_empty() && !t.starts_with('+')).map(str::to_string);
+        f.font = face("latin").or_else(|| face("cs"));
         f.text_color = r.child("solidFill").and_then(dml_color);
         f.text_shadow = r.child("effectLst").and_then(|e| e.child("outerShdw")).and_then(dml_color);
         f.text_outline = r.child("ln").and_then(|l| {
@@ -759,43 +775,7 @@ pub fn write_drawing(sheet: &Sheet, theme: &Theme, objs: &[Obj<'_>]) -> String {
                 s.push_str("</xdr:spPr>");
                 // A WordArt with no text still writes its body, which carries the WordArt marker.
                 if !sh.text.is_empty() || sh.kind == ShapeKind::WordArt {
-                    let f = &sh.format;
-                    let anchor = match f.anchor {
-                        Some(ShapeTextAnchor::Top) => " anchor=\"t\"",
-                        Some(ShapeTextAnchor::Middle) => " anchor=\"ctr\"",
-                        Some(ShapeTextAnchor::Bottom) => " anchor=\"b\"",
-                        None if sh.kind == ShapeKind::TextBox => " anchor=\"t\"",
-                        None => "",
-                    };
-                    if sh.kind == ShapeKind::WordArt {
-                        // Our WordArt marker: a (non-warping) text warp, which the reader maps back to WordArt.
-                        let _ = write!(
-                            s,
-                            "<xdr:txBody><a:bodyPr wrap=\"square\" rtlCol=\"0\"{anchor}><a:prstTxWarp prst=\"textNoShape\"><a:avLst/></a:prstTxWarp></a:bodyPr><a:lstStyle/>"
-                        );
-                    } else {
-                        let _ = write!(s, "<xdr:txBody><a:bodyPr wrap=\"square\" rtlCol=\"0\"{anchor}/><a:lstStyle/>");
-                    }
-                    let algn = match f.align {
-                        None => "",
-                        Some(ShapeTextAlign::Left) => " algn=\"l\"",
-                        Some(ShapeTextAlign::Center) => " algn=\"ctr\"",
-                        Some(ShapeTextAlign::Right) => " algn=\"r\"",
-                    };
-                    let rtl = if f.rtl { " rtl=\"1\"" } else { "" };
-                    let ppr = if algn.is_empty() && rtl.is_empty() { String::new() } else { format!("<a:pPr{algn}{rtl}/>") };
-                    let (rpr_attrs, rpr_body) = run_props(f, theme);
-                    for line in sh.text.split('\n') {
-                        if line.is_empty() {
-                            let _ = write!(s, "<a:p>{ppr}<a:endParaRPr lang=\"en-US\"{rpr_attrs}/></a:p>");
-                        } else if rpr_body.is_empty() {
-                            let _ = write!(s, "<a:p>{ppr}<a:r><a:rPr lang=\"en-US\"{rpr_attrs}/><a:t>{}</a:t></a:r></a:p>", esc(line));
-                        } else {
-                            let _ =
-                                write!(s, "<a:p>{ppr}<a:r><a:rPr lang=\"en-US\"{rpr_attrs}>{rpr_body}</a:rPr><a:t>{}</a:t></a:r></a:p>", esc(line));
-                        }
-                    }
-                    s.push_str("</xdr:txBody>");
+                    write_text_body(&mut s, sh, theme);
                 }
                 s.push_str("</xdr:sp>");
             }
@@ -805,6 +785,61 @@ pub fn write_drawing(sheet: &Sheet, theme: &Theme, objs: &[Obj<'_>]) -> String {
     }
     s.push_str("</xdr:wsDr>");
     s
+}
+
+/// A shape's `xdr:txBody`: its paragraphs with the shape's text formatting.
+fn write_text_body(s: &mut String, sh: &Shape, theme: &Theme) {
+    let f = &sh.format;
+    let anchor = match f.anchor {
+        Some(ShapeTextAnchor::Top) => " anchor=\"t\"",
+        Some(ShapeTextAnchor::Middle) => " anchor=\"ctr\"",
+        Some(ShapeTextAnchor::Bottom) => " anchor=\"b\"",
+        None if sh.kind == ShapeKind::TextBox => " anchor=\"t\"",
+        // Other shapes show their text in the middle: say so, as Excel's own
+        // shapes do (DrawingML's default is the top).
+        None if sh.kind.holds_text() && sh.kind != ShapeKind::WordArt => " anchor=\"ctr\"",
+        None => "",
+    };
+    if sh.kind == ShapeKind::WordArt {
+        // Our WordArt marker: a (non-warping) text warp, which the reader maps back to WordArt.
+        let _ = write!(
+            s,
+            "<xdr:txBody><a:bodyPr wrap=\"square\" rtlCol=\"0\"{anchor}><a:prstTxWarp prst=\"textNoShape\"><a:avLst/></a:prstTxWarp></a:bodyPr><a:lstStyle/>"
+        );
+    } else {
+        let _ = write!(s, "<xdr:txBody><a:bodyPr wrap=\"square\" rtlCol=\"0\"{anchor}/><a:lstStyle/>");
+    }
+    // A shape's text is centred unless it says otherwise (a text box's, left).
+    let centred = sh.kind.holds_text() && !matches!(sh.kind, ShapeKind::TextBox | ShapeKind::WordArt);
+    let algn = match f.align {
+        None if centred => " algn=\"ctr\"",
+        None => "",
+        Some(ShapeTextAlign::Left) => " algn=\"l\"",
+        Some(ShapeTextAlign::Center) => " algn=\"ctr\"",
+        Some(ShapeTextAlign::Right) => " algn=\"r\"",
+    };
+    let rtl = if f.rtl { " rtl=\"1\"" } else { "" };
+    let ppr = if algn.is_empty() && rtl.is_empty() { String::new() } else { format!("<a:pPr{algn}{rtl}/>") };
+    // White text, as shown, in a shape whose text sets no colour (Excel's own
+    // shapes get theirs from a style this writer does not write).
+    let white;
+    let f = if centred && f.text_color.is_none() {
+        white = ShapeFormat { text_color: Some(gridcraft_model::Color::Rgb(0xFF_FF_FF)), ..f.clone() };
+        &white
+    } else {
+        f
+    };
+    let (rpr_attrs, rpr_body) = run_props(f, theme);
+    for line in sh.text.split('\n') {
+        if line.is_empty() {
+            let _ = write!(s, "<a:p>{ppr}<a:endParaRPr lang=\"en-US\"{rpr_attrs}/></a:p>");
+        } else if rpr_body.is_empty() {
+            let _ = write!(s, "<a:p>{ppr}<a:r><a:rPr lang=\"en-US\"{rpr_attrs}/><a:t>{}</a:t></a:r></a:p>", esc(line));
+        } else {
+            let _ = write!(s, "<a:p>{ppr}<a:r><a:rPr lang=\"en-US\"{rpr_attrs}>{rpr_body}</a:rPr><a:t>{}</a:t></a:r></a:p>", esc(line));
+        }
+    }
+    s.push_str("</xdr:txBody>");
 }
 
 /// A text run's `a:rPr` attributes (size, bold, italic) and children in schema order (outline,
@@ -837,7 +872,10 @@ fn run_props(f: &ShapeFormat, theme: &Theme) -> (String, String) {
         );
     }
     if let Some(font) = &f.font {
-        let _ = write!(body, "<a:latin typeface=\"{}\"/>", esc_attr(font));
+        // The complex-script face too, which Excel uses for Thai: without it Thai text keeps the
+        // theme's font whatever the Latin one says.
+        let font = esc_attr(font);
+        let _ = write!(body, "<a:latin typeface=\"{font}\"/><a:cs typeface=\"{font}\"/>");
     }
     (attrs, body)
 }

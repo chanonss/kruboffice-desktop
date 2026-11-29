@@ -280,7 +280,10 @@ pub(super) fn draw_text(pg: &mut Page, b: &Block, placement: TextPlacement<'_>) 
         // The look's code, which a conditional format can override (#1163).
         crate::display::value_text_as(wb, &v, code)
     };
+    // Rich text, when the cell shows its text as it is: the look of each character.
+    let looks = if sh.show_formulas || is_num { None } else { cell_looks(sh, c, &text) };
     if !wrap {
+        // One character for one: the looks still line up.
         text = text.replace(['\n', '\r'], " ");
     }
     if text.is_empty() {
@@ -305,7 +308,7 @@ pub(super) fn draw_text(pg: &mut Page, b: &Block, placement: TextPlacement<'_>) 
         (true, false) => wrap_lines(&text, font, family, size, avail.max(size), direction),
         (true, true) if rot.abs() == 90 => wrap_lines(&text, font, family, size, (h - 2.0 * pad).max(size), direction),
         (true, true) => vec![TextLine { text: text.lines().next().unwrap_or_default().to_string(), direction }],
-        (false, _) => vec![TextLine { text, direction }],
+        (false, _) => vec![TextLine { text: text.clone(), direction }],
     };
     let extents = lines
         .iter()
@@ -393,29 +396,131 @@ pub(super) fn draw_text(pg: &mut Page, b: &Block, placement: TextPlacement<'_>) 
         pg.restore();
         return;
     }
+    // Rich text lines are found in the text in order, to give each character its look.
+    let mut cursor = 0usize;
+    let shrink = size / (st.font.size.clamp(1.0, 409.0) * b.scale).max(0.01);
     for (i, line) in lines.iter().enumerate() {
+        let ly = first_baseline + i as f32 * line_h;
+        if ly - size > y + h || ly < y - line_h {
+            continue;
+        }
+        if let Some(looks) = looks.as_deref()
+            && line.direction != TextDirection::RightToLeft
+            && let Some(pieces) = line_pieces(looks, &text, &line.text, &mut cursor)
+        {
+            let rl = RichLine { pieces: &pieces, base: &st.font, scale: b.scale * shrink, color, direction: line.direction };
+            draw_rich_line(pg, b, rl, (x, w, pad, indent, across), h_align, ly);
+            continue;
+        }
         let lw = gridcraft_pdf::text_width_in_with_direction(font, family, size, &line.text, line.direction);
         let lx = match h_align {
             HAlign::Right => x + w - pad - lw - indent,
             HAlign::Center => x + (w + across - lw) / 2.0,
             _ => x + pad + indent,
         };
-        let ly = first_baseline + i as f32 * line_h;
-        if ly - size > y + h || ly < y - line_h {
-            continue;
-        }
         let lx = b.text_x(lx, lw);
         pg.text_in_with_direction(Point::new(lx, ly), size, gridcraft_pdf::Styled { font, family: &st.font.name }, color, &line.text, line.direction);
-        if st.font.underline != Underline::None {
-            let uw = (size * 0.06).max(0.2);
-            pg.stroke_line(lx, ly + size * 0.12, lx + lw, ly + size * 0.12, uw, color);
-            if matches!(st.font.underline, Underline::Double | Underline::DoubleAccounting) {
-                pg.stroke_line(lx, ly + size * 0.24, lx + lw, ly + size * 0.24, uw, color);
-            }
-        }
-        if st.font.strike {
-            pg.stroke_line(lx, ly - size * 0.3, lx + lw, ly - size * 0.3, (size * 0.06).max(0.2), color);
-        }
+        decorate(pg, (lx, ly, lw, size), st.font.underline, st.font.strike, color);
     }
     pg.restore();
+}
+
+/// Underlines and strikes through text set at `x`, baseline `y`, `width` wide in a `size` font.
+fn decorate(pg: &mut Page, (x, y, width, size): (f32, f32, f32, f32), underline: Underline, strike: bool, color: [u8; 3]) {
+    let uw = (size * 0.06).max(0.2);
+    if underline != Underline::None {
+        pg.stroke_line(x, y + size * 0.12, x + width, y + size * 0.12, uw, color);
+        if matches!(underline, Underline::Double | Underline::DoubleAccounting) {
+            pg.stroke_line(x, y + size * 0.24, x + width, y + size * 0.24, uw, color);
+        }
+    }
+    if strike {
+        pg.stroke_line(x, y - size * 0.3, x + width, y - size * 0.3, uw, color);
+    }
+}
+
+/// The look of each character of a rich text cell that shows `text`, its text as it is.
+fn cell_looks(sh: &Sheet, c: CellRef, text: &str) -> Option<Vec<gridcraft_model::RunFont>> {
+    let (t, r) = sh.cell(c)?.rich_text()?;
+    if t != text {
+        return None;
+    }
+    r.per_char(t)
+}
+
+/// `line` cut into pieces of characters that look alike, with their look. `all` is the cell's
+/// text, whose characters `looks` gives one by one; the line is looked for from `cursor` (the end
+/// of the line before) on. `None` when it isn't found.
+fn line_pieces<'a>(
+    looks: &[gridcraft_model::RunFont],
+    all: &str,
+    line: &'a str,
+    cursor: &mut usize,
+) -> Option<Vec<(&'a str, gridcraft_model::RunFont)>> {
+    let start = *cursor + all.get(*cursor..)?.find(line)?;
+    *cursor = start + line.len();
+    let first = all.get(..start)?.chars().count();
+    let mut out: Vec<(&'a str, gridcraft_model::RunFont)> = Vec::new();
+    let mut piece_start = 0usize;
+    let mut cur: Option<&gridcraft_model::RunFont> = None;
+    for (n, (i, _)) in line.char_indices().enumerate() {
+        let look = looks.get(first + n).or(looks.last());
+        if n > 0 && look != cur {
+            out.push((line.get(piece_start..i).unwrap_or_default(), cur.cloned().unwrap_or_default()));
+            piece_start = i;
+        }
+        cur = look;
+    }
+    out.push((line.get(piece_start..).unwrap_or_default(), cur.cloned().unwrap_or_default()));
+    Some(out)
+}
+
+struct RichLine<'a> {
+    pieces: &'a [(&'a str, gridcraft_model::RunFont)],
+    /// The cell's own font, which each piece's look changes.
+    base: &'a gridcraft_model::Font,
+    /// Printed points per font point (the page scale, and any shrink to fit).
+    scale: f32,
+    /// The cell's text colour, for pieces without their own.
+    color: [u8; 3],
+    direction: TextDirection,
+}
+
+/// Draws one line of rich text, piece by piece in each piece's font, aligned as a whole.
+/// `frame` is the cell's x, width, padding, indent and Center Across width.
+fn draw_rich_line(pg: &mut Page, b: &Block, line: RichLine<'_>, frame: (f32, f32, f32, f32, f32), h_align: HAlign, ly: f32) {
+    let (x, w, pad, indent, across) = frame;
+    let measured: Vec<(&str, gridcraft_model::Font, Font, f32, f32)> = line
+        .pieces
+        .iter()
+        .map(|(text, look)| {
+            let f = look.apply(line.base);
+            let small = f.vert != gridcraft_model::VertAlign::Baseline;
+            let size = (f.size.clamp(1.0, 409.0) * line.scale * if small { 0.7 } else { 1.0 }).max(0.1);
+            let font = Font::styled(Font::family_for(&f.name), f.bold, f.italic);
+            let pw = gridcraft_pdf::text_width_in_with_direction(font, Some(f.name.as_str()), size, text, line.direction);
+            (*text, f, font, size, pw)
+        })
+        .collect();
+    let lw: f32 = measured.iter().map(|m| m.4).sum();
+    let lx = match h_align {
+        HAlign::Right => x + w - pad - lw - indent,
+        HAlign::Center => x + (w + across - lw) / 2.0,
+        _ => x + pad + indent,
+    };
+    let mut px = b.text_x(lx, lw);
+    for (text, f, font, size, pw) in measured {
+        let color = match f.color {
+            c if c == line.base.color => line.color,
+            c => rgb_of(c, b.wb).unwrap_or(line.color),
+        };
+        let py = match f.vert {
+            gridcraft_model::VertAlign::Superscript => ly - size * 0.5,
+            gridcraft_model::VertAlign::Subscript => ly + size * 0.2,
+            gridcraft_model::VertAlign::Baseline => ly,
+        };
+        pg.text_in_with_direction(Point::new(px, py), size, gridcraft_pdf::Styled { font, family: &f.name }, color, text, line.direction);
+        decorate(pg, (px, py, pw, size), f.underline, f.strike, color);
+        px += pw;
+    }
 }

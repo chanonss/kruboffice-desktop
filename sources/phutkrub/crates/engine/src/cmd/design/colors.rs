@@ -255,3 +255,14 @@ pub(super) fn effects(s: &mut Session, p: &Value) -> Result<Value> {
     })?;
     Ok(json!({"name": stored}))
 }
+
+/// Writes every master's theme in `face` (its heading and body fonts, Latin faces), as
+/// `design.fonts {major, minor}` does for one master: the user's default font for a new blank
+/// presentation (`options.defaultFont`).
+pub(crate) fn set_theme_fonts(doc: &mut deckcraft_model::Presentation, face: &str) -> Result<()> {
+    for m in &mut doc.masters {
+        let next = next_font_scheme(&m.theme.fonts, None, Some(face), Some(face))?;
+        Arc::make_mut(m).theme.fonts = next;
+    }
+    Ok(())
+}

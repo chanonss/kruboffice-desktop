@@ -449,6 +449,46 @@ pub struct Prefs {
     pub recent_functions: Vec<String>,
 }
 
+/// The longest font name a default font may have (the limit a spreadsheet file holds).
+pub const MAX_DEFAULT_FONT_CHARS: usize = 255;
+
+impl Prefs {
+    /// The font new workbooks start in (Options › General › When creating new workbooks): the
+    /// chosen name when it is usable, else KhitKrub's own default. Saved preferences are read back
+    /// from a file or the browser, so a blank, overlong or control-character name is not used.
+    pub fn new_workbook_font(&self) -> (String, f32) {
+        let name = default_font_name(&self.default_font).unwrap_or(gridcraft_model::DEFAULT_FONT).to_string();
+        let size = default_font_size(f64::from(self.default_font_size)).unwrap_or(gridcraft_model::DEFAULT_FONT_SIZE);
+        (name, size)
+    }
+
+    /// Starts `wb` in the default font: the theme's body and heading fonts and the Normal style,
+    /// so cells, new styles and the saved file's Normal font all follow it.
+    pub fn apply_default_font(&self, wb: &mut Workbook) {
+        let (name, size) = self.new_workbook_font();
+        if name == gridcraft_model::DEFAULT_FONT && size == gridcraft_model::DEFAULT_FONT_SIZE {
+            return;
+        }
+        wb.theme.major_font = name.clone();
+        wb.theme.minor_font = name.clone();
+        let mut normal = gridcraft_model::Style::default();
+        normal.font.name = name;
+        normal.font.size = size;
+        wb.styles = gridcraft_model::StyleTable::with_default(normal);
+    }
+}
+
+/// `name` trimmed, when it can name a default font.
+pub fn default_font_name(name: &str) -> Option<&str> {
+    let name = name.trim();
+    (!name.is_empty() && name.chars().count() <= MAX_DEFAULT_FONT_CHARS && !name.chars().any(char::is_control)).then_some(name)
+}
+
+/// `size` rounded to half a point, when it is a font size (1 to 409 points, as the Font Size box).
+pub fn default_font_size(size: f64) -> Option<f32> {
+    (1.0..=409.0).contains(&size).then(|| ((size * 2.0).round() / 2.0) as f32)
+}
+
 /// The selection statistics shown on the status bar, set with `view.statusBar`. Excel turns on
 /// Average, Count and Sum by default.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
@@ -665,6 +705,7 @@ impl Session {
         let n = (1..).find(|n| !self.docs.iter().any(|d| d.title == format!("Book{n}") && d.path.is_none())).unwrap_or(1);
         let mut wb = Workbook::new();
         wb.props.author = self.prefs.user_name.clone();
+        self.prefs.apply_default_font(&mut wb);
         for _ in 1..self.prefs.sheets_in_new_workbook.clamp(1, 255) {
             let name = wb.next_sheet_name();
             wb.sheets.push(Arc::new(gridcraft_model::Sheet::new(name)));

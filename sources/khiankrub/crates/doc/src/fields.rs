@@ -88,6 +88,70 @@ impl Document {
         std::iter::once(StoryRef::Body).chain(self.parts.keys().map(|k| StoryRef::Part(*k))).collect()
     }
 
+    /// The floating objects of `story` in one layer (behind the text, or not), lowest first, as
+    /// layout stacks them: by [`crate::para::Float::stack_key`] when `keyed` (else as if no
+    /// object were numbered), ties in the order they are drawn: document order over the text;
+    /// behind it a later paragraph's objects go under an earlier one's.
+    pub fn float_stack(&self, story: StoryRef, behind: bool, keyed: bool) -> Vec<Pos> {
+        use crate::para::Wrap;
+        let mut v: Vec<(Pos, u64)> = Vec::new();
+        for path in self.para_paths(story) {
+            let Some(p) = self.para(story, &path) else { continue };
+            let mut here = Vec::new();
+            for off in p.object_offsets() {
+                let Some((_, _, f)) = p.object_at(off).and_then(InlineObject::frame) else { continue };
+                if f.wrap != Wrap::Inline && (f.wrap == Wrap::BehindText) == behind {
+                    here.push((Pos { story, path: path.clone(), off }, if keyed { f.stack_key() } else { 0 }));
+                }
+            }
+            if behind {
+                v.splice(0..0, here);
+            } else {
+                v.extend(here);
+            }
+        }
+        v.sort_by_key(|(_, k)| *k);
+        v.into_iter().map(|(p, _)| p).collect()
+    }
+
+    /// Clears the stacking numbers of every layer whose numbers say no more than the default
+    /// order ([`Document::float_stack`]): a file's `relativeHeight`s are kept only where they
+    /// change what is drawn on top.
+    pub fn drop_default_float_z(&mut self) {
+        for story in self.story_refs() {
+            for behind in [false, true] {
+                let keyed = self.float_stack(story, behind, true);
+                if keyed.is_empty() || keyed != self.float_stack(story, behind, false) {
+                    continue;
+                }
+                for p in keyed {
+                    if let Ok(para) = self.para_mut(p.story, &p.path)
+                        && let Some(f) = para.object_at_mut(p.off).and_then(InlineObject::float_mut)
+                    {
+                        f.z = 0;
+                    }
+                }
+            }
+        }
+    }
+
+    /// The highest stacking number ([`crate::para::Float::z`]) of any floating object, in any
+    /// story (0 when none is numbered).
+    pub fn max_float_z(&self) -> u32 {
+        let mut top = 0;
+        for story in self.story_refs() {
+            for path in self.para_paths(story) {
+                let Some(p) = self.para(story, &path) else { continue };
+                for o in &p.objects {
+                    if let Some((_, _, f)) = o.frame() {
+                        top = top.max(f.z);
+                    }
+                }
+            }
+        }
+        top
+    }
+
     /// The whole range fields of a story, in document order of their starts.
     pub fn field_ranges(&self, story: StoryRef) -> Vec<FieldRange> {
         self.story(story).map(|bl| scan_story(story, bl).ranges).unwrap_or_default()

@@ -325,15 +325,26 @@ mod tests {
 
     // --- frames ---
 
+    /// The pinned test font set, never the host's: with the host set, the background font scan
+    /// finishing mid-test binds the workbook's fonts, which rightly drops every cached chart, so a
+    /// count could be off by one render at whichever step the scan happened to finish.
     fn harness(s: Session) -> Harness {
-        let mut h = egui_kittest::Harness::builder().with_size(vec2(1400.0, 900.0)).build_ui_state(
-            |ui, app: &mut SheetApp| {
-                let ctx = ui.ctx().clone();
-                app.logic(&ctx);
-                app.ui(ui);
-            },
-            SheetApp::new(s, Default::default()),
-        );
+        let mut app = SheetApp::new(s, Default::default());
+        app.use_prepared_fonts();
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(vec2(1400.0, 900.0))
+            .with_context_setup(|ctx| {
+                ctx.set_fonts(crate::theme::pinned_font_definitions());
+                crate::theme::apply(ctx, false);
+            })
+            .build_ui_state(
+                |ui, app: &mut SheetApp| {
+                    let ctx = ui.ctx().clone();
+                    app.logic(&ctx);
+                    app.ui(ui);
+                },
+                app,
+            );
         h.run_steps(8);
         h
     }

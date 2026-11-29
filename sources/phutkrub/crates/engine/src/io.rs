@@ -59,7 +59,10 @@ pub fn write_file(path: &str, bytes: &[u8]) -> Result<(), String> {
     if let Some(perms) = existing_perms {
         let _ = file.set_permissions(perms);
     }
-    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    // A file system that can't flush at all (some network mounts, such as GVFS-mounted SMB
+    // shares; on Apple targets std asks for F_FULLFSYNC, which some volumes refuse) still gets
+    // the presentation: the flush is skipped and the rename goes on.
+    let written = file.write_all(bytes).and_then(|()| file.sync_all().or_else(skip_unsupported));
     drop(file);
     let result = written.and_then(|()| std::fs::rename(&tmp, &target_path));
     if let Err(e) = result {
@@ -67,6 +70,21 @@ pub fn write_file(path: &str, bytes: &[u8]) -> Result<(), String> {
         return Err(err(e));
     }
     Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn skip_unsupported(e: std::io::Error) -> std::io::Result<()> {
+    if unsupported_on(&e, cfg!(unix), cfg!(target_vendor = "apple")) { Ok(()) } else { Err(e) }
+}
+
+/// True when a step failed only because the file system cannot do it: an unsupported-operation
+/// error (EOPNOTSUPP/ENOTSUP, ENOSYS), on Unix ENOTTY (25, what `fcntl(F_FULLFSYNC)` returns on
+/// volumes that can't flush; on Windows 25 is ERROR_SEEK, a real failure), and on Apple targets
+/// ENOTSUP (45; older std left it uncategorized there).
+#[cfg(not(target_arch = "wasm32"))]
+fn unsupported_on(e: &std::io::Error, unix: bool, apple: bool) -> bool {
+    let raw = e.raw_os_error();
+    e.kind() == std::io::ErrorKind::Unsupported || (unix && raw == Some(25)) || (apple && raw == Some(45))
 }
 
 /// Renames the presentation's file (`file.rename`), inside the automation write root when there
@@ -109,6 +127,25 @@ pub fn file_len(_path: &str) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// kruboffice-desktop#5: a network share that can't flush (GVFS SMB answers EOPNOTSUPP)
+    /// must not fail the save; any other error still does. Raw codes per platform, on any host.
+    #[test]
+    fn only_unsupported_flushes_are_skipped() {
+        use std::io::{Error, ErrorKind};
+        let raw = Error::from_raw_os_error;
+        assert!(skip_unsupported(Error::from(ErrorKind::Unsupported)).is_ok());
+        assert!(skip_unsupported(Error::from(ErrorKind::StorageFull)).is_err());
+        assert!(unsupported_on(&raw(25), true, false), "ENOTTY from F_FULLFSYNC");
+        assert!(!unsupported_on(&raw(25), false, false), "ERROR_SEEK on Windows is real");
+        assert!(unsupported_on(&raw(45), true, true), "ENOTSUP on Apple");
+        // The error kind comes from the host: on macOS std already calls 45 Unsupported.
+        #[cfg(target_os = "linux")]
+        assert!(!unsupported_on(&raw(45), true, false), "45 is EL2NSYNC on Linux");
+        assert!(!unsupported_on(&Error::from(ErrorKind::PermissionDenied), true, true));
+        #[cfg(target_os = "linux")]
+        assert!(unsupported_on(&raw(95), true, false), "EOPNOTSUPP, the error in the issue");
+    }
 
     #[test]
     fn read_file_rejects_directory() {

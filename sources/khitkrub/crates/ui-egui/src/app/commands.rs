@@ -17,6 +17,21 @@ impl SheetApp {
     }
 
     pub(super) fn run_command(&mut self, id: &str, params: Json) -> Result<Json, String> {
+        // While a text draft is open, Bold and its kin format the selected characters.
+        if params.get("range").is_none()
+            && let Some(part) = crate::editor::CharToggle::for_command(id)
+            && self.format_draft_chars(part)
+        {
+            return Ok(Json::Object(Default::default()));
+        }
+        // Font Color likewise colours the selected characters of a text draft.
+        if id == "home.fontColor"
+            && params.get("range").is_none()
+            && let Some(color) = draft_color(&params)
+            && self.color_draft_chars(color)
+        {
+            return Ok(Json::Object(Default::default()));
+        }
         let switches_window = id.starts_with("window.")
             || matches!(id, "view.newWindow" | "view.hideWindow" | "view.unhideWindow")
             || (id == "view.switchWindows" && ["window", "doc"].iter().any(|k| params.get(*k).is_some_and(|d| !d.is_null())));
@@ -54,6 +69,9 @@ impl SheetApp {
                 | "object.move"
         ) {
             self.commit_text_box_edit()?;
+        }
+        if let Some(r) = self.run_shape_font_command(id, &params) {
+            return r;
         }
         if let Some(r) = self.run_ui_command(id, &params) {
             return r;
@@ -493,5 +511,20 @@ impl SheetApp {
             Some(b) => b.go(page),
             None => self.backstage = Some(backstage::Backstage::new(page)),
         }
+    }
+}
+
+/// The colour of a `home.fontColor` call: `#RRGGBB`, `auto`, or `{theme, tint}`.
+fn draft_color(params: &Json) -> Option<gridcraft_engine::model::Color> {
+    use gridcraft_engine::model::Color;
+    match params.get("color")? {
+        Json::String(s) if ["auto", "automatic", "none"].iter().any(|a| s.eq_ignore_ascii_case(a)) => Some(Color::Auto),
+        Json::String(s) => Color::from_hex(s),
+        Json::Object(o) => {
+            let theme = u8::try_from(o.get("theme")?.as_u64()?).ok()?.min(11);
+            let tint = o.get("tint").and_then(Json::as_f64).unwrap_or(0.0);
+            Some(Color::Theme(theme, (tint.clamp(-1.0, 1.0) * 1000.0) as i16))
+        }
+        _ => None,
     }
 }

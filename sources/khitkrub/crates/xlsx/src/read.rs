@@ -18,6 +18,8 @@ pub struct Ctx<'a> {
     pub pkg: Package<'a>,
     pub report: ReadReport,
     pub sst: Vec<Arc<str>>,
+    /// Rich text runs of the shared strings that have them, by index.
+    pub sst_rich: std::collections::HashMap<usize, Arc<Vec<crate::rich::ReadRun>>>,
     /// Phonetic (furigana) data of the shared strings, one entry per base text.
     pub phonetics: Vec<PhoneticString>,
     /// Cell format index → model style.
@@ -168,6 +170,8 @@ fn read_shared_strings(cx: &mut Ctx<'_>, wb_rels: &[Rel]) -> Result<(), IoError>
         match cx.pkg.read(&r.target)? {
             Some(b) => {
                 let mut sst = Vec::new();
+                let mut sst_rich = std::collections::HashMap::new();
+                let palette = cx.palette.clone();
                 let mut phonetics = Vec::new();
                 let mut dropped = 0usize;
                 let res = xml::parse_streaming(&b, &["si"], &mut |si| {
@@ -181,6 +185,9 @@ fn read_shared_strings(cx: &mut Ctx<'_>, wb_rels: &[Rel]) -> Result<(), IoError>
                     if !runs.is_empty() || props.is_some() {
                         phonetics.push(PhoneticString { text: text.clone(), runs, props });
                     }
+                    if let Some(runs) = crate::rich::read_runs(&si, &palette) {
+                        sst_rich.insert(sst.len(), Arc::new(runs));
+                    }
                     sst.push(Arc::from(text));
                     Ok(())
                 });
@@ -193,6 +200,7 @@ fn read_shared_strings(cx: &mut Ctx<'_>, wb_rels: &[Rel]) -> Result<(), IoError>
                     cx.warn(format!("shared strings: {dropped} phonetic runs were dropped (bad sb/eb or no reading)"));
                 }
                 cx.sst = sst;
+                cx.sst_rich = sst_rich;
                 cx.keep_phonetics(phonetics);
             }
             None => cx.warn(format!("missing part {}", r.target)),
@@ -309,6 +317,7 @@ pub fn read_xlsx<'a>(bytes: &'a [u8], opts: crate::ReadOptions<'a>) -> Result<(W
         pkg,
         report: ReadReport::default(),
         sst: vec![],
+        sst_rich: Default::default(),
         phonetics: vec![],
         xf_map: vec![],
         dxfs: vec![],

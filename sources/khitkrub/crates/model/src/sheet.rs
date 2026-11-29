@@ -151,6 +151,12 @@ pub struct Sheet {
     /// take clicks first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub controls: Vec<FormControl>,
+    /// The stacking order of the floating objects (owner, 2026-11-28: Arrange › Bring to Front…),
+    /// as object ids lowest first. Objects not listed sit above the listed ones in the default
+    /// order (shapes, pictures, charts, slicers), so a new object lands on top; ids of objects
+    /// that are gone are ignored. Form controls stay above every object. See [`Sheet::stacking`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub object_order: Vec<u32>,
     /// PivotTables whose output lives on this sheet.
     #[serde(default)]
     pub pivots: Vec<PivotTable>,
@@ -224,6 +230,7 @@ impl Sheet {
             sparklines: vec![],
             slicers: vec![],
             controls: vec![],
+            object_order: vec![],
             pivots: vec![],
             protection: None,
             edit_ranges: vec![],
@@ -344,6 +351,52 @@ impl Sheet {
         }
     }
 
+    /// The floating objects but form controls, lowest first: the order they are drawn, hit (in
+    /// reverse) and saved in. An equation is named as [`ObjKind::Equation`].
+    pub fn stacking(&self) -> Vec<ObjRef> {
+        self.stacking_indexed().into_iter().map(|(o, _)| o).collect()
+    }
+
+    /// [`Sheet::stacking`] with each object's index in its own list (`shapes`, `images`, `charts`
+    /// or `slicers`).
+    pub fn stacking_indexed(&self) -> Vec<(ObjRef, usize)> {
+        let shape = |s: &Shape| ObjRef::new(if s.kind == ShapeKind::Equation { ObjKind::Equation } else { ObjKind::Shape }, s.id);
+        let mut all: Vec<(ObjRef, usize)> = self
+            .shapes
+            .iter()
+            .map(shape)
+            .enumerate()
+            .chain(self.images.iter().map(|o| ObjRef::new(ObjKind::Image, o.id)).enumerate())
+            .chain(self.charts.iter().map(|o| ObjRef::new(ObjKind::Chart, o.id)).enumerate())
+            .chain(self.slicers.iter().map(|o| ObjRef::new(ObjKind::Slicer, o.id)).enumerate())
+            .map(|(i, o)| (o, i))
+            .collect();
+        if !self.object_order.is_empty() {
+            let rank: std::collections::HashMap<u32, usize> = self.object_order.iter().enumerate().map(|(i, id)| (*id, i)).collect();
+            // Stable: unlisted objects keep the default order, above the listed ones.
+            all.sort_by_key(|(o, _)| rank.get(&o.id).copied().unwrap_or(usize::MAX));
+        }
+        all
+    }
+
+    /// Moves object `id` (not a form control) one step up (`forward`) or down the stacking order,
+    /// or to the top or bottom (`extreme`), and lists every object in [`Sheet::object_order`].
+    /// False when no such object is stacked.
+    pub fn restack(&mut self, id: u32, forward: bool, extreme: bool) -> bool {
+        let mut ids: Vec<u32> = self.stacking().into_iter().map(|o| o.id).collect();
+        let Some(i) = ids.iter().position(|x| *x == id) else { return false };
+        let item = ids.remove(i);
+        let j = match (forward, extreme) {
+            (true, true) => ids.len(),
+            (false, true) => 0,
+            (true, false) => (i + 1).min(ids.len()),
+            (false, false) => i.saturating_sub(1),
+        };
+        ids.insert(j.min(ids.len()), item);
+        self.object_order = ids;
+        true
+    }
+
     /// Every floating object's anchor in a fixed order (charts, images, shapes, slicers, controls)
     /// that [`Sheet::object_anchors_mut`] repeats, so a pass can compute new anchors from the old
     /// ones and write them back in step.
@@ -423,7 +476,7 @@ impl Sheet {
     }
     pub fn set_value(&mut self, c: CellRef, v: Value) {
         let style = self.style_id(c);
-        self.set_cell(c, Cell { value: v, formula: None, style, py: None });
+        self.set_cell(c, Cell { value: v, formula: None, style, py: None, rich: None });
     }
     /// Replaces content, removing any picture at this address. Style-only edits use set_style.
     pub fn set_cell(&mut self, c: CellRef, cell: Cell) {
@@ -442,7 +495,7 @@ impl Sheet {
     /// Pictures retain a scalar fallback for calculation and unsupported consumers.
     pub fn set_picture(&mut self, c: CellRef, picture: Arc<CellPicture>) {
         let style = self.style_id(c);
-        self.cells.set(c, Cell { value: Value::Error(gridcraft_core::CellError::Value), formula: None, style, py: None });
+        self.cells.set(c, Cell { value: Value::Error(gridcraft_core::CellError::Value), formula: None, style, py: None, rich: None });
         self.cell_pictures.insert(c, picture);
     }
     pub fn input_text(&self, c: CellRef) -> String {

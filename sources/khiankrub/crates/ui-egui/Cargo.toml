@@ -17,6 +17,8 @@ wordcraft-geom = { workspace = true }
 wordcraft-doc = { workspace = true }
 unicode-bidi = { workspace = true }
 wordcraft-fonts = { workspace = true }
+# Checks that the bundled Sarabun KrubOffice installs is a readable Thai face (`theme.rs`).
+skrifa = { workspace = true }
 wordcraft-layout = { workspace = true }
 wordcraft-render = { workspace = true }
 wordcraft-engine = { workspace = true }

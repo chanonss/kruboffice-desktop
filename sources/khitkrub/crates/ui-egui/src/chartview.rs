@@ -194,21 +194,34 @@ fn area_mesh(v: &[Pos2], col: Color32) -> egui::Mesh {
     mesh
 }
 
+/// The size (screen points at zoom `z`) and face of a shape's text: its own, else 11 pt in the
+/// workbook's body font, as Excel, print and the PDF show it. The in-place editor uses it too, so
+/// typing looks like the result.
+pub(crate) fn shape_text_font(wb: &Workbook, sp: &gridcraft_engine::model::Shape, z: f32) -> (f32, egui::FontFamily) {
+    let f = &sp.format;
+    let pt = f.font_size.unwrap_or(gridcraft_engine::model::ShapeKind::DEFAULT_TEXT_SIZE);
+    let size = (pt * 96.0 / 72.0).clamp(1.0, 2000.0) * z;
+    (size, theme::cell_family(f.font.as_deref().unwrap_or(&wb.theme.minor_font), f.bold, f.italic))
+}
+
+/// The colour of a shape's text: its own, else black in text boxes and WordArt and white in
+/// other shapes.
+pub(crate) fn shape_text_color(wb: &Workbook, sp: &gridcraft_engine::model::Shape) -> Color32 {
+    let default_color = if matches!(sp.kind, ShapeKind::TextBox | ShapeKind::WordArt) { Color32::BLACK } else { Color32::WHITE };
+    sp.format.text_color.and_then(|c| c.resolve(&wb.theme)).map(theme::color32).unwrap_or(default_color)
+}
+
 /// A shape's text with its formatting: size, bold/italic, typeface, colour, outline, horizontal
 /// alignment and vertical anchor. Shapes other than text boxes default to white text centred in
 /// the shape; text boxes to black text at the top left.
 fn paint_shape_text(p: &Painter, wb: &Workbook, sp: &gridcraft_engine::model::Shape, r: Rect, z: f32) {
     use gridcraft_engine::model::{ShapeTextAlign, ShapeTextAnchor};
     let f = &sp.format;
-    let word_art = sp.kind == ShapeKind::WordArt;
     let text_box = sp.kind == ShapeKind::TextBox;
     let align = f.align.unwrap_or(if text_box { ShapeTextAlign::Left } else { ShapeTextAlign::Center });
     let anchor = f.anchor.unwrap_or(if text_box { ShapeTextAnchor::Top } else { ShapeTextAnchor::Middle });
-    let default_color = if text_box || word_art { Color32::BLACK } else { Color32::WHITE };
-    let color = f.text_color.and_then(|c| c.resolve(&wb.theme)).map(theme::color32).unwrap_or(default_color);
-    // Default 14 px (as before); a set size is in points.
-    let size = f.font_size.map_or(14.0, |pt| pt * 96.0 / 72.0).clamp(1.0, 2000.0) * z;
-    let family = theme::cell_family(f.font.as_deref().unwrap_or(""), f.bold, f.italic);
+    let color = shape_text_color(wb, sp);
+    let (size, family) = shape_text_font(wb, sp, z);
     let inset = 4.0;
     let width = (r.width() - 2.0 * inset).max(1.0);
     let mut job = egui::text::LayoutJob::simple(sp.text.clone(), FontId::new(size, family), color, width);
@@ -326,42 +339,55 @@ pub(crate) fn paint_objects(app: &SheetApp, p: &Painter, geo: &Geo, wb: &Arc<Wor
     let mut done = |start: egui::layers::ShapeIdx, rect: Rect| painted.push(PaintedObject { shapes: start.0..p.add(egui::Shape::Noop).0, rect });
     // The grid paints the active workbook: its pictures are cached under it.
     let doc = app.session.active().map_or(0, |d| d.uid);
-    for sp in &sh.shapes {
-        let r = anchor_rect(geo, sh, &sp.anchor);
-        if !r.intersects(p.clip_rect()) {
-            continue;
+    // In the sheet's stacking order, lowest first (Arrange › Bring to Front…).
+    for (o, at) in sh.stacking_indexed() {
+        match o.kind {
+            ObjKind::Shape | ObjKind::Equation => {
+                let Some(sp) = sh.shapes.get(at) else { continue };
+                let r = anchor_rect(geo, sh, &sp.anchor);
+                if !r.intersects(p.clip_rect()) {
+                    continue;
+                }
+                let start = p.add(egui::Shape::Noop);
+                paint_shape(p, wb, sp, r, geo.z, !app.editing_text_box(sp.id));
+                done(start, r);
+            }
+            ObjKind::Image => {
+                let Some(im) = sh.images.get(at) else { continue };
+                let r = anchor_rect(geo, sh, &im.anchor);
+                if !r.intersects(p.clip_rect()) {
+                    continue;
+                }
+                let start = p.add(egui::Shape::Noop);
+                if let Some(tex) = crate::floating_pictures::texture(p.ctx(), doc, im, r) {
+                    p.image(tex.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+                } else {
+                    p.rect_filled(r, 0.0, Tokens::get(p.ctx()).sheet_track);
+                }
+                done(start, r);
+            }
+            ObjKind::Chart => {
+                let (ci, Some(ch)) = (at, sh.charts.get(at)) else { continue };
+                let r = anchor_rect(geo, sh, &ch.anchor);
+                if !r.intersects(p.clip_rect()) {
+                    continue;
+                }
+                let start = p.add(egui::Shape::Noop);
+                // Soft shadow + white card.
+                p.rect_filled(r.translate(vec2(0.0, 1.5)), 2.0, Color32::from_black_alpha(18));
+                p.rect_filled(r, 0.0, Tokens::get(p.ctx()).grid_bg);
+                let prims = chart_prims(app, p, geo.z, wb, si, ci, ch);
+                paint_prims(&p.with_clip_rect(r.intersect(p.clip_rect())), r.min, &prims, geo.z);
+                done(start, r);
+            }
+            ObjKind::Slicer => {
+                if let Some(sl) = sh.slicers.get(at) {
+                    paint_slicer(p, geo, wb, si, sh, sl);
+                }
+            }
+            ObjKind::Control => {}
         }
-        let start = p.add(egui::Shape::Noop);
-        paint_shape(p, wb, sp, r, geo.z, !app.editing_text_box(sp.id));
-        done(start, r);
     }
-    for im in &sh.images {
-        let r = anchor_rect(geo, sh, &im.anchor);
-        if !r.intersects(p.clip_rect()) {
-            continue;
-        }
-        let start = p.add(egui::Shape::Noop);
-        if let Some(tex) = crate::floating_pictures::texture(p.ctx(), doc, im, r) {
-            p.image(tex.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-        } else {
-            p.rect_filled(r, 0.0, Tokens::get(p.ctx()).sheet_track);
-        }
-        done(start, r);
-    }
-    for (ci, ch) in sh.charts.iter().enumerate() {
-        let r = anchor_rect(geo, sh, &ch.anchor);
-        if !r.intersects(p.clip_rect()) {
-            continue;
-        }
-        let start = p.add(egui::Shape::Noop);
-        // Soft shadow + white card.
-        p.rect_filled(r.translate(vec2(0.0, 1.5)), 2.0, Color32::from_black_alpha(18));
-        p.rect_filled(r, 0.0, Tokens::get(p.ctx()).grid_bg);
-        let prims = chart_prims(app, p, geo.z, wb, si, ci, ch);
-        paint_prims(&p.with_clip_rect(r.intersect(p.clip_rect())), r.min, &prims, geo.z);
-        done(start, r);
-    }
-    paint_slicers(p, geo, wb, si, sh);
     // Form controls sit above every other object.
     let hover = p.ctx().input(|i| i.pointer.hover_pos()).map(|h| geo.mirror_pos(h)).filter(|h| geo.in_cells(*h));
     for c in &sh.controls {
@@ -573,12 +599,12 @@ pub fn slicer_layout(rect: Rect, z: f32, n: usize, columns: u32) -> SlicerLayout
     SlicerLayout { header, clear, tiles }
 }
 
-fn paint_slicers(p: &Painter, geo: &Geo, wb: &Workbook, si: usize, sh: &Sheet) {
+fn paint_slicer(p: &Painter, geo: &Geo, wb: &Workbook, si: usize, sh: &Sheet, sl: &gridcraft_engine::model::Slicer) {
     let tk = theme::Tokens::get(p.ctx());
-    for sl in &sh.slicers {
+    {
         let r = anchor_rect(geo, sh, &sl.anchor);
         if !r.intersects(p.clip_rect()) {
-            continue;
+            return;
         }
         let items = gridcraft_engine::cmd::slicer::slicer_items(wb, si, sl);
         let lay = slicer_layout(r, geo.z, items.len(), sl.columns);
@@ -839,30 +865,21 @@ pub fn hit(app: &SheetApp, geo: &Geo, sh: &Sheet, p: Pos2) -> Option<(ObjRef, Re
             return Some((ObjRef::new(ObjKind::Control, c.id), r));
         }
     }
-    for sl in sh.slicers.iter().rev() {
-        let r = anchor_rect(geo, sh, &sl.anchor);
-        if r.contains(p) {
-            return Some((ObjRef::new(ObjKind::Slicer, sl.id), r));
-        }
-    }
-    for ch in sh.charts.iter().rev() {
-        let r = anchor_rect(geo, sh, &ch.anchor);
-        if r.expand(4.0).contains(p) {
-            return Some((ObjRef::new(ObjKind::Chart, ch.id), r));
-        }
-    }
-    for im in sh.images.iter().rev() {
-        let r = anchor_rect(geo, sh, &im.anchor);
-        if r.contains(p) {
-            return Some((ObjRef::new(ObjKind::Image, im.id), r));
-        }
-    }
-    for s in sh.shapes.iter().rev() {
-        let r = anchor_rect(geo, sh, &s.anchor);
-        let deg = if s.format.rotation.is_finite() { s.format.rotation } else { 0.0 };
-        if r.expand(3.0).contains(crate::frame::turn(p, r.center(), -deg)) {
-            let kind = if s.kind == ShapeKind::Equation { ObjKind::Equation } else { ObjKind::Shape };
-            return Some((ObjRef::new(kind, s.id), r));
+    // The topmost object first (the sheet's stacking order, reversed).
+    for (o, at) in sh.stacking_indexed().into_iter().rev() {
+        let found = match o.kind {
+            ObjKind::Slicer => sh.slicers.get(at).map(|x| anchor_rect(geo, sh, &x.anchor)).filter(|r| r.contains(p)),
+            ObjKind::Chart => sh.charts.get(at).map(|x| anchor_rect(geo, sh, &x.anchor)).filter(|r| r.expand(4.0).contains(p)),
+            ObjKind::Image => sh.images.get(at).map(|x| anchor_rect(geo, sh, &x.anchor)).filter(|r| r.contains(p)),
+            ObjKind::Shape | ObjKind::Equation => sh.shapes.get(at).and_then(|s| {
+                let r = anchor_rect(geo, sh, &s.anchor);
+                let deg = if s.format.rotation.is_finite() { s.format.rotation } else { 0.0 };
+                r.expand(3.0).contains(crate::frame::turn(p, r.center(), -deg)).then_some(r)
+            }),
+            ObjKind::Control => None,
+        };
+        if let Some(r) = found {
+            return Some((o, r));
         }
     }
     None

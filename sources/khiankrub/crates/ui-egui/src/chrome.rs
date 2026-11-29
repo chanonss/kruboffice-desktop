@@ -423,7 +423,7 @@ pub fn title_bar(app: &mut WordApp, ui: &mut Ui) {
             left,
             right: 10,
             top: krub_icons::chrome::ONE_BAR_GAP as i8,
-            bottom: 0,
+            bottom: krub_icons::chrome::ONE_BAR_FOOT as i8,
         }))
         .show(ui, |ui| {
             crate::theme::band_ui(ui);

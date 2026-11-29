@@ -34,6 +34,15 @@ pub fn specs() -> Vec<CommandSpec> {
             always,
             options
         ),
+        cmd!(
+            noundo "options.defaultFont",
+            "Default Font",
+            ["File", "Options"],
+            None,
+            "{name?, size?: 1–409} → {name, size}: the font and size new workbooks start in (File › Options › General); left out keeps it, {} returns it. Open workbooks keep their fonts",
+            always,
+            default_font
+        ),
         cmd!(noundo "window.activate", "Switch Window", ["Window"], None, "{window} | {doc} | {index} (a window id, a workbook id, or the workbook's position in the list)", has_doc, activate_window),
         cmd!(noundo "window.close", "Close Window", ["Window"], None, "{window?, doc?, force?: bool} → {closed, document}: closes a window (the active one by default); its workbook closes with its last window, asking first when it has unsaved changes unless `force`", has_doc, close_window),
         cmd!(query "window.list", "Windows", ["Window"], None, "{} → [{window, doc, index, title, dirty, active, hidden}]", always, |s, _| Ok(s.window_list())),
@@ -324,6 +333,30 @@ fn options(s: &mut Session, _: &Json) -> Result<Json> {
         json!({"mode": mode, "iterative": c.iterative, "maxIterations": c.max_iterations, "maxChange": c.max_change, "precisionAsDisplayed": c.precision_as_displayed})
     });
     Ok(json!({"calculation": calculation}))
+}
+
+fn default_font(s: &mut Session, p: &Json) -> Result<Json> {
+    let name = match p.get("name").filter(|v| !v.is_null()) {
+        Some(v) => {
+            let name = v.as_str().and_then(crate::default_font_name).ok_or_else(|| bad("options.defaultFont", "`name` must be a font name"))?;
+            Some(name.to_string())
+        }
+        None => None,
+    };
+    let size = match p.get("size").filter(|v| !v.is_null()) {
+        Some(v) => {
+            Some(v.as_f64().and_then(crate::default_font_size).ok_or_else(|| bad("options.defaultFont", "The number must be between 1 and 409."))?)
+        }
+        None => None,
+    };
+    if let Some(name) = name {
+        s.prefs.default_font = name;
+    }
+    if let Some(size) = size {
+        s.prefs.default_font_size = size;
+    }
+    let (name, size) = s.prefs.new_workbook_font();
+    Ok(json!({"name": name, "size": size}))
 }
 
 fn activate_window(s: &mut Session, p: &Json) -> Result<Json> {

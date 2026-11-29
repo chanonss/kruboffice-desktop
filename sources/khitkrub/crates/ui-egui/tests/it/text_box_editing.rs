@@ -140,13 +140,19 @@ fn drag(h: &mut Harness, from: Pos2, to: Pos2) {
 }
 
 #[test]
-fn escape_discards_text_and_the_box_still_moves_and_resizes() {
+fn escape_keeps_text_and_the_box_still_moves_and_resizes() {
     let (mut h, id) = fixture();
     edit_box(&mut h, id);
-    replace(&mut h, "discard this edit");
+    replace(&mut h, "kept by Esc");
+    // Esc ends typing and keeps the text, with the box still selected, as in Excel.
     key(&mut h, Key::Escape, Modifiers::NONE);
-    assert_eq!(shape(&h, id).text, ORIGINAL);
+    assert!(h.state().text_box_editor.is_none());
+    assert_eq!(shape(&h, id).text, "kept by Esc");
+    assert_eq!(h.state().selected_object.map(|o| o.id), Some(id));
     assert_cell_unchanged(&h);
+    // Undo takes it back in one step.
+    h.state_mut().run("edit.undo", json!({})).unwrap();
+    assert_eq!(shape(&h, id).text, ORIGINAL);
     h.run_steps(30);
 
     let before = shape_rect(&h, id);
@@ -168,7 +174,7 @@ fn escape_discards_text_and_the_box_still_moves_and_resizes() {
     h.run_steps(2);
     assert_eq!(h.state().text_box_editor.as_ref().unwrap().text, "Offscreen draft");
     key(&mut h, Key::Escape, Modifiers::NONE);
-    assert_eq!(shape(&h, id).text, ORIGINAL);
+    assert_eq!(shape(&h, id).text, "Offscreen draft");
     assert_cell_unchanged(&h);
 }
 
@@ -232,5 +238,100 @@ fn protected_sheet_refuses_to_open_the_text_box_editor() {
     assert!(h.state().text_box_editor.is_none(), "a protected sheet's text box must not open an editor");
     assert!(h.state().message.as_ref().is_some_and(|(_, m)| m.contains("protected sheet")));
     assert_eq!(shape(&h, id).text, ORIGINAL);
+    assert_cell_unchanged(&h);
+}
+
+fn cell_font(h: &Harness) -> (String, f32) {
+    let d = h.state().session.doc().unwrap();
+    let f = &d.wb.styles.get(d.wb.active().unwrap().style_id(at("B2"))).font;
+    (f.name.clone(), f.size)
+}
+
+#[test]
+/// Home › Font with a text box selected, after typing in it, changes the box's typeface and size
+/// (both, one after the other) and leaves the cell under it alone (owner, 2026-11-28).
+fn home_font_and_size_format_the_selected_text_box() {
+    let (mut h, id) = fixture();
+    let cell = cell_font(&h);
+    edit_box(&mut h, id);
+    replace(&mut h, "Hello there");
+    // The ribbon click lands outside the box: the draft is kept, the box stays selected.
+    let outside = cell_center(&h, "J15");
+    click(&mut h, outside);
+    h.state_mut().selected_object = Some(gridcraft_engine::model::ObjRef::new(gridcraft_engine::model::ObjKind::Shape, id));
+    h.state_mut().run("home.fontName", json!({"name": "TH Sarabun New"})).unwrap();
+    h.state_mut().run("home.fontSize", json!({"size": 24})).unwrap();
+    h.state_mut().run("home.bold", json!({})).unwrap();
+    h.state_mut().run("home.increaseFontSize", json!({})).unwrap();
+    h.run_steps(2);
+    let f = &shape(&h, id).format;
+    assert_eq!((f.font.as_deref(), f.font_size, f.bold), (Some("TH Sarabun New"), Some(28.0), true));
+    assert_eq!(shape(&h, id).text, "Hello there");
+    assert_eq!(cell_font(&h), cell, "the cell under the box keeps its font");
+    // With no object selected the same buttons format cells again.
+    h.state_mut().selected_object = None;
+    h.state_mut().session.execute("selection.set", json!({"cell": "B2"})).unwrap();
+    h.state_mut().run("home.fontSize", json!({"size": 18})).unwrap();
+    assert_eq!(cell_font(&h).1, 18.0);
+    assert_eq!(shape(&h, id).format.font_size, Some(28.0));
+}
+
+#[test]
+/// A rectangle takes typed text on a double-click, and Home › Font formats it like a text box's.
+fn shapes_take_typed_text_and_its_font() {
+    let (mut h, _) = fixture();
+    let rect = h.state_mut().session.execute("insert.shape", json!({"kind": "rectangle", "at": "F4", "width": 200, "height": 100})).unwrap()["shape"]
+        .as_u64()
+        .unwrap() as u32;
+    h.run_steps(2);
+    edit_box(&mut h, rect);
+    assert_eq!(h.state().text_box_editor.as_ref().map(|ed| ed.id), Some(rect), "double-clicking a shape edits its text");
+    event(&mut h, Event::Text("Text in a shape".into()));
+    let outside = cell_center(&h, "J20");
+    click(&mut h, outside);
+    assert_eq!(shape(&h, rect).text, "Text in a shape");
+    h.state_mut().selected_object = Some(gridcraft_engine::model::ObjRef::new(gridcraft_engine::model::ObjKind::Shape, rect));
+    h.state_mut().run("home.fontName", json!({"name": "Sarabun"})).unwrap();
+    h.state_mut().run("home.fontSize", json!({"size": 20})).unwrap();
+    let f = &shape(&h, rect).format;
+    assert_eq!((f.font.as_deref(), f.font_size), (Some("Sarabun"), Some(20.0)));
+}
+
+#[test]
+/// Typing with a text box selected (not open for typing) adds the text to the box, as in Excel,
+/// not to the active cell behind it (owner, 2026-11-28).
+fn typing_on_a_selected_box_types_into_it() {
+    let (mut h, id) = fixture();
+    h.state_mut().selected_object = Some(gridcraft_engine::model::ObjRef::new(gridcraft_engine::model::ObjKind::Shape, id));
+    h.run_steps(2);
+    event(&mut h, Event::Text("X".into()));
+    assert_eq!(h.state().text_box_editor.as_ref().map(|ed| ed.text.as_str()), Some("First line\nSecond lineX"));
+    event(&mut h, Event::Text("Y".into()));
+    let outside = cell_center(&h, "J15");
+    click(&mut h, outside);
+    assert_eq!(shape(&h, id).text, "First line\nSecond lineXY", "the caret stayed after the typed text");
+    assert_cell_unchanged(&h);
+}
+
+#[test]
+/// A double-click on a box that is not selected, with a key typed straight after it, adds the key
+/// after the text: the key is not lost, and the word under the pointer is not selected and
+/// replaced (owner, 2026-11-28).
+fn fast_double_click_then_typing_appends_to_the_text() {
+    let (mut h, id) = fixture();
+    h.state_mut().selected_object = None;
+    h.run_steps(45);
+    let p = shape_rect(&h, id).min + vec2(20.0, 8.0);
+    pointer(&mut h, p, true);
+    pointer(&mut h, p, false);
+    pointer(&mut h, p, true);
+    h.input_mut().events.push(Event::PointerButton { pos: p, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+    h.input_mut().events.push(Event::Text("Z".into()));
+    h.step();
+    h.run_steps(2);
+    assert_eq!(h.state().text_box_editor.as_ref().map(|ed| ed.text.as_str()), Some("First line\nSecond lineZ"));
+    let outside = cell_center(&h, "J15");
+    click(&mut h, outside);
+    assert_eq!(shape(&h, id).text, "First line\nSecond lineZ");
     assert_cell_unchanged(&h);
 }

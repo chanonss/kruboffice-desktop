@@ -2,6 +2,7 @@
 //! autocomplete and argument hints.
 
 use gridcraft_engine::core::{CellRef, RangeRef};
+use gridcraft_engine::model::{Color, Font, RichText, RunFont, Underline};
 
 /// How many distinct reference colours a formula cycles through (`Tokens::ref_colors`).
 pub const REF_COLOR_COUNT: usize = 8;
@@ -62,6 +63,79 @@ pub struct EditState {
     /// Python mode: the text is a Python cell's code, edited in the formula bar's code editor and
     /// committed with Ctrl+Enter (Cmd+Enter on macOS) through `python.set`.
     pub python: bool,
+    /// Rich text: the look of each character of `fmt_text` (some bold, some italic…), as
+    /// differences from the cell's own font. `None` while the text is plain.
+    pub fmts: Option<Vec<RunFont>>,
+    /// The text `fmts` was last matched to: typing since then is spliced in by [`Self::sync_fmts`].
+    pub fmt_text: String,
+    /// The look the next typed characters get (Bold with nothing selected), until the caret moves.
+    pub pending: Option<RunFont>,
+    /// The runs were changed: committing an otherwise untouched draft still writes them.
+    pub fmt_dirty: bool,
+}
+
+/// Which part of a character's look a Bold, Italic, Underline or Strikethrough toggle changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CharToggle {
+    Bold,
+    Italic,
+    Underline,
+    Strike,
+}
+
+impl CharToggle {
+    /// The toggle a Home › Font command makes while editing text, if it is one.
+    pub fn for_command(id: &str) -> Option<CharToggle> {
+        match id {
+            "home.bold" => Some(CharToggle::Bold),
+            "home.italic" => Some(CharToggle::Italic),
+            "home.underline" => Some(CharToggle::Underline),
+            "home.strikethrough" => Some(CharToggle::Strike),
+            _ => None,
+        }
+    }
+
+    fn get(self, f: &RunFont, base: &Font) -> bool {
+        match self {
+            CharToggle::Bold => f.bold.unwrap_or(base.bold),
+            CharToggle::Italic => f.italic.unwrap_or(base.italic),
+            CharToggle::Underline => f.underline.unwrap_or(base.underline) != Underline::None,
+            CharToggle::Strike => f.strike.unwrap_or(base.strike),
+        }
+    }
+
+    /// Sets the part to `on`, stating it only where it differs from the cell's own font.
+    fn set(self, f: &mut RunFont, base: &Font, on: bool) {
+        match self {
+            CharToggle::Bold => f.bold = (on != base.bold).then_some(on),
+            CharToggle::Italic => f.italic = (on != base.italic).then_some(on),
+            CharToggle::Underline => {
+                let u = if on { if base.underline == Underline::None { Underline::Single } else { base.underline } } else { Underline::None };
+                f.underline = (u != base.underline).then_some(u);
+            }
+            CharToggle::Strike => f.strike = (on != base.strike).then_some(on),
+        }
+    }
+}
+
+fn color_json(c: gridcraft_engine::model::Color) -> serde_json::Value {
+    use gridcraft_engine::model::Color;
+    match c {
+        Color::Auto => "auto".into(),
+        Color::Rgb(rgb) => format!("#{rgb:06X}").into(),
+        Color::Theme(t, tint) => serde_json::json!({"theme": t, "tint": f64::from(tint) / 1000.0}),
+    }
+}
+
+fn underline_json(u: Underline) -> serde_json::Value {
+    match u {
+        Underline::None => "none",
+        Underline::Single => "single",
+        Underline::Double => "double",
+        Underline::SingleAccounting => "singleAccounting",
+        Underline::DoubleAccounting => "doubleAccounting",
+    }
+    .into()
 }
 
 /// A digest of the order of `wb`'s sheets by identity: it changes when a sheet is inserted,
@@ -100,7 +174,180 @@ impl EditState {
             completion: None,
             original,
             python: false,
+            fmts: None,
+            fmt_text: String::new(),
+            pending: None,
+            fmt_dirty: false,
         }
+    }
+
+    /// Starts the draft with the cell's rich text runs, when they fit its text.
+    pub fn with_runs(mut self, rich: Option<&RichText>) -> EditState {
+        if let Some(per) = rich.and_then(|r| r.per_char(&self.text)) {
+            self.fmts = Some(per);
+            self.fmt_text = self.text.clone();
+        }
+        self
+    }
+
+    /// Whether the draft can have rich text: plain text, not a formula or Python code.
+    pub fn can_format_chars(&self) -> bool {
+        !self.python && !self.is_formula()
+    }
+
+    /// Matches `fmts` to the text after typing: the characters that changed between the common
+    /// start and end are replaced, and new ones take the pending look, or the look of the
+    /// character before them (of the one after, at the start), as typing does in Excel.
+    pub fn sync_fmts(&mut self) {
+        if self.fmts.is_none() && self.pending.is_none() {
+            return;
+        }
+        if self.text == self.fmt_text && self.fmts.is_some() {
+            return;
+        }
+        let old: Vec<char> = self.fmt_text.chars().collect();
+        let new: Vec<char> = self.text.chars().collect();
+        let mut fmts = self.fmts.take().unwrap_or_else(|| vec![RunFont::default(); old.len()]);
+        fmts.resize(old.len(), RunFont::default());
+        let prefix = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+        let max_suffix = old.len().min(new.len()) - prefix;
+        let suffix = old.iter().rev().zip(new.iter().rev()).take(max_suffix).take_while(|(a, b)| a == b).count();
+        let removed = old.len() - prefix - suffix;
+        let inserted = new.len() - prefix - suffix;
+        let look = match &self.pending {
+            Some(p) => p.clone(),
+            None => prefix.checked_sub(1).and_then(|i| fmts.get(i)).or_else(|| fmts.get(prefix)).cloned().unwrap_or_default(),
+        };
+        fmts.splice(prefix..prefix + removed, std::iter::repeat_n(look, inserted));
+        if inserted > 0 {
+            self.fmt_dirty = true;
+        }
+        self.fmts = Some(fmts);
+        self.fmt_text = self.text.clone();
+    }
+
+    /// Toggles `part` on the selected characters (all bold unless they all are already), or, with
+    /// nothing selected, for the characters typed next. `base` is the cell's own font. Returns
+    /// whether the draft took the toggle (it is text, not a formula).
+    pub fn toggle_chars(&mut self, part: CharToggle, base: &Font) -> bool {
+        if !self.can_format_chars() {
+            return false;
+        }
+        self.sync_fmts();
+        let (a, b) = (self.anchor.min(self.caret), self.anchor.max(self.caret));
+        let len = self.text.chars().count();
+        if a == b || a >= len {
+            let mut look = self
+                .pending
+                .clone()
+                .unwrap_or_else(|| self.fmts.as_ref().and_then(|f| a.checked_sub(1).and_then(|i| f.get(i))).cloned().unwrap_or_default());
+            let on = !part.get(&look, base);
+            part.set(&mut look, base, on);
+            if self.fmts.is_none() {
+                self.fmt_text = self.text.clone();
+            }
+            self.pending = Some(look);
+            return true;
+        }
+        let fmts = self.fmts.get_or_insert_with(|| vec![RunFont::default(); len]);
+        fmts.resize(len, RunFont::default());
+        self.fmt_text = self.text.clone();
+        let b = b.min(len);
+        let on = !fmts.get(a..b).is_some_and(|sel| sel.iter().all(|f| part.get(f, base)));
+        for f in fmts.get_mut(a..b).into_iter().flatten() {
+            part.set(f, base, on);
+        }
+        self.fmt_dirty = true;
+        true
+    }
+
+    /// Gives the selected characters (or, with nothing selected, the ones typed next) the font
+    /// colour `color`; `base` is the cell's own font. Returns whether the draft took it (it is text,
+    /// not a formula).
+    pub fn color_chars(&mut self, color: Color, base: &Font) -> bool {
+        self.restyle_chars(|f| f.color = (color != base.color).then_some(color))
+    }
+
+    /// Applies `change` to the look of the selected characters, or of the ones typed next when
+    /// nothing is selected.
+    fn restyle_chars(&mut self, change: impl Fn(&mut RunFont)) -> bool {
+        if !self.can_format_chars() {
+            return false;
+        }
+        self.sync_fmts();
+        let (a, b) = (self.anchor.min(self.caret), self.anchor.max(self.caret));
+        let len = self.text.chars().count();
+        if a == b || a >= len {
+            let mut look = self
+                .pending
+                .clone()
+                .unwrap_or_else(|| self.fmts.as_ref().and_then(|f| a.checked_sub(1).and_then(|i| f.get(i))).cloned().unwrap_or_default());
+            change(&mut look);
+            if self.fmts.is_none() {
+                self.fmt_text = self.text.clone();
+            }
+            self.pending = Some(look);
+            return true;
+        }
+        let fmts = self.fmts.get_or_insert_with(|| vec![RunFont::default(); len]);
+        fmts.resize(len, RunFont::default());
+        self.fmt_text = self.text.clone();
+        for f in fmts.get_mut(a..b.min(len)).into_iter().flatten() {
+            change(f);
+        }
+        self.fmt_dirty = true;
+        true
+    }
+
+    /// The look of each character, for drawing: `fmts` stretched to the text, so a character typed
+    /// this frame (before [`Self::sync_fmts`]) draws like its neighbour. `None` for plain text.
+    pub fn char_looks(&self) -> Option<Vec<RunFont>> {
+        if !self.can_format_chars() {
+            return None;
+        }
+        let fmts = self.fmts.as_ref()?;
+        let n = self.text.chars().count();
+        let mut out = fmts.clone();
+        let last = out.last().cloned().unwrap_or_default();
+        out.resize(n, last);
+        Some(out)
+    }
+
+    /// The runs `committed` (the draft's text, or the completion it was extended to) is entered
+    /// with, as `cell.set` takes them; `None` for plain text or a formula.
+    pub fn runs_json(&mut self, committed: &str) -> Option<serde_json::Value> {
+        self.sync_fmts();
+        if !self.can_format_chars() {
+            return None;
+        }
+        let mut fmts = self.fmts.clone()?;
+        let n = committed.chars().count();
+        let last = fmts.last().cloned().unwrap_or_default();
+        fmts.resize(n, last);
+        let rich = RichText::from_chars(&fmts)?;
+        let runs: Vec<serde_json::Value> = rich
+            .runs
+            .iter()
+            .map(|r| {
+                let mut o = serde_json::to_value(&r.font).unwrap_or_else(|_| serde_json::json!({}));
+                if let Some(m) = o.as_object_mut() {
+                    m.insert("len".into(), r.len.into());
+                    // `cell.set` names a run's face `font`; the colour goes as a hex string.
+                    if let Some(name) = m.remove("name") {
+                        m.insert("font".into(), name);
+                    }
+                    if let Some(c) = r.font.color {
+                        m.insert("color".into(), color_json(c));
+                    }
+                    if let Some(u) = r.font.underline {
+                        m.insert("underline".into(), underline_json(u));
+                    }
+                    m.remove("vert");
+                }
+                o
+            })
+            .collect();
+        Some(serde_json::Value::Array(runs))
     }
 
     /// An edit of a cell's Python code, in the formula bar.

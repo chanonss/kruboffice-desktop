@@ -9,6 +9,8 @@ use gridcraft_engine::{
 use gridcraft_ui_egui::SheetApp;
 use serde_json::json;
 
+mod host_fonts;
+
 type Harness = egui_kittest::Harness<'static, SheetApp>;
 
 fn app(text: &str, order: &str, sheet_rtl: bool) -> Harness {
@@ -28,7 +30,7 @@ fn app(text: &str, order: &str, sheet_rtl: bool) -> Harness {
         },
         SheetApp::new(session, Default::default()),
     );
-    h.run_steps(4);
+    host_fonts::settle(&mut h);
     h
 }
 

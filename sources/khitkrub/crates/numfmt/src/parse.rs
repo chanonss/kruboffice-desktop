@@ -149,6 +149,12 @@ pub(crate) struct Section {
     /// Date sections: has `AM/PM` or `A/P`, so hours show on the 12-hour clock.
     pub ampm: bool,
     pub calendar: Calendar,
+    /// Date sections: Excel's Thai Buddhist calendar (calendar `07` in a locale tag,
+    /// `[$-107041E]`), under which `yyyy`/`yy` show the Buddhist Era year, as `bbbb`/`bb` do.
+    pub year_be: bool,
+    /// Date sections: Thai digits (number system `0D` in a locale tag, `[$-D07041E]`), so the
+    /// numbers a date shows read ๑๖ พ.ค. ๖๘.
+    pub thai_digits: bool,
     /// Excel rejects the whole code because of this section: a `B` and digit that is not a
     /// calendar prefix, or a prefix before a number format (`B20.00`).
     pub invalid: bool,
@@ -289,6 +295,10 @@ struct Raw {
     invalid: bool,
     /// A Thai locale tag: dates show Thai month and day names (unless the section is Hijri).
     thai: bool,
+    /// Locale tag calendar `07`: Thai Buddhist, `yyyy` shows the Buddhist Era.
+    year_be: bool,
+    /// Locale tag number system `0D`: Thai digits.
+    thai_digits: bool,
 }
 
 /// Where a section's body starts: after its leading `[...]` tags, read as `tokenize` reads them.
@@ -310,8 +320,18 @@ fn after_leading_brackets(cs: &[char]) -> (usize, bool) {
 
 fn tokenize(src: &str) -> Raw {
     let cs: Vec<char> = src.chars().collect();
-    let mut raw =
-        Raw { toks: Vec::new(), color: None, cond: None, currency: false, calendar: Calendar::Gregorian, prefix: None, invalid: false, thai: false };
+    let mut raw = Raw {
+        toks: Vec::new(),
+        color: None,
+        cond: None,
+        currency: false,
+        calendar: Calendar::Gregorian,
+        prefix: None,
+        invalid: false,
+        thai: false,
+        year_be: false,
+        thai_digits: false,
+    };
     let toks = &mut raw.toks;
     // With no `]` at or after a `[`, that `[` is a literal; checking this once keeps the scan linear.
     let last_close = cs.iter().rposition(|&c| c == ']');
@@ -385,7 +405,15 @@ fn tokenize(src: &str) -> Raw {
                 if let Some(p) = close {
                     let content: String = cs.get(i + 1..i + 1 + p).unwrap_or(&[]).iter().collect();
                     bracket(
-                        &mut RawParts { toks, color: &mut raw.color, cond: &mut raw.cond, currency: &mut raw.currency, thai: &mut raw.thai },
+                        &mut RawParts {
+                            toks,
+                            color: &mut raw.color,
+                            cond: &mut raw.cond,
+                            currency: &mut raw.currency,
+                            thai: &mut raw.thai,
+                            year_be: &mut raw.year_be,
+                            thai_digits: &mut raw.thai_digits,
+                        },
                         &content,
                     );
                     i += p + 2;
@@ -491,6 +519,10 @@ struct RawParts<'a> {
     currency: &'a mut bool,
     /// A Thai locale tag (`[$-th-TH]`, `[$-41E]`).
     thai: &'a mut bool,
+    /// Calendar `07` (Thai Buddhist) in the tag.
+    year_be: &'a mut bool,
+    /// Number system `0D` (Thai digits) in the tag.
+    thai_digits: &'a mut bool,
 }
 
 /// Handles the content of a `[...]` tag.
@@ -515,6 +547,20 @@ fn bracket(p: &mut RawParts<'_>, content: &str) {
             if locale == "th" || locale.starts_with("th-") || lcid == Some(0x041E) {
                 *p.thai = true;
             }
+        }
+        // Excel's number system and calendar: the high bytes of a hex LCID (`[$-D07041E]`:
+        // number system 0D, calendar 07, locale 041E) or the hex after a comma (`[$-th-TH,D07]`).
+        let lcid_hi = body
+            .split('-')
+            .nth(1)
+            .map(|l| l.split(',').next().unwrap_or(""))
+            .filter(|l| l.len() > 4)
+            .and_then(|l| u32::from_str_radix(l, 16).ok())
+            .map(|n| n >> 16);
+        let comma = body.split_once(',').and_then(|(_, c)| u32::from_str_radix(c.trim(), 16).ok());
+        if let Some(hi) = comma.or(lcid_hi) {
+            *p.year_be |= hi & 0xFF == 0x07;
+            *p.thai_digits |= (hi >> 8) & 0xFF == 0x0D;
         }
         let sym = body.split('-').next().unwrap_or("");
         if !sym.is_empty() {
@@ -543,7 +589,7 @@ fn date_part(t: &Tok) -> Option<DatePart> {
 }
 
 fn analyze(raw: Raw) -> Section {
-    let Raw { toks, color, cond, currency, calendar, prefix, invalid, thai: _ } = raw;
+    let Raw { toks, color, cond, currency, calendar, prefix, invalid, thai: _, year_be, thai_digits } = raw;
     let is_date = toks.iter().any(|t| matches!(t, Tok::Date(_)));
     let has_general = toks.iter().any(|t| matches!(t, Tok::General));
     let mut sec = Section {
@@ -564,6 +610,8 @@ fn analyze(raw: Raw) -> Section {
         needs_date: false,
         ampm: false,
         calendar,
+        year_be: year_be && calendar != Calendar::Hijri,
+        thai_digits,
         invalid,
     };
     if is_date {

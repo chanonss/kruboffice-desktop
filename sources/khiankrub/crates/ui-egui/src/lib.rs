@@ -911,6 +911,8 @@ impl WordApp {
             }
         }
         self.session.prefs = std::mem::take(&mut self.ui.editing);
+        // The blank document made before the preferences were read starts in the saved default font.
+        self.session.apply_default_font_to_blank();
         // The saved dictionaries folder (#1063) is searched from the start.
         if let Some(f) = self.session.prefs.dictionaries_folder.as_deref() {
             wordcraft_engine::cmd::options::use_dictionaries_folder(Some(f));
@@ -5944,7 +5946,7 @@ mod tests {
     #[test]
     fn the_print_button_shows_only_with_a_print_hook() {
         use egui_kittest::kittest::Queryable;
-        const BLURB: &str = "Send the document straight to the system print dialog, or save a copy in another format below.";
+        const BLURB: &str = "The printer and two-sided printing are chosen in the system print dialog.";
         for hook in [false, true] {
             let printed = std::rc::Rc::new(std::cell::Cell::new(0));
             let mut a = app();
@@ -5969,7 +5971,7 @@ mod tests {
             }
             assert!(h.state().ui.backstage && h.state().ui.backstage_page == "print", "the Print page is open");
             assert_eq!(h.query_by_label(BLURB).is_some(), hook, "hook {hook}: the Print button's blurb");
-            assert!(h.query_by_label("PDF document (*.pdf)").is_some(), "hook {hook}: the page rendered its export choices");
+            assert!(h.query_by_label("Word document (*.docx)").is_some(), "hook {hook}: the page rendered its Save a copy as list");
             if hook {
                 // The page's own Print button (the backstage list has a Print entry too): the last.
                 let buttons: Vec<_> = h.query_all(egui_kittest::kittest::By::new().role(egui::accesskit::Role::Button).label("Print")).collect();

@@ -641,6 +641,40 @@ fn format_cells_draws_its_labels_in_the_interface_language() {
     assert!(h.query_by_label("Scientific").is_some(), "English is unchanged");
 }
 
+/// Owner, 2026-11-28: Format Cells' "Thai Date" category lists the Thai date styles with the
+/// cell's own date (16 พ.ค. 68…), and Thai digits switches to Excel's Thai-digit code.
+#[test]
+fn format_cells_thai_date_category_lists_the_thai_styles() {
+    // The styles are Thai text: the strict harness draws it only with the pinned craft-fonts
+    // input (the engine's own tests check the codes either way).
+    if !gridcraft_ui_egui::theme::craft_fonts_loaded() {
+        return;
+    }
+    let mut h = harness(blank());
+    // 16 May 2025.
+    h.state_mut().run("cell.set", json!({"cell": "A1", "input": "45793"})).unwrap();
+    h.state_mut().open_dialog("formatCells", json!({"tab": "Number"}));
+    h.run_steps(2);
+    let num_fmt = |h: &egui_kittest::Harness<'static, SheetApp>| h.state().dialog.as_ref().unwrap().values["style"]["num_fmt"].clone();
+    h.get_by_label("Thai Date").click();
+    h.run_steps(2);
+    assert_eq!(num_fmt(&h), json!("[$-th-TH]d mmm bb"), "the category starts on 16 พ.ค. 68");
+    h.get_by_label("16 พ.ค. 2568").click();
+    h.run_steps(2);
+    assert_eq!(num_fmt(&h), json!("[$-th-TH]d mmm bbbb"));
+    assert!(h.query_by_label("วันศุกร์ที่ 16 พฤษภาคม พ.ศ. 2568").is_some(), "every style shows the cell's date");
+    h.get_by_label("Thai digits").click();
+    h.run_steps(2);
+    assert_eq!(num_fmt(&h), json!("[$-D07041E]d mmm yyyy"), "Thai digits keep the style");
+    assert!(h.query_by_label("๑๖ พ.ค. ๖๘").is_some(), "the list shows Thai digits");
+    // The category list's General: the ribbon's number format box says General too.
+    let column = h.get_by_label("Thai Date").rect();
+    h.query_all_by_label("General").find(|n| column.x_range().contains(n.rect().center().x)).unwrap().click();
+    h.run_steps(2);
+    assert_eq!(num_fmt(&h), json!("General"), "another category leaves the Thai list");
+    assert!(h.query_by_label("Thai digits").is_none());
+}
+
 #[test]
 fn name_manager_new_and_edit_open_the_name_dialog_and_come_back() {
     // #238: New… in the Name Manager did nothing (the manager put itself back over the dialog it

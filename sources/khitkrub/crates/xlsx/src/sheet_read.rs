@@ -574,6 +574,7 @@ fn read_row(cx: &mut Ctx<'_>, sheet: &mut Sheet, st: &mut RowState, row: &El) ->
 fn read_cell(cx: &mut Ctx<'_>, sheet: &mut Sheet, st: &mut RowState, c: &El, pos: CellRef) {
     let style = cx.style(c.attr_u32("s"));
     let v = c.child("v").map(|v| v.text.as_str());
+    let rich = read_cell_runs(cx, c, v, style);
     let value = match c.attr("t").unwrap_or("n") {
         "s" => match v.and_then(|v| v.trim().parse::<usize>().ok()) {
             Some(i) => match cx.sst.get(i) {
@@ -685,7 +686,23 @@ fn read_cell(cx: &mut Ctx<'_>, sheet: &mut Sheet, st: &mut RowState, c: &El, pos
     {
         sheet.spill_ranges.insert(pos, *r);
     }
-    sheet.cells.set(pos, Cell { value, formula: formula.map(Arc::new), style, py });
+    let rich = if formula.is_none() && py.is_none() && matches!(value, Value::Text(_)) { rich } else { None };
+    sheet.cells.set(pos, Cell { value, formula: formula.map(Arc::new), style, py, rich });
+}
+
+/// The rich text runs of a string cell (a shared string's or an inline string's), as differences
+/// from the cell's own font.
+fn read_cell_runs(cx: &Ctx<'_>, c: &El, v: Option<&str>, style: gridcraft_model::StyleId) -> Option<Arc<gridcraft_model::RichText>> {
+    let base = &cx.styles.get(style).font;
+    let rich = match c.attr("t") {
+        Some("s") => {
+            let i = v.and_then(|v| v.trim().parse::<usize>().ok())?;
+            crate::rich::cell_runs(cx.sst_rich.get(&i)?, base)
+        }
+        Some("inlineStr") => crate::rich::cell_runs(&crate::rich::read_runs(c.child("is")?, &cx.palette)?, base),
+        _ => None,
+    };
+    rich.map(Arc::new)
 }
 
 fn read_formula(cx: &mut Ctx<'_>, st: &mut RowState, f: &El, pos: CellRef, dynamic: bool) -> Option<Formula> {
@@ -938,6 +955,7 @@ mod tests {
             pkg,
             report: Default::default(),
             sst: vec![],
+            sst_rich: Default::default(),
             phonetics: vec![],
             xf_map: vec![],
             dxfs: vec![],

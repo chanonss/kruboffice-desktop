@@ -1411,10 +1411,12 @@ fn preferences_general(app: &mut SlideApp, ui: &mut Ui) {
         let label = ui.label(tl!("Mouse pointer:"));
         let current = app.ui.pointer;
         current.preview(ui, 20.0);
+        let width = crate::pointer::picker_width(ui, 20.0, crate::pointer::Pointer::ALL.map(|p| tl!(p.label())));
         craft_ui::ComboBox::from_id_salt("mouse_pointer")
-            .width(220.0)
+            .width(width)
             .selected_text(tl!(current.label()))
             .show_ui(ui, |ui| {
+                ui.set_min_width(ui.available_width());
                 for p in crate::pointer::Pointer::ALL {
                     let row = ui.horizontal(|ui| {
                         p.preview(ui, 20.0);
@@ -1448,6 +1450,37 @@ fn preferences_general(app: &mut SlideApp, ui: &mut Ui) {
         // unnamed input in egui 0.37's accessibility tree.
         let _ = ui.add(egui::TextEdit::singleline(&mut app.session.prefs.author)).labelled_by(label.id);
     });
+    ui.add_space(8.0);
+    options_section(ui, "When creating new presentations");
+    default_font_picker(app, ui);
+}
+
+/// The font new blank presentations are written in (`options.defaultFont`): their theme's heading
+/// and body fonts. The first entry keeps each theme's own (TH Sarabun New on the web).
+fn default_font_picker(app: &mut SlideApp, ui: &mut Ui) {
+    let auto = if cfg!(target_arch = "wasm32") { "TH Sarabun New" } else { tl!("The theme's fonts") };
+    let chosen = app.session.prefs.default_font.clone();
+    let families = crate::ribbon::font_families(app);
+    ui.horizontal(|ui| {
+        let label = ui.label(tl!("Default font:"));
+        craft_ui::ComboBox::from_id_salt("default_font")
+            .width(220.0)
+            .selected_text(chosen.as_deref().unwrap_or(auto))
+            .show_ui(ui, |ui| {
+                if ui.selectable_label(chosen.is_none(), auto).clicked() {
+                    run(app, "options.defaultFont", json!({"name": "auto"}));
+                }
+                for f in &families {
+                    if ui.selectable_label(chosen.as_deref().is_some_and(|c| c.eq_ignore_ascii_case(f)), f.as_str()).clicked() {
+                        run(app, "options.defaultFont", json!({"name": f}));
+                    }
+                }
+            })
+            .response
+            .labelled_by(label.id);
+    });
+    options_note(ui, "Applies to new blank presentations. Open presentations and templates keep their own fonts.");
+    options_note(ui, "A computer without this font shows a similar one in its place.");
 }
 
 /// Proofing: what changes as you type.

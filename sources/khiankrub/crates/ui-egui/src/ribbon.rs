@@ -230,7 +230,7 @@ pub fn show_tabs(app: &mut WordApp, ui: &mut Ui) {
             left,
             right: 10,
             top: krub_icons::chrome::ONE_BAR_GAP as i8,
-            bottom: 0,
+            bottom: krub_icons::chrome::ONE_BAR_FOOT as i8,
         }))
         .show(ui, |ui| {
             // The navy band: white tab names; the active tab is a white tab joined to the ribbon
@@ -321,7 +321,9 @@ pub fn show_tabs(app: &mut WordApp, ui: &mut Ui) {
                             if active {
                                 // A tab of the ribbon's colour, from just below the strip's top
                                 // down into the ribbon, so the two read as one.
-                                let tab_r = Rect::from_min_max(pos2(r.min.x, r.min.y + 3.0), pos2(r.max.x, r.max.y + 1.0));
+                                // The row stops short of the bar's foot: reach through it.
+                                let foot = krub_icons::chrome::ONE_BAR_FOOT;
+                                let tab_r = Rect::from_min_max(pos2(r.min.x, r.min.y + 3.0), pos2(r.max.x, r.max.y + foot + 1.0));
                                 // Rounded top corners, and bottom corners that curve out into the
                                 // ribbon with the same radius: a ribbon-coloured square beside each,
                                 // with a band-coloured circle cut out of its upper outer corner.

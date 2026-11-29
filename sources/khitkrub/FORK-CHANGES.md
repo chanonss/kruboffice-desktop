@@ -6,6 +6,17 @@ Thai-speaking audience and called **คิดครับ · KhitKrub**. It foll
 the original, newest first. The original's own progress notes are in `ROADMAP.md` and `docs/`; they are not
 edited here. Each entry matches commits on the `my-changes` branch.
 
+## 2026-11-28
+
+### Bold or italic on some characters of a cell (owner, 2026-11-28)
+- While editing a text cell, Bold, Italic, Underline and Strikethrough (the ribbon buttons, or Cmd/Ctrl+B, I, U) format only the selected characters; with nothing selected they apply to the characters typed next, as in Excel. A formula draft still formats the whole cell. The in-cell editor draws the runs as they are typed (`crates/ui-egui/src/editor.rs` `EditState::{fmts, toggle_chars, sync_fmts}`, `formula_bar.rs` `char_formats`).
+- The model keeps rich text runs on a text cell (`crates/model/src/rich.rs`, `Cell::rich`): each run states only what differs from the cell's own font. A new value, a formula or a number drops them; a whole-cell font format (Bold on the cell, Format Cells) clears that part from the runs (`format.rs` `run_parts_set_by`). `cell.set` takes them as `runs: [{len, bold?, italic?, underline?, strike?, color?, size?, font?}]`.
+- `.xlsx`: runs are read from and written to shared strings as `<r><rPr>…</rPr><t>…</t></r>` (also inline strings on read), each `<rPr>` with the run's full font as Excel writes it (`crates/xlsx/src/rich.rs`).
+- Drawn in the grid (`quadrant.rs` `rich_layout`, with the underlines under the baseline) and printed/exported to PDF run by run (`print/text.rs` `draw_rich_line`); rows auto-fit a bigger run.
+- Added after the owner's test (RICH.2): Font Color while editing colours only the selected characters (`app/commands.rs` `draft_color` → `color_draft_chars`, `EditState::color_chars`). Italic now shows on the web, which has no Sarabun italic face: italic text whose face is upright is slanted when drawn (`fonts::set_upright`/`is_upright`, `theme::cell_slanted`, egui `TextFormat::italics`), in the grid, the editor and whole-cell italic alike; the PDF slants such text about 12° with the text matrix (`gridcraft_pdf::SYNTHETIC_SLANT`, `Page::slants`), also Thai from the fallback face in an italic cell, its Latin then set in the upright standard face so it slants once.
+### Font and size of text in text boxes and shapes (owner, 2026-11-28)
+- With a text box, WordArt or shape selected, Home › Font (font, size, bigger/smaller, bold, italic, font colour) formats its text instead of the cells under it (new command `shape.textFormat`). Rectangles, ellipses, triangles and the other closed shapes take typed text on a double-click, as in Excel. The in-place editor shows the text in its own font and size. A typeface is saved for Thai too (`a:cs`), and a shape's text keeps its centring and white colour in Excel.
+
 ## 2026-11-25
 
 ### Thai lists for AutoFill (owner, 2026-11-23)

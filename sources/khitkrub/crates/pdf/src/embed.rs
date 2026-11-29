@@ -190,6 +190,13 @@ impl FaceSet {
         if bold { b.or(regular) } else { regular.or(b) }
     }
 
+    /// The named family is registered but has no italic face of this weight: italic text set in it
+    /// is slanted by the text matrix instead.
+    pub fn lacks_italic(&self, name: &str, bold: bool) -> bool {
+        let key = family_key(name);
+        self.families.iter().find(|(k, _)| *k == key).is_some_and(|(_, faces)| faces.get(style_index(bold, true)).copied().flatten().is_none())
+    }
+
     /// The face of the named family closest to the style: the exact one, else the same weight
     /// upright, else the regular, else any.
     pub fn family(&self, name: &str, bold: bool, italic: bool) -> Option<usize> {

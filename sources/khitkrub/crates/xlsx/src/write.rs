@@ -87,9 +87,33 @@ impl Rels {
 /// Shared string table being built.
 #[derive(Default)]
 pub struct Sst {
-    list: Vec<String>,
+    /// Each item's text, and the `<r>` runs of a rich text item.
+    list: Vec<(String, Option<String>)>,
     map: HashMap<String, u32>,
+    /// Rich text items by their runs: the same text with other runs is another item.
+    rich: HashMap<String, u32>,
     pub count: u64,
+}
+
+/// The shared string table part (`xl/sharedStrings.xml`): plain items with their phonetic data,
+/// rich text items with their runs.
+fn shared_strings_xml(wb: &Workbook, table: &Sst) -> String {
+    // Phonetic (furigana) data is kept per string text: the table below holds each text once, so
+    // the runs of the entry with that text are written next to it (`Workbook::phonetics`).
+    let phonetics: HashMap<&str, &PhoneticString> = wb.phonetics.iter().map(|p| (p.text.as_str(), p)).collect();
+    let mut sst = format!("{XML_DECL}<sst xmlns=\"{NS_MAIN}\" count=\"{}\" uniqueCount=\"{}\">", table.count, table.list.len());
+    for (t, runs) in &table.list {
+        match runs {
+            Some(runs) => {
+                let _ = write!(sst, "<si>{runs}</si>");
+            }
+            None => {
+                let _ = write!(sst, "<si>{}</si>", crate::xml::si_body(t, phonetics.get(t.as_str()).copied()));
+            }
+        }
+    }
+    sst.push_str("</sst>");
+    sst
 }
 
 impl Sst {
@@ -99,8 +123,20 @@ impl Sst {
             return i;
         }
         let i = self.list.len() as u32;
-        self.list.push(s.to_string());
+        self.list.push((s.to_string(), None));
         self.map.insert(s.to_string(), i);
+        i
+    }
+
+    /// The item of `text` drawn with the `<r>` runs `runs` (see `crate::rich::runs_xml`).
+    pub fn index_rich(&mut self, text: &str, runs: String) -> u32 {
+        self.count += 1;
+        if let Some(&i) = self.rich.get(&runs) {
+            return i;
+        }
+        let i = self.list.len() as u32;
+        self.list.push((text.to_string(), Some(runs.clone())));
+        self.rich.insert(runs, i);
         i
     }
 }
@@ -400,14 +436,7 @@ pub fn write_xlsx_named_with(wb: &Workbook, kind: XlsxKind, book_name: Option<&s
         crate::theme::write_theme(&wb.theme).into_bytes(),
     );
     wb_rels.add("theme", "theme/theme1.xml");
-    // Phonetic (furigana) data is kept per string text: the table below holds each text once, so
-    // the runs of the entry with that text are written next to it (`Workbook::phonetics`).
-    let phonetics: HashMap<&str, &PhoneticString> = wb.phonetics.iter().map(|p| (p.text.as_str(), p)).collect();
-    let mut sst = format!("{XML_DECL}<sst xmlns=\"{NS_MAIN}\" count=\"{}\" uniqueCount=\"{}\">", out.sst.count, out.sst.list.len());
-    for t in &out.sst.list {
-        let _ = write!(sst, "<si>{}</si>", crate::xml::si_body(t, phonetics.get(t.as_str()).copied()));
-    }
-    sst.push_str("</sst>");
+    let sst = shared_strings_xml(wb, &out.sst);
     out.part("xl/sharedStrings.xml", Some("application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"), sst.into_bytes());
     wb_rels.add("sharedStrings", "sharedStrings.xml");
     if !out.cell_pictures.is_empty() {

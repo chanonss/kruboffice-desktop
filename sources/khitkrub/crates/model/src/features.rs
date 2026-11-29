@@ -738,6 +738,19 @@ impl<'de> Deserialize<'de> for PresetId {
 }
 
 impl ShapeKind {
+    /// Whether the shape carries text the user types and formats (a text box, WordArt, and the
+    /// closed shapes: rectangles, ellipses, triangles and the other standard shapes). Lines,
+    /// arrows, icons, ink and equations use `Shape::text` for something else or not at all.
+    pub fn holds_text(self) -> bool {
+        matches!(
+            self,
+            ShapeKind::TextBox | ShapeKind::WordArt | ShapeKind::Rectangle | ShapeKind::RoundedRectangle | ShapeKind::Ellipse | ShapeKind::Triangle
+        ) || matches!(self, ShapeKind::Preset(id) if !id.is_open())
+    }
+
+    /// The text size a shape's text has when it sets none, in points (as in Excel).
+    pub const DEFAULT_TEXT_SIZE: f32 = 11.0;
+
     /// The kind for DrawingML preset `name`: one of the kinds KhitKrub always had, else
     /// [`ShapeKind::Preset`] for any other standard shape (a block arrow too: KhitKrub's own
     /// `Arrow` is a line with an arrowhead). `None` for a name that isn't one.

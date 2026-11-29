@@ -6,11 +6,11 @@
 use crate::widgets::SteadyUi;
 use std::sync::Arc;
 
-use egui::{Rect, ScrollArea, Sense, Stroke, TextureHandle, Ui, pos2, vec2};
+use egui::{Align2, Rect, ScrollArea, Sense, Stroke, TextureHandle, Ui, pos2, vec2};
 use serde_json::{Value, json};
 use wordcraft_layout::DocLayout;
 
-use crate::theme::{Tokens, medium, regular};
+use crate::theme::{Tokens, medium, regular, semibold};
 use crate::{WordApp, icons};
 
 /// The Print page's settings. Not saved with the document or the UI state.
@@ -49,6 +49,8 @@ pub struct PrintSettings {
     /// The File page showing before the preview opened; closing the preview restores it, so the
     /// File tab doesn't reopen the preview. Empty when none.
     pub preview_prev_page: String,
+    /// The format chosen under "Save a copy as" (a `FORMATS` id).
+    pub export_format: String,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -81,6 +83,7 @@ impl Default for PrintSettings {
             preview_key: None,
             preview_prev_page: String::new(),
             orientation: "auto".into(),
+            export_format: "docx".into(),
         }
     }
 }
@@ -107,10 +110,10 @@ const PARITIES: [(&str, &str); 3] = [("all", "All pages in the range"), ("odd", 
 const ORIENTATIONS: [(&str, &str); 3] = [("auto", "Auto orientation"), ("portrait", "Portrait"), ("landscape", "Landscape")];
 
 /// A choice list over `(id, label)` pairs; true when the choice changed.
-fn choice(ui: &mut Ui, salt: &str, current: &mut String, items: &[(&str, &str)]) -> bool {
+fn choice(ui: &mut Ui, salt: &str, current: &mut String, items: &[(&str, &str)], width: f32) -> bool {
     let shown = items.iter().find(|(id, _)| *id == current.as_str()).map_or("", |(_, l)| *l);
     let mut changed = false;
-    egui::ComboBox::from_id_salt(salt).width(260.0).selected_text(tl!(shown)).show_ui(ui, |ui| {
+    egui::ComboBox::from_id_salt(salt).width(width).selected_text(tl!(shown)).show_ui(ui, |ui| {
         for (id, label) in items {
             if ui.steady_label(current == id, tl!(label)).clicked() && current != id {
                 *current = (*id).to_string();
@@ -136,9 +139,9 @@ fn layout_of(app: &WordApp, ctx: &egui::Context) -> Arc<DocLayout> {
 }
 
 /// The texture of one page, re-rendered only when the document, page or size changes.
-fn page_texture(app: &WordApp, ctx: &egui::Context, lay: &DocLayout, page: usize, width: f32) -> Option<TextureHandle> {
-    // Bound the cache even for documents with many pages.
-    let id = egui::Id::new(("print_page_texture", page % 16));
+fn page_texture(app: &WordApp, ctx: &egui::Context, lay: &DocLayout, page: usize, width: f32, cache: &str) -> Option<TextureHandle> {
+    // Bound the cache even for documents with many pages; the preview and the thumbnails keep their own.
+    let id = egui::Id::new((cache, page % 16));
     let key = (app.session.rev(), page, width as u32, (ctx.pixels_per_point() * 100.0) as u32);
     if let Some((k, t)) = ctx.data(|d| d.get_temp::<((u64, usize, u32, u32), TextureHandle)>(id))
         && k == key
@@ -156,116 +159,374 @@ fn page_texture(app: &WordApp, ctx: &egui::Context, lay: &DocLayout, page: usize
     Some(tex)
 }
 
-/// The Print page: settings on the left, the preview on the right.
+/// The settings panel's width on the right of the Print page.
+const PANEL_W: f32 = 320.0;
+/// The page thumbnails' column on the left of the preview.
+const THUMBS_W: f32 = 96.0;
+/// The gap between the thumbnails, the preview and the settings panel.
+const GAP: f32 = 20.0;
+/// The height of the panel's "Save a copy as" footer.
+const FOOTER_H: f32 = 92.0;
+
+/// The Print page (#641, redesigned): page thumbnails on the left, the preview in the middle and
+/// the settings in a panel on the right, with Print and PDF at its top and "save a copy" at its foot.
 pub fn show(app: &mut WordApp, ui: &mut Ui) {
-    let t = Tokens::get(ui.ctx());
     let ctx = ui.ctx().clone();
     let lay = layout_of(app, &ctx);
     let total = lay.pages.len();
-    let current = app.session.current_pages(&lay);
     app.ui.print.preview = app.ui.print.preview.min(total.saturating_sub(1));
 
-    ui.horizontal_top(|ui| {
-        ui.vertical(|ui| {
-            ui.set_width(380.0);
-            // The settings scroll on their own: the preview beside them keeps the whole height (#1156).
-            egui::ScrollArea::vertical().id_salt("print_settings").show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 8.0;
-                let native = app.services.print_native.is_some();
-                let hook = native || app.services.print.is_some();
-                if native {
-                    if let Some(discover) = &app.services.printers {
-                        crate::printing::show(&mut app.printing, ui, discover, |label| crate::i18n::t(label).to_owned());
-                    }
-                    app.ui.print.copies = app.printing.settings.copies;
-                } else if hook {
-                    ui.label(tl!("Send the document straight to the system print dialog, or save a copy in another format below."));
-                    ui.label(
-                        egui::RichText::new(tl!("The printer, two-sided printing and pages per sheet are chosen in that dialog.")).color(t.text_dim),
-                    );
-                } else {
-                    ui.label(tl!("Save a copy in another format. Printing goes through a PDF you can print from any viewer."));
-                }
-                ui.add_space(4.0);
-                if ui.button(tl!("Open Print Preview")).clicked() {
-                    let _ = app.run("ui.printPreview", json!({"value": true, "returnToPrint": true}));
-                }
-                if hook
-                    && ui
-                        .add_enabled(
-                            !native || app.printing.ready(),
-                            egui::Button::new(egui::RichText::new(tl!("Print")).font(medium(13.5))).min_size(vec2(320.0, 34.0)),
-                        )
-                        .clicked()
-                {
+    let full = ui.available_rect_before_wrap();
+    // A narrow window drops the thumbnails before the preview gets too small.
+    let panel_w = PANEL_W.min(full.width() * 0.6).max(220.0);
+    let thumbs = full.width() >= panel_w + THUMBS_W + 2.0 * GAP + 320.0;
+    let panel = Rect::from_min_max(pos2(full.max.x - panel_w, full.min.y), full.max);
+    let mut left = full.min.x;
+    if thumbs {
+        let r = Rect::from_min_max(pos2(left, full.min.y), pos2(left + THUMBS_W, full.max.y));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(r), |ui| thumbnails(app, ui, &lay, total));
+        left += THUMBS_W + GAP;
+    }
+    let pv = Rect::from_min_max(pos2(left, full.min.y), pos2((panel.min.x - GAP).max(left + 60.0), full.max.y));
+    ui.scope_builder(egui::UiBuilder::new().max_rect(pv), |ui| ui.vertical(|ui| preview(app, ui, &lay, total)));
+    settings_panel(app, ui, panel, &lay, total);
+    ui.allocate_rect(full, Sense::hover());
+}
+
+/// Every page as a small picture; a click shows it in the preview.
+fn thumbnails(app: &mut WordApp, ui: &mut Ui, lay: &DocLayout, total: usize) {
+    let t = Tokens::get(ui.ctx());
+    let ctx = ui.ctx().clone();
+    let w = THUMBS_W - 24.0;
+    let row_h = lay.pages.first().map_or(w * 1.3, |p| w * p.h.max(1.0) / p.w.max(1.0)) + 26.0;
+    egui::ScrollArea::vertical().id_salt("print_thumbs").auto_shrink(false).show_rows(ui, row_h, total, |ui, rows| {
+        for i in rows {
+            let (pw, ph) = lay.pages.get(i).map_or((612.0, 792.0), |p| (p.w.max(1.0), p.h.max(1.0)));
+            let h = (w * ph / pw).min(row_h - 26.0);
+            let (cell, resp) = ui.allocate_exact_size(vec2(THUMBS_W - 8.0, row_h), Sense::click());
+            let label = crate::i18n::fmt(tl!("Page {page} of {pages}"), &[("page", &(i + 1).to_string()), ("pages", &total.to_string())]);
+            resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, i == app.ui.print.preview, &label));
+            let r = Rect::from_min_size(pos2(cell.center().x - w / 2.0, cell.min.y + 6.0), vec2(w, h));
+            ui.painter().rect_filled(r.translate(vec2(1.0, 2.0)), 0.0, t.page_shadow);
+            ui.painter().rect(r, 0.0, egui::Color32::WHITE, Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
+            if let Some(tex) = page_texture(app, &ctx, lay, i, w, "print_thumb") {
+                ui.painter().image(tex.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), egui::Color32::WHITE);
+            }
+            if i == app.ui.print.preview {
+                ui.painter().rect_stroke(r.expand(3.0), 2.0, Stroke::new(2.0, t.accent), egui::StrokeKind::Outside);
+            } else if resp.hovered() {
+                ui.painter().rect_stroke(r.expand(3.0), 2.0, Stroke::new(1.0, t.border_strong), egui::StrokeKind::Outside);
+            }
+            ui.painter().text(pos2(cell.center().x, r.max.y + 12.0), Align2::CENTER_CENTER, (i + 1).to_string(), regular(12.0), t.text_dim);
+            if resp.clicked() {
+                app.ui.print.preview = i;
+            }
+        }
+    });
+}
+
+/// The width of a settings row's choice list.
+const CHOICE_W: f32 = 168.0;
+
+/// One settings row: the label on the left, the control on the right.
+fn row(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui)) {
+    ui.horizontal(|ui| {
+        ui.set_min_height(30.0);
+        ui.label(egui::RichText::new(tl!(label)).font(regular(13.5)));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), add);
+    });
+    ui.add_space(2.0);
+}
+
+/// An on/off switch, read by screen readers as a checkbox named `label`; true when it flipped.
+fn switch(ui: &mut Ui, on: &mut bool, label: &str) -> egui::Response {
+    let t = Tokens::get(ui.ctx());
+    let (r, mut resp) = ui.allocate_exact_size(vec2(34.0, 19.0), Sense::click());
+    if resp.clicked() {
+        *on = !*on;
+        resp.mark_changed();
+    }
+    let value = *on;
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, value, label));
+    let k = ui.ctx().animate_bool_responsive(resp.id, value);
+    let track = if value { t.accent } else { t.border_strong };
+    ui.painter().rect_filled(r, r.height() / 2.0, track);
+    let x = egui::lerp(r.min.x + r.height() / 2.0..=r.max.x - r.height() / 2.0, k);
+    ui.painter().circle_filled(pos2(x, r.center().y), r.height() / 2.0 - 2.5, egui::Color32::WHITE);
+    resp
+}
+
+/// The settings panel on the right of the Print page.
+fn settings_panel(app: &mut WordApp, ui: &mut Ui, panel: Rect, lay: &DocLayout, total: usize) {
+    let t = Tokens::get(ui.ctx());
+    let current = app.session.current_pages(lay);
+    ui.painter().rect(panel, 8.0, t.panel, Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
+    let inner = panel.shrink2(vec2(18.0, 16.0));
+    let footer = Rect::from_min_max(pos2(inner.min.x, inner.max.y - FOOTER_H + 16.0), inner.max);
+    let body = Rect::from_min_max(inner.min, pos2(inner.max.x, footer.min.y - 12.0));
+    let w = inner.width();
+    let native = app.services.print_native.is_some();
+    let hook = native || app.services.print.is_some();
+
+    ui.scope_builder(egui::UiBuilder::new().max_rect(body).layout(egui::Layout::top_down(egui::Align::Min)), |ui| {
+        ui.label(egui::RichText::new(tl!("Print")).font(semibold(22.0)));
+        ui.add_space(8.0);
+        // The main actions: Print (when the host can print) and a PDF of the same pages.
+        ui.horizontal(|ui| {
+            let pdf_w = if hook { 92.0 } else { w };
+            if hook {
+                let size = vec2(w - pdf_w - ui.spacing().item_spacing.x, 38.0);
+                if action_button(ui, size, true, Icon::App("print"), tl!("Print"), !native || app.printing.ready()).clicked() {
                     let params = app.ui.print.params();
                     let _ = app.run("ui.print", params);
                 }
-                if ui
-                    .add(egui::Button::new(egui::RichText::new(tl!("Save these pages as PDF…")).font(medium(13.5))).min_size(vec2(320.0, 34.0)))
-                    .clicked()
-                {
-                    app.print_pdf_dialog();
-                }
-                ui.add_space(6.0);
+            }
+            let label = if hook { tl!("PDF…") } else { tl!("Save these pages as PDF…") };
+            if action_button(ui, vec2(pdf_w, 38.0), !hook, Icon::File("pdf"), label, true).on_hover_text(tl!("Save these pages as PDF…")).clicked() {
+                app.print_pdf_dialog();
+            }
+        });
+        ui.add_space(4.0);
+        match wordcraft_engine::print::plan(&app.ui.print.params(), total, current) {
+            Ok(plan) => {
+                let msg = crate::i18n::fmt(
+                    tl!("{count} of {total} pages will print"),
+                    &[("count", &plan.chosen.to_string()), ("total", &total.to_string())],
+                );
+                ui.label(egui::RichText::new(msg).font(regular(12.5)).color(t.text_dim));
+            }
+            Err(e) => {
+                ui.label(egui::RichText::new(e.to_string()).font(regular(12.5)).color(t.red));
+            }
+        }
+        if hook && !native {
+            ui.label(egui::RichText::new(tl!("The printer and two-sided printing are chosen in the system print dialog.")).font(regular(12.5)).color(t.text_dim));
+        } else if !hook {
+            ui.label(egui::RichText::new(tl!("Print the PDF from any viewer.")).font(regular(12.5)).color(t.text_dim));
+        }
+        if ui.link(tl!("Open Print Preview")).clicked() {
+            let _ = app.run("ui.printPreview", json!({"value": true, "returnToPrint": true}));
+        }
+        ui.add_space(8.0);
+        ui.separator();
+        ui.add_space(4.0);
 
-                if native {
-                    if app.ui.print.copies > 1 {
-                        ui.add_enabled(!app.printing.busy(), egui::Checkbox::new(&mut app.ui.print.collate, tl!("Collate copies")));
-                    }
-                } else {
-                    ui.label(egui::RichText::new(tl!("Copies")).font(medium(13.0)));
-                    ui.horizontal(|ui| {
-                        let mut n = app.ui.print.copies;
-                        ui.add(crate::numfield::NumField::new(&mut n).range(1..=wordcraft_engine::print::MAX_COPIES).speed(0.2));
-                        app.ui.print.copies = n.clamp(1, wordcraft_engine::print::MAX_COPIES);
-                        if app.ui.print.copies > 1 {
-                            ui.checkbox(&mut app.ui.print.collate, tl!("Collate copies"));
-                        }
+        // The settings scroll on their own when the window is short.
+        ScrollArea::vertical().id_salt("print_settings").auto_shrink([false, true]).show(ui, |ui| {
+            ui.set_width(w);
+            ui.spacing_mut().item_spacing.y = 6.0;
+            if native {
+                if let Some(discover) = &app.services.printers {
+                    crate::printing::show(&mut app.printing, ui, discover, |label| crate::i18n::t(label).to_owned());
+                }
+                app.ui.print.copies = app.printing.settings.copies;
+                if app.ui.print.copies > 1 {
+                    ui.add_enabled(!app.printing.busy(), egui::Checkbox::new(&mut app.ui.print.collate, tl!("Collate copies")));
+                }
+                ui.add_space(4.0);
+            } else {
+                row(ui, "Copies", |ui| {
+                    let mut n = app.ui.print.copies;
+                    ui.add(crate::numfield::NumField::new(&mut n).range(1..=wordcraft_engine::print::MAX_COPIES).speed(0.2));
+                    app.ui.print.copies = n.clamp(1, wordcraft_engine::print::MAX_COPIES);
+                });
+                if app.ui.print.copies > 1 {
+                    row(ui, "Collate copies", |ui| {
+                        switch(ui, &mut app.ui.print.collate, tl!("Collate copies"));
                     });
                 }
-
-                ui.label(egui::RichText::new(tl!("Pages")).font(medium(13.0)));
-                if choice(ui, "print_range", &mut app.ui.print.range, &RANGES) {
+            }
+            row(ui, "Pages", |ui| {
+                if choice(ui, "print_range", &mut app.ui.print.range, &RANGES, CHOICE_W) {
                     // Show the first page that will print.
                     app.ui.print.preview = if app.ui.print.range == "all" { 0 } else { current.0.min(total.saturating_sub(1)) };
                 }
-                if app.ui.print.range == "custom" {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut app.ui.print.pages)
-                            .hint_text(tl!("Pages like 1-3, 5"))
-                            .desired_width(260.0)
-                            .char_limit(wordcraft_engine::print::MAX_SPEC_CHARS),
-                    );
+            });
+            if app.ui.print.range == "custom" {
+                ui.add(
+                    egui::TextEdit::singleline(&mut app.ui.print.pages)
+                        .hint_text(tl!("Pages like 1-3, 5"))
+                        .desired_width(w)
+                        .char_limit(wordcraft_engine::print::MAX_SPEC_CHARS),
+                );
+            }
+            row(ui, "Odd and even", |ui| {
+                choice(ui, "print_parity", &mut app.ui.print.parity, &PARITIES, CHOICE_W);
+            });
+            row(ui, "Orientation", |ui| {
+                choice(ui, "print_orientation", &mut app.ui.print.orientation, &ORIENTATIONS, CHOICE_W);
+            });
+            // Print Markup (a print setting, as in Word): the comments beside each page.
+            row(ui, "Print Markup", |ui| {
+                let mut markup = app.session.prefs.print_markup;
+                if switch(ui, &mut markup, tl!("Print Markup"))
+                    .on_hover_text(tl!(
+                        "Comments beside each page and tracked changes in PDFs, prints and images; a comment list at the end of web pages, Markdown and text."
+                    ))
+                    .changed()
+                {
+                    let _ = app.run("file.printMarkup", json!({"value": markup}));
                 }
-                choice(ui, "print_parity", &mut app.ui.print.parity, &PARITIES);
-                ui.label(egui::RichText::new(tl!("Orientation")).font(medium(13.0)));
-                choice(ui, "print_orientation", &mut app.ui.print.orientation, &ORIENTATIONS);
-
-                match wordcraft_engine::print::plan(&app.ui.print.params(), total, current) {
-                    Ok(plan) => {
-                        let msg = crate::i18n::fmt(
-                            tl!("{count} of {total} pages will print"),
-                            &[("count", &plan.chosen.to_string()), ("total", &total.to_string())],
-                        );
-                        ui.label(egui::RichText::new(msg).color(t.text_dim));
-                    }
-                    Err(e) => {
-                        ui.label(egui::RichText::new(e.to_string()).color(t.red));
-                    }
-                }
-                ui.add_space(8.0);
-                ui.separator();
-                ui.add_space(4.0);
-                if hook {
-                    ui.label(tl!("Or save a copy in another format:"));
-                }
-                export_formats(app, ui);
             });
         });
-        ui.add_space(24.0);
-        ui.vertical(|ui| preview(app, ui, &lay, total));
     });
+
+    // The footer: save a copy in another format, picked from a list with each format's icon.
+    ui.painter().hline(panel.x_range().shrink(1.0), footer.min.y - 8.0, Stroke::new(1.0, t.border));
+    ui.scope_builder(egui::UiBuilder::new().max_rect(footer).layout(egui::Layout::top_down(egui::Align::Min)), |ui| {
+        ui.label(egui::RichText::new(tl!("Save a copy as")).font(medium(12.5)).color(t.text_dim));
+        ui.add_space(2.0);
+        ui.horizontal(|ui| {
+            let save_w = 70.0;
+            format_picker(app, ui, w - save_w - ui.spacing().item_spacing.x);
+            if ui.add(egui::Button::new(egui::RichText::new(tl!("Save")).font(medium(13.5))).min_size(vec2(save_w, 32.0))).clicked() {
+                let ext = app.ui.print.export_format.clone();
+                app.export_dialog(&ext);
+            }
+        });
+    });
+}
+
+/// The "Save a copy as" list: a button showing the chosen format that opens every format, each
+/// with its icon.
+fn format_picker(app: &mut WordApp, ui: &mut Ui, width: f32) {
+    let t = Tokens::get(ui.ctx());
+    let chosen = FORMATS.iter().find(|f| f.ext == app.ui.print.export_format).unwrap_or(&FORMATS[1]);
+    let (r, resp) = ui.allocate_exact_size(vec2(width, 32.0), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, tl!(chosen.label)));
+    let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
+    let border = if open || resp.hovered() { t.accent } else { t.input_border };
+    ui.painter().rect(r, 6.0, t.input, Stroke::new(1.0, border), egui::StrokeKind::Inside);
+    let ic = Rect::from_min_size(pos2(r.min.x + 9.0, r.center().y - 9.0), vec2(15.0, 18.0));
+    paint_file_icon(ui.painter(), ic, chosen);
+    let text_rect = Rect::from_min_max(pos2(ic.max.x + 8.0, r.min.y), pos2(r.max.x - 26.0, r.max.y));
+    let galley = ui.painter().layout_no_wrap(tl!(chosen.label).to_owned(), regular(13.0), t.text);
+    ui.painter().with_clip_rect(text_rect).galley(pos2(text_rect.min.x, r.center().y - galley.size().y / 2.0), galley, t.text);
+    icons::paint(ui.painter(), Rect::from_center_size(pos2(r.max.x - 14.0, r.center().y), vec2(12.0, 12.0)), "dropdown", t.icon, t.accent);
+
+    egui::Popup::menu(&resp).align(egui::RectAlign::TOP_START).width(width.max(280.0)).show(|ui| {
+        let mut group = FORMATS.first().map_or(0, |f| f.group);
+        for f in FORMATS.iter() {
+            if f.group != group {
+                ui.separator();
+                group = f.group;
+            }
+            let selected = f.ext == app.ui.print.export_format;
+            let (row, item) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
+            item.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, tl!(f.label)));
+            if selected {
+                ui.painter().rect_filled(row, 4.0, t.accent.gamma_multiply(0.14));
+            } else if item.hovered() {
+                ui.painter().rect_filled(row, 4.0, t.hover);
+            }
+            paint_file_icon(ui.painter(), Rect::from_min_size(pos2(row.min.x + 8.0, row.center().y - 10.0), vec2(16.0, 20.0)), f);
+            let font = if selected { medium(13.0) } else { regular(13.0) };
+            ui.painter().text(pos2(row.min.x + 34.0, row.center().y), Align2::LEFT_CENTER, tl!(f.name), font, t.text);
+            ui.painter().text(pos2(row.max.x - 8.0, row.center().y), Align2::RIGHT_CENTER, f.suffix, regular(12.0), t.text_dim);
+            if item.clicked() {
+                app.ui.print.export_format = f.ext.to_string();
+                ui.close();
+            }
+        }
+    });
+}
+
+/// One "save a copy" format.
+pub(crate) struct Format {
+    /// The button label on the Export page, like `Word document (*.docx)`.
+    pub label: &'static str,
+    /// The name in the Print page's list, like `Word document`.
+    pub name: &'static str,
+    /// The file name suffix shown beside the name.
+    pub suffix: &'static str,
+    /// The format id passed to `export_dialog`.
+    pub ext: &'static str,
+    /// The short tag on the icon and its colour.
+    pub tag: &'static str,
+    pub color: (u8, u8, u8),
+    /// Formats of one group sit together between separators.
+    pub group: u8,
+}
+
+const fn fmt(
+    label: &'static str,
+    name: &'static str,
+    suffix: &'static str,
+    ext: &'static str,
+    tag: &'static str,
+    color: (u8, u8, u8),
+    group: u8,
+) -> Format {
+    Format { label, name, suffix, ext, tag, color, group }
+}
+
+/// Every "save a copy" format, in the order shown.
+pub(crate) const FORMATS: [Format; 12] = [
+    fmt("PDF document (*.pdf)", "PDF document", ".pdf", "pdf", "PDF", (0xdc, 0x26, 0x26), 0),
+    fmt("Word document (*.docx)", "Word document", ".docx", "docx", "DOC", (0x2b, 0x57, 0x9a), 0),
+    fmt("Word template (*.dotx)", "Word template", ".dotx", "dotx", "DOT", (0x3b, 0x6f, 0xc4), 0),
+    fmt("Word XML Document (*.xml)", "Word XML Document", ".xml", "xml", "XML", (0x4f, 0x7a, 0xc7), 0),
+    fmt("Word 2003 XML Document (*.xml)", "Word 2003 XML Document", ".xml", EXPORT_WORD_2003, "XML", (0x6b, 0x8f, 0xd1), 0),
+    fmt("OpenDocument Text (*.odt)", "OpenDocument Text", ".odt", "odt", "ODT", (0x0e, 0xa5, 0xe9), 1),
+    fmt("Rich Text Format (*.rtf)", "Rich Text Format", ".rtf", "rtf", "RTF", (0x7c, 0x3a, 0xed), 1),
+    fmt("Web page (*.html)", "Web page", ".html", "html", "HTM", (0xea, 0x58, 0x0c), 2),
+    fmt("Markdown (*.md)", "Markdown", ".md", "md", "MD", (0x33, 0x41, 0x55), 2),
+    fmt("LaTeX (*.tex)", "LaTeX", ".tex", "tex", "TEX", (0x05, 0x96, 0x69), 2),
+    fmt("Plain text (*.txt)", "Plain text", ".txt", "txt", "TXT", (0x64, 0x74, 0x8b), 2),
+    fmt("Page image (*.png)", "Page image", ".png", "png", "PNG", (0xdb, 0x27, 0x77), 3),
+];
+
+/// A file-type icon drawn in code: a page with a folded corner in the format's colour and its tag.
+pub(crate) fn paint_file_icon(p: &egui::Painter, r: Rect, f: &Format) {
+    let fill = egui::Color32::from_rgb(f.color.0, f.color.1, f.color.2);
+    let fold = r.width() * 0.32;
+    let pts = vec![r.left_top(), pos2(r.max.x - fold, r.min.y), pos2(r.max.x, r.min.y + fold), r.right_bottom(), r.left_bottom()];
+    p.add(egui::Shape::convex_polygon(pts, fill, Stroke::NONE));
+    let corner = vec![pos2(r.max.x - fold, r.min.y), pos2(r.max.x - fold, r.min.y + fold), pos2(r.max.x, r.min.y + fold)];
+    p.add(egui::Shape::convex_polygon(corner, egui::Color32::from_white_alpha(110), Stroke::NONE));
+    let size = (r.width() * 0.36).clamp(5.0, 9.0);
+    p.text(pos2(r.center().x, r.max.y - size * 0.75), Align2::CENTER_CENTER, f.tag, medium(size), egui::Color32::WHITE);
+}
+
+/// The icon on an action button.
+enum Icon {
+    /// One of the app's icons (`icons::paint`).
+    App(&'static str),
+    /// A format's file icon, by format id.
+    File(&'static str),
+}
+
+/// A Print-page action button: an icon and a label, filled with the accent when `primary`.
+fn action_button(ui: &mut Ui, size: egui::Vec2, primary: bool, icon: Icon, label: &str, enabled: bool) -> egui::Response {
+    let t = Tokens::get(ui.ctx());
+    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let (r, resp) = ui.allocate_exact_size(size, sense);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
+    let (fill, ink, border) = match (primary, enabled) {
+        (true, true) => (if resp.is_pointer_button_down_on() { t.accent_text } else { t.accent }, t.on_accent, Stroke::NONE),
+        (false, true) => (if resp.hovered() { t.hover } else { t.input }, t.text, Stroke::new(1.0, t.input_border)),
+        (_, false) => (t.input, t.text_disabled, Stroke::new(1.0, t.border)),
+    };
+    ui.painter().rect(r, 7.0, fill, border, egui::StrokeKind::Inside);
+    if primary && enabled && resp.hovered() {
+        ui.painter().rect_filled(r, 7.0, egui::Color32::from_white_alpha(18));
+    }
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), medium(14.0), ink);
+    let icon_w = 18.0;
+    let total = (icon_w + 8.0 + galley.size().x).min(r.width() - 12.0);
+    let x0 = r.center().x - total / 2.0;
+    let ic = Rect::from_min_size(pos2(x0, r.center().y - 9.0), vec2(icon_w, 18.0));
+    match icon {
+        Icon::App(name) => icons::paint(ui.painter(), ic, name, ink, ink),
+        Icon::File(ext) => {
+            if let Some(f) = FORMATS.iter().find(|f| f.ext == ext) {
+                paint_file_icon(ui.painter(), Rect::from_center_size(ic.center(), vec2(14.0, 18.0)), f);
+            }
+        }
+    }
+    let text_pos = pos2(ic.max.x + 8.0, r.center().y - galley.size().y / 2.0);
+    ui.painter().with_clip_rect(r.shrink(4.0)).galley(text_pos, galley, ink);
+    resp
 }
 
 /// Room around the page inside the preview pane.
@@ -503,7 +764,7 @@ pub fn show_full_preview(app: &mut WordApp, ui: &mut Ui) {
                     .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Image, true, &label));
                 ui.painter().rect_filled(rect.translate(vec2(2.0, 3.0)), 0.0, t.page_shadow);
                 ui.painter().rect(rect, 0.0, egui::Color32::WHITE, Stroke::new(1.0, t.border_strong), egui::StrokeKind::Inside);
-                if let Some(texture) = page_texture(app, &ctx, &lay, index, rect.width()) {
+                if let Some(texture) = page_texture(app, &ctx, &lay, index, rect.width(), "print_page_texture") {
                     ui.painter().image(texture.id(), rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), egui::Color32::WHITE);
                 }
             }
@@ -552,7 +813,7 @@ fn preview(app: &mut WordApp, ui: &mut Ui, lay: &DocLayout, total: usize) {
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Image, true, &label));
         ui.painter().rect_filled(r.translate(vec2(2.0, 3.0)), 0.0, t.page_shadow);
         ui.painter().rect(r, 0.0, egui::Color32::WHITE, Stroke::new(1.0, t.border_strong), egui::StrokeKind::Inside);
-        if let Some(tex) = page_texture(app, &ctx, lay, page, size.x) {
+        if let Some(tex) = page_texture(app, &ctx, lay, page, size.x, "print_page_texture") {
             ui.painter().image(tex.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), egui::Color32::WHITE);
         }
     });
@@ -603,24 +864,11 @@ fn preview(app: &mut WordApp, ui: &mut Ui, lay: &DocLayout, total: usize) {
 /// The export "format" of a Word 2003 XML Document: an `.xml` file saved with `format: "wordml2003"`.
 pub(crate) const EXPORT_WORD_2003: &str = "wordml2003";
 
-/// The "save a copy" formats (File › Export, and below the settings on the Print page).
+/// The "save a copy" formats on File › Export (the Print page lists them under "Save a copy as").
 pub fn export_formats(app: &mut WordApp, ui: &mut Ui) {
-    for (label, ext) in [
-        ("PDF document (*.pdf)", "pdf"),
-        ("Word document (*.docx)", "docx"),
-        ("Word template (*.dotx)", "dotx"),
-        ("Word XML Document (*.xml)", "xml"),
-        ("Word 2003 XML Document (*.xml)", EXPORT_WORD_2003),
-        ("OpenDocument Text (*.odt)", "odt"),
-        ("Rich Text Format (*.rtf)", "rtf"),
-        ("Web page (*.html)", "html"),
-        ("Markdown (*.md)", "md"),
-        ("LaTeX (*.tex)", "tex"),
-        ("Plain text (*.txt)", "txt"),
-        ("Page image (*.png)", "png"),
-    ] {
-        if ui.add(egui::Button::new(egui::RichText::new(tl!(label)).font(medium(13.5))).min_size(vec2(320.0, 34.0))).clicked() {
-            app.export_dialog(ext);
+    for f in FORMATS.iter() {
+        if ui.add(egui::Button::new(egui::RichText::new(tl!(f.label)).font(medium(13.5))).min_size(vec2(320.0, 34.0))).clicked() {
+            app.export_dialog(f.ext);
         }
         ui.add_space(4.0);
     }

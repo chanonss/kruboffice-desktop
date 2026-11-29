@@ -5,7 +5,7 @@
 //! safe in the `objc2-app-kit` bindings (our workspace forbids unsafe).
 //!
 //! AppKit puts the lights about 16 pt from the top of the window, but the one bar's tabs, File, the
-//! file pill and the user icon sit in the tab row under an 8 pt gap, 23 pt down
+//! file pill and the user icon sit in the middle of the one bar, 19 pt down
 //! (`chrome::MAC_LIGHTS_CENTRE_Y`), so the lights looked too high (owner, 2026-11-27). [`centre_at`]
 //! makes the title-bar container that holds them taller and moves them down, as Tauri's
 //! `trafficLightPosition` does. AppKit lays the title bar out again when the window resizes or

@@ -1,5 +1,6 @@
 use super::show::ok_cancel;
 use super::{Dialog, SheetApp, json, theme};
+use serde_json::Value as Json;
 
 /// Height of the tab area under the tab names: the Font tab's, the tallest (owner, 2026-11-13).
 const TAB_BODY_H: f32 = 430.0;
@@ -34,6 +35,10 @@ pub(super) fn format_cells(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut Dialog
         match d.tab.as_str() {
             "Number" => {
                 let mut code = st.num_fmt.as_str().to_string();
+                use gridcraft_engine::cmd::format::{THAI_DATE_BODIES, thai_date_code, thai_date_style};
+                // Owner, 2026-11-28: the "Thai Date" category lists the Thai date styles (16 พ.ค. 68…)
+                // with the selected cell's own date, and a Thai digits box (๑๖ พ.ค. ๖๘).
+                let mut thai_cat = d.values.get("numCategory").and_then(Json::as_str) == Some("Thai Date") || thai_date_style(&code).is_some();
                 ui.columns(2, |cols| {
                     cols[0].label(egui::RichText::new(lang.tr("Category:")).strong());
                     for name in [
@@ -43,48 +48,81 @@ pub(super) fn format_cells(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut Dialog
                         "Accounting",
                         "Short Date",
                         "Long Date",
-                        "Thai Long Date",
+                        "Thai Date",
                         "Time",
                         "Percentage",
                         "Fraction",
                         "Scientific",
                         "Text",
                     ] {
+                        if name == "Thai Date" {
+                            if cols[0].selectable_label(thai_cat, lang.tr(name)).clicked() && !thai_cat {
+                                thai_cat = true;
+                                code = thai_date_code(THAI_DATE_BODIES[0], false);
+                            }
+                            continue;
+                        }
                         let c = gridcraft_engine::cmd::format::format_code_for(name).to_string();
-                        if cols[0].selectable_label(code == c, lang.tr(name)).clicked() {
+                        if cols[0].selectable_label(code == c && !thai_cat, lang.tr(name)).clicked() {
                             code = c;
+                            thai_cat = false;
                         }
                     }
                     cols[1].label(egui::RichText::new(lang.tr("Sample")).strong());
                     let preview = app.session.active().map(|doc| gridcraft_engine::display::format(&sample, &code, &doc.wb).text).unwrap_or_default();
                     cols[1].label(egui::RichText::new(preview).font(theme::ui_font(15.0)));
                     cols[1].add_space(8.0);
+                    if thai_cat {
+                        // The styles show the cell's date, or today's when the cell holds none.
+                        let date = match (&sample, app.session.active()) {
+                            (gridcraft_engine::core::Value::Number(_), _) | (_, None) => sample.clone(),
+                            (_, Some(doc)) => gridcraft_engine::core::Value::Number(
+                                gridcraft_engine::core::date::serial_in_system(doc.wb.date_system, gridcraft_engine::calc::now_serial()).floor(),
+                            ),
+                        };
+                        let (picked, mut digits) = thai_date_style(&code).map_or((None, false), |(i, d)| (Some(i), d));
+                        cols[1].label(format!("{}:", lang.tr("Type")));
+                        for (i, body) in THAI_DATE_BODIES.iter().enumerate() {
+                            let c = thai_date_code(body, digits);
+                            let text = app.session.active().map(|doc| gridcraft_engine::display::format(&date, &c, &doc.wb).text).unwrap_or_default();
+                            if cols[1].selectable_label(picked == Some(i), egui::RichText::new(text).font(theme::ui_font(14.0))).clicked() {
+                                code = c;
+                            }
+                        }
+                        cols[1].add_space(4.0);
+                        if cols[1].checkbox(&mut digits, lang.tr("Thai digits")).changed() {
+                            code = thai_date_code(THAI_DATE_BODIES[picked.unwrap_or(0)], digits);
+                        }
+                        cols[1].add_space(4.0);
+                    }
                     let label = cols[1].label(lang.tr("Type (custom format code):"));
                     cols[1].text_edit_singleline(&mut code).labelled_by(label.id);
-                    for c in [
-                        "0",
-                        "0.00",
-                        "#,##0",
-                        "#,##0.00",
-                        "#,##0;[Red]-#,##0",
-                        "0%",
-                        "0.00%",
-                        "0.00E+00",
-                        "# ?/?",
-                        gridcraft_engine::cmd::format::THAI_LONG_DATE,
-                        "m/d/yyyy",
-                        "d-mmm-yy",
-                        "mmmm d, yyyy",
-                        "h:mm AM/PM",
-                        "h:mm:ss",
-                        "[h]:mm:ss",
-                        "@",
-                    ] {
-                        if cols[1].small_button(c).clicked() {
-                            code = c.to_string();
+                    if !thai_cat {
+                        for c in [
+                            "0",
+                            "0.00",
+                            "#,##0",
+                            "#,##0.00",
+                            "#,##0;[Red]-#,##0",
+                            "0%",
+                            "0.00%",
+                            "0.00E+00",
+                            "# ?/?",
+                            "m/d/yyyy",
+                            "d-mmm-yy",
+                            "mmmm d, yyyy",
+                            "h:mm AM/PM",
+                            "h:mm:ss",
+                            "[h]:mm:ss",
+                            "@",
+                        ] {
+                            if cols[1].small_button(c).clicked() {
+                                code = c.to_string();
+                            }
                         }
                     }
                 });
+                d.values.insert("numCategory".into(), Json::from(if thai_cat { "Thai Date" } else { "" }));
                 st.num_fmt = gridcraft_engine::model::NumFmt::new(&code);
             }
             "Alignment" => {

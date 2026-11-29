@@ -161,3 +161,27 @@ fn an_expanded_formula_bar_leaves_room_for_the_worksheet_in_a_short_window() {
     assert!(cells.height() >= 40.0, "a couple of rows stay visible under a {} pt bar: {cells:?}", bar(&h).height);
     assert!(bar(&h).visible_lines > 1, "the bar is still expanded");
 }
+
+#[test]
+fn ctrl_b_while_editing_bolds_only_the_selected_characters() {
+    const CTRL: Modifiers = Modifiers { alt: false, ctrl: true, shift: false, mac_cmd: false, command: true };
+    let mut h = harness();
+    h.state_mut().begin_edit(None, false);
+    h.run_steps(2);
+    if let Some(ed) = h.state_mut().editor.as_mut() {
+        ed.anchor = 0;
+        ed.caret = 2;
+        ed.request_focus = true;
+        ed.keep_selection = true;
+    }
+    h.run_steps(2);
+    h.input_mut().events.push(Event::Key { key: Key::B, physical_key: Some(Key::B), pressed: true, repeat: false, modifiers: CTRL });
+    h.run_steps(2);
+    let fmts = h.state().editor.as_ref().and_then(|e| e.fmts.clone()).expect("the draft has runs");
+    assert_eq!(fmts.iter().map(|f| f.bold == Some(true)).collect::<Vec<_>>(), vec![true, true, false, false]);
+    assert!(!h.state().session.journal.iter().any(|(id, _)| id == "home.bold"), "the cell itself is not bolded");
+    assert!(h.state_mut().commit_edit(0, 0, false, false));
+    let d = h.state().session.active().expect("doc");
+    let rich = d.wb.sheet(0).and_then(|sh| sh.cell(gridcraft_engine::core::CellRef::new(0, 0))).and_then(|c| c.rich.clone());
+    assert!(rich.is_some());
+}

@@ -1,8 +1,8 @@
 //! Moves AppKit's traffic lights down to the middle of the one bar (macOS).
 //!
 //! AppKit puts the close, minimise and zoom buttons about 16 pt from the top of the window, but
-//! the one bar's tabs, File, the file pill and the user icon sit in the tab row under an 8 pt gap,
-//! 23 pt from the top (`ribbon::MAC_LIGHTS_CENTRE_Y`), so the lights looked too high
+//! the one bar's tabs, File, the file pill and the user icon sit in the middle of the one bar,
+//! 19 pt from the top (`ribbon::MAC_LIGHTS_CENTRE_Y`), so the lights looked too high
 //! (owner, 2026-11-27). This makes the title-bar container that holds them taller and moves the
 //! buttons down, as Tauri's `trafficLightPosition` does. AppKit lays the title bar out again when
 //! the window resizes or leaves full screen, so the app calls [`centre_at`] every frame; it only

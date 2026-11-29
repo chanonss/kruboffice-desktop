@@ -72,7 +72,7 @@ fn sample() -> Workbook {
     };
 
     let mut s = Sheet::new("Data & Stuff");
-    let set = |s: &mut Sheet, a: &str, v: Value, style: StyleId| s.cells.set(at(a), Cell { value: v, formula: None, style, py: None });
+    let set = |s: &mut Sheet, a: &str, v: Value, style: StyleId| s.cells.set(at(a), Cell { value: v, formula: None, style, py: None, rich: None });
     set(&mut s, "A1", Value::text("Region"), bold);
     set(&mut s, "B1", Value::text("Amount"), bold);
     set(&mut s, "C1", Value::text("  spaced\nline _x0041_ \u{1} "), StyleId::DEFAULT);
@@ -620,6 +620,20 @@ fn assert_locks_roundtrip(b: &Sheet) {
     assert!(!b.shapes[1].anchor.locked, "unlocked shape");
 }
 
+/// Each shape keeps its kind, text, colours and format; text a shape shows in the middle, centred
+/// and white is saved so (SHAPEFONT.1) and reads back saying so.
+fn assert_shapes_roundtrip(a: &Sheet, b: &Sheet) {
+    for (x, y) in a.shapes.iter().zip(&b.shapes) {
+        let mut want = x.format.clone();
+        if !x.text.is_empty() && x.kind.holds_text() && !matches!(x.kind, ShapeKind::TextBox | ShapeKind::WordArt) {
+            want.anchor = want.anchor.or(Some(ShapeTextAnchor::Middle));
+            want.align = want.align.or(Some(ShapeTextAlign::Center));
+            want.text_color = want.text_color.or(Some(Color::Rgb(0xFF_FF_FF)));
+        }
+        assert_eq!((x.kind, &x.text, x.fill, x.line, &want), (y.kind, &y.text, y.fill, y.line, &y.format));
+    }
+}
+
 fn assert_drawing_and_chart_roundtrip(a: &Sheet, b: &Sheet) {
     // Drawings.
     assert_eq!(b.images.len(), 1);
@@ -637,9 +651,7 @@ fn assert_drawing_and_chart_roundtrip(a: &Sheet, b: &Sheet) {
     assert_eq!(b.shapes[1].anchor.mode, AnchorMode::MoveAndSize, "default anchor mode");
     assert_locks_roundtrip(b);
     assert_eq!(b.shapes.len(), a.shapes.len());
-    for (x, y) in a.shapes.iter().zip(&b.shapes) {
-        assert_eq!((x.kind, &x.text, x.fill, x.line, &x.format), (y.kind, &y.text, y.fill, y.line, &y.format));
-    }
+    assert_shapes_roundtrip(a, b);
     assert_eq!(b.charts.len(), a.charts.len());
     for (x, y) in a.charts.iter().zip(&b.charts) {
         assert_eq!(y.kind, x.kind, "chart kind");
@@ -912,7 +924,7 @@ fn writing_repairs_invalid_models() {
         table_type: None,
         connection_id: None,
     });
-    s.cells.set(at("B2"), Cell { value: Value::Number(1.0), formula: None, style: StyleId(9999), py: None });
+    s.cells.set(at("B2"), Cell { value: Value::Number(1.0), formula: None, style: StyleId(9999), py: None, rich: None });
     let (back, _) = read_xlsx(&write_xlsx(&wb).unwrap()).unwrap();
     let s = back.sheet(0).unwrap();
     assert_eq!(s.visibility, Visibility::Visible, "at least one sheet stays visible");

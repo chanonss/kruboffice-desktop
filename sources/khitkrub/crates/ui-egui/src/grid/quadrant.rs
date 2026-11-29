@@ -322,7 +322,6 @@ fn paint_cell(q: &QuadrantPaint<'_>, painted: &(CellRef, Rect, Look, Option<CfLo
     let wb = q.workbook;
     let si = q.sheet_index;
     let sh = q.sheet;
-    let t = q.tokens;
     let z = geo.z;
     let (c0, c1) = q.cols;
     let in_merge = |cell| merges.iter().find(|m| m.contains(cell)).copied();
@@ -351,6 +350,8 @@ fn paint_cell(q: &QuadrantPaint<'_>, painted: &(CellRef, Rect, Look, Option<CfLo
     let st = &lk.style;
     let size = st.font.size * 96.0 / 72.0 * z;
     let fam = theme::cell_family(&st.font.name, st.font.bold, st.font.italic);
+    // Italic in a family without an italic face (the web's Sarabun) is slanted.
+    let slant = theme::cell_slanted(&st.font.name, st.font.bold, st.font.italic);
     let font = FontId::new(size, fam);
     // Digits fit by the cell's own font and size, not the default 11pt (9pt marks in narrow columns).
     let char_w = p.layout_no_wrap("0".to_string(), font.clone(), Color32::PLACEHOLDER).size().x.max(1.0);
@@ -363,24 +364,24 @@ fn paint_cell(q: &QuadrantPaint<'_>, painted: &(CellRef, Rect, Look, Option<CfLo
         return;
     }
     let color = ncolor.unwrap_or(lk.text_color);
-    let direction = crate::text_direction::cell_direction(st.align.reading_order, &text);
-    let halign = match st.align.h {
-        HAlign::General => match v {
-            Value::Number(_) => HAlign::Right,
-            Value::Bool(_) | Value::Error(_) => HAlign::Center,
-            _ if numeric => HAlign::Right,
-            _ if direction == egui::epaint::text::TextDirection::RightToLeft && !sh.right_to_left => HAlign::Right,
-            _ => HAlign::Left,
-        },
-        h => painted_halign(h, geo.rtl),
+    // Rich text: some characters bold, italic… drawn run by run, when the cell shows its text as
+    // it is (a number format that adds to text, or Show Formulas, draws it plainly).
+    let rich = if sh.show_formulas { None } else { sh.cell(c).and_then(|cell| cell.rich_text()).filter(|(t, _)| *t == text) };
+    let px_per_pt = size / st.font.size.max(1.0);
+    let rich_job = |px_per_pt: f32, wrap_w: f32, one_line: bool| {
+        let (t, r) = rich?;
+        rich_layout(RichLayout { text: t, rich: r, base: &st.font, wb, px_per_pt, color }, wrap_w, one_line)
     };
+    let direction = crate::text_direction::cell_direction(st.align.reading_order, &text);
+    let halign = cell_halign(st.align.h, &v, numeric, direction == egui::epaint::text::TextDirection::RightToLeft && !sh.right_to_left, geo.rtl);
     let indent = st.align.indent as f32 * 9.0 * z;
     let pad = 2.5 * z;
     let rotated = st.align.rotation != 0 && st.align.rotation != 255;
     // Rotated text wraps along its own direction (below), not across the column width.
     if !rotated && (st.align.wrap || st.align.h == HAlign::Justify) {
         let wrap_w = (rect.width() - 2.0 * pad - indent).max(4.0);
-        let mut job = egui::text::LayoutJob::simple(text.clone(), font.clone(), color, wrap_w);
+        let (mut job, underlines) =
+            rich_job(px_per_pt, wrap_w, false).unwrap_or_else(|| (plain_job(text.clone(), &font, color, wrap_w, slant), Vec::new()));
         job.direction = direction;
         job.halign_min_is_start = false;
         job.halign = match painted_halign(halign, geo.rtl) {
@@ -397,7 +398,9 @@ fn paint_cell(q: &QuadrantPaint<'_>, painted: &(CellRef, Rect, Look, Option<CfLo
         let (text_top, text_bottom) = galley_baseline_bounds(&galley);
         let y = wrapped_cell_text_y(st.align.v, *rect, text_bottom - text_top, z) - text_top;
         let text_clip = wrapped_text_clip(p, *rect, &galley, y, st.align.v);
-        p.with_clip_rect(text_clip).galley(pos2(x, y), galley, color);
+        let tp = p.with_clip_rect(text_clip);
+        paint_run_underlines(&tp, pos2(x, y), &galley, &underlines);
+        tp.galley(pos2(x, y), galley, color);
         return;
     }
     // Wrap Text off: Excel ignores the line breaks and draws the whole string on one line.
@@ -410,14 +413,24 @@ fn paint_cell(q: &QuadrantPaint<'_>, painted: &(CellRef, Rect, Look, Option<CfLo
         .then(|| shrink_font(p, &first_line, &font, avail_w - 2.0 * pad - indent))
         .flatten();
     let shrunk = small.is_some();
+    let px_per_pt = small.as_ref().map_or(px_per_pt, |f| px_per_pt * f.size / font.size.max(0.1));
     let font = small.unwrap_or(font);
     let layout = |text: String| {
-        let mut job = egui::text::LayoutJob::simple(text, font.clone(), color, f32::INFINITY);
+        let mut job = plain_job(text, &font, color, f32::INFINITY, slant);
         job.direction = direction;
         job.halign_min_is_start = false;
         p.layout_job(job)
     };
-    let mut galley = layout(first_line.clone());
+    let rich_line = if fill_char.is_none() { rich_job(px_per_pt, f32::INFINITY, true) } else { None };
+    let is_rich = rich_line.is_some();
+    let (mut galley, underlines) = match rich_line {
+        Some((mut job, underlines)) => {
+            job.direction = direction;
+            job.halign_min_is_start = false;
+            (p.layout_job(job), underlines)
+        }
+        None => (layout(first_line.clone()), Vec::new()),
+    };
     let mut w = galley.size().x;
     // Numbers and dates never overflow: they show #### when too narrow.
     let hashed = !shrunk && (numeric || matches!(v, Value::Number(_))) && w > avail_w - 2.0 * pad && st.align.h != HAlign::Fill;
@@ -480,17 +493,7 @@ fn paint_cell(q: &QuadrantPaint<'_>, painted: &(CellRef, Rect, Look, Option<CfLo
         clip = Rect::from_min_max(pos2(left, rect.top()), pos2(right, rect.bottom()));
         // Paint over the gridlines the text passes through.
         if lk.fill.is_none() {
-            let inner = Rect::from_min_max(pos2(clip.left() + 1.0, clip.top() + 0.5), pos2(clip.right() - 1.0, clip.bottom() - 1.0));
-            let extra_l = Rect::from_min_max(inner.min, pos2(rect.left() + 1.0, inner.bottom()));
-            let extra_r = Rect::from_min_max(pos2(rect.right() - 1.0, inner.top()), inner.max);
-            if extra_l.width() > 0.0 {
-                p.rect_filled(extra_l, 0.0, t.grid_bg);
-                paint_active_row(q, Some(extra_l));
-            }
-            if extra_r.width() > 0.0 {
-                p.rect_filled(extra_r, 0.0, t.grid_bg);
-                paint_active_row(q, Some(extra_r));
-            }
+            cover_gridlines(q, clip, *rect);
         }
     }
     let x = match halign {
@@ -507,7 +510,7 @@ fn paint_cell(q: &QuadrantPaint<'_>, painted: &(CellRef, Rect, Look, Option<CfLo
         let angle = -(st.align.rotation as f32).to_radians();
         // Upright (±90°) wrapped text wraps to the row height: lines then stack across the column.
         let galley = if st.align.wrap && st.align.rotation.abs() == 90 {
-            let mut job = egui::text::LayoutJob::simple(text.clone(), font.clone(), color, (rect.height() - 2.0 * pad).max(4.0));
+            let mut job = plain_job(text.clone(), &font, color, (rect.height() - 2.0 * pad).max(4.0), slant);
             job.direction = direction;
             p.layout_job(job)
         } else {
@@ -518,12 +521,116 @@ fn paint_cell(q: &QuadrantPaint<'_>, painted: &(CellRef, Rect, Look, Option<CfLo
         shape.angle = angle;
         cp.add(shape);
     } else {
+        paint_run_underlines(&cp, pos2(x, y), &galley, &underlines);
         cp.galley(pos2(x, y), galley.clone(), color);
+    }
+    // A rich text cell's runs draw their own underline and strikethrough.
+    if is_rich {
+        return;
     }
     paint_text_decorations(
         &cp,
         TextDecoration { x, y: y + text_top, width: w, height: text_height, color, underline: st.font.underline, strike: st.font.strike },
     );
+}
+
+/// One run of text in the cell's font, slanted when `slant` (see [`theme::cell_slanted`]).
+fn plain_job(text: String, font: &FontId, color: Color32, wrap_w: f32, slant: bool) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::simple(text, font.clone(), color, wrap_w);
+    for s in &mut job.sections {
+        s.format.italics = slant;
+    }
+    job
+}
+
+struct RichLayout<'a> {
+    text: &'a str,
+    rich: &'a gridcraft_engine::model::RichText,
+    base: &'a gridcraft_engine::model::Font,
+    wb: &'a Workbook,
+    px_per_pt: f32,
+    color: Color32,
+}
+
+/// The layout job of a rich text cell, run by run, wrapping at `wrap_w`; `one_line` drops its
+/// line breaks (Wrap Text off). With it, the runs' underlines, which [`paint_run_underlines`]
+/// draws. `None` when the runs don't fit the text.
+fn rich_layout(r: RichLayout<'_>, wrap_w: f32, one_line: bool) -> Option<(egui::text::LayoutJob, Vec<Stroke>)> {
+    let segs = r.rich.segments(r.text)?;
+    let one_size = crate::grid::runs_one_size(segs.iter().map(|s| s.1));
+    let mut job = egui::text::LayoutJob::default();
+    for (piece, run) in segs {
+        let tf = crate::grid::run_format(run, r.base, r.wb, r.px_per_pt, r.color, one_size);
+        if one_line {
+            let piece: String = piece.chars().filter(|&ch| ch != '\n' && ch != '\r').collect();
+            job.append(&piece, 0.0, tf);
+        } else {
+            job.append(piece, 0.0, tf);
+        }
+    }
+    job.wrap.max_width = wrap_w;
+    let underlines = take_underlines(&mut job);
+    Some((job, underlines))
+}
+
+/// The side a cell's text is drawn on: General puts numbers right, logicals and errors in the
+/// middle, and right-to-left text right (`rtl_text`, on a left-to-right sheet).
+fn cell_halign(h: HAlign, v: &Value, numeric: bool, rtl_text: bool, rtl_sheet: bool) -> HAlign {
+    match h {
+        HAlign::General => match v {
+            Value::Number(_) => HAlign::Right,
+            Value::Bool(_) | Value::Error(_) => HAlign::Center,
+            _ if numeric || rtl_text => HAlign::Right,
+            _ => HAlign::Left,
+        },
+        h => painted_halign(h, rtl_sheet),
+    }
+}
+
+/// Paints the grid's background over the gridlines of the neighbours text overflows into: the
+/// parts of `clip` left and right of the cell's `rect`.
+fn cover_gridlines(q: &QuadrantPaint<'_>, clip: Rect, rect: Rect) {
+    let inner = Rect::from_min_max(pos2(clip.left() + 1.0, clip.top() + 0.5), pos2(clip.right() - 1.0, clip.bottom() - 1.0));
+    let extra_l = Rect::from_min_max(inner.min, pos2(rect.left() + 1.0, inner.bottom()));
+    let extra_r = Rect::from_min_max(pos2(rect.right() - 1.0, inner.top()), inner.max);
+    for extra in [extra_l, extra_r] {
+        if extra.width() > 0.0 {
+            q.painter.rect_filled(extra, 0.0, q.tokens.grid_bg);
+            paint_active_row(q, Some(extra));
+        }
+    }
+}
+
+/// Takes the underlines out of a rich text job, one per character: egui draws them at the bottom
+/// of the line, which the cell's clip cuts off, so [`paint_run_underlines`] draws them under the
+/// baseline instead.
+fn take_underlines(job: &mut egui::text::LayoutJob) -> Vec<Stroke> {
+    let mut out = Vec::new();
+    for s in &mut job.sections {
+        let stroke = std::mem::replace(&mut s.format.underline, Stroke::NONE);
+        let n = job.text.get(usize::from(s.byte_range.start)..usize::from(s.byte_range.end)).map_or(0, |t| t.chars().count());
+        out.extend(std::iter::repeat_n(stroke, n));
+    }
+    out
+}
+
+/// Underlines the glyphs of the sections `lines` underlines, just under their baseline.
+fn paint_run_underlines(p: &Painter, at: Pos2, galley: &egui::Galley, lines: &[Stroke]) {
+    if lines.iter().all(|s| s.width <= 0.0) {
+        return;
+    }
+    // A row has a glyph per character, its line break aside.
+    let mut first = 0usize;
+    for placed in &galley.rows {
+        let at_row = first;
+        first += placed.row.glyphs.len() + usize::from(placed.ends_with_newline);
+        for (i, g) in placed.row.glyphs.iter().enumerate() {
+            let Some(stroke) = lines.get(at_row + i).filter(|s| s.width > 0.0) else { continue };
+            let x = at.x + placed.pos.x + g.pos.x;
+            let y = at.y + placed.pos.y + g.pos.y + stroke.width + 0.5;
+            p.line_segment([pos2(x, y), pos2(x + g.advance_width, y)], *stroke);
+        }
+    }
 }
 
 struct TextDecoration {

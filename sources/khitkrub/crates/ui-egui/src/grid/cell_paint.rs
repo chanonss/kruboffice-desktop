@@ -15,6 +15,51 @@ pub(super) fn col32(c: Color, wb: &Workbook, default: Color32) -> Color32 {
     c.resolve(&wb.theme).map(theme::color32).unwrap_or(default)
 }
 
+/// The text format of a rich text run in a cell whose own font is `base`, at `px_per_pt` pixels
+/// per point. `color` is the cell's text colour (a conditional format's or number format's
+/// included), which a run without its own colour keeps.
+///
+/// `one_size`: every run of the text has the cell's size. Its runs are then centred in the line,
+/// which keeps them on one baseline when some draw from a fallback face (Thai in a Latin font):
+/// egui grows the line of such a section only, and bottom-aligned neighbours drop below it.
+pub(crate) fn run_format(
+    run: &gridcraft_engine::model::RunFont,
+    base: &gridcraft_engine::model::Font,
+    wb: &Workbook,
+    px_per_pt: f32,
+    color: Color32,
+    one_size: bool,
+) -> egui::TextFormat {
+    let f = run.apply(base);
+    let color = match run.color {
+        Some(c) => col32(c, wb, color),
+        None => color,
+    };
+    let small = f.vert != gridcraft_engine::model::VertAlign::Baseline;
+    let size = (f.size * px_per_pt * if small { 0.7 } else { 1.0 }).max(1.0);
+    let mut tf = egui::TextFormat::simple(FontId::new(size, theme::cell_family(&f.name, f.bold, f.italic)), color);
+    tf.italics = theme::cell_slanted(&f.name, f.bold, f.italic);
+    let line = Stroke::new((size / 14.0).clamp(1.0, 3.0), color);
+    if f.underline != Underline::None {
+        tf.underline = line;
+    }
+    if f.strike {
+        tf.strikethrough = line;
+    }
+    match f.vert {
+        gridcraft_engine::model::VertAlign::Superscript => tf.valign = egui::Align::TOP,
+        gridcraft_engine::model::VertAlign::Subscript => tf.valign = egui::Align::BOTTOM,
+        gridcraft_engine::model::VertAlign::Baseline if one_size => tf.valign = egui::Align::Center,
+        gridcraft_engine::model::VertAlign::Baseline => {}
+    }
+    tf
+}
+
+/// Whether rich text runs all keep the cell's size (see [`run_format`]).
+pub(crate) fn runs_one_size<'a>(runs: impl IntoIterator<Item = &'a gridcraft_engine::model::RunFont>) -> bool {
+    runs.into_iter().all(|r| r.size.is_none() && r.vert.is_none_or(|v| v == gridcraft_engine::model::VertAlign::Baseline))
+}
+
 pub(super) fn numfmt_color(c: gridcraft_engine::numfmt::FormatColor) -> Color32 {
     c.rgb().map(|[r, g, b]| Color32::from_rgb(r, g, b)).unwrap_or(Color32::BLACK)
 }

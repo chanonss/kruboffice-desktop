@@ -2889,6 +2889,11 @@ fn rulers(app: &mut WordApp, ui: &mut Ui, h: Rect, v: Rect, rects: &[Rect], layo
     hp.rect_filled(bar, 0.0, t.ruler_margin);
     let text = Rect::from_min_max(pos2(x0 + page.body.x * scale, bar.min.y), pos2(x0 + page.body.right() * scale, bar.max.y));
     hp.rect_filled(text, 0.0, t.ruler);
+    // A double-click on the ruler opens Page Setup, as in Word (owner, 2026-11-28): on the
+    // horizontal ruler's margins (the white text area keeps its tab stops), anywhere on the
+    // vertical ruler. Registered first, so the margin handles, tab stops and indent markers keep
+    // the pointer where they sit.
+    page_setup_on_double_click(app, ui, bar.intersect(h), "ruler_h_page_setup");
     let rp = app.session.doc.para_at(&app.session.sel.focus).map(|para| app.session.doc.styles.resolve_para(&para.props));
     // Graduations in the File › Options unit.
     let (unit, div, step) = ruler_scale(app.session.units());
@@ -3008,6 +3013,7 @@ fn rulers(app: &mut WordApp, ui: &mut Ui, h: Rect, v: Rect, rects: &[Rect], layo
     vp.rect_filled(vbar, 0.0, t.ruler_margin);
     let (te, be) = (y0 + page.body.y * scale, y0 + page.body.bottom() * scale);
     vp.rect_filled(Rect::from_min_max(pos2(vbar.min.x, te), pos2(vbar.max.x, be)), 0.0, t.ruler);
+    page_setup_on_double_click(app, ui, vbar.intersect(v), "ruler_v_page_setup");
     for (edge, ey) in [(MarginEdge::Top, te), (MarginEdge::Bottom, be)] {
         let zone = Rect::from_min_max(pos2(vbar.min.x, ey - 4.0), pos2(vbar.max.x, ey + 4.0));
         margin_handle(app, ui, edge, zone, |p| (p.y - y0) / scale, &sect);
@@ -3038,6 +3044,16 @@ fn rulers(app: &mut WordApp, ui: &mut Ui, h: Rect, v: Rect, rects: &[Rect], layo
     }
     // In a table, its rows' bottom borders.
     crate::table_ruler::rows(app, ui, layout, pi, vbar, y0, scale);
+}
+
+/// Open Page Setup when `area` of a ruler is double-clicked.
+fn page_setup_on_double_click(app: &mut WordApp, ui: &Ui, area: Rect, id: &str) {
+    if !area.is_positive() {
+        return;
+    }
+    if ui.interact(area, ui.id().with(id), Sense::click()).double_clicked() {
+        let _ = app.run("ui.dialog", json!({"name": "pageSetup"}));
+    }
 }
 
 /// One mark drawn along a horizontal ruler.
@@ -5557,6 +5573,60 @@ mod tests {
     /// Ruler tab gestures are safe: a click on an indent marker places nothing, only the
     /// primary button places or moves stops, Escape cancels a drag, and a drag whose paragraph
     /// the caret leaves is abandoned instead of applied there.
+    /// A double-click on the horizontal ruler's margin or anywhere on the vertical ruler opens
+    /// Page Setup, as in Word (owner, 2026-11-28); a single click there opens nothing.
+    #[test]
+    fn double_clicking_a_ruler_opens_page_setup() {
+        use egui::{Event, PointerButton};
+        let mut a = WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::new()), Default::default());
+        a.run("text.insert", json!({"text": "Hello"})).unwrap();
+        a.run("view.ruler", json!({"value": true})).unwrap();
+        a.run("view.commentsPane", json!({"value": false})).unwrap();
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 900.0)).with_step_dt(1.0 / 60.0).build_ui_state(
+            |ui, app: &mut WordApp| {
+                let ctx = ui.ctx().clone();
+                app.logic(&ctx);
+                app.ui(ui);
+            },
+            a,
+        );
+        for _ in 0..6 {
+            h.step();
+        }
+        let area = h.state().canvas.canvas_rect.expect("the canvas is laid out");
+        let body = h.state_mut().session.layout().pages[0].body;
+        let click = |h: &mut egui_kittest::Harness<'_, WordApp>, at: Pos2, times: usize| {
+            h.event(Event::PointerMoved(at));
+            for _ in 0..times {
+                h.event(Event::PointerButton { pos: at, button: PointerButton::Primary, pressed: true, modifiers: Default::default() });
+                h.step();
+                h.event(Event::PointerButton { pos: at, button: PointerButton::Primary, pressed: false, modifiers: Default::default() });
+                h.step();
+            }
+            for _ in 0..3 {
+                h.step();
+            }
+        };
+        let left_margin = pos2(page_to_screen(h.state_mut(), 0, body.x / 2.0, 0.0).expect("on screen").x, area.min.y - 7.0);
+        let page_y = page_to_screen(h.state_mut(), 0, 0.0, body.y + 100.0).expect("on screen").y;
+        let vertical = pos2(area.min.x - 7.0, page_y);
+        for (what, at) in [("horizontal ruler margin", left_margin), ("vertical ruler", vertical)] {
+            click(&mut h, at, 1);
+            assert!(h.state().dialog.is_none(), "{what}: a single click opened a dialog");
+            // Long enough that the next two clicks are a double-click of their own.
+            for _ in 0..40 {
+                h.step();
+            }
+            click(&mut h, at, 2);
+            let name = h.state().dialog.as_ref().map(|d| d.name());
+            assert_eq!(name, Some("pageSetup"), "{what}: a double-click opens Page Setup");
+            h.state_mut().dialog = None;
+            for _ in 0..3 {
+                h.step();
+            }
+        }
+    }
+
     #[test]
     fn ruler_tab_gestures_are_primary_only_and_cancellable() {
         use egui::{Event, Key, PointerButton};

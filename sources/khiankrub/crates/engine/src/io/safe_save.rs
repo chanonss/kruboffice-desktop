@@ -17,13 +17,39 @@ pub(super) fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let private = permissions.is_some();
     replace_with(path, private, |file| {
         file.write_all(bytes)?;
-        if let Some(permissions) = permissions {
-            file.set_permissions(permissions)?;
-        }
-        // Synchronize the prepared file before replacing the destination. Directory durability
-        // and network-filesystem/power-loss guarantees are outside this operation's contract.
-        file.sync_all()
+        finish(file, permissions, |f, p| f.set_permissions(p), File::sync_all)
     })
+}
+
+/// Applies the replaced document's mode and flushes the prepared file. A file system that can't
+/// do either at all (a GVFS-mounted SMB share answers chmod with EOPNOTSUPP, some network mounts
+/// can't fsync) still gets the document: the step is skipped and the save goes on. Any other
+/// failure is a failed save.
+fn finish(
+    file: &File,
+    permissions: Option<fs::Permissions>,
+    chmod: impl FnOnce(&File, fs::Permissions) -> io::Result<()>,
+    sync: impl FnOnce(&File) -> io::Result<()>,
+) -> io::Result<()> {
+    if let Some(permissions) = permissions {
+        chmod(file, permissions).or_else(skip_unsupported)?;
+    }
+    // Synchronize the prepared file before replacing the destination. Directory durability
+    // and network-filesystem/power-loss guarantees are outside this operation's contract.
+    sync(file).or_else(skip_unsupported)
+}
+
+fn skip_unsupported(e: io::Error) -> io::Result<()> {
+    if unsupported_on(&e, cfg!(unix), cfg!(target_vendor = "apple")) { Ok(()) } else { Err(e) }
+}
+
+/// True when a step failed only because the file system cannot do it: an unsupported-operation
+/// error (EOPNOTSUPP/ENOTSUP, ENOSYS), on Unix ENOTTY (25, what `fcntl(F_FULLFSYNC)` returns on
+/// volumes that can't flush; on Windows 25 is ERROR_SEEK, a real failure), and on Apple targets
+/// ENOTSUP (45; older std left it uncategorized there).
+fn unsupported_on(e: &io::Error, unix: bool, apple: bool) -> bool {
+    let raw = e.raw_os_error();
+    e.kind() == io::ErrorKind::Unsupported || (unix && raw == Some(25)) || (apple && raw == Some(45))
 }
 
 fn replace_with(path: &Path, private: bool, prepare: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
@@ -165,6 +191,57 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), b"Exported bytes.");
         assert_eq!(fs::read(&alias).unwrap(), b"Original bytes.");
         assert_eq!(fs::read_dir(&d.0).unwrap().count(), 2);
+    }
+
+    /// Issue kruboffice-desktop#5: saving to a GVFS-mounted SMB share failed with
+    /// "Operation not supported (os error 95)" because the share can't chmod. A file system that
+    /// can't chmod or fsync still gets the document; any other failure still fails the save.
+    #[test]
+    fn unsupported_chmod_or_flush_still_saves_but_real_failures_do_not() {
+        let unsupported = || io::Error::from(io::ErrorKind::Unsupported);
+        let d = Scratch::new();
+        let path = d.target();
+        fs::write(&path, b"Original bytes.").unwrap();
+        let perms = fs::metadata(&path).unwrap().permissions();
+        replace_with(&path, true, |file| {
+            file.write_all(b"Saved on a share.")?;
+            finish(file, Some(perms.clone()), |_, _| Err(unsupported()), |_| Err(unsupported()))
+        })
+        .unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"Saved on a share.");
+        assert_eq!(fs::read_dir(&d.0).unwrap().count(), 1, "no temporary file is left behind");
+
+        for (chmod_fails, why) in [(true, "chmod"), (false, "fsync")] {
+            let err = replace_with(&path, true, |file| {
+                file.write_all(b"Lost?")?;
+                let real = || io::Error::from(io::ErrorKind::StorageFull);
+                if chmod_fails {
+                    finish(file, Some(perms.clone()), |_, _| Err(real()), |_| Ok(()))
+                } else {
+                    finish(file, Some(perms.clone()), |_, _| Ok(()), |_| Err(real()))
+                }
+            })
+            .unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::StorageFull, "a real {why} failure fails the save");
+            assert_eq!(fs::read(&path).unwrap(), b"Saved on a share.");
+            assert_eq!(fs::read_dir(&d.0).unwrap().count(), 1);
+        }
+    }
+
+    /// The raw codes per platform, testable on any host.
+    #[test]
+    fn unsupported_codes_per_platform() {
+        let raw = io::Error::from_raw_os_error;
+        assert!(unsupported_on(&io::Error::from(io::ErrorKind::Unsupported), false, false));
+        assert!(unsupported_on(&raw(25), true, false), "ENOTTY from F_FULLFSYNC");
+        assert!(!unsupported_on(&raw(25), false, false), "ERROR_SEEK on Windows is real");
+        assert!(unsupported_on(&raw(45), true, true), "ENOTSUP on Apple");
+        // The error kind comes from the host: on macOS std already calls 45 Unsupported.
+        #[cfg(target_os = "linux")]
+        assert!(!unsupported_on(&raw(45), true, false), "45 is EL2NSYNC on Linux");
+        assert!(!unsupported_on(&io::Error::from(io::ErrorKind::PermissionDenied), true, true));
+        #[cfg(target_os = "linux")]
+        assert!(unsupported_on(&raw(95), true, false), "EOPNOTSUPP, the error in issue #5");
     }
 
     #[cfg(unix)]

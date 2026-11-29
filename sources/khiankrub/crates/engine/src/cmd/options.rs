@@ -22,7 +22,7 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("file.options", "Options", "File", options)
             .params(
-                r#"{"pane"?: "general|display|proofing|save|language|accessibility|advanced|agents", "author"?: string, "initials"?: string, "units"?: "inches|centimeters|millimeters|points|picas|auto" (auto: the region's), "region"?: string (a locale tag like pl-PL, saved: the paper File › New starts on, the default units and the decimal separator; auto: the system's), "typingReplacesSelection"?: bool, "insertKeyOvertype"?: bool, "overtype"?: bool, "marks"?: {"tabs"?: bool, "spaces"?: bool, "paragraphs"?: bool, "hidden"?: bool}, "checkSpelling"?: bool, "markGrammar"?: bool, "ignoreUppercase"?: bool, "ignoreNumbers"?: bool, "ignoreInternet"?: bool, "dictionariesFolder"?: string (a folder of Hunspell .aff/.dic files searched first, saved; auto: the system locations only), "addWords"?: [string], "removeWords"?: [string]} — with any setting it changes them and opens nothing; without, it opens File › Options (at `pane`). Returns the settings."#,
+                r#"{"pane"?: "general|display|proofing|save|language|accessibility|advanced|agents", "author"?: string, "initials"?: string, "units"?: "inches|centimeters|millimeters|points|picas|auto" (auto: the region's), "region"?: string (a locale tag like pl-PL, saved: the paper File › New starts on, the default units and the decimal separator; auto: the system's), "typingReplacesSelection"?: bool, "insertKeyOvertype"?: bool, "overtype"?: bool, "marks"?: {"tabs"?: bool, "spaces"?: bool, "paragraphs"?: bool, "hidden"?: bool}, "checkSpelling"?: bool, "markGrammar"?: bool, "ignoreUppercase"?: bool, "ignoreNumbers"?: bool, "ignoreInternet"?: bool, "dictionariesFolder"?: string (a folder of Hunspell .aff/.dic files searched first, saved; auto: the system locations only), "addWords"?: [string], "removeWords"?: [string], "defaultFont"?: string (the font new documents are written in, saved; auto: KhianKrub's TH Sarabun New), "defaultFontSize"?: points 1–1638 | "auto" (body text size of new documents, saved; auto: 16)} — with any setting it changes them and opens nothing; without, it opens File › Options (at `pane`). Returns the settings."#,
             )
             .pure(),
         CommandSpec::new("text.overtype", "Overtype", "File › Options › Advanced", |s, v| {
@@ -138,6 +138,23 @@ fn options(s: &mut Session, v: &Value) -> CmdResult {
         }
         Some(_) => return Err(CmdError::Params("`marks` must be an object of true/false".into())),
     }
+    let default_font = match v.get("defaultFont") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(f)) if f.trim().eq_ignore_ascii_case("auto") => Some(None),
+        Some(Value::String(f)) => Some(Some(
+            crate::session::default_font_name(f).ok_or_else(|| CmdError::Params("`defaultFont` must be a font name, or auto".into()))?.to_string(),
+        )),
+        Some(_) => return Err(CmdError::Params("`defaultFont` must be a font name, or auto".into())),
+    };
+    let default_font_size = match v.get("defaultFontSize") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(f)) if f.trim().eq_ignore_ascii_case("auto") => Some(None),
+        Some(n) => Some(Some(
+            n.as_f64()
+                .and_then(crate::session::default_font_size)
+                .ok_or_else(|| CmdError::Params("`defaultFontSize` must be 1 to 1638 points, or auto".into()))?,
+        )),
+    };
     let check_spelling = bool_param(v, "checkSpelling")?;
     let add = words_param(v, "addWords")?;
     let remove = words_param(v, "removeWords")?;
@@ -151,7 +168,9 @@ fn options(s: &mut Session, v: &Value) -> CmdResult {
         || !mark_values.is_empty()
         || check_spelling.is_some()
         || !add.is_empty()
-        || !remove.is_empty();
+        || !remove.is_empty()
+        || default_font.is_some()
+        || default_font_size.is_some();
     if let Some(name) = author {
         super::file::set_author(s, &json!({"name": name}))?;
     }
@@ -167,6 +186,12 @@ fn options(s: &mut Session, v: &Value) -> CmdResult {
     if let Some(f) = folder {
         use_dictionaries_folder(f.as_deref());
         s.prefs.dictionaries_folder = f;
+    }
+    if let Some(f) = default_font {
+        s.prefs.default_font = f;
+    }
+    if let Some(size) = default_font_size {
+        s.prefs.default_font_size = size;
     }
     for (f, b) in flag_values {
         *f(&mut s.prefs) = b;
@@ -221,6 +246,9 @@ pub fn current(s: &Session) -> Value {
         "ignoreInternet": pr.ignore_internet,
         "dictionary": wordcraft_proof::user_dictionary(),
         "dictionariesFolder": pr.dictionaries_folder,
+        "defaultFont": new_document_font(s).0,
+        "defaultFontSize": new_document_font(s).1,
+        "defaultFontChosen": pr.user_default_font().0.is_some(),
         "dictionaries": wordcraft_proof::installed_dictionaries()
             .into_iter()
             .map(|(lang, dic)| json!({"language": lang.code(), "file": dic.map(|d| d.to_string_lossy().into_owned())}))
@@ -258,4 +286,12 @@ fn dictionaries_folder(f: &str) -> Result<Option<String>, CmdError> {
 /// setting, applied when the app starts and when it changes).
 pub fn use_dictionaries_folder(folder: Option<&str>) {
     wordcraft_proof::set_dictionaries_folder(folder.map(std::path::PathBuf::from));
+}
+
+/// The font and body size a new blank document starts in: the user's choice, else KhianKrub's
+/// TH Sarabun New 16 pt (or WordCraft's own in a session without the Thai defaults).
+pub fn new_document_font(s: &Session) -> (String, f32) {
+    let (font, size) = s.prefs.user_default_font();
+    let (base_font, base_size) = if s.thai_defaults { (wordcraft_doc::styles::THAI_FONT, 16.0) } else { (wordcraft_doc::styles::BODY_FONT, 12.0) };
+    (font.unwrap_or(base_font).to_string(), size.unwrap_or(base_size))
 }

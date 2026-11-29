@@ -296,7 +296,56 @@ pub fn font_definitions_for(lang: crate::i18n::Lang, extra: &[std::sync::Arc<dec
     }
     // The computer's own interface font goes in front of the Thai face too.
     apply_system_ui_fonts(&mut defs, deckcraft_fonts::FontDb::global());
+    apply_linux_sarabun_ui(&mut defs);
     defs
+}
+
+/// On Linux the whole interface (Latin and Thai) is drawn in Sarabun from the `fonts` folder
+/// KrubOffice installs next to the program: the installed fonts are found differently on every
+/// distribution, and some (CachyOS, Arch) left Thai menus as boxes (owner, 2026-11-28). Without
+/// the folder (a build outside KrubOffice) the interface keeps the faces found above.
+fn apply_linux_sarabun_ui(defs: &mut FontDefinitions) {
+    if cfg!(test) || !LINUX_SARABUN_UI {
+        return;
+    }
+    let Some(dir) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|d| d.join("fonts"))) else { return };
+    apply_sarabun_ui_from(defs, &dir);
+}
+
+/// Whether the interface leads with the bundled Sarabun (Linux and the BSDs, never the web).
+const LINUX_SARABUN_UI: bool = cfg!(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")));
+
+/// Largest bundled interface face read (Sarabun is about 90 KB; a hostile file is refused).
+const MAX_BUNDLED_UI_FACE_BYTES: u64 = 4 << 20;
+
+/// Puts `Sarabun-Regular.ttf` (and `Sarabun-SemiBold.ttf` for the bold family) from `dir` in
+/// front of the interface families. Returns whether the regular face was added.
+fn apply_sarabun_ui_from(defs: &mut FontDefinitions, dir: &std::path::Path) -> bool {
+    let read = |file: &str| -> Option<Vec<u8>> {
+        let path = dir.join(file);
+        let meta = std::fs::metadata(&path).ok()?;
+        if !meta.is_file() || meta.len() > MAX_BUNDLED_UI_FACE_BYTES {
+            return None;
+        }
+        let bytes = std::fs::read(&path).ok()?;
+        // Only a face that parses and draws Thai: a damaged file must not blank the menus.
+        use skrifa::MetadataProvider;
+        let face = skrifa::FontRef::new(&bytes).ok()?;
+        face.charmap().map('ก').is_some().then_some(bytes)
+    };
+    let Some(regular) = read("Sarabun-Regular.ttf") else { return false };
+    let bold = read("Sarabun-SemiBold.ttf");
+    let mut put = |key: &str, bytes: Vec<u8>, family: FontFamily| {
+        defs.font_data.insert(key.into(), std::sync::Arc::new(FontData::from_owned(bytes)));
+        if let Some(chain) = defs.families.get_mut(&family) {
+            chain.retain(|n| n != key);
+            chain.insert(0, key.into());
+        }
+    };
+    let bold_bytes = bold.unwrap_or_else(|| regular.clone());
+    put("krubui-sarabun", regular, FontFamily::Proportional);
+    put("krubui-sarabun-semibold", bold_bytes, FontFamily::Name("bold".into()));
+    true
 }
 
 /// The Thai interface faces (regular, bold): Sarabun when the font database has it (the web loads
@@ -487,6 +536,35 @@ pub fn to_color32(c: deckcraft_color::Rgba) -> Color32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_bundled_sarabun_leads_the_interface_only_when_it_draws_thai() {
+        let dir = std::env::temp_dir().join(format!("deckcraft-sarabun-ui-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // No folder: nothing changes.
+        let mut defs = font_definitions(&[]);
+        let before = defs.families.clone();
+        assert!(!apply_sarabun_ui_from(&mut defs, &dir));
+        assert_eq!(defs.families, before);
+        // A file named like Sarabun that has no Thai (egui's Hack) is refused.
+        let hack = FontDefinitions::default().font_data.get("Hack").map(|d| (*d.font).as_ref().to_vec()).unwrap_or_default();
+        assert!(std::fs::create_dir_all(&dir).is_ok());
+        assert!(std::fs::write(dir.join("Sarabun-Regular.ttf"), &hack).is_ok());
+        assert!(!apply_sarabun_ui_from(&mut defs, &dir));
+        assert_eq!(defs.families, before);
+        // A Thai face (the embedded Noto Sans Thai standing in for Sarabun) leads both families,
+        // once however often it is applied.
+        if let Some(thai) = deckcraft_fonts::CRAFT_FONTS.iter().find(|f| f.scripts.contains(&"Thai")) {
+            assert!(std::fs::write(dir.join("Sarabun-Regular.ttf"), thai.bytes).is_ok());
+            assert!(apply_sarabun_ui_from(&mut defs, &dir));
+            assert!(apply_sarabun_ui_from(&mut defs, &dir));
+            let chain = |f: FontFamily| defs.families.get(&f).cloned().unwrap_or_default();
+            assert_eq!(chain(FontFamily::Proportional).first().map(String::as_str), Some("krubui-sarabun"));
+            assert_eq!(chain(FontFamily::Name("bold".into())).first().map(String::as_str), Some("krubui-sarabun-semibold"));
+            assert_eq!(chain(FontFamily::Proportional).iter().filter(|n| n.starts_with("krubui-")).count(), 1);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_system_interface_face_leads_the_interface_and_is_replaced_not_stacked() {

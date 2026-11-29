@@ -53,7 +53,7 @@ const _: () = assert!(TITLE_CONTROL_H < TITLE_BAR_H, "title-bar controls keep a 
 const TAB_STRIP_H: f32 = krub_icons::chrome::TAB_STRIP_H;
 
 /// The active tab: a tab with rounded top corners whose bottom corners curve outward into the ribbon
-/// below, so the tab and the ribbon read as one shape. `bottom` is the strip's lower edge.
+/// below, so the tab and the ribbon read as one shape. `bottom` is the band's lower edge.
 fn active_tab_shape(painter: &egui::Painter, tab: Rect, bottom: f32, fill: Color32, band: Color32) {
     const R: f32 = 8.0;
     let body = Rect::from_min_max(tab.min, pos2(tab.max.x, bottom));
@@ -80,6 +80,9 @@ pub fn show(app: &mut SheetApp, ui: &mut Ui) {
     let window_bar = app.chrome.title_bar;
     let bar_h = if window_bar { krub_icons::chrome::ONE_BAR_H } else { TAB_STRIP_H };
     let gap = if window_bar { krub_icons::chrome::ONE_BAR_GAP } else { 0.0 };
+    // As much room under the tabs' row as above it, so the row sits in the bar's middle; the
+    // active tab reaches down through it into the ribbon.
+    let foot = if window_bar { krub_icons::chrome::ONE_BAR_FOOT } else { 0.0 };
     let h = if collapsed { bar_h } else { bar_h + krub_icons::chrome::RIBBON_H };
     // A contextual tab exists only while its object is selected (Excel hides Table Design once the
     // cell leaves the table); a remembered one that is gone would draw an empty ribbon.
@@ -109,7 +112,7 @@ pub fn show(app: &mut SheetApp, ui: &mut Ui) {
             let screen = ui.ctx().content_rect();
             let top = ui.cursor().min.y;
             let band_rect = Rect::from_min_max(pos2(screen.left(), top), pos2(screen.right(), top + bar_h));
-            let strip = Rect::from_min_max(pos2(screen.left(), top + gap), band_rect.right_bottom());
+            let strip = Rect::from_min_max(pos2(screen.left(), top + gap), pos2(screen.right(), band_rect.bottom() - foot));
             ui.painter().rect_filled(band_rect, CornerRadius::ZERO, t.band);
             // The bar's empty parts drag the window (the title bar used to).
             if window_bar {
@@ -186,7 +189,7 @@ pub fn show(app: &mut SheetApp, ui: &mut Ui) {
                 let resp = ui.interact(r, ui.scope_id().with(("pilot_tab", tab)), Sense::click());
                 resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, label));
                 if joined {
-                    active_tab_shape(ui.painter(), r, strip.bottom(), t.ribbon, t.band);
+                    active_tab_shape(ui.painter(), r, band_rect.bottom(), t.ribbon, t.band);
                 } else if resp.hovered() {
                     ui.painter().rect_filled(r.shrink2(vec2(2.0, 4.0)), 5.0, b.hover);
                 }
@@ -256,7 +259,7 @@ pub fn show(app: &mut SheetApp, ui: &mut Ui) {
             let screen = ui.ctx().content_rect();
             let margin = crate::ribbon_layout::CONTENT_MARGIN;
             let card = Rect::from_min_size(
-                pos2(screen.left() + margin, strip.bottom()),
+                pos2(screen.left() + margin, band_rect.bottom()),
                 vec2((screen.width() - 2.0 * margin).max(0.0), krub_icons::chrome::RIBBON_H),
             );
             let inner = card.shrink2(vec2(0.0, krub_icons::chrome::RIBBON_PAD));

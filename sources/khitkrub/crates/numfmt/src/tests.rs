@@ -1268,3 +1268,23 @@ fn thai_month_names_and_the_buddhist_year() {
     // A Thai tag on a number format changes nothing.
     assert_eq!(f("[$-th-TH]#,##0", 1234.0), "1,234");
 }
+
+/// Owner, 2026-11-28: Thai digits and the Thai Buddhist calendar in Excel's locale tags. Number
+/// system `0D` shows a date's numbers in Thai digits (`[$-D07041E]d mmm bb`: ๑๖ พ.ค. ๖๘), and
+/// calendar `07` makes `yyyy`/`yy` count the Buddhist Era, as Excel shows them.
+#[test]
+fn thai_digits_and_the_thai_buddhist_calendar() {
+    // 16 May 2025, 13:45.
+    let may_16_2025 = 45793.0 + (13.0 * 60.0 + 45.0) / 1440.0;
+    assert_eq!(f("[$-D07041E]d mmm bb", may_16_2025), "๑๖ พ.ค. ๖๘");
+    assert_eq!(f("[$-D07041E]d mmmm bbbb", may_16_2025), "๑๖ พฤษภาคม ๒๕๖๘");
+    assert_eq!(f("[$-th-TH,D07]dd/mm/yyyy", may_16_2025), "๑๖/๐๕/๒๕๖๘");
+    assert_eq!(f("[$-D07041E]d mmm bb h:mm \"น.\"", may_16_2025), "๑๖ พ.ค. ๖๘ ๑๓:๔๕ น.");
+    // Calendar 07 with Arabic digits: yyyy is the Buddhist year; bbbb does not add 543 twice.
+    assert_eq!(f("[$-107041E]d/m/yyyy", may_16_2025), "16/5/2568");
+    assert_eq!(f("[$-107041E]d/m/yy", may_16_2025), "16/5/68");
+    assert_eq!(f("[$-107041E]d/m/bbbb", may_16_2025), "16/5/2568");
+    // Quoted text keeps its digits; a plain Thai tag keeps Arabic digits and the Gregorian yyyy.
+    assert_eq!(f("[$-D07041E]\"2\" d", may_16_2025), "2 ๑๖");
+    assert_eq!(f("[$-th-TH]d/m/yyyy", may_16_2025), "16/5/2025");
+}

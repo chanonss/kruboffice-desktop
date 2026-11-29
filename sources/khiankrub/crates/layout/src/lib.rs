@@ -709,7 +709,7 @@ struct Ctx<'a> {
     /// its [`Placed::Object`] draw it and how many after are its text boxes' text, keyed by its
     /// path and offset. [`lift_floats`] moves those groups above the page's text and inline
     /// objects, as Word draws them.
-    float_groups: HashMap<(Vec<u32>, usize), (usize, usize)>,
+    float_groups: HashMap<(Vec<u32>, usize), (usize, usize, u64)>,
 }
 
 /// Picture outlines by media name, bytes (address and length) and crop ([`LayoutCache`]), each
@@ -1205,7 +1205,10 @@ fn layout_box(
                 // Pictures, shapes and text boxes: drawn, their areas and text boxes' text.
                 if !p.objects.is_empty() {
                     let at = ObjFrame { page: frame, col: (0.0, width), para_y: y, table_chr: table.map(|t| &t.chr) };
-                    let (back, front) = place_objects(ctx, story, &path, p, &pl, (0, pl.lines.len()), (0.0, y + lead), &at, &floats, depth);
+                    let (mut back, front, groups) =
+                        place_objects(ctx, story, &path, p, &pl, (0, pl.lines.len()), (0.0, y + lead), &at, &floats, depth);
+                    let n = back.len();
+                    stack_behind(&mut back, n, &groups);
                     let at = behind.min(items.len());
                     behind += back.len();
                     items.splice(at..at, back);
@@ -1530,6 +1533,9 @@ struct PageBuilder<'a> {
     /// Per page: how many items were inserted at the front of its list (behind the text), so a
     /// [`Snap`] can take them out again.
     behind: Vec<usize>,
+    /// Per page: the objects behind the text at the front of its list, as (stacking key, item
+    /// count) in list order, so they can be put in their stacking order once the page is done.
+    behind_keys: Vec<Vec<(u64, usize)>>,
     /// The bottom of the tallest column on the current page before the current one.
     max_y: f32,
     /// The bottom of the lowest line or table row placed on the current page (without the space
@@ -1950,6 +1956,7 @@ impl PageBuilder<'_> {
         }
         self.pages.pop();
         self.behind.pop();
+        self.behind_keys.pop();
         self.number = self.number.saturating_sub(1);
         self.after_break_mark = false;
         // The page before was aligned when it was left: nothing on it moves again.
@@ -1993,6 +2000,7 @@ impl PageBuilder<'_> {
         self.page_valign = s.valign;
         self.pages.push(Page { w, h, section: self.sect_idx, number: self.number, body, first_block, items: decor, ..Default::default() });
         self.behind.push(0);
+        self.behind_keys.push(Vec::new());
         self.col = 0;
         self.cols = s.column_boxes();
         self.top = body_top;
@@ -2227,6 +2235,7 @@ fn layout_pass(
         page_valign: wordcraft_doc::section::PageVAlign::Top,
         seps: NoteSeps::default(),
         behind: Vec::new(),
+        behind_keys: Vec::new(),
         max_y: 0.0,
         content_bottom: 0.0,
         balance: None,
@@ -2407,7 +2416,10 @@ fn layout_pass(
     }
     pb.carry.clear();
     let mut pages = pb.pages;
-    for p in &mut pages {
+    for (i, p) in pages.iter_mut().enumerate() {
+        if let (Some(&n), Some(groups)) = (pb.behind.get(i), pb.behind_keys.get(i)) {
+            stack_behind(&mut p.items, n, groups);
+        }
         lift_floats(&mut p.items, &ctx.float_groups);
         if let Some((_, s)) = sections.get(p.section)
             && !web
@@ -2483,9 +2495,9 @@ struct Snap<'a> {
 impl<'a> Snap<'a> {
     fn take(pb: &mut PageBuilder<'a>, ctx: &Ctx) -> Self {
         // The pages stay out of the copy: it would cost the whole document per block.
-        let (pages, behind) = (std::mem::take(&mut pb.pages), std::mem::take(&mut pb.behind));
+        let (pages, behind, keys) = (std::mem::take(&mut pb.pages), std::mem::take(&mut pb.behind), std::mem::take(&mut pb.behind_keys));
         let copy = pb.clone();
-        (pb.pages, pb.behind) = (pages, behind);
+        (pb.pages, pb.behind, pb.behind_keys) = (pages, behind, keys);
         Snap {
             pb: copy,
             pages: pb.pages.len(),
@@ -2501,19 +2513,31 @@ impl<'a> Snap<'a> {
     /// Go back to this state: drop the pages added since and what was added to the last one
     /// (appended, or inserted at the front behind the text).
     fn restore(&self, pb: &mut PageBuilder<'a>, ctx: &mut Ctx) {
-        let (mut pages, mut behind) = (std::mem::take(&mut pb.pages), std::mem::take(&mut pb.behind));
+        let (mut pages, mut behind, mut keys) = (std::mem::take(&mut pb.pages), std::mem::take(&mut pb.behind), std::mem::take(&mut pb.behind_keys));
         pages.truncate(self.pages);
         behind.truncate(self.pages);
+        keys.truncate(self.pages);
         if let Some(pg) = pages.last_mut() {
             let k = behind.last().copied().unwrap_or(0).saturating_sub(self.behind).min(pg.items.len());
             pg.items.drain(..k);
             pg.items.truncate(self.items);
+            // The groups those items were, newest first.
+            if let Some(groups) = keys.last_mut() {
+                let mut left = k;
+                let n = groups.iter().take_while(|(_, len)| {
+                    let take = left > 0;
+                    left = left.saturating_sub(*len);
+                    take
+                });
+                let n = n.count();
+                groups.drain(..n);
+            }
         }
         if let Some(b) = behind.last_mut() {
             *b = self.behind;
         }
         *pb = self.pb.clone();
-        (pb.pages, pb.behind) = (pages, behind);
+        (pb.pages, pb.behind, pb.behind_keys) = (pages, behind, keys);
         ctx.counters = self.counters.clone();
         ctx.eq_count = self.eq_count;
         ctx.fields.page = self.page_field;
@@ -3060,9 +3084,11 @@ fn place_objects(
     at: &ObjFrame,
     floats: &HashMap<usize, Rect>,
     depth: usize,
-) -> (Vec<Placed>, Vec<Placed>) {
+) -> (Vec<Placed>, Vec<Placed>, Vec<(u64, usize)>) {
     let (mut behind, mut front) = (Vec::new(), Vec::new());
-    let Some(fl) = pl.lines.get(l0) else { return (behind, front) };
+    // The groups `behind` is made of: (stacking key, item count).
+    let mut behind_groups: Vec<(u64, usize)> = Vec::new();
+    let Some(fl) = pl.lines.get(l0) else { return (behind, front, behind_groups) };
     // Objects left out of the layout (hidden, or deleted in the final text) aren't placed.
     let left_out = left_out_objects(ctx.doc, p, at.table_chr, ctx.opts.show_hidden, ctx.hide_deleted);
     // A floating object belongs to its paragraph, not to its line: Word puts it on the page the
@@ -3141,25 +3167,49 @@ fn place_objects(
                 let layer = if float.wrap == Wrap::BehindText { &mut behind } else { &mut front };
                 layer.extend(items);
             }
+            if floating && float.wrap == Wrap::BehindText {
+                let end = behind.len();
+                let start = behind_groups.iter().map(|(_, n)| n).sum::<usize>();
+                if end > start {
+                    behind_groups.push((float.stack_key(), end - start));
+                }
+            }
             if floating && float.wrap != Wrap::BehindText && story == StoryRef::Body {
                 let before = object_at.saturating_sub(group_start);
                 let after = front.len().saturating_sub(object_at + 1);
-                ctx.float_groups.insert((path.to_vec(), c.start), (before, after));
+                ctx.float_groups.insert((path.to_vec(), c.start), (before, after, float.stack_key()));
             }
         }
     }
-    (behind, front)
+    (behind, front, behind_groups)
+}
+
+/// Put the objects behind the text at the front of a page's `items` (the first `n`, made of
+/// `groups`: stacking key and item count, in list order) in their stacking order, lowest first;
+/// equal keys keep their order. Left alone when the groups don't add up to `n`.
+fn stack_behind(items: &mut Vec<Placed>, n: usize, groups: &[(u64, usize)]) {
+    if groups.len() < 2 || groups.iter().map(|(_, len)| len).sum::<usize>() != n || n > items.len() || groups.is_sorted_by_key(|(k, _)| *k) {
+        return;
+    }
+    let rest = items.split_off(n);
+    let mut taken = std::mem::take(items).into_iter();
+    let mut chunks: Vec<(u64, Vec<Placed>)> = groups.iter().map(|&(k, len)| (k, taken.by_ref().take(len).collect())).collect();
+    chunks.sort_by_key(|(k, _)| *k);
+    *items = chunks.into_iter().flat_map(|(_, c)| c).collect();
+    items.extend(rest);
 }
 
 /// Move the body's floating objects over the text (their drawing, frame and text boxes' text) to
-/// the end of a page's items, keeping their order. Items are drawn in order and hit topmost-last
-/// first, so without this an In Front of Text shape anchored in a paragraph above an inline
-/// picture's would be drawn under the picture and clicks on it would select the picture.
-fn lift_floats(items: &mut Vec<Placed>, groups: &HashMap<(Vec<u32>, usize), (usize, usize)>) {
+/// the end of a page's items, in their stacking order ([`Float::stack_key`], ties in document
+/// order). Items are drawn in order and hit topmost-last first, so without this an In Front of
+/// Text shape anchored in a paragraph above an inline picture's would be drawn under the picture
+/// and clicks on it would select the picture.
+fn lift_floats(items: &mut Vec<Placed>, groups: &HashMap<(Vec<u32>, usize), (usize, usize, u64)>) {
     if groups.is_empty() {
         return;
     }
     let mut ranges: Vec<std::ops::Range<usize>> = Vec::new();
+    let mut keys: Vec<u64> = Vec::new();
     let mut i = 0;
     while i < items.len() {
         let group = match items.get(i) {
@@ -3168,11 +3218,12 @@ fn lift_floats(items: &mut Vec<Placed>, groups: &HashMap<(Vec<u32>, usize), (usi
             }
             _ => None,
         };
-        if let Some((before, after)) = group {
+        if let Some((before, after, key)) = group {
             let start = i.saturating_sub(before);
             let end = i.saturating_add(after).saturating_add(1).min(items.len());
             if ranges.last().is_none_or(|r| r.end <= start) {
                 ranges.push(start..end);
+                keys.push(key);
                 i = end;
                 continue;
             }
@@ -3183,11 +3234,16 @@ fn lift_floats(items: &mut Vec<Placed>, groups: &HashMap<(Vec<u32>, usize), (usi
         return;
     }
     let mut keep = Vec::with_capacity(items.len());
-    let mut top = Vec::new();
+    let mut groups: Vec<(u64, Vec<Placed>)> = keys.into_iter().map(|k| (k, Vec::new())).collect();
     for (i, it) in std::mem::take(items).into_iter().enumerate() {
-        if ranges.iter().any(|r| r.contains(&i)) { top.push(it) } else { keep.push(it) }
+        match ranges.iter().position(|r| r.contains(&i)).and_then(|g| groups.get_mut(g)) {
+            Some((_, g)) => g.push(it),
+            None => keep.push(it),
+        }
     }
-    keep.extend(top);
+    // Stable: equal keys keep document order.
+    groups.sort_by_key(|(k, _)| *k);
+    keep.extend(groups.into_iter().flat_map(|(_, g)| g));
     *items = keep;
 }
 
@@ -3593,7 +3649,7 @@ fn place_para_in_flow(ctx: &mut Ctx, pb: &mut PageBuilder, p: &Paragraph, block:
             para_y: if pb.web { y } else { anchor_y },
             table_chr: None,
         };
-        let (behind, front) = place_objects(ctx, StoryRef::Body, &[block as u32], p, &pl, (l0, l1), (x, y), &at, &float_rects, 0);
+        let (behind, front, behind_groups) = place_objects(ctx, StoryRef::Body, &[block as u32], p, &pl, (l0, l1), (x, y), &at, &float_rects, 0);
         items.extend(front);
         // Line numbers in the left margin.
         if let Some(ln) = pb.sect.line_numbers.clone().filter(|_| !pb.web && pl.rp.style != "Header" && !pl.rp.suppress_line_numbers)
@@ -3631,6 +3687,9 @@ fn place_para_in_flow(ctx: &mut Ctx, pb: &mut PageBuilder, p: &Paragraph, block:
         }
         if let Some(b) = pb.behind.last_mut() {
             *b += n_behind;
+        }
+        if let Some(keys) = pb.behind_keys.last_mut() {
+            keys.splice(0..0, behind_groups);
         }
         if let (Some(f), Some(l)) = (pl.lines.get(l0), pl.lines.get(l1 - 1)) {
             pb.y = y + (l.top + l.height - f.top);
@@ -3734,7 +3793,7 @@ fn place_outline_para(ctx: &mut Ctx, pb: &mut PageBuilder, p: &Paragraph, block:
         para_y: y,
         table_chr: None,
     };
-    let (behind, front) = place_objects(ctx, StoryRef::Body, &[block as u32], &q, &pl, (0, l1), (x, y), &at, &HashMap::new(), 0);
+    let (behind, front, _) = place_objects(ctx, StoryRef::Body, &[block as u32], &q, &pl, (0, l1), (x, y), &at, &HashMap::new(), 0);
     items.extend(front);
     let children = level < outline::BODY && outline::has_children(&o.levels, block);
     // Collapsed, or with something under it hidden by Show Level: the wavy line says so.

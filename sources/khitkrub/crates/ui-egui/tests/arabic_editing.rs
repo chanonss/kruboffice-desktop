@@ -9,6 +9,8 @@ use gridcraft_engine::{
 use gridcraft_ui_egui::SheetApp;
 use serde_json::json;
 
+mod host_fonts;
+
 fn editing(text: &str, formula_bar: bool) -> egui_kittest::Harness<'static, SheetApp> {
     let mut session = Session::new();
     session.new_workbook();
@@ -21,7 +23,7 @@ fn editing(text: &str, formula_bar: bool) -> egui_kittest::Harness<'static, Shee
         },
         SheetApp::new(session, Default::default()),
     );
-    h.run_steps(4);
+    host_fonts::settle(&mut h);
     if formula_bar {
         h.get_by_label(text).click();
     } else {

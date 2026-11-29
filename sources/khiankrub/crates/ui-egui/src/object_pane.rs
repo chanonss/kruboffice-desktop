@@ -35,9 +35,22 @@ pub fn smart_art_wanted(app: &WordApp, ctx: &egui::Context) -> bool {
     follow(ctx, SMART_ART_CLOSED, crate::ribbon::has_smart_art_selected(&app.session))
 }
 
-/// Whether the Shape pane shows: a shape (text box, WordArt, drawing canvas…) is selected.
+/// Whether the Shape pane shows: a shape (text box, WordArt, drawing canvas…) is selected, or
+/// the caret is in a text box's text, as it is right after Insert › Text Box and after a click
+/// into the box (owner, 2026-11-28; Word shows Shape Format then too).
 pub fn shape_wanted(app: &WordApp, ctx: &egui::Context) -> bool {
-    follow(ctx, SHAPE_CLOSED, crate::ribbon::has_shape_selected(&app.session))
+    follow(ctx, SHAPE_CLOSED, crate::ribbon::has_shape_selected(&app.session) || editing_text_box(app).is_some())
+}
+
+/// While the caret is in a text box's text (nothing selected as an object): the selection that
+/// selects the box itself.
+fn editing_text_box(app: &WordApp) -> Option<wordcraft_engine::Selection> {
+    if crate::ribbon::has_shape_selected(&app.session) {
+        return None;
+    }
+    let (pos, _) = wordcraft_engine::cmd::objects::text_box_target(&app.session)?;
+    let end = wordcraft_doc::Pos { off: pos.off.checked_add(wordcraft_doc::para::OBJ.len_utf8())?, ..pos.clone() };
+    Some(wordcraft_engine::Selection { anchor: pos, focus: end })
 }
 
 /// Whether the Chart pane shows: a chart is selected.
@@ -97,14 +110,12 @@ fn color(ui: &mut Ui, app: &mut WordApp, theme: &[wordcraft_doc::Rgb], value: Op
     }
 }
 
-/// What KhianKrub stores for a shape: no stacking order between shapes yet, and no vertical align.
-const SHAPE_CAPS: krub_icons::shape_pane::Caps =
-    krub_icons::shape_pane::Caps { arrange: false, align_vertical: false, ..krub_icons::shape_pane::Caps::ALL };
+/// What KhianKrub stores for a shape: everything but vertical align.
+const SHAPE_CAPS: krub_icons::shape_pane::Caps = krub_icons::shape_pane::Caps { align_vertical: false, ..krub_icons::shape_pane::Caps::ALL };
 
 /// The shared sections (Area, Line, Effect, Position and Size) from `krub_icons::shape_pane`,
 /// drawn with KhianKrub's colour boxes, number boxes, buttons and Shadow menu; their edits run
-/// KhianKrub's commands. KhianKrub has no stacking order between shapes yet (no Arrange) and
-/// aligns left, centre or right only.
+/// KhianKrub's commands. KhianKrub aligns left, centre or right only.
 fn shared_sections(app: &mut WordApp, ui: &mut Ui, theme: &[wordcraft_doc::Rgb], now: &ShapeNow) {
     use krub_icons::shape_pane::{self as sp, Dash, Edit, Values};
     use wordcraft_doc::connector::LineDash;
@@ -188,8 +199,10 @@ fn shared_sections(app: &mut WordApp, ui: &mut Ui, theme: &[wordcraft_doc::Rgb],
             Edit::FlipVertical => ("arrange.rotate", json!({"direction": "flipVertical"})),
             Edit::FlipHorizontal => ("arrange.rotate", json!({"direction": "flipHorizontal"})),
             Edit::Align(edge) if matches!(edge, "left" | "center" | "right") => ("arrange.align", json!({"value": edge})),
-            // Vertical alignment and stacking order: not offered (`caps`).
-            Edit::Align(_) | Edit::Order(_) => continue,
+            // The stacking order among the floating objects (owner, 2026-11-28).
+            Edit::Order(op) => (order_command(op), json!({})),
+            // Vertical alignment: not offered (`caps`).
+            Edit::Align(_) => continue,
         };
         let _ = app.run(id, params);
     }
@@ -249,6 +262,8 @@ impl krub_icons::shape_pane::Host for Host<'_> {
         let icon = match icon {
             "flipVertical" => "flip-v",
             "flipHorizontal" => "flip-h",
+            "bringToFront" => "bring-to-front",
+            "sendToBack" => "send-to-back",
             other => other,
         };
         crate::widgets::pane_button(ui, self.app, icon, label, "", None, false, false, width).clicked()
@@ -274,6 +289,19 @@ impl krub_icons::shape_pane::Host for Host<'_> {
 }
 
 pub fn show_shape(app: &mut WordApp, ui: &mut Ui) {
+    // With the caret in a text box's text, the pane works on the box: it is drawn, and its
+    // commands run, with the box selected, and the caret comes back afterwards, unless a
+    // command moved the selection or opened a dialog (which then works on the box).
+    let Some(boxed) = editing_text_box(app) else { return shape_pane(app, ui) };
+    let caret = std::mem::replace(&mut app.session.sel, boxed.clone());
+    let had_dialog = app.dialog.is_some();
+    shape_pane(app, ui);
+    if app.session.sel == boxed && (had_dialog || app.dialog.is_none()) {
+        app.session.sel = caret;
+    }
+}
+
+fn shape_pane(app: &mut WordApp, ui: &mut Ui) {
     if crate::panes::header(ui, "Shape") {
         close_pane(ui.ctx(), SHAPE_CLOSED);
         return;
@@ -510,8 +538,19 @@ fn lock_button(app: &mut WordApp, ui: &mut Ui, w: f32) {
     crate::widgets::pane_button(ui, app, icon, "Lock", "shape.lock", Some(json!({"locked": !locked})), locked, false, w);
 }
 
+/// The command of a stacking move from the shared pane (`krub_icons::shape_pane::Edit::Order`).
+fn order_command(op: &str) -> &'static str {
+    match op {
+        "bringToFront" => "arrange.bringToFront",
+        "bringForward" => "arrange.bringForward",
+        "sendBackward" => "arrange.sendBackward",
+        _ => "arrange.sendToBack",
+    }
+}
+
 /// Picture › Arrange in two even columns: Position, Wrap Text, Rotate and Align, then Group and
-/// Lock (owner, 2026-11-22; Lock 2026-11-23).
+/// Lock (owner, 2026-11-22; Lock 2026-11-23), then the stacking order under its name, as the
+/// Shape pane has it (owner, 2026-11-28).
 fn arrange(app: &mut WordApp, ui: &mut Ui) {
     let w = col_w(ui, 2);
     grid(ui, |ui| {
@@ -524,6 +563,14 @@ fn arrange(app: &mut WordApp, ui: &mut Ui) {
             mi(ui, app, "Ungroup", "arrange.ungroup", json!({}));
         });
         lock_button(app, ui, w);
+    });
+    ui.label(egui::RichText::new(tl!("Arrange:")).small().weak());
+    let w = col_w(ui, 2);
+    grid(ui, |ui| {
+        wide(ui, app, "bring-to-front", "Bring to Front", "arrange.bringToFront", w);
+        wide(ui, app, "bringForward", "Bring Forward", "arrange.bringForward", w);
+        wide(ui, app, "sendBackward", "Send Backward", "arrange.sendBackward", w);
+        wide(ui, app, "send-to-back", "Send to Back", "arrange.sendToBack", w);
     });
 }
 
@@ -817,6 +864,35 @@ mod tests {
         close_pane(&h.ctx, CHART_CLOSED);
         h.run_steps(3);
         assert!(h.query_by_label("Chart Layouts").is_none(), "its × closes it");
+    }
+
+    /// A new text box, with the caret in its text, opens the Shape pane; the pane works on the
+    /// box, and the caret stays in its text (owner, 2026-11-28).
+    #[test]
+    fn a_text_box_being_typed_in_opens_the_shape_pane() {
+        let mut app = WordApp::new(Session::new(wordcraft_doc::Document::new()), crate::Services::default());
+        app.run("text.insert", json!({"text": "Some text"})).unwrap();
+        app.run("insert.textBox", json!({"text": "Label"})).unwrap();
+        assert!(app.session.sel.is_collapsed() && wordcraft_engine::cmd::objects::selected(&app.session).is_none(), "the caret is in the box");
+        let mut h = window(app);
+        assert!(h.query_by_label("Size and Position").is_some(), "the Shape pane is open");
+        let caret = h.state().session.sel.clone();
+        assert!(matches!(caret.focus.story, wordcraft_doc::StoryRef::Part(_)), "the caret is still in the box: {caret:?}");
+        // What the pane runs reaches the box, and the caret comes back to its text.
+        let boxed = editing_text_box(h.state()).expect("editing a text box");
+        let state = h.state_mut();
+        let was = std::mem::replace(&mut state.session.sel, boxed);
+        state.run("shape.fill", json!({"color": "4472C4"})).unwrap();
+        state.session.sel = was;
+        h.run_steps(3);
+        let (pos, _) = wordcraft_engine::cmd::objects::text_box_target(&h.state().session).unwrap();
+        let o = h.state().session.doc.para_at(&pos).unwrap().object_at(pos.off).unwrap().clone();
+        assert!(matches!(o, wordcraft_doc::para::InlineObject::Shape { fill: Some(c), .. } if c.hex() == "4472C4"), "{o:?}");
+        assert_eq!(h.state().session.sel, caret, "the caret stays in the text box");
+        // Leaving the box closes the pane.
+        h.state_mut().session.sel = wordcraft_engine::Selection::caret(wordcraft_doc::Pos::body(0, 2));
+        h.run_steps(3);
+        assert!(h.query_by_label("Size and Position").is_none(), "closed once the caret leaves the box");
     }
 
     /// A selected picture opens the Picture pane and a SmartArt graphic the SmartArt pane, in

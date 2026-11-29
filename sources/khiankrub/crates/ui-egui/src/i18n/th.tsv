@@ -120,7 +120,7 @@
 	Borders	เส้นขอบ
 	Bottom Margin	ระยะขอบล่าง
 	Breaks	ตัวแบ่ง
-	Bring Forward	นำไปข้างหน้า
+	Bring Forward	นำขึ้นหนึ่งชั้น
 	Browse…	เรียกดู…
 	Building Block Gallery Content Control	ตัวควบคุมเนื้อหาแกลเลอรีชิ้นส่วนเอกสาร
 	Bullets	สัญลักษณ์แสดงหัวข้อย่อย
@@ -486,7 +486,7 @@
 	Select\nRecipients	เลือก\nผู้รับ
 	Select Recipients	เลือกผู้รับ
 	Selection Pane	บานหน้าต่างการเลือก
-	Send Backward	ส่งไปข้างหลัง
+	Send Backward	ส่งลงหนึ่งชั้น
 	Set as Default	ตั้งเป็นค่าเริ่มต้น
 	Shading	แรเงา
 	Shapes	รูปร่าง
@@ -605,6 +605,7 @@
 preview	Title	ชื่อเรื่อง
 template	Blank document	เอกสารเปล่า
 template	Letter	จดหมาย
+template	Official memo	บันทึกข้อความ
 template	Report	รายงาน
 template	Résumé	ประวัติย่อ
 template	Studio handbook (sample)	คู่มือสตูดิโอ (ตัวอย่าง)
@@ -1647,7 +1648,7 @@ crop side	B	ล
 	Align Objects Right	จัดวัตถุชิดขวา
 	Align Objects Top	จัดวัตถุชิดด้านบน
 	Arrange:	จัดลำดับ:
-	Bring to Front	นำมาไว้ด้านหน้าสุด
+	Bring to Front	นำไปไว้หน้าสุด
 	Height	ความสูง
 	Line end	ปลายเส้น
 	Line start	ต้นเส้น
@@ -1656,7 +1657,9 @@ crop side	B	ล
 	Corner radius:	รัศมีมุม:
 	Corner radius	รัศมีมุม
 	Corner Radius	รัศมีมุม
-	Send to Back	ส่งไปไว้ด้านหลังสุด
+	Send to Back	ส่งไปไว้หลังสุด
+	Bring in Front of Text	นำไปไว้หน้าข้อความ
+	Send Behind Text	ส่งไปไว้หลังข้อความ
 	Width	ความกว้าง
 	Rectangle	สี่เหลี่ยมผืนผ้า
 	Rounded Rectangle	สี่เหลี่ยมผืนผ้ามุมมน
@@ -2073,3 +2076,26 @@ pane tile	AutoFit	พอดีอัตโนมัติ
 	Chick	ลูกเจี๊ยบ
 	Elephant	ช้าง
 	Changes only the arrow. The pointers for typing text, links and resizing stay the system's.	เปลี่ยนเฉพาะลูกศร ตัวชี้สำหรับพิมพ์ข้อความ ลิงก์ และปรับขนาด ยังเป็นแบบของระบบ
+	When creating new documents	เมื่อสร้างเอกสารใหม่
+	Default font:	ฟอนต์เริ่มต้น:
+	Use KhianKrub's default font	กลับไปใช้ฟอนต์เริ่มต้นของเขียนครับ
+	Applies to new blank documents. Open documents, files and templates keep their own fonts.	ใช้กับเอกสารเปล่าที่สร้างใหม่เท่านั้น เอกสารที่เปิดอยู่ ไฟล์ และแม่แบบยังคงใช้ฟอนต์เดิมของตัวเอง
+	A computer without this font shows a similar one in its place.	เครื่องที่ไม่มีฟอนต์นี้จะแสดงด้วยฟอนต์ที่ใกล้เคียงแทน
+	PDF…	PDF…
+	The printer and two-sided printing are chosen in the system print dialog.	เลือกเครื่องพิมพ์และการพิมพ์สองหน้าในหน้าต่างพิมพ์
+	Print the PDF from any viewer.	สั่งพิมพ์ PDF ได้จากโปรแกรมดูใดก็ได้
+	Odd and even	หน้าคี่และคู่
+	Save a copy as	บันทึกสำเนาเป็น
+	Collate copies	เรียงชุดสำเนา
+	PDF document	เอกสาร PDF
+	Word document	เอกสาร Word
+	Word template	แม่แบบ Word
+	Word XML Document	เอกสาร XML ของ Word
+	Word 2003 XML Document	เอกสาร XML ของ Word 2003
+	OpenDocument Text	ข้อความ OpenDocument
+	Rich Text Format	Rich Text Format
+	Web page	หน้าเว็บ
+	Markdown	Markdown
+	LaTeX	LaTeX
+	Plain text	ข้อความธรรมดา
+	Page image	ภาพหน้า

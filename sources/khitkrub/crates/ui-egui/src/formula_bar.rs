@@ -1,7 +1,7 @@
 //! The formula bar (Name Box, ✕ ✓ fx, the PY badge, formula field) and the shared cell editor
 //! widget. In Python mode the field is the code editor.
 
-use egui::{FontId, Key, Rect, Sense, Stroke, StrokeKind, TextEdit, pos2, vec2};
+use egui::{Color32, FontId, Key, Rect, Sense, Stroke, StrokeKind, TextEdit, pos2, vec2};
 use serde_json::json;
 
 use crate::SheetApp;
@@ -488,6 +488,7 @@ pub fn editor_widget(app: &mut SheetApp, ui: &mut egui::Ui, id: egui::Id, font: 
         return python_editor(app, ui, id, width, max_height);
     }
     let Some(mut ed) = app.editor.take() else { return EditorInfo::default() };
+    ed.sync_fmts();
     let mine = ed.from_formula_bar == (id == egui::Id::unique("gridcraft.formula_bar"));
     // Keys the editor handles itself (before the TextEdit sees them), only where it has focus.
     let focused = ui.ctx().memory(|m| m.focused());
@@ -500,6 +501,11 @@ pub fn editor_widget(app: &mut SheetApp, ui: &mut egui::Ui, id: egui::Id, font: 
     let cell_text_color = if on_sheet { t.cell_text } else { t.text };
     let font2 = font.clone();
     let reading_order = cell_reading_order(app, ed.sheet, ed.cell);
+    // Rich text draws its bold and italic characters in the cell; the formula bar shows it plain.
+    let looks = if on_sheet { char_formats(app, &ed, &font, cell_text_color) } else { None };
+    // An italic cell in a family without an italic face (the web's Sarabun) is slanted.
+    let mut plain = egui::TextFormat::simple(font.clone(), cell_text_color);
+    plain.italics = on_sheet && cell_slanted(app, &ed);
     let mut layouter = move |ui: &egui::Ui, buf: &dyn egui::TextBuffer, wrap_width: f32| {
         let s = buf.as_str();
         let mut job = egui::text::LayoutJob {
@@ -507,6 +513,11 @@ pub fn editor_widget(app: &mut SheetApp, ui: &mut egui::Ui, id: egui::Id, font: 
             keep_trailing_whitespace: true,
             ..Default::default()
         };
+        if let Some(looks) = &looks {
+            append_rich(&mut job, s, looks);
+            job.wrap.max_width = if multiline { wrap_width } else { f32::INFINITY };
+            return ui.fonts_mut(|f| f.layout_job(job));
+        }
         let mut pos = 0usize;
         let mut spans: Vec<(usize, usize, usize)> = refs.iter().filter(|r| r.1 <= s.len()).map(|r| (r.0, r.1, r.4)).collect();
         spans.sort();
@@ -514,15 +525,16 @@ pub fn editor_widget(app: &mut SheetApp, ui: &mut egui::Ui, id: egui::Id, font: 
             if a < pos || !s.is_char_boundary(a) || !s.is_char_boundary(b) {
                 continue;
             }
-            job.append(s.get(pos..a).unwrap_or(""), 0.0, egui::TextFormat::simple(font2.clone(), cell_text_color));
+            job.append(s.get(pos..a).unwrap_or(""), 0.0, plain.clone());
             job.append(s.get(a..b).unwrap_or(""), 0.0, egui::TextFormat::simple(font2.clone(), t.ref_color(idx, on_sheet)));
             pos = b;
         }
-        job.append(s.get(pos..).unwrap_or(""), 0.0, egui::TextFormat::simple(font2.clone(), cell_text_color));
+        job.append(s.get(pos..).unwrap_or(""), 0.0, plain.clone());
         job.wrap.max_width = if multiline { wrap_width } else { f32::INFINITY };
         ui.fonts_mut(|f| f.layout_job(job))
     };
     let chars_before = ed.text.chars().count();
+    let caret_before = (ed.caret, ed.anchor);
     // A dialog opened over the edit (Paste Name) takes the keyboard until it closes, and the
     // editor takes it back afterwards.
     let dialog_open = app.dialog.is_some();
@@ -587,6 +599,12 @@ pub fn editor_widget(app: &mut SheetApp, ui: &mut egui::Ui, id: egui::Id, font: 
     {
         ed.caret = r.primary.index.into();
         ed.anchor = r.secondary.index.into();
+    }
+    if resp.changed() {
+        ed.sync_fmts();
+    } else if (ed.caret, ed.anchor) != caret_before {
+        // Moving the caret forgets a look chosen for the next characters.
+        ed.pending = None;
     }
     if resp.changed() {
         ed.completion = None;
@@ -798,7 +816,90 @@ fn editor_arrow_keys(
     }
 }
 
+/// Whether the draft's cell is italic in a family drawn slanted (see [`theme::cell_slanted`]).
+fn cell_slanted(app: &SheetApp, ed: &crate::editor::EditState) -> bool {
+    let Some(d) = app.session.active() else { return false };
+    let Some(sh) = d.wb.sheet(ed.sheet) else { return false };
+    let f = &d.wb.styles.get(sh.style_id(ed.cell)).font;
+    theme::cell_slanted(&f.name, f.bold, f.italic)
+}
+
+/// The look of each character of a rich text draft in the cell, as text formats drawn at the
+/// editor's `font` (the cell's own font at the zoom), or `None` for plain text.
+fn char_formats(app: &SheetApp, ed: &crate::editor::EditState, font: &FontId, color: Color32) -> Option<Vec<egui::TextFormat>> {
+    let looks = ed.char_looks()?;
+    let d = app.session.active()?;
+    let sh = d.wb.sheet(ed.sheet)?;
+    let base = &d.wb.styles.get(sh.style_id(ed.cell)).font;
+    let px_per_pt = font.size / base.size.max(1.0);
+    let one_size = crate::grid::runs_one_size(&looks);
+    let mut cache: Vec<(gridcraft_engine::model::RunFont, egui::TextFormat)> = Vec::new();
+    Some(
+        looks
+            .into_iter()
+            .map(|look| {
+                if let Some((_, f)) = cache.iter().find(|(l, _)| *l == look) {
+                    return f.clone();
+                }
+                let f = crate::grid::run_format(&look, base, &d.wb, px_per_pt, color, one_size);
+                cache.push((look, f.clone()));
+                f
+            })
+            .collect(),
+    )
+}
+
+/// Appends `s` to `job` with one text format per character (`looks`, the last repeated past its
+/// end), grouping neighbours that look alike.
+fn append_rich(job: &mut egui::text::LayoutJob, s: &str, looks: &[egui::TextFormat]) {
+    let mut start = 0usize;
+    let mut cur: Option<&egui::TextFormat> = None;
+    for (n, (i, _)) in s.char_indices().enumerate() {
+        let f = looks.get(n).or(looks.last());
+        if n > 0 && f != cur {
+            if let Some(c) = cur {
+                job.append(s.get(start..i).unwrap_or(""), 0.0, c.clone());
+            }
+            start = i;
+        }
+        cur = f;
+    }
+    match cur {
+        Some(c) => job.append(s.get(start..).unwrap_or(""), 0.0, c.clone()),
+        None => job.append(s, 0.0, looks.first().cloned().unwrap_or_default()),
+    }
+}
+
+/// Takes Cmd+`key` (Ctrl+`key`) without Shift or Alt: `consume_key` ignores Shift, and
+/// Ctrl+Shift+U expands the formula bar.
+fn consume_plain_command(i: &mut egui::InputState, key: Key) -> bool {
+    let mut hit = false;
+    i.events.retain(|e| {
+        let take = !hit
+            && matches!(e, egui::Event::Key { key: k, pressed: true, modifiers, .. }
+                if *k == key && modifiers.command && !modifiers.shift && !modifiers.alt);
+        hit |= take;
+        !take
+    });
+    hit
+}
+
 fn editor_other_shortcuts(app: &mut SheetApp, ui: &mut egui::Ui, id: egui::Id, ed: &mut crate::editor::EditState) {
+    // Cmd+B, Cmd+I and Cmd+U format the selected characters of a text draft.
+    if ed.can_format_chars() {
+        for (key, part) in
+            [(Key::B, crate::editor::CharToggle::Bold), (Key::I, crate::editor::CharToggle::Italic), (Key::U, crate::editor::CharToggle::Underline)]
+        {
+            if ui.input_mut(|i| consume_plain_command(i, key)) {
+                let base = app
+                    .session
+                    .active()
+                    .and_then(|d| d.wb.sheet(ed.sheet).map(|sh| d.wb.styles.get(sh.style_id(ed.cell)).font.clone()))
+                    .unwrap_or_default();
+                ed.toggle_chars(part, &base);
+            }
+        }
+    }
     if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::F4)) {
         cycle_anchor(ed);
     }

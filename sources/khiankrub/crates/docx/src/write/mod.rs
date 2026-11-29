@@ -172,7 +172,8 @@ fn write_parts_with(doc: &Document, flavor: Flavor, fonts: Option<&[EmbedFont]>)
         // Fresh drawing ids start past the shapes' own (connectors refer to those).
         docpr: doc.next_shape_id().saturating_sub(1),
         shape_ids: std::collections::HashSet::new(),
-        z: 251_658_240,
+        // Objects without a stacking number go over every numbered one, in document order.
+        z: doc.max_float_z().max(251_658_240),
         footnotes: Vec::new(),
         endnotes: Vec::new(),
         hf: Vec::new(),

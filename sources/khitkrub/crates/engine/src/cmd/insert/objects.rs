@@ -196,8 +196,8 @@ pub(super) fn shape_set_text(s: &mut Session, p: &Json) -> Result<Json> {
     if shape.anchor.locked {
         return Err(bad("shape.setText", crate::cmd::controls::OBJECT_LOCKED));
     }
-    if !matches!(shape.kind, ShapeKind::TextBox | ShapeKind::WordArt) {
-        return Err(bad("shape.setText", "the shape is not a text box"));
+    if !shape.kind.holds_text() {
+        return Err(bad("shape.setText", "the shape cannot hold text"));
     }
     if shape.kind == ShapeKind::WordArt && text.is_empty() {
         return Err(bad("shape.setText", "WordArt text must not be empty"));
@@ -336,7 +336,7 @@ pub(super) fn set_anchor_mode(s: &mut Session, p: &Json) -> Result<Json> {
 }
 
 /// The shape `id` on the active sheet for command `cmd`, refusing a protected sheet.
-fn editable_shape(s: &Session, cmd: &str, p: &Json) -> Result<(usize, u32)> {
+pub(super) fn editable_shape(s: &Session, cmd: &str, p: &Json) -> Result<(usize, u32)> {
     let id = p.get("id").and_then(Json::as_u64).and_then(|id| u32::try_from(id).ok()).ok_or_else(|| bad(cmd, "`id` must be a shape id"))?;
     let d = s.doc()?;
     let sheet = d.wb.active_sheet();
@@ -493,29 +493,45 @@ pub(super) fn shape_format(s: &mut Session, p: &Json) -> Result<Json> {
     })
 }
 
-/// Shape pane › Arrange: move a shape up or down the sheet's stacking order of shapes.
+/// Object pane › Arrange: move a floating object (shape, picture, chart, equation or slicer) up or
+/// down the sheet's stacking order of objects ([`gridcraft_model::Sheet::stacking`]), which then
+/// lists every object.
 pub(super) fn object_order(s: &mut Session, p: &Json) -> Result<Json> {
     const C: &str = "object.order";
-    if p.get("kind").and_then(Json::as_str).is_some_and(|k| k != "shape") {
-        return Err(bad(C, "only shapes can be reordered"));
+    // `kind` was optional when only shapes could be reordered.
+    let mut p = p.clone();
+    if p.get("kind").is_none()
+        && let Some(o) = p.as_object_mut()
+    {
+        o.insert("kind".into(), Json::from("shape"));
     }
-    let (sheet, id) = editable_shape(s, C, p)?;
+    let (sheet, o) = object_param(s, &p, C)?;
+    if o.kind == ObjKind::Control {
+        return Err(bad(C, "form controls stay above the other objects"));
+    }
     let op = p.get("op").and_then(Json::as_str).unwrap_or("");
     if !matches!(op, "bringToFront" | "bringForward" | "sendBackward" | "sendToBack") {
         return Err(bad(C, "`op` must be bringToFront, bringForward, sendBackward or sendToBack"));
     }
+    {
+        let sh = s.doc()?.wb.sheet(sheet).ok_or_else(|| bad(C, "no such object"))?;
+        if sh.object_anchor(o).is_some_and(|a| a.locked) {
+            return Err(bad(C, crate::cmd::controls::OBJECT_LOCKED));
+        }
+        if sh.is_protected() {
+            return Err(EngineError::Other(PROTECTED.into()));
+        }
+    }
+    let (forward, extreme) = match op {
+        "bringToFront" => (true, true),
+        "bringForward" => (true, false),
+        "sendBackward" => (false, false),
+        _ => (false, true),
+    };
     edit(s, |cx| {
-        let shapes = &mut cx.sheet_mut(sheet)?.shapes;
-        let i = shapes.iter().position(|shape| shape.id == id).ok_or_else(|| bad(C, "no such shape"))?;
-        let last = shapes.len().saturating_sub(1);
-        let to = match op {
-            "bringToFront" => last,
-            "bringForward" => (i + 1).min(last),
-            "sendBackward" => i.saturating_sub(1),
-            _ => 0,
-        };
-        let shape = shapes.remove(i);
-        shapes.insert(to.min(shapes.len()), shape);
+        if !cx.sheet_mut(sheet)?.restack(o.id, forward, extreme) {
+            return Err(bad(C, "no such object"));
+        }
         Ok(Json::Null)
     })
 }

@@ -1,6 +1,7 @@
 use super::draw::{Block, PdfMeasure, Xf, draw_prims, rgb_of};
 use super::text::wrap_lines;
 use super::{Anchor, CellRef, Font, Page, Point, RangeRef, Rect, ShapeKind, Sheet, TextDirection, Value, Workbook};
+use gridcraft_model::ObjKind;
 use std::borrow::Cow;
 use std::collections::hash_map::Entry;
 
@@ -180,60 +181,69 @@ pub(super) fn draw_objects(pg: &mut Page, wb: &Workbook, si: usize, sh: &Sheet, 
     pg.save();
     pg.clip_rect(b.text_x(bx, bw), by, bw, bh);
     draw_sparklines(pg, wb, si, sh, b, block);
-    for (imi, im) in sh.images.iter().enumerate() {
-        let r = anchor_rect(sh, &im.anchor);
-        if !visible(r) {
-            continue;
-        }
-        let (x, y, w, h) = place(r);
-        // About 150 dpi is plenty for print.
-        let (mw, mh) = (((w / 72.0) * 150.0).ceil().clamp(1.0, 4000.0) as u32, ((h / 72.0) * 150.0).ceil().clamp(1.0, 4000.0) as u32);
-        let room = pg.image_room();
-        if let Some(decoded) = pics.get(PicKey::Floating(si, imi), || decode_image(&im.data, mw, mh, room)) {
-            let (px, pw, ph) = &*decoded;
-            pg.image_rgba(Rect::new(x, y, w, h), px, [*pw, *ph]);
-        }
-    }
-    for shp in &sh.shapes {
-        let r = anchor_rect(sh, &shp.anchor);
-        if !visible(r) {
-            continue;
-        }
-        let (x, y, w, h) = place(r);
-        if shp.kind == ShapeKind::Equation {
-            let ink = rgb_of(shp.line, wb).unwrap_or([0, 0, 0]);
-            match shp.math.get(&shp.text) {
-                Some(Ok(list)) => crate::cmd::equation::draw_pdf(pg, list, (x, y, w, h), crate::cmd::equation::PADDING * b.k, ink),
-                _ => {
-                    // No layout (the source does not parse, or the file was past the layout
-                    // budget): the source, one text run per line, as many as the frame holds.
-                    let line_h = 12.0 * b.scale;
-                    // A long line stays inside the frame; this clip nests in the block's.
-                    pg.save();
-                    pg.clip_rect(x, y, w, h);
-                    for (i, line) in fallback_lines(&shp.text, h, line_h).enumerate() {
-                        pg.text(x + 2.0 * b.k, y + line_h * (i + 1) as f32, 10.0 * b.scale, Font::Courier, ink, line);
-                    }
-                    pg.restore();
+    // In the sheet's stacking order, lowest first, as on screen.
+    for (o, at) in sh.stacking_indexed() {
+        match o.kind {
+            ObjKind::Image => {
+                let (imi, Some(im)) = (at, sh.images.get(at)) else { continue };
+                let r = anchor_rect(sh, &im.anchor);
+                if !visible(r) {
+                    continue;
+                }
+                let (x, y, w, h) = place(r);
+                // About 150 dpi is plenty for print.
+                let (mw, mh) = (((w / 72.0) * 150.0).ceil().clamp(1.0, 4000.0) as u32, ((h / 72.0) * 150.0).ceil().clamp(1.0, 4000.0) as u32);
+                let room = pg.image_room();
+                if let Some(decoded) = pics.get(PicKey::Floating(si, imi), || decode_image(&im.data, mw, mh, room)) {
+                    let (px, pw, ph) = &*decoded;
+                    pg.image_rgba(Rect::new(x, y, w, h), px, [*pw, *ph]);
                 }
             }
-            continue;
-        }
-        draw_shape(pg, wb, shp, b, (x, y, w, h));
-    }
-    for (chi, ch) in sh.charts.iter().enumerate() {
-        let r = anchor_rect(sh, &ch.anchor);
-        if !visible(r) {
-            continue;
-        }
-        let (x, y, _, _) = place(r);
-        // As for pictures, each page gets its own copy of the drawing commands.
-        let prims = pics.chart((si, chi), || {
-            let data = gridcraft_chart::resolve(wb, si, ch);
-            gridcraft_chart::render(ch, &data, r.2 as f32, r.3 as f32, &PdfMeasure)
-        });
-        if let Some(prims) = prims {
-            draw_prims(pg, prims, Xf { ox: x, oy: y, k: b.k });
+            ObjKind::Shape | ObjKind::Equation => {
+                let Some(shp) = sh.shapes.get(at) else { continue };
+                let r = anchor_rect(sh, &shp.anchor);
+                if !visible(r) {
+                    continue;
+                }
+                let (x, y, w, h) = place(r);
+                if shp.kind == ShapeKind::Equation {
+                    let ink = rgb_of(shp.line, wb).unwrap_or([0, 0, 0]);
+                    match shp.math.get(&shp.text) {
+                        Some(Ok(list)) => crate::cmd::equation::draw_pdf(pg, list, (x, y, w, h), crate::cmd::equation::PADDING * b.k, ink),
+                        _ => {
+                            // No layout (the source does not parse, or the file was past the layout
+                            // budget): the source, one text run per line, as many as the frame holds.
+                            let line_h = 12.0 * b.scale;
+                            // A long line stays inside the frame; this clip nests in the block's.
+                            pg.save();
+                            pg.clip_rect(x, y, w, h);
+                            for (i, line) in fallback_lines(&shp.text, h, line_h).enumerate() {
+                                pg.text(x + 2.0 * b.k, y + line_h * (i + 1) as f32, 10.0 * b.scale, Font::Courier, ink, line);
+                            }
+                            pg.restore();
+                        }
+                    }
+                    continue;
+                }
+                draw_shape(pg, wb, shp, b, (x, y, w, h));
+            }
+            ObjKind::Chart => {
+                let (chi, Some(ch)) = (at, sh.charts.get(at)) else { continue };
+                let r = anchor_rect(sh, &ch.anchor);
+                if !visible(r) {
+                    continue;
+                }
+                let (x, y, _, _) = place(r);
+                // As for pictures, each page gets its own copy of the drawing commands.
+                let prims = pics.chart((si, chi), || {
+                    let data = gridcraft_chart::resolve(wb, si, ch);
+                    gridcraft_chart::render(ch, &data, r.2 as f32, r.3 as f32, &PdfMeasure)
+                });
+                if let Some(prims) = prims {
+                    draw_prims(pg, prims, Xf { ox: x, oy: y, k: b.k });
+                }
+            }
+            ObjKind::Slicer | ObjKind::Control => {}
         }
     }
     pg.restore();
@@ -300,9 +310,12 @@ fn draw_shape(pg: &mut Page, wb: &Workbook, shp: &gridcraft_model::Shape, b: &Bl
     use gridcraft_model::{ShapeTextAlign, ShapeTextAnchor};
     let fm = &shp.format;
     let text_box = shp.kind == ShapeKind::TextBox;
-    let size = fm.font_size.unwrap_or(11.0).clamp(1.0, 4000.0) * b.scale;
-    let font = Font::styled(Font::family_for(fm.font.as_deref().unwrap_or("")), fm.bold, fm.italic);
-    let color = fm.text_color.and_then(|c| rgb_of(c, wb)).unwrap_or([0, 0, 0]);
+    let size = fm.font_size.unwrap_or(ShapeKind::DEFAULT_TEXT_SIZE).clamp(1.0, 4000.0) * b.scale;
+    // No typeface of its own: the workbook's body font, as on screen and in Excel.
+    let font = Font::styled(Font::family_for(fm.font.as_deref().unwrap_or(&wb.theme.minor_font)), fm.bold, fm.italic);
+    // As on screen: black in text boxes and WordArt, white in other shapes.
+    let default_color = if matches!(shp.kind, ShapeKind::TextBox | ShapeKind::WordArt) { [0, 0, 0] } else { [255, 255, 255] };
+    let color = fm.text_color.and_then(|c| rgb_of(c, wb)).unwrap_or(default_color);
     let align = fm.align.unwrap_or(if text_box { ShapeTextAlign::Left } else { ShapeTextAlign::Center });
     let anchor = fm.anchor.unwrap_or(if text_box { ShapeTextAnchor::Top } else { ShapeTextAnchor::Middle });
     let lines = wrap_lines(&shp.text, font, None, size, (w - 4.0 * b.k).max(size), TextDirection::Auto);
