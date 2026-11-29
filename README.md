@@ -94,6 +94,20 @@ its states.
    commits their desktop-only files to `sources/` (`packaging/export-sources.sh`, which also checks that nothing
    web-only or secret is left).
 
+## Building the installers on the Mac
+
+```bash
+packaging/build-local.sh            # macOS and Linux; or: build-local.sh macos | linux
+```
+
+Builds what the release workflow builds for macOS and Linux, from the commits pinned in `packaging/sources.json`
+(fetched into `.local-release/src/` with the Mac's own git credentials), and runs the workflow's checks:
+`dist/KrubOffice-<version>-macos-universal.dmg` (signed with the keychain's Developer ID identity and notarized
+with `NOTARY_PROFILE`; `--no-notarize` for a quick test), and the `.deb`, AppImage and `.rpm` from an Ubuntu 22.04
+amd64 container (`packaging/linux/Dockerfile`; needs OrbStack or Docker Desktop). Windows needs WiX, which runs
+only on Windows, so it stays on GitHub: `gh workflow run release.yml -f only=windows`. The script only builds:
+releasing is still the tag push above. `packaging/build-local.sh --help` lists the options.
+
 ## Building (macOS)
 
 ```bash
