@@ -54,6 +54,9 @@ New-Item -ItemType Directory -Force (Join-Path $Stage 'fonts'), (Join-Path $Stag
 foreach ($f in 'Sarabun-Regular.ttf', 'Sarabun-SemiBold.ttf', 'OFL.txt') {
     Invoke-WebRequest -UseBasicParsing "https://raw.githubusercontent.com/google/fonts/main/ofl/sarabun/$f" -OutFile (Join-Path $Stage "fonts\$f")
 }
+# Lomaputta (GPL-2+ with the font exception), KhianKrub's interface font on Windows, with its licence and source.
+python -I (Join-Path $Root 'packaging\lomaputta.py') (Join-Path $Stage 'fonts') (Resolve-Path $KhianKrub)
+if ($LASTEXITCODE -ne 0) { throw 'Lomaputta font failed' }
 Copy-Item (Join-Path $KhianKrub 'assets\app-icon\khiankrub-192.png') (Join-Path $Stage 'icons')
 Copy-Item (Join-Path $KhitKrub 'assets\app-icon\khitkrub-192.png') (Join-Path $Stage 'icons')
 Copy-Item (Join-Path $PhutKrub 'assets\app-icon\phutkrub-192.png') (Join-Path $Stage 'icons')

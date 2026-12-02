@@ -2,7 +2,7 @@
 
 One per-machine install in Program Files\\KrubOffice: the launcher (kruboffice.exe, with the
 only Start Menu shortcut), the three programs (khiankrub.exe, khitkrub.exe, phutkrub.exe), the licence
-(LICENSE-MIT.txt, LICENSE-APACHE.txt), THIRD-PARTY-NOTICES.txt and the Start Center's fonts and icons.
+(LICENSE-MIT.txt, LICENSE-APACHE.txt), THIRD-PARTY-NOTICES.txt, the Start Center's fonts and icons and KhianKrub's interface font (Lomaputta).
 Every file type opens through the launcher, which starts the right program. Like KhianKrub's
 installer, nothing takes over an extension's default: KrubOffice is listed under "Open with" and in
 Settings › Default apps, where people choose it.
@@ -106,11 +106,16 @@ wxs = (f'''<?xml version="1.0" encoding="utf-8"?>
         <File Id="LicenseApache" Source="$(var.BinDir)\\LICENSE-APACHE.txt" />
         <File Id="NoticesTxt" Source="$(var.BinDir)\\THIRD-PARTY-NOTICES.txt" />
       </Component>
-      <!-- Sarabun (SIL OFL 1.1), the Start Center's Thai fallback, and the apps' icons. -->
+      <!-- Sarabun (SIL OFL 1.1), the Start Center's Thai fallback; Lomaputta (GPL-2+ with the font exception, with its source), KhianKrub's interface font; and the apps' icons. -->
       <Component Id="KrubOfficeFonts" Directory="KrubOfficeFontsDir" Guid="58547059-F83A-4D64-8BAF-D8E5F81A2A9A">
         <File Id="SarabunRegular" Source="$(var.BinDir)\\fonts\\Sarabun-Regular.ttf" KeyPath="yes" />
         <File Id="SarabunSemiBold" Source="$(var.BinDir)\\fonts\\Sarabun-SemiBold.ttf" />
         <File Id="SarabunOfl" Source="$(var.BinDir)\\fonts\\OFL.txt" />
+        <File Id="LomaputtaRegular" Source="$(var.BinDir)\\fonts\\Lomaputta.ttf" />
+        <File Id="LomaputtaBold" Source="$(var.BinDir)\\fonts\\Lomaputta-Bold.ttf" />
+        <File Id="LomaputtaLicence" Source="$(var.BinDir)\\fonts\\LICENSE-Lomaputta.txt" />
+        <File Id="LomaputtaGpl" Source="$(var.BinDir)\\fonts\\LICENSE-GPL-2.0.txt" />
+        <File Id="LomaputtaSource" Source="$(var.BinDir)\\fonts\\Lomaputta-src-20100602.tar.gz" />
       </Component>
       <Component Id="KrubOfficeIcons" Directory="KrubOfficeIconsDir" Guid="DEC8460C-A4CA-429A-B90E-F224F26219D7">
         <File Id="KhianKrubIcon" Source="$(var.BinDir)\\icons\\khiankrub-192.png" KeyPath="yes" />

@@ -54,6 +54,8 @@ for f in Sarabun-Regular.ttf Sarabun-SemiBold.ttf OFL.txt; do
     if [ -f "$KHIANKRUB_SRC/dist/web/fonts/$f" ]; then cp "$KHIANKRUB_SRC/dist/web/fonts/$f" "$LIB/fonts/$f"
     else curl -fsSL "https://raw.githubusercontent.com/google/fonts/main/ofl/sarabun/$f" -o "$LIB/fonts/$f"; fi
 done
+# Lomaputta (GPL-2+ with the font exception), KhianKrub's interface font on Linux, with its licence and source.
+python3 -I "$ROOT/packaging/lomaputta.py" "$LIB/fonts" "$KHIANKRUB_SRC"
 cp "$KHIANKRUB_SRC/assets/app-icon/khiankrub-192.png" "$KHITKRUB_SRC/assets/app-icon/khitkrub-192.png" \
    "$PHUTKRUB_SRC/assets/app-icon/phutkrub-192.png" "$LIB/icons/"
 cp "$ROOT/packaging/windows/kruboffice-512.png" "$PKG/usr/share/icons/hicolor/512x512/apps/kruboffice.png"
