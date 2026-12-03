@@ -1,18 +1,18 @@
 {
  "khiankrub": {
   "repo": "chanonss/khiankrub-web-source",
-  "ref": "94543b9789471123cc0d560ed39edf4d73f767b3",
-  "version": "0.22.0"
+  "ref": "3a957257461e088c6c1456c6d46e05b85cf1c00e",
+  "version": "0.23.0"
  },
  "khitkrub": {
   "repo": "chanonss/khitkrub-web-source",
-  "ref": "0198c90a76a3d75b2caeb4069c80cdf9ef4cfbf5",
-  "version": "0.9.0"
+  "ref": "30021f1d32bc2f7fdf1e1d8977521f17cfafe8be",
+  "version": "0.10.0"
  },
  "phutkrub": {
   "repo": "chanonss/phutkrub-web-source",
-  "ref": "7de2fa5b61ab6b18ceaa4117c853bc156d1d89f5",
-  "version": "0.11.0"
+  "ref": "086b3ab1faf44bacf785e1f0ffc3bd1cece525f3",
+  "version": "0.12.0"
  },
  "craft_fonts": {
   "repo": "storytold/craft-fonts",
