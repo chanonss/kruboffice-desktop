@@ -35,7 +35,8 @@ fn command_for(d: &Dialog, params: &Json, cmd: &'static str) -> &'static str {
     if d.name == "moveSheet" && params.get("book").is_some() { "sheet.toBook" } else { cmd }
 }
 
-pub(crate) fn build_params(d: &Dialog) -> Json {
+/// The command parameters OK sends for dialog `d` (its field values, adjusted per dialog).
+pub fn build_params(d: &Dialog) -> Json {
     let mut v = Json::Object(d.values.clone());
     match d.name.as_str() {
         "moveSheet" => move_sheet_params(&mut v),
@@ -125,15 +126,7 @@ pub(crate) fn build_params(d: &Dialog) -> Json {
                 }
             }
         }
-        "pageSetup" => {
-            // A margin dragged below zero is zero, as the Margins command makes it (Page Setup
-            // refuses negative margins from other callers).
-            for key in ["left", "right", "top", "bottom", "header", "footer"] {
-                if let Some(inches) = d.values.get(key).and_then(Json::as_f64) {
-                    v[key] = json!(inches.max(0.0));
-                }
-            }
-        }
+        "pageSetup" => super::page_setup::params(d, &mut v),
         _ => {}
     }
     v
@@ -182,8 +175,10 @@ pub fn show(app: &mut SheetApp, ctx: &egui::Context) {
     let mut confirm = false;
     let width = match d.name.as_str() {
         "formatCells" => 560.0,
+        "pageSetup" => 680.0,
         "insertFunction" | "commandSearch" | "nameManager" | "manageRules" | "journal" | "agents" | "equation" => 520.0,
-        "macros" => 480.0,
+        "macros" | "deleteSheets" | "renameSheets" => 480.0,
+        "qrCode" => 620.0,
         "recommendedCharts" => 600.0,
         "analysisToolPak" => 420.0,
         "solver" => 460.0,
@@ -227,6 +222,7 @@ pub fn show(app: &mut SheetApp, ctx: &egui::Context) {
             ui.set_min_width(width - 20.0 - 2.0 * pad);
             match d.name.as_str() {
                 "formatCells" => format_cells(app, ui, &mut d, &mut confirm),
+                "pageSetup" => super::page_setup::page_setup(app, ui, &mut d, &mut confirm, &mut open),
                 "dataValidation" => data_validation_form(app, ui, &mut d, &mut confirm, &mut open),
                 "advancedFilter" => advanced_filter_form(app, ui, &mut d, &mut confirm, &mut open),
                 "insertFunction" => insert_function(app, ui, &mut d, &mut confirm),
@@ -265,6 +261,9 @@ pub fn show(app: &mut SheetApp, ctx: &egui::Context) {
                     });
                 }
                 "macros" => crate::macro_ui::macros_dialog(app, ui, &mut d, &mut open),
+                "qrCode" => crate::qr::dialog(app, ui, &mut d, &mut open),
+                "deleteSheets" => crate::sheet_group::delete_dialog(app, ui, &mut d, &mut open),
+                "renameSheets" => crate::sheet_group::rename_dialog(app, ui, &mut d, &mut open),
                 "recordMacro" => crate::macro_ui::record_dialog(app, ui, &mut d, &mut open),
                 "statistics" | "accessibility" | "errorChecking" | "evaluateFormula" | "comments" => {
                     let r = if d.name == "comments" {
@@ -487,6 +486,8 @@ pub fn show(app: &mut SheetApp, ctx: &egui::Context) {
                 open = false;
                 if d.name == "solver" {
                     app.open_dialog("solverResults", r);
+                } else if d.name == "pageSetup" && d.values.contains_key(super::page_setup::PREVIEW) {
+                    app.open_backstage(crate::backstage::Page::Print);
                 } else if d.name == "openPassword" {
                     let path = d.values.get("path").and_then(Json::as_str).map(str::to_string);
                     app.after_open(path.as_deref(), &r);
@@ -759,7 +760,7 @@ pub(super) fn form_fields(app: &SheetApp, ui: &mut egui::Ui, d: &mut Dialog) {
 
 /// Page Setup's picture of a page order: four pages, two tall and two wide, numbered in the
 /// order they print, with a line through them from the first to the last.
-fn page_order_preview(ui: &mut egui::Ui, order: PageOrder) {
+pub(super) fn page_order_preview(ui: &mut egui::Ui, order: PageOrder) {
     let t = crate::theme::Tokens::get(ui.ctx());
     let (page, gap) = (vec2(22.0, 28.0), 8.0);
     let (rect, _) = ui.allocate_exact_size(vec2(page.x * 2.0 + gap, page.y * 2.0 + gap), egui::Sense::hover());

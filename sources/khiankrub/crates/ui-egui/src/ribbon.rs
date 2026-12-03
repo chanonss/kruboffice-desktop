@@ -254,9 +254,9 @@ pub fn show_tabs(app: &mut WordApp, ui: &mut Ui) {
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         // The tabs that don't fit go into a » menu at the end of the strip. File, the
                         // active tab and the contextual tabs (appended last) stay on the strip (#897).
-                        // UI experiment: the left panel's button opens the bar.
+                        // UI experiment: the button for the panel on the left opens the bar.
                         if crate::panes::panel_toggle(ui, app, false) {
-                            app.session.view.nav_pane = !app.session.view.nav_pane;
+                            crate::panes::toggle_side(app, &ui.ctx().clone(), false);
                         }
                         ui.add_space(4.0);
                         let labels: Vec<&str> = tabs.iter().map(|(tab, custom)| if *custom { tab.as_str() } else { tl!(tab) }).collect();
@@ -464,6 +464,7 @@ pub(crate) fn line_keys(tab: &str) -> &'static [&'static str] {
             "insert.chart",
             "insert.smartArt",
             "link",
+            "ui.qrCode",
             "bookmark",
             "review.newComment",
             "insert.header",
@@ -1396,6 +1397,18 @@ pub(crate) fn border_items(ui: &mut Ui, app: &mut WordApp) {
 /// A menu item with a small picture before its name (Layout's Margins, Text Direction, Orientation,
 /// Columns, Breaks and Line Numbers; Table Design's Borders; Table Layout's Select, Delete and
 /// AutoFit), as in Word. `checked` (`Some`) highlights the current setting.
+/// The picture of a Breaks item: PICMENU.3's for Page, Column, Next Page and Continuous, the
+/// older `brk_*` drawings for the rest.
+pub(crate) fn break_picture(kind: &str) -> String {
+    match kind {
+        "page" => "pm_break_page".into(),
+        "column" => "pm_break_column".into(),
+        "nextPage" => "pm_break_next".into(),
+        "continuous" => "pm_break_continuous".into(),
+        other => format!("brk_{other}"),
+    }
+}
+
 pub(crate) fn pic_item(ui: &mut Ui, app: &mut WordApp, label: &str, checked: Option<bool>, pic: &str, id: &str, params: Value) {
     let enabled = crate::widgets::enabled(app, id);
     let atom = ui.id().with(("layout picture", pic));
@@ -1452,6 +1465,85 @@ pub(crate) fn mi_icon(ui: &mut Ui, app: &mut WordApp, label: &str, icon: &str, i
     if menu_icon_button(ui, icon, tl!(label), &shortcut, enabled, false).clicked() {
         crate::widgets::run_from_ribbon(app, id, params);
         ui.close();
+    }
+}
+
+/// A picture from the shared set (`krub_icons::picture_menus`), in colour, for an object menu item.
+fn paint_menu_picture(ui: &Ui, rect: egui::Rect, pic: &str, enabled: bool) {
+    let t = Tokens::get(ui.ctx());
+    let ink = if enabled { t.icon } else { t.text_disabled };
+    krub_icons::tabler_colour::with_colour(ui.ctx(), true, || icons::paint(ui.painter(), rect.shrink(1.0), pic, ink, t.accent));
+}
+
+/// [`mi_check`] with a picture between the check mark and the label (Wrap Text, its sides).
+pub(crate) fn mi_icon_check(ui: &mut Ui, app: &mut WordApp, label: &str, pic: &str, checked: bool, id: &str, params: Value) {
+    let mark = egui::RichText::new("✓");
+    let mark = if checked { mark } else { mark.color(egui::Color32::TRANSPARENT) };
+    let enabled = crate::widgets::enabled(app, id);
+    let label = tl!(label);
+    let atom = ui.id().with(("menu picture", pic, label));
+    let result = ui
+        .add_enabled_ui(enabled, |ui| {
+            egui::Button::new((mark, egui::Atom::custom(atom, vec2(20.0, 18.0)), label)).selected(checked).min_size(vec2(200.0, 0.0)).atom_ui(ui)
+        })
+        .inner;
+    if let Some(rect) = result.rect(atom) {
+        paint_menu_picture(ui, rect, pic, enabled);
+    }
+    let resp = result.response;
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, enabled, checked, label));
+    if resp.clicked() {
+        crate::widgets::run_from_ribbon(app, id, params);
+        ui.close();
+    }
+}
+
+/// [`mi_icon`] with a picture from the object menus' set (Picture Styles, Border, Rotate, Shadow).
+pub(crate) fn mi_picture(ui: &mut Ui, app: &mut WordApp, label: &str, pic: &str, id: &str, params: Value) {
+    let shortcut = crate::widgets::shortcut_text(app, id);
+    let enabled = crate::widgets::enabled(app, id);
+    let label = tl!(label);
+    let atom = ui.id().with(("menu picture", pic, label));
+    let result = ui
+        .add_enabled_ui(enabled, |ui| {
+            egui::Button::new((egui::Atom::custom(atom, vec2(20.0, 18.0)), label)).shortcut_text(shortcut).min_size(vec2(200.0, 0.0)).atom_ui(ui)
+        })
+        .inner;
+    if let Some(rect) = result.rect(atom) {
+        paint_menu_picture(ui, rect, pic, enabled);
+    }
+    let resp = result.response;
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
+    if resp.clicked() {
+        crate::widgets::run_from_ribbon(app, id, params);
+        ui.close();
+    }
+}
+
+/// A submenu button inside a menu with a picture before its label (Wrap Text Sides, Text Effects).
+pub(crate) fn submenu_picture<R>(ui: &mut Ui, pic: &str, label: &str, content: impl FnOnce(&mut Ui) -> R) {
+    let label = tl!(label);
+    let atom = ui.id().with(("submenu picture", pic, label));
+    let button =
+        egui::Button::new((egui::Atom::custom(atom, vec2(20.0, 18.0)), label)).right_text(egui::containers::menu::SubMenuButton::RIGHT_ARROW);
+    let (resp, _) = egui::containers::menu::SubMenuButton::from_button(button).ui(ui, content);
+    // The submenu button doesn't hand back its atoms' rects: the picture is its first atom, one
+    // button padding in from the left, centred.
+    let pad = ui.spacing().button_padding.x;
+    let rect = egui::Rect::from_min_size(egui::pos2(resp.rect.left() + pad, resp.rect.center().y - 9.0), vec2(20.0, 18.0));
+    paint_menu_picture(ui, rect, pic, resp.enabled());
+}
+
+/// The picture for a Wrap Text style (its `arrange.wrap` value).
+pub(crate) fn wrap_picture(v: &str) -> &'static str {
+    match v {
+        "inline" => "pm_wrap_inline",
+        "square" => "pm_wrap_square",
+        "tight" => "pm_wrap_tight",
+        "through" => "pm_wrap_through",
+        "topAndBottom" => "pm_wrap_top_bottom",
+        "behindText" => "pm_wrap_behind",
+        _ => "pm_wrap_front",
     }
 }
 
@@ -1714,7 +1806,7 @@ pub(crate) fn wrap_text_items(ui: &mut Ui, app: &mut WordApp) {
     let state = selected(&app.session).and_then(|(_, o)| o.frame().map(|(_, _, f)| (f.wrap, moves_with_text(f))));
     let wrap = state.map(|(w, _)| w);
     for (label, w, v) in WRAP_STYLES {
-        mi_check(ui, app, label, wrap == Some(w), "arrange.wrap", json!({"wrap": v}));
+        mi_icon_check(ui, app, label, wrap_picture(v), wrap == Some(w), "arrange.wrap", json!({"wrap": v}));
     }
     ui.separator();
     // An inline object is neither: it's part of the text.
@@ -1880,9 +1972,9 @@ fn home(app: &mut WordApp, ui: &mut Ui) {
                     let theme = app.session.doc.settings.theme_colors.clone();
                     crate::wordart_menus::style_gallery(ui, app, "format.textEffects");
                     ui.separator();
-                    ui.menu_button(tl!("Text Fill"), |ui| crate::wordart_menus::fill_menu(ui, app, &theme));
+                    submenu_picture(ui, "pm_fx_fill", "Text Fill", |ui| crate::wordart_menus::fill_menu(ui, app, &theme));
                     let outline = crate::wordart_menus::current_outline(app);
-                    ui.menu_button(tl!("Text Outline"), |ui| crate::wordart_menus::outline_menu(ui, app, &theme, outline));
+                    submenu_picture(ui, "pm_fx_outline", "Text Outline", |ui| crate::wordart_menus::outline_menu(ui, app, &theme, outline));
                     crate::wordart_menus::effects_menu(ui, app, &theme, false);
                     ui.separator();
                     mi(ui, app, "Outline", "format.outline", json!({}));
@@ -2163,6 +2255,7 @@ fn insert(app: &mut WordApp, ui: &mut Ui) {
     });
     group(ui, "Links", app, |ui, app| {
         big(ui, app, "link", "Link", "ui.dialog", json!({"name": "link"}), false);
+        big(ui, app, "qrCode", "QR\nCode", "ui.qrCode", json!({}), false);
         stack(ui, |ui| {
             crate::widgets::row(ui, |ui| {
                 small(ui, app, "bookmark", None, "Bookmark", "ui.dialog", json!({"name": "bookmark"}), false);
@@ -2524,11 +2617,11 @@ fn layout(app: &mut WordApp, ui: &mut Ui) {
         menu_button(ui, app, "breaks", Some("Breaks"), "Breaks", true, "layout.break", |ui, app| {
             ui.label(egui::RichText::new(tl!("Page Breaks")).strong());
             for (l, k) in [("Page", "page"), ("Column", "column"), ("Text Wrapping", "textWrapping")] {
-                pic_item(ui, app, l, None, &format!("brk_{k}"), "layout.break", json!({"kind": k}));
+                pic_item(ui, app, l, None, &break_picture(k), "layout.break", json!({"kind": k}));
             }
             ui.label(egui::RichText::new(tl!("Section Breaks")).strong());
             for (l, k) in [("Next Page", "nextPage"), ("Continuous", "continuous"), ("Even Page", "evenPage"), ("Odd Page", "oddPage")] {
-                pic_item(ui, app, l, None, &format!("brk_{k}"), "layout.break", json!({"kind": k}));
+                pic_item(ui, app, l, None, &break_picture(k), "layout.break", json!({"kind": k}));
             }
         });
         menu_button(ui, app, "lineNumbers", Some("Line\nNumbers"), "Line Numbers", true, "layout.lineNumbers", |ui, app| {
@@ -2647,17 +2740,17 @@ pub(crate) fn wrap_items(ui: &mut Ui, app: &mut WordApp) {
             ("Behind Text", Wrap::BehindText, "behindText"),
             ("In Front of Text", Wrap::InFrontOfText, "inFrontOfText"),
         ] {
-            mi_check(ui, app, l, wrap == w, "arrange.wrap", json!({"wrap": v}));
+            mi_icon_check(ui, app, l, wrap_picture(v), wrap == w, "arrange.wrap", json!({"wrap": v}));
         }
         ui.separator();
-        ui.menu_button(tl!("Wrap Text Sides"), |ui| {
-            for (l, s, v) in [
-                ("Both Sides", WrapText::BothSides, "bothSides"),
-                ("Left Only", WrapText::Left, "left"),
-                ("Right Only", WrapText::Right, "right"),
-                ("Largest Only", WrapText::Largest, "largest"),
+        submenu_picture(ui, "pm_wrap_sides", "Wrap Text Sides", |ui| {
+            for (l, pic, s, v) in [
+                ("Both Sides", "pm_side_both", WrapText::BothSides, "bothSides"),
+                ("Left Only", "pm_side_left", WrapText::Left, "left"),
+                ("Right Only", "pm_side_right", WrapText::Right, "right"),
+                ("Largest Only", "pm_side_largest", WrapText::Largest, "largest"),
             ] {
-                mi_check(ui, app, l, side == s, "arrange.wrapText", json!({"side": v}));
+                mi_icon_check(ui, app, l, pic, side == s, "arrange.wrapText", json!({"side": v}));
             }
         });
     }
@@ -2669,10 +2762,10 @@ fn rotate_menu(ui: &mut Ui, app: &mut WordApp, label: Option<&str>) {
 
 /// Rotate's menu: quarter turns and flips.
 pub(crate) fn rotate_items(ui: &mut Ui, app: &mut WordApp) {
-    mi(ui, app, "Rotate Right 90°", "arrange.rotate", json!({"direction": "right"}));
-    mi(ui, app, "Rotate Left 90°", "arrange.rotate", json!({"direction": "left"}));
-    mi(ui, app, "Flip Vertical", "arrange.rotate", json!({"direction": "flipVertical"}));
-    mi(ui, app, "Flip Horizontal", "arrange.rotate", json!({"direction": "flipHorizontal"}));
+    mi_picture(ui, app, "Rotate Right 90°", "pm_rotate_right", "arrange.rotate", json!({"direction": "right"}));
+    mi_picture(ui, app, "Rotate Left 90°", "pm_rotate_left", "arrange.rotate", json!({"direction": "left"}));
+    mi_picture(ui, app, "Flip Vertical", "pm_flip_vertical", "arrange.rotate", json!({"direction": "flipVertical"}));
+    mi_picture(ui, app, "Flip Horizontal", "pm_flip_horizontal", "arrange.rotate", json!({"direction": "flipHorizontal"}));
 }
 
 /// Size › Rotation: the selected object's exact angle (a drag of the field is one undo step).
@@ -3444,8 +3537,9 @@ mod tests {
         }
         h.get_by_label("Account").click();
         h.run_steps(4);
+        // Off macOS the item carries its shortcut: "Search commands and help (Alt+Q)".
         for item in ["Search commands and help", "Editing — edit the document directly"] {
-            assert!(h.query_by_label(item).is_some(), "the user menu has {item}");
+            assert!(h.query_by_label_contains(item).is_some(), "the user menu has {item}");
         }
         assert!(h.query_by_label("Comments").is_none(), "Comments moved to the file name's menu (owner, 2026-11-23)");
         h.key_press(egui::Key::Escape);
@@ -3951,7 +4045,9 @@ mod tests {
     fn picture_size_boxes_show_the_options_unit() {
         use egui_kittest::kittest::Queryable;
         let mut app = WordApp::new(Session::new(wordcraft_doc::Document::new()), crate::Services::default());
-        app.session.run("insert.picture", &json!({"data": png_data()})).unwrap();
+        // Inserted as a person would (`WordApp::run` selects it): the Picture pane shows only
+        // while the picture itself is selected, not for a caret beside it.
+        app.run("insert.picture", json!({"data": png_data()})).unwrap();
         app.session.prefs.units = Some(wordcraft_geom::Unit::Centimeters);
         crate::options::sync(&app);
         app.run("ui.tab", json!({"tab": "Picture Format"})).unwrap();

@@ -186,3 +186,12 @@ Chanon approved the draft (`~/dev/KrubOffice/ui-experiments/khiankrub-menus-stat
 ### Dialogs, account menu and More's tray · ICON.20 · 2026-11-25
 
 Chanon approved the draft (`~/dev/KrubOffice/ui-experiments/khiankrub-dialogs-icon-colours-draft.html`). No new drawings. Colour is on for the page lists of the three dialogs that show icons (Character `dialogs_character.rs`, Modify Style `dialogs_style.rs`, Table Properties `dialogs.rs`), the account menu (`chrome.rs`, the round button's popup) and the + / − on More's tray tiles (`ribbon.rs` `tray_tile`). Options' gear stays ink; Alignment and Borders stay ink. With this, every Tabler icon in KhianKrub is in colour except the flat white ones on the blue band.
+
+### Margins · MARGIN.1 · 2026-11-30
+
+Chanon approved design A (`~/dev/KrubOffice/ui-experiments/margin-icons-2026-11-30/`). `crates/krub-icons/src/margins.rs` draws `margins` and the `mg_*` presets; `tabler::paint` (and its generator template) asks it first, so KhianKrub's Layout › Margins and its preset menu, and KhitKrub's Page Layout › Margins button and menu, all use it. The old `line.rs` drawings are left in place but no longer reached.
+
+| Date | Change |
+|---|---|
+| 2026-11-30 | MARGIN.1: Margins button and presets redrawn from Tabler file / box-margin / arrows-horizontal (blue dotted text edge, tinted margin band). |
+| 2026-12-01 | PICMENU.1: pictures for Picture Styles, Rotate, Border weight, Wrap Text (+ sides), Shadow offsets and Text Effects menus, from Tabler photo / rotate / flip / align-justified / text-wrap / letter-a; border weights drawn by us. |

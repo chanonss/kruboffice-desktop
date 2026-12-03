@@ -264,6 +264,7 @@ pub(crate) fn read_opened(pkg: &Package) -> Result<Document, DocxError> {
         r.doc.body = blocks;
         unstyle_toc_links(&mut r.doc);
         toc_field_to_heading(&mut r.doc.body);
+        empty_list_fields(&mut r.doc.body);
         if let Some(s) = body.child("w:sectPr") {
             r.doc.last_section = r.read_section(s, &rels);
         }
@@ -488,6 +489,53 @@ fn toc_field_to_heading(body: &mut Blocks) {
 
 fn is_toc(instr: &str) -> bool {
     instr.split_whitespace().next().is_some_and(|k| k.eq_ignore_ascii_case("TOC"))
+}
+
+/// A generated list's field with nothing in it yet (a table of figures, index, bibliography or
+/// table of authorities heading, which the engine writes as an empty field) is read back as a
+/// begin/end pair with nothing between them. Make it one empty field again, so the list is still
+/// a list after the file is reopened: it can be updated, and the canvas frames it.
+fn empty_list_fields(body: &mut Blocks) {
+    let generated = |instr: &str| {
+        let mut words = instr.split_whitespace();
+        match words.next() {
+            Some(k) if k.eq_ignore_ascii_case("TOC") => words.next().is_some_and(|s| s.eq_ignore_ascii_case("\\c")),
+            Some(k) => ["INDEX", "BIBLIOGRAPHY", "TOA"].iter().any(|g| k.eq_ignore_ascii_case(g)),
+            None => false,
+        }
+    };
+    for b in body.iter_mut() {
+        let Some(found) = b.as_para().and_then(|p| {
+            let offs = p.object_offsets();
+            p.objects.windows(2).enumerate().find_map(|(i, pair)| match pair {
+                [InlineObject::FieldStart { instr, locked, dirty }, InlineObject::FieldEnd] if generated(instr) => {
+                    let off = *offs.get(i)?;
+                    // The end must follow the start directly: no result between them.
+                    (offs.get(i + 1).copied() == off.checked_add(OBJ.len_utf8())).then(|| {
+                        let field = InlineObject::Field {
+                            instr: instr.clone(),
+                            result: String::new(),
+                            locked: *locked,
+                            dirty: *dirty,
+                            code: false,
+                            form: String::new(),
+                        };
+                        (off, field, p.props_of_char(off).clone())
+                    })
+                }
+                _ => None,
+            })
+        }) else {
+            continue;
+        };
+        let (off, field, props) = found;
+        if let Block::Para(p) = Arc::make_mut(b) {
+            let end = off.saturating_add(2 * OBJ.len_utf8());
+            if p.delete(off, end).is_ok() {
+                let _ = p.insert_object(off, field, &props);
+            }
+        }
+    }
 }
 
 /// The actual matching end must also be the end the styled writer would choose: at the end

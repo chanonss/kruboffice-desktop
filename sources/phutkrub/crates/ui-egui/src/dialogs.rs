@@ -15,11 +15,14 @@ pub struct Dialog {
     /// Field values while the dialog is open.
     #[serde(skip)]
     pub fields: std::collections::HashMap<String, String>,
+    /// Insert › QR Code (QR.1): the shared form.
+    #[serde(skip)]
+    pub qr: Option<Box<krub_icons::qr_dialog::QrForm>>,
 }
 
 impl Dialog {
     pub fn new(id: &str) -> Self {
-        Dialog { id: id.into(), params: Value::Null, fields: Default::default() }
+        Dialog { id: id.into(), params: Value::Null, fields: Default::default(), qr: None }
     }
     pub fn modal(&self) -> bool {
         true
@@ -36,6 +39,7 @@ fn title(id: &str) -> &'static str {
         "sizePosition" => "Size and Position",
         "headerFooter" => "Header and Footer",
         "hyperlink" => "Insert Hyperlink",
+        "qrCode" => qr::TITLE,
         "setupShow" => "Set Up Slide Show",
         "zoom" => "Zoom",
         "comment" => "New Comment",
@@ -119,6 +123,7 @@ pub fn show(app: &mut SlideApp, ctx: &egui::Context) {
             let inner = egui::Frame::new().inner_margin(egui::Margin::same(pad as i8)).show(ui, |ui| {
                 ui.set_min_width(match d.id.as_str() {
                     "themeColors" => 700.0,
+                    "qrCode" => 560.0,
                     "themeFonts" => 400.0,
                     _ => 340.0,
                 });
@@ -246,6 +251,7 @@ mod language;
 mod paragraph;
 mod photo_album;
 mod preferences;
+pub(crate) mod qr;
 mod size_position;
 mod slide_size;
 mod tabs;

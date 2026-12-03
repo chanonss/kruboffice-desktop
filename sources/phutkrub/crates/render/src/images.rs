@@ -5,6 +5,8 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use deckcraft_model::style::PictureAdjust;
+use vello_common::peniko::ImageAlphaType;
+use vello_common::pixmap::PixelMetadata;
 use vello_cpu::Pixmap;
 
 const BUDGET: usize = 512 << 20;
@@ -381,7 +383,7 @@ fn pixmap(img: &image::RgbaImage) -> Option<Arc<Pixmap>> {
             vello_cpu::color::PremulRgba8 { r: m(p[0]), g: m(p[1]), b: m(p[2]), a: p[3] }
         })
         .collect();
-    Some(Arc::new(Pixmap::from_parts(data, w as u16, h as u16)))
+    Some(Arc::new(premul_pixmap(&data, w as u16, h as u16)))
 }
 
 /// Decode every frame of an animated GIF (`None` for a still or broken one).
@@ -538,6 +540,13 @@ fn apply_adjust(img: &mut image::RgbaImage, a: &PictureAdjust) {
 /// (measured: Rec. 709 weights on the stored values; pure red greys to 54, green to 182).
 fn luma(rgb: [f64; 3]) -> f64 {
     0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
+}
+
+/// A pixmap from premultiplied pixels, row-major, exactly `w * h` of them (vello 0.4 takes the
+/// bytes and says how alpha is stored; ours is premultiplied and may be transparent).
+pub(crate) fn premul_pixmap(data: &[vello_cpu::color::PremulRgba8], w: u16, h: u16) -> Pixmap {
+    let bytes: Vec<u8> = data.iter().flat_map(|p| [p.r, p.g, p.b, p.a]).collect();
+    Pixmap::from_parts(bytes, w, h, PixelMetadata::new(ImageAlphaType::AlphaPremultiplied, true))
 }
 
 #[cfg(test)]

@@ -75,7 +75,7 @@ fn validate(metadata: &Value) -> Result<(), String> {
     for (name, version, expected_source, expected_features) in [
         ("craft-pdf", "0.1.0", source.as_str(), vec!["write", "write-simple-text"]),
         ("krilla", "0.8.2", source.as_str(), vec!["raster-images", "rayon", "simple-text"]),
-        ("hayro-syntax", "0.7.2", REGISTRY, vec!["std"]),
+        ("hayro-syntax", "0.9.0", REGISTRY, vec!["std"]),
     ] {
         let package = one_package(name)?;
         if package.get("version").and_then(Value::as_str) != Some(version) || package.get("source").and_then(Value::as_str) != Some(expected_source) {
@@ -150,7 +150,7 @@ mod tests {
                 {"id":"app", "name":"deckcraft-pdf"},
                 {"id":"writer", "name":"craft-pdf", "version":"0.1.0", "source":source},
                 {"id":"backend", "name":"krilla", "version":"0.8.2", "source":source},
-                {"id":"parser", "name":"hayro-syntax", "version":"0.7.2", "source":REGISTRY}
+                {"id":"parser", "name":"hayro-syntax", "version":"0.9.0", "source":REGISTRY}
             ],
             "resolve":{"nodes":[
                 {"id":"app", "deps":[{"pkg":"writer", "dep_kinds":[{"kind":null}]}, {"pkg":"parser", "dep_kinds":[{"kind":"dev"}]}]},

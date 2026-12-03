@@ -419,6 +419,15 @@ pub(super) fn icon_menu_items(app: &mut SheetApp, ui: &mut Ui, items: &[(crate::
     }
 }
 
+/// [`menu_items`] with a picture from the shared set, by name, before each name.
+pub(super) fn picture_menu_items(app: &mut SheetApp, ui: &mut Ui, items: &[(&str, &str, &str, serde_json::Value)]) {
+    for (pic, label, id, p) in items {
+        let lang = app.ui.language;
+        let response = crate::widgets::named_icon_menu_item(ui, pic, lang.tr(label), 220.0);
+        run_menu_item(app, ui, &response, id, p);
+    }
+}
+
 /// The keytip badge of a menu item, and what a click on it does.
 fn run_menu_item(app: &mut SheetApp, ui: &mut Ui, response: &egui::Response, id: &str, p: &serde_json::Value) {
     if let Some(sequence) = keytip_table::item_letter(app.keytips.prefix().unwrap_or_default(), id) {

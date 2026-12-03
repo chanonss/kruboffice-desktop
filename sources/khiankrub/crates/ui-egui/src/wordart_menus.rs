@@ -8,7 +8,7 @@ use wordcraft_doc::Rgb;
 use wordcraft_doc::wordart::{ART_STYLES, DRAWN_WARPS, TextFill, TextWarp, art_style};
 
 use crate::WordApp;
-use crate::ribbon::mi;
+use crate::ribbon::{mi, mi_picture, submenu_picture};
 use crate::theme::{Tokens, semibold};
 use crate::widgets::color_grid;
 
@@ -158,14 +158,15 @@ fn paint_warp(p: &egui::Painter, r: Rect, preset: &str, c: Color32) {
 
 /// Text Effects: Shadow, Glow and Reflection (and Transform, for a shape's text).
 pub fn effects_menu(ui: &mut Ui, app: &mut WordApp, theme: &[Rgb], transform: bool) {
-    ui.menu_button(crate::tl!("Shadow"), |ui| {
-        mi(ui, app, "No Shadow", "format.textEffects", json!({"shadow": null}));
+    submenu_picture(ui, "pm_fx_shadow", "Shadow", |ui| {
+        mi_picture(ui, app, "No Shadow", "pm_shadow_none", "format.textEffects", json!({"shadow": null}));
         ui.separator();
         for (id, label) in wordcraft_doc::effects::SHADOW_PRESETS {
-            mi(ui, app, label, "format.textEffects", json!({"shadow": id}));
+            let pic = krub_icons::picture_menus::shadow_name(id).unwrap_or("pm_shadow_bottom_right");
+            mi_picture(ui, app, label, pic, "format.textEffects", json!({"shadow": id}));
         }
     });
-    ui.menu_button(crate::tl!("Glow"), |ui| {
+    submenu_picture(ui, "pm_fx_glow", "Glow", |ui| {
         mi(ui, app, "No Glow", "format.textEffects", json!({"glow": null}));
         ui.separator();
         for size in [3.0, 5.0, 8.0, 11.0] {
@@ -179,7 +180,7 @@ pub fn effects_menu(ui: &mut Ui, app: &mut WordApp, theme: &[Rgb], transform: bo
             }
         });
     });
-    ui.menu_button(crate::tl!("Reflection"), |ui| {
+    submenu_picture(ui, "pm_fx_reflection", "Reflection", |ui| {
         mi(ui, app, "No Reflection", "format.textEffects", json!({"reflection": null}));
         ui.separator();
         for size in [25.0, 50.0, 90.0] {
@@ -187,7 +188,7 @@ pub fn effects_menu(ui: &mut Ui, app: &mut WordApp, theme: &[Rgb], transform: bo
         }
     });
     if transform {
-        ui.menu_button(crate::tl!("Transform"), |ui| transform_menu(ui, app));
+        submenu_picture(ui, "pm_fx_transform", "Transform", |ui| transform_menu(ui, app));
     }
 }
 

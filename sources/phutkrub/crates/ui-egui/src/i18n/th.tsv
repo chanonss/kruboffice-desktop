@@ -1274,6 +1274,33 @@
 	Line color	สีเส้น
 	Glow color	สีแสงเรือง
 # Shapes menu groups (Insert › Shapes, Home › Shapes): context `shapes`.
+	Make a QR Code from a Link	สร้างคิวอาร์โค้ดจากลิงก์
+	Paste a web link, an e-mail address or any text	วางลิงก์เว็บ อีเมล หรือข้อความอะไรก็ได้
+	Small	เล็ก
+	Medium	กลาง
+	Large	ใหญ่
+	cm	ซม.
+	Black color	สีดำ
+	Navy color	สีน้ำเงินเข้ม
+	Dark red color	สีแดงเข้ม
+	Dark green color	สีเขียวเข้ม
+	Show the link as text under the QR code	แสดงลิงก์เป็นตัวหนังสือใต้คิวอาร์
+	Scan to go to	สแกนแล้วไปที่
+	Copy Picture	คัดลอกรูป
+	Save as File	บันทึกเป็นไฟล์
+	PNG Picture	รูปภาพ PNG
+	Works everywhere: chat apps, the web	ใช้ได้ทั่วไป ส่งไลน์ แปะเว็บ
+	SVG Vector Picture	ภาพเวกเตอร์ SVG
+	Sharp at any size, good for print	ขยายเท่าไรก็คม เหมาะกับงานพิมพ์
+	Insert in Document	แทรกลงในเอกสาร
+	Type or paste a link	พิมพ์หรือวางลิงก์
+	This text is too long for a QR code	ข้อความนี้ยาวเกินกว่าจะทำเป็นคิวอาร์โค้ด
+	The link is very long: the QR code will be dense and hard to scan	ลิงก์ยาวมาก คิวอาร์จะแน่นและสแกนยาก
+	Make a QR code from a link, then insert it in the document or save it as a file	สร้างคิวอาร์โค้ดจากลิงก์ แล้วแทรกลงเอกสารหรือบันทึกเป็นไฟล์
+	QR\nCode	คิวอาร์\nโค้ด
+	QR Code	คิวอาร์โค้ด
+	Make QR Code	สร้างคิวอาร์โค้ด
+	Copied the QR code	คัดลอกคิวอาร์โค้ดแล้ว
 shapes	Lines	เส้น
 shapes	Rectangles	สี่เหลี่ยมผืนผ้า
 shapes	Basic Shapes	รูปร่างพื้นฐาน
@@ -1315,6 +1342,7 @@ shapes	Action Buttons	ปุ่มการทำงาน
 	Original project	โครงการต้นฉบับ
 	The ArtCraft team and the {project} contributors	ทีม ArtCraft และผู้ร่วมพัฒนา {project}
 	Icons: Tabler Icons by Paweł Kuna	ไอคอน: Tabler Icons โดย Paweł Kuna
+	Interface font: Lomaputta (โลมาบุตร) by wd, thaitux.info, based on Loma by Sirichai Lerdvorawut, © NECTEC 2003, modified by TLWG. GNU GPL 2 or later, with the font exception.	ฟอนต์หน้าจอ: Lomaputta (โลมาบุตร) โดย wd แห่ง thaitux.info ดัดแปลงจาก Loma ออกแบบโดยคุณศิริชัย เลิศวรวุฒิ © NECTEC 2003 ปรับปรุงโดย TLWG (กลุ่มผู้พัฒนาลินุกซ์ไทย) สัญญาอนุญาต GNU GPL รุ่น 2 ขึ้นไป พร้อมข้อยกเว้นสำหรับฟอนต์
 	Fonts and the other open-source parts are listed in the NOTICE and ATTRIBUTION files that come with the program.	ฟอนต์และส่วนประกอบโอเพนซอร์สอื่น ๆ ระบุไว้ในไฟล์ NOTICE และ ATTRIBUTION ที่มากับโปรแกรม
 	Web	เว็บ
 	KrubOffice on GitHub	KrubOffice บน GitHub

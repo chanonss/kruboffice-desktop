@@ -11,7 +11,7 @@ use serde_json::json;
 use crate::WordApp;
 use crate::colors::Target;
 use crate::options::MeasureExt;
-use crate::ribbon::{mi, mi_check, rotate_items, rotation_field, size_box, wrap_items};
+use crate::ribbon::{mi, mi_check, mi_picture, rotate_items, rotation_field, size_box, wrap_items};
 use crate::table_pane::{GAP, close_pane, col_w, faces, field, follow, grid, ruled, section, tile, tile_menu, wide, wide_menu};
 use crate::theme::Tokens;
 
@@ -25,21 +25,29 @@ pub fn close_picture(ctx: &egui::Context) {
     close_pane(ctx, PICTURE_CLOSED);
 }
 
+/// Whether an object is selected as an object (clicked, or just inserted): the selection is
+/// exactly its one character. A caret that only sits next to an in-line picture or shape, with
+/// nothing selected, keeps the Text pane (owner, 2026-12-01: the object panes come up only when
+/// the object itself is selected, not for a caret beside it).
+fn object_chosen(app: &WordApp) -> bool {
+    wordcraft_engine::cmd::objects::object_selection(&app.session).is_some()
+}
+
 /// Whether the Picture pane shows: a picture is selected.
 pub fn picture_wanted(app: &WordApp, ctx: &egui::Context) -> bool {
-    follow(ctx, PICTURE_CLOSED, crate::ribbon::has_picture_selected(&app.session))
+    follow(ctx, PICTURE_CLOSED, object_chosen(app) && crate::ribbon::has_picture_selected(&app.session))
 }
 
 /// Whether the SmartArt pane shows: a SmartArt graphic is selected.
 pub fn smart_art_wanted(app: &WordApp, ctx: &egui::Context) -> bool {
-    follow(ctx, SMART_ART_CLOSED, crate::ribbon::has_smart_art_selected(&app.session))
+    follow(ctx, SMART_ART_CLOSED, object_chosen(app) && crate::ribbon::has_smart_art_selected(&app.session))
 }
 
 /// Whether the Shape pane shows: a shape (text box, WordArt, drawing canvas…) is selected, or
 /// the caret is in a text box's text, as it is right after Insert › Text Box and after a click
 /// into the box (owner, 2026-11-28; Word shows Shape Format then too).
 pub fn shape_wanted(app: &WordApp, ctx: &egui::Context) -> bool {
-    follow(ctx, SHAPE_CLOSED, crate::ribbon::has_shape_selected(&app.session) || editing_text_box(app).is_some())
+    follow(ctx, SHAPE_CLOSED, (object_chosen(app) && crate::ribbon::has_shape_selected(&app.session)) || editing_text_box(app).is_some())
 }
 
 /// While the caret is in a text box's text (nothing selected as an object): the selection that
@@ -55,7 +63,7 @@ fn editing_text_box(app: &WordApp) -> Option<wordcraft_engine::Selection> {
 
 /// Whether the Chart pane shows: a chart is selected.
 pub fn chart_wanted(app: &WordApp, ctx: &egui::Context) -> bool {
-    follow(ctx, CHART_CLOSED, crate::ribbon::has_chart_selected(&app.session))
+    follow(ctx, CHART_CLOSED, object_chosen(app) && crate::ribbon::has_chart_selected(&app.session))
 }
 
 /// The selected object's width and height boxes (points, shown in the Options unit), and below
@@ -250,18 +258,19 @@ impl krub_icons::shape_pane::Host for Host<'_> {
     fn shadow(&mut self, ui: &mut Ui) {
         let full = ui.available_width().floor();
         wide_menu(ui, self.app, "shapeEffects", "Shadow", "shape.effects", full, |ui, app| {
-            mi(ui, app, "No Shadow", "shape.effects", json!({"shadow": null}));
+            mi_picture(ui, app, "No Shadow", "pm_shadow_none", "shape.effects", json!({"shadow": null}));
             ui.separator();
             for (id, label) in wordcraft_doc::effects::SHADOW_PRESETS {
-                mi(ui, app, label, "shape.effects", json!({"shadow": id}));
+                let pic = krub_icons::picture_menus::shadow_name(id).unwrap_or("pm_shadow_bottom_right");
+                mi_picture(ui, app, label, pic, "shape.effects", json!({"shadow": id}));
             }
         });
     }
 
     fn button(&mut self, ui: &mut Ui, icon: &str, label: &str, _name: &str, width: f32) -> bool {
         let icon = match icon {
-            "flipVertical" => "flip-v",
-            "flipHorizontal" => "flip-h",
+            "flipVertical" => "pm_flip_vertical",
+            "flipHorizontal" => "pm_flip_horizontal",
             "bringToFront" => "bring-to-front",
             "sendToBack" => "send-to-back",
             other => other,
@@ -594,19 +603,19 @@ pub fn show_picture(app: &mut WordApp, ui: &mut Ui) {
                 let w = col_w(ui, 2);
                 grid(ui, |ui| {
                     wide_menu(ui, app, "picStyles", "Styles", "picture.style", w, |ui, app| {
-                        for (l, s) in [
-                            ("Simple Frame", "simpleFrame"),
-                            ("Thick Frame", "thickFrame"),
-                            ("Rounded", "rounded"),
-                            ("Soft Edge", "softEdge"),
-                            ("Shadow", "shadow"),
+                        for (l, pic, s) in [
+                            ("Simple Frame", "pm_style_simple", "simpleFrame"),
+                            ("Thick Frame", "pm_style_thick", "thickFrame"),
+                            ("Rounded", "pm_style_rounded", "rounded"),
+                            ("Soft Edge", "pm_style_soft", "softEdge"),
+                            ("Shadow", "pm_style_shadow", "shadow"),
                         ] {
-                            mi(ui, app, l, "picture.style", json!({"style": s}));
+                            mi_picture(ui, app, l, pic, "picture.style", json!({"style": s}));
                         }
                     });
                     wide_menu(ui, app, "picBorder", "Border", "picture.border", w, |ui, app| {
-                        for (l, w) in [("Thin", 2), ("Medium", 4), ("Thick", 8)] {
-                            mi(ui, app, l, "picture.border", json!({"width": w}));
+                        for (l, pic, w) in [("Thin", "pm_border_thin", 2), ("Medium", "pm_border_medium", 4), ("Thick", "pm_border_thick", 8)] {
+                            mi_picture(ui, app, l, pic, "picture.border", json!({"width": w}));
                         }
                     });
                 });
@@ -864,6 +873,32 @@ mod tests {
         close_pane(&h.ctx, CHART_CLOSED);
         h.run_steps(3);
         assert!(h.query_by_label("Chart Layouts").is_none(), "its × closes it");
+    }
+
+    /// A caret beside an in-line shape or picture, with nothing selected, shows the Text pane,
+    /// not the object's pane; selecting the object again brings its pane back (owner, 2026-12-01).
+    #[test]
+    fn a_caret_beside_an_object_keeps_the_text_pane() {
+        let picture = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/app-icon/khiankrub-192.png");
+        for (insert, params, label) in
+            [("insert.shape", json!({"kind": "rectangle"}), "Size and Position"), ("insert.picture", json!({"path": picture}), "Picture Styles")]
+        {
+            let mut app = WordApp::new(Session::new(wordcraft_doc::Document::new()), crate::Services::default());
+            app.run(insert, params).unwrap();
+            let object = app.session.sel.clone();
+            let mut h = window(app);
+            assert!(h.query_by_label(label).is_some(), "{insert}: its pane is open while it is selected");
+            for end in [true, false] {
+                h.state_mut().session.sel = object.clone();
+                h.state_mut().run("select.collapse", json!({"end": end})).unwrap();
+                h.run_steps(3);
+                assert!(h.query_by_label(label).is_none(), "{insert}: a caret {} it shows the Text pane", if end { "after" } else { "before" });
+                assert_eq!(crate::panes::right_active(&h.ctx), Some("text"), "{insert}");
+            }
+            h.state_mut().session.sel = object;
+            h.run_steps(3);
+            assert!(h.query_by_label(label).is_some(), "{insert}: selecting it again opens its pane");
+        }
     }
 
     /// A new text box, with the caret in its text, opens the Shape pane; the pane works on the

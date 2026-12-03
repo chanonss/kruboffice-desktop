@@ -427,6 +427,8 @@ printPreview	file-search
 promote	arrow-bar-left
 properties	info-square
 protect	shield-lock
+qr-code	qrcode
+qrCode	qrcode
 quick-styles	brush
 quickParts	puzzle
 read-only	lock
@@ -537,6 +539,7 @@ subtitles	badge-cc
 subtotal	sum
 sum	sum
 superscript	superscript
+svgFile	vector
 switch-row-col	switch-horizontal
 switchWindows	layout-columns
 symbol	omega

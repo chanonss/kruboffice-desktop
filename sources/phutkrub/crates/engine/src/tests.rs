@@ -2749,6 +2749,64 @@ fn plain_outlines_are_unchanged() {
     assert_eq!(p.slides.first().map(|s| s.title()).as_deref(), Some("# Intro"));
 }
 
+#[test]
+fn txt_outline_decodes_utf16_boms() {
+    let source = "บทนำ — café\r\n\tPoint one\r\n\t\tSub point 🚀\r\nSecond\r\n\tMore\r\n";
+    let want = vec![
+        ("บทนำ — café".to_string(), vec![(0, "Point one".to_string()), (1, "Sub point 🚀".to_string())]),
+        ("Second".to_string(), vec![(0, "More".to_string())]),
+    ];
+
+    let mut utf16_le = vec![0xFF, 0xFE];
+    utf16_le.extend(source.encode_utf16().flat_map(u16::to_le_bytes));
+
+    let mut utf16_be = vec![0xFE, 0xFF];
+    utf16_be.extend(source.encode_utf16().flat_map(u16::to_be_bytes));
+
+    for (label, bytes) in [("utf-16le bom", utf16_le.as_slice()), ("utf-16be bom", utf16_be.as_slice())] {
+        let p = crate::cmd::file::open_presentation("outline.txt", bytes).unwrap();
+        assert_eq!(outline_of(&p), want, "open_presentation ({label})");
+        assert_eq!(crate::cmd::file::outline_text(bytes), source, "outline_text ({label})");
+    }
+
+    // Truncated trailing byte and unpaired surrogate in UTF-16LE replace rather than panic.
+    let truncated_le = [0xFF, 0xFE, b'O', 0x00, b'k', 0x00, 0x00, 0xD8, 0x42];
+    let p = crate::cmd::file::open_presentation("truncated.txt", &truncated_le).unwrap();
+    assert_eq!(p.slides.len(), 1);
+    assert_eq!(p.slides[0].title(), "Ok\u{FFFD}\u{FFFD}");
+    assert_eq!(crate::cmd::file::outline_text(&truncated_le), "Ok\u{FFFD}\u{FFFD}");
+
+    // BOM-only UTF-16 files open as one blank slide.
+    for bom in [&[0xFF, 0xFE][..], &[0xFE, 0xFF][..]] {
+        let p = crate::cmd::file::open_presentation("empty.txt", bom).unwrap();
+        assert_eq!(p.slides.len(), 1);
+        assert_eq!(p.slides[0].title(), "");
+    }
+}
+
+#[test]
+fn txt_outline_strips_utf8_bom_and_keeps_plain_utf8() {
+    let source = "บทนำ — café\r\n\tPoint one\r\n\t\tSub point 🚀\r\nSecond\r\n\tMore\r\n";
+    let want = vec![
+        ("บทนำ — café".to_string(), vec![(0, "Point one".to_string()), (1, "Sub point 🚀".to_string())]),
+        ("Second".to_string(), vec![(0, "More".to_string())]),
+    ];
+
+    let mut utf8_bom = vec![0xEF, 0xBB, 0xBF];
+    utf8_bom.extend_from_slice(source.as_bytes());
+
+    for (label, bytes) in [("utf-8 bom", utf8_bom.as_slice()), ("utf-8 no bom", source.as_bytes())] {
+        let p = crate::cmd::file::open_presentation("outline.txt", bytes).unwrap();
+        assert_eq!(outline_of(&p), want, "open_presentation ({label})");
+        assert!(!p.slides[0].title().starts_with('\u{feff}'), "leading BOM kept ({label})");
+        assert_eq!(crate::cmd::file::outline_text(bytes), source, "outline_text ({label})");
+    }
+
+    let p = crate::cmd::file::open_presentation("empty.txt", &[0xEF, 0xBB, 0xBF]).unwrap();
+    assert_eq!(p.slides.len(), 1);
+    assert_eq!(p.slides[0].title(), "");
+}
+
 fn text_box_xfrm(s: &Session, id: u64) -> deckcraft_geom::Xfrm {
     let st = s.doc().unwrap();
     cmd::xfrm_of(&st.doc, &st.selection, st.shape(deckcraft_model::ShapeId(id as u32)).unwrap())
@@ -7449,6 +7507,153 @@ fn save_to_image_path_is_an_error_not_zip_bytes() {
         assert!(!std::path::Path::new(&path).exists(), "{name} must not be written");
         assert_eq!(s.doc().unwrap().path, before);
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn unsupported_save_paths_are_refused_and_write_nothing() {
+    let dir = std::env::temp_dir().join(format!("deckcraft-save-ext-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for name in ["a.pptm", "a.ppt", "a.pot", "a.potm", "a.pps", "a.ppsm", "a.odp", "a.xml", "a.svg", "a.bmp", "a"] {
+        let mut s = Session::new();
+        sample::open_sample(&mut s).unwrap();
+        let path = dir.join(name).to_string_lossy().to_string();
+        let before = s.doc().unwrap().path.clone();
+        let err = s.execute("file.saveAs", &json!({"path": path})).unwrap_err();
+        assert!(err.to_string().contains("cannot save"), "{name}: {err}");
+        assert!(!std::path::Path::new(&path).exists(), "{name} must not be written");
+        assert_eq!(s.doc().unwrap().path, before, "{name}: the document keeps its path");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn unsupported_paths_are_refused_even_with_an_explicit_format() {
+    let dir = std::env::temp_dir().join(format!("deckcraft-save-ext-fmt-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut s = Session::new();
+    sample::open_sample(&mut s).unwrap();
+    let path = dir.join("a.pptm").to_string_lossy().to_string();
+    let err = s.execute("file.saveAs", &json!({"path": path, "format": "pptx"})).unwrap_err();
+    assert!(err.to_string().contains("cannot save"), "{err}");
+    assert!(!std::path::Path::new(&path).exists(), "the path guard wins over the explicit format");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn unsupported_extensionless_save_is_refused_even_with_an_explicit_format() {
+    let dir = std::env::temp_dir().join(format!("deckcraft-save-extless-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut s = Session::new();
+    sample::open_sample(&mut s).unwrap();
+    let path = dir.join("no-extension").to_string_lossy().to_string();
+    let err = s.execute("file.saveAs", &json!({"path": path, "format": "pptx"})).unwrap_err();
+    assert!(err.to_string().contains("cannot save"), "{err}");
+    assert!(!std::path::Path::new(&path).exists(), "the path guard wins over the explicit format");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn save_bytes_rejects_an_unknown_format() {
+    let mut s = Session::new();
+    sample::open_sample(&mut s).unwrap();
+    let err = s.execute("file.saveBytes", &json!({"format": "odp"})).unwrap_err();
+    assert!(err.to_string().contains("unknown save format"), "{err}");
+    assert!(s.execute("file.saveBytes", &json!({"format": "deckcraft"})).is_ok());
+}
+
+#[test]
+fn unsupported_export_paths_are_refused() {
+    let dir = std::env::temp_dir().join(format!("deckcraft-export-ext-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut s = Session::new();
+    sample::open_sample(&mut s).unwrap();
+    let path = dir.join("a.pptm").to_string_lossy().to_string();
+    assert!(s.execute("file.export", &json!({"path": path})).is_err());
+    assert!(!std::path::Path::new(&path).exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn extensionless_export_with_an_explicit_format_still_writes() {
+    let dir = std::env::temp_dir().join(format!("deckcraft-export-fmt-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut s = Session::new();
+    sample::open_sample(&mut s).unwrap();
+    let path = dir.join("out").to_string_lossy().to_string();
+    s.execute("file.export", &json!({"path": path, "format": "png", "slide": 0})).unwrap();
+    assert!(std::path::Path::new(&path).exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn supported_paths_still_save() {
+    let dir = std::env::temp_dir().join(format!("deckcraft-save-ok-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, magic) in [("a.pptx", b"PK".as_slice()), ("a.deckcraft", b"PK".as_slice()), ("a.txt", b"")] {
+        let mut s = Session::new();
+        sample::open_sample(&mut s).unwrap();
+        let path = dir.join(name).to_string_lossy().to_string();
+        s.execute("file.saveAs", &json!({"path": path})).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        assert!(!bytes.is_empty(), "{name}");
+        if !magic.is_empty() {
+            assert!(bytes.starts_with(magic), "{name}: not a ZIP");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn explicit_save_format_must_match_the_path() {
+    let dir = std::env::temp_dir().join(format!("deckcraft-save-mismatch-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut s = Session::new();
+    sample::open_sample(&mut s).unwrap();
+    let path = dir.join("a.pptx").to_string_lossy().to_string();
+    std::fs::write(&path, b"sentinel").unwrap();
+    let before = s.doc().unwrap().path.clone();
+    let err = s.execute("file.saveAs", &json!({"path": path, "format": "deckcraft"})).unwrap_err();
+    assert!(err.to_string().contains("does not match"), "{err}");
+    assert_eq!(std::fs::read(&path).unwrap(), b"sentinel", "the existing file is untouched");
+    assert_eq!(s.doc().unwrap().path, before, "the document keeps its path");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn existing_unsupported_destination_is_untouched() {
+    let dir = std::env::temp_dir().join(format!("deckcraft-save-existing-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut s = Session::new();
+    sample::open_sample(&mut s).unwrap();
+    let path = dir.join("a.pptm").to_string_lossy().to_string();
+    std::fs::write(&path, b"sentinel").unwrap();
+    let before = s.doc().unwrap().path.clone();
+    let err = s.execute("file.saveAs", &json!({"path": path})).unwrap_err();
+    assert!(err.to_string().contains("cannot save"), "{err}");
+    assert_eq!(std::fs::read(&path).unwrap(), b"sentinel", "the existing file is untouched");
+    assert_eq!(s.doc().unwrap().path, before, "the document keeps its path");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn explicit_txt_format_is_allowed_for_a_txt_path() {
+    let dir = std::env::temp_dir().join(format!("deckcraft-save-txt-alias-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut s = Session::new();
+    sample::open_sample(&mut s).unwrap();
+    let path = dir.join("outline.txt").to_string_lossy().to_string();
+    s.execute("file.saveAs", &json!({"path": path, "format": "txt"})).unwrap();
+    assert!(!std::fs::read(&path).unwrap().is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }
 

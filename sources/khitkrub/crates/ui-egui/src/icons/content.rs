@@ -107,6 +107,7 @@ fn paint_with(p: &Painter, rect: Rect, icon: Icon, c: Color32, pal: &Palette) {
     match icon {
         // Not workbook artwork: drawn by the shared set.
         Icon::FnBook(_)
+        | Icon::QrCode
         | Icon::Equation
         | Icon::Button
         | Icon::Slider

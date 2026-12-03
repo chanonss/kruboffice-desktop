@@ -253,8 +253,13 @@ pub(crate) fn copy_result(s: &mut Session) -> Value {
     // RTF for the programs that read it rather than HTML (from WordCraft #2630).
     (s.clipboard_html, s.clipboard_rtf) = match &s.clipboard {
         Some(f) => {
-            let d = f.to_document();
-            (wordcraft_formats::html::export_fragment(&d), wordcraft_formats::rtf::export(&d))
+            // The copy with this document's lists and styles, so its numbering and paragraph
+            // styles reach other programs, and with the copy itself in the HTML so another
+            // KhianKrub window pastes it as it is.
+            let d = super::paste::clip_document(&s.doc, f);
+            let mut html = wordcraft_formats::html::export_fragment(&d);
+            html.push_str(&super::paste::clip_payload(&d));
+            (html, wordcraft_formats::rtf::export(&d))
         }
         None => (String::new(), String::new()),
     };

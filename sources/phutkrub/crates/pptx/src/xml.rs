@@ -221,6 +221,15 @@ pub fn parse(bytes: &[u8]) -> Result<Doc, PptxError> {
     } else {
         bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes)
     };
+    // quick-xml 0.42 refuses bytes that are not UTF-8; a damaged part still opens with them as
+    // U+FFFD, as it did before.
+    let lossy;
+    let bytes = if std::str::from_utf8(bytes).is_ok() {
+        bytes
+    } else {
+        lossy = String::from_utf8_lossy(bytes).into_owned();
+        lossy.as_bytes()
+    };
     let mut reader = quick_xml::Reader::from_reader(bytes);
     {
         let c = reader.config_mut();
@@ -245,14 +254,14 @@ pub fn parse(bytes: &[u8]) -> Result<Doc, PptxError> {
                 if nodes > MAX_NODES || stack.len() >= MAX_DEPTH {
                     return Err(PptxError::Xml("document too large or too deeply nested".into()));
                 }
-                stack.push(start_el(&b, &reader));
+                stack.push(start_el(&b));
             }
             Event::Empty(b) => {
                 nodes += 1;
                 if nodes > MAX_NODES {
                     return Err(PptxError::Xml("document too large".into()));
                 }
-                let el = start_el(&b, &reader);
+                let el = start_el(&b);
                 match stack.last_mut() {
                     Some(p) => p.children.push(Node::El(el)),
                     None => root = Some(el),
@@ -268,13 +277,13 @@ pub fn parse(bytes: &[u8]) -> Result<Doc, PptxError> {
             }
             Event::Text(t) => {
                 if let Some(p) = stack.last_mut() {
-                    let s = t.decode().map(|c| c.into_owned()).unwrap_or_default();
+                    let s = t.to_string();
                     push_text(p, &line_ends(s));
                 }
             }
             Event::CData(t) => {
                 if let Some(p) = stack.last_mut() {
-                    let s = String::from_utf8_lossy(&t).into_owned();
+                    let s = t.to_string();
                     push_text(p, &line_ends(s));
                 }
             }
@@ -283,7 +292,7 @@ pub fn parse(bytes: &[u8]) -> Result<Doc, PptxError> {
                     let s = if r.is_char_ref() {
                         r.resolve_char_ref().ok().flatten().map(String::from).unwrap_or_default()
                     } else {
-                        match r.decode().map(|c| c.into_owned()).unwrap_or_default().as_str() {
+                        match &*r {
                             "amp" => "&".into(),
                             "lt" => "<".into(),
                             "gt" => ">".into(),
@@ -328,15 +337,12 @@ fn push_text(p: &mut El, s: &str) {
     }
 }
 
-fn start_el(b: &quick_xml::events::BytesStart, reader: &quick_xml::Reader<&[u8]>) -> El {
-    let name = String::from_utf8_lossy(b.name().as_ref()).into_owned();
+fn start_el(b: &quick_xml::events::BytesStart) -> El {
+    let name = b.name().as_ref().to_string();
     let mut attrs = vec![];
     for a in b.attributes().with_checks(false).flatten() {
-        let k = String::from_utf8_lossy(a.key.as_ref()).into_owned();
-        let v = a
-            .decoded_and_normalized_value(quick_xml::XmlVersion::Implicit1_0, reader.decoder())
-            .map(|c| c.into_owned())
-            .unwrap_or_else(|_| String::from_utf8_lossy(&a.value).into_owned());
+        let k = a.key.as_ref().to_string();
+        let v = a.normalized_value(quick_xml::XmlVersion::Implicit1_0).map(|c| c.into_owned()).unwrap_or_else(|_| a.value.clone().into_owned());
         attrs.push((k, v));
     }
     El { name, attrs, children: vec![] }
@@ -462,6 +468,18 @@ impl W {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_part_with_bytes_that_are_not_utf8_still_parses() {
+        // quick-xml 0.42 refuses invalid UTF-8; a stray Latin-1 byte becomes U+FFFD and the Thai
+        // text around it stays.
+        let mut xml = "<a:p><a:t>สวัสดี ".as_bytes().to_vec();
+        xml.push(0xE9);
+        xml.extend_from_slice(" ครับ</a:t></a:p>".as_bytes());
+        let d = parse(&xml).expect("parse");
+        let t: Vec<String> = d.root.children_named("t").map(|t| t.text()).collect();
+        assert_eq!(t, vec!["สวัสดี \u{FFFD} ครับ".to_string()]);
+    }
 
     #[test]
     fn literal_cr_lf_and_lone_cr_read_as_lf_but_char_ref_stays() {

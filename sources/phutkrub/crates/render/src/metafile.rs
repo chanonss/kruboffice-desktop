@@ -396,7 +396,7 @@ fn premul(w: u32, h: u32, px: &[u8]) -> Option<Arc<Pixmap>> {
     if w == 0 || h == 0 || w > u16::MAX as u32 || h > u16::MAX as u32 || px.len() < w as usize * h as usize * 4 {
         return None;
     }
-    let data = px
+    let data: Vec<vello_cpu::color::PremulRgba8> = px
         .as_chunks::<4>()
         .0
         .iter()
@@ -407,5 +407,5 @@ fn premul(w: u32, h: u32, px: &[u8]) -> Option<Arc<Pixmap>> {
             vello_cpu::color::PremulRgba8 { r: m(p[0]), g: m(p[1]), b: m(p[2]), a: p[3] }
         })
         .collect();
-    Some(Arc::new(Pixmap::from_parts(data, w as u16, h as u16)))
+    Some(Arc::new(crate::images::premul_pixmap(&data, w as u16, h as u16)))
 }

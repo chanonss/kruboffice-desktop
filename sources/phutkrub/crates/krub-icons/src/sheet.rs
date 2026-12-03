@@ -114,6 +114,7 @@ pub enum Icon {
     Picture,
     Shapes,
     Link,
+    QrCode,
     Comment,
     Note,
     TextBox,
@@ -952,6 +953,7 @@ fn paint_with(p: &Painter, rect: Rect, icon: Icon, c: Color32, pal: &Palette, fl
         }
         Icon::StopSquare => g.rect(3.0, 3.0, 10.0, 10.0, Some(pal.recording), None),
         // Drawn only by the line set (`line::sheet::paint`) or Tabler (`tabler::paint`).
+        Icon::QrCode => {}
         Icon::InsertIcons | Icon::MoreCharts | Icon::Agent | Icon::Journal | Icon::Updates | Icon::ZoomReset | Icon::ZoomSelection => {}
     }
 }
@@ -1104,6 +1106,7 @@ impl Icon {
         Self::Picture,
         Self::Shapes,
         Self::Link,
+        Self::QrCode,
         Self::Comment,
         Self::Note,
         Self::TextBox,
@@ -1257,6 +1260,7 @@ impl Icon {
             Self::Picture => "picture",
             Self::Shapes => "shapes",
             Self::Link => "link",
+            Self::QrCode => "qrCode",
             Self::Comment => "comment",
             Self::Note => "note",
             Self::TextBox => "text-box",

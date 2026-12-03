@@ -1,4 +1,4 @@
-use super::controls::{act, anchor_keytip, checkbox_on, control_keytip, invoke, keytip, menu_items, sep};
+use super::controls::{act, anchor_keytip, checkbox_on, control_keytip, invoke, keytip, menu_items, picture_menu_items, sep};
 use super::{Color32, Icon, Sense, SheetApp, Tokens, Ui, big_button, json, keytip_table, vec2};
 
 pub(super) fn page_layout(app: &mut SheetApp, ui: &mut Ui) {
@@ -23,14 +23,14 @@ pub(super) fn page_layout(app: &mut SheetApp, ui: &mut Ui) {
         keytip(app, ui, sequence, m.rect.center_bottom());
     }
     egui::Popup::menu(&m).show(|ui| {
-        menu_items(
+        picture_menu_items(
             app,
             ui,
             &[
-                ("Normal", "pageLayout.margins", json!({"preset": "normal"})),
-                ("Wide", "pageLayout.margins", json!({"preset": "wide"})),
-                ("Narrow", "pageLayout.margins", json!({"preset": "narrow"})),
-                ("Custom Margins…", "dialog:pageSetup", json!({})),
+                ("mg_normal", "Normal", "pageLayout.margins", json!({"preset": "normal"})),
+                ("mg_wide", "Wide", "pageLayout.margins", json!({"preset": "wide"})),
+                ("mg_narrow", "Narrow", "pageLayout.margins", json!({"preset": "narrow"})),
+                ("mg_custom", "Custom Margins…", "dialog:pageSetup", json!({"tab": "Margins"})),
             ],
         );
     });

@@ -37,6 +37,9 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("insert.link", "Link", "Insert › Links", link).key("Mod+K").params(
             r#"{"url": string} | {"bookmark": name} | {"heading": block (see link.targets)} | {"top": true}, "text"?: string (Place in This Document: a bookmark, a heading or the top of the document)"#,
         ),
+        CommandSpec::new("insert.qrCode", "QR Code", "Insert › Links", qr_code).params(
+            r#"{"text": string (a link or any text), "size"?: pt (default 4 cm), "color"?: "RRGGBB" (default black), "caption"?: bool (default true: the text in a centred line under the code)}"#,
+        ),
         CommandSpec::new("link.targets", "Link", "Insert › Links", link_targets).pure(),
         CommandSpec::new("insert.removeLink", "Remove Hyperlink", "Insert › Links", |s, _| super::format::apply(s, &|c| {
             c.link = None;
@@ -455,6 +458,68 @@ fn link(s: &mut Session, v: &Value) -> CmdResult {
         })?;
     }
     sel_result(s)
+}
+
+/// Insert › QR Code (QR.1, owner 2026-12-01): `text` as a QR code picture (`krub_qr`, made here,
+/// nothing sent anywhere) `size` points square, in a centred paragraph of its own, with the text
+/// in a centred line under it (a link when it is a web or mail address). Text after the caret
+/// moves to the paragraph after, with the paragraph's own alignment. One undo step.
+fn qr_code(s: &mut Session, v: &Value) -> CmdResult {
+    let text = krub_qr::clean(p::str(v, "text").unwrap_or("")).to_string();
+    let ink = match p::str(v, "color") {
+        Some(c) => Rgb::parse(c).ok_or_else(|| CmdError::Params(format!("bad color {c:?}: use RRGGBB")))?,
+        None => Rgb::BLACK,
+    };
+    let size = p::f32(v, "size").unwrap_or(krub_qr::cm_to_pt(4.0)).clamp(18.0, 600.0);
+    let caption = p::bool(v, "caption").unwrap_or(true);
+    let png = krub_qr::png(&text, [ink.0, ink.1, ink.2], krub_qr::PNG_TARGET).map_err(|e| CmdError::Params(e.to_string()))?;
+    // A caret inside a hyperlink (the right-click menu's case) puts the code after the link, not
+    // in the middle of it.
+    if s.sel.is_collapsed() {
+        let at = s.sel.focus.clone();
+        if let Some(end) = s.doc.para_at(&at).and_then(|p| {
+            p.run_ranges().find(|(r, c)| r.start < at.off && at.off < r.end && c.link.as_deref().is_some_and(|l| !l.is_empty())).map(|(r, _)| r.end)
+        }) {
+            s.sel = Selection::caret(Pos { off: end, ..at });
+        }
+    }
+    let at = delete_selection(s)?;
+    let align = s.doc.para_at(&at).map(|p| p.props.align).ok_or_else(|| CmdError::Failed("no paragraph at caret".into()))?;
+    // The code starts a paragraph of its own.
+    let at = if at.off > 0 { split_para(s, &at)? } else { at };
+    s.sel = Selection::caret(at.clone());
+    let mut r = place_picture(s, png, Some(size), &text)?;
+    set_align(s, &at, Some(Align::Center))?;
+    if caption {
+        let at = s.sel.focus.clone();
+        let line = split_para(s, &at)?;
+        set_align(s, &line, Some(Align::Center))?;
+        let mut props = s.typing_props();
+        props.ins = None;
+        props.del = None;
+        props.fmt_change = None;
+        if wordcraft_doc::link::is_web_or_mail_link(&text) {
+            props.link = Some(text.clone());
+            props.style = Some("Hyperlink".to_string());
+        }
+        let end = s.doc.insert_text(&line, &text, &props)?;
+        s.sel = Selection::caret(end);
+    }
+    // What follows goes on in a paragraph aligned as before.
+    let at = s.sel.focus.clone();
+    let next = split_para(s, &at)?;
+    set_align(s, &next, align)?;
+    s.sel = Selection::caret(next);
+    s.pending = Some(CharProps::default());
+    r["qr"] = json!(text);
+    Ok(r)
+}
+
+fn set_align(s: &mut Session, at: &Pos, align: Option<Align>) -> Result<(), CmdError> {
+    let para = s.doc.para_mut(at.story, &at.path)?;
+    para.props.align = align;
+    para.touch();
+    Ok(())
 }
 
 /// Whether `name` can name a bookmark: no spaces, at most 40 characters, not starting with a digit.

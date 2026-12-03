@@ -534,7 +534,7 @@ pub struct Prefs {
     /// Overtype: typed characters replace the ones after the caret.
     pub overtype: bool,
     /// The unit rulers and dialogs show lengths in, when the user chose one (File › Options ›
-    /// Advanced › Measurement units); `None` follows the region ([`Session::units`]). Saved under
+    /// Advanced › Measurement units); `None` is centimetres ([`Session::units`]). Saved under
     /// a new key; an older `units` value other than inches (the old default) carries over on load.
     #[serde(rename = "measurementUnits")]
     pub units: Option<wordcraft_geom::Unit>,
@@ -1092,9 +1092,10 @@ impl Session {
         }
     }
 
-    /// The unit rulers and dialogs show lengths in: the user's choice, else the region's.
+    /// The unit rulers and dialogs show lengths in: the user's choice, else centimetres
+    /// (UNITS.1), whatever the region. The region still picks the paper and the decimal separator.
     pub fn units(&self) -> wordcraft_geom::Unit {
-        self.prefs.units.unwrap_or_else(|| self.region().units())
+        self.prefs.units.unwrap_or(wordcraft_geom::Unit::Centimeters)
     }
 
     /// `pt` in [`Session::units`], written the region's way (`2,54 cm` in Poland).

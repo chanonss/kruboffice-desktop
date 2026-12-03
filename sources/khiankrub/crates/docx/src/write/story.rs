@@ -339,11 +339,36 @@ impl Writer<'_> {
                     let moves = self.moves_of(props);
                     self.move_ranges(w, &moves);
                     self.rev_open(w, props);
-                    w.open("w:r", &[]);
-                    self.rpr(w, props);
+                    // Thai text goes in runs of its own marked complex script (`w:cs`), as Word
+                    // writes typed Thai: without it Word breaks Thai lines only at spaces (and
+                    // mid-word when a stretch doesn't fit), so Thai Distributed spreads whole
+                    // lines letter by letter. A run already marked keeps its one run.
+                    let cs_props = props.cs.is_none().then(|| complex_script_props(props));
+                    let mut open: Option<bool> = None;
+                    let start = |this: &mut Self, w: &mut W, open: &mut Option<bool>, cs: bool| {
+                        if *open == Some(cs) {
+                            return;
+                        }
+                        if open.is_some() {
+                            w.close("w:r");
+                        }
+                        w.open("w:r", &[]);
+                        this.rpr(w, if cs { cs_props.as_ref().unwrap_or(props) } else { props });
+                        *open = Some(cs);
+                    };
                     for (pc, _) in pieces.get(i..j).unwrap_or(&[]) {
+                        if let Piece::Text(t) = pc {
+                            let segs = if cs_props.is_some() { thai_segments(t) } else { vec![(t.as_str(), false)] };
+                            for (s, cs) in segs.into_iter().filter(|(s, _)| !s.is_empty()) {
+                                start(self, w, &mut open, cs);
+                                w.leaf(if del { "w:delText" } else { "w:t" }, &[("xml:space", "preserve")], s);
+                            }
+                            continue;
+                        }
+                        // Tabs and breaks stay in the run they follow.
+                        let cs = open.unwrap_or(false);
+                        start(self, w, &mut open, cs);
                         match pc {
-                            Piece::Text(t) if !t.is_empty() => w.leaf(if del { "w:delText" } else { "w:t" }, &[("xml:space", "preserve")], t),
                             Piece::Tab => w.empty("w:tab", &[]),
                             Piece::Br(None) => w.empty("w:br", &[]),
                             Piece::Br(Some(t)) => w.empty("w:br", &[("w:type", t)]),
@@ -352,6 +377,7 @@ impl Writer<'_> {
                             _ => {}
                         }
                     }
+                    start(self, w, &mut open, false);
                     w.close("w:r");
                     self.rev_close(w, props);
                     i = j.max(i + 1);
@@ -1792,4 +1818,57 @@ fn frame_locks(w: &mut W, locked: bool) {
     } else {
         w.empty("wp:cNvGraphicFramePr", &[]);
     }
+}
+
+/// A Thai character (the Thai block's letters, vowels, tone marks and digits).
+fn is_thai(c: char) -> bool {
+    matches!(u32::from(c), 0x0E01..=0x0E5B)
+}
+
+/// `text` cut where it changes between Thai and other text, each piece with whether it is Thai.
+/// Spaces and punctuation between two Thai characters go with the Thai, as Word keeps typed Thai
+/// in one run; at a change of script they stay with the other text.
+fn thai_segments(text: &str) -> Vec<(&str, bool)> {
+    if !text.chars().any(is_thai) {
+        return vec![(text, false)];
+    }
+    let neutral = |c: char| !is_thai(c) && !c.is_alphanumeric();
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    let mut flags = Vec::with_capacity(chars.len());
+    for (k, &(_, c)) in chars.iter().enumerate() {
+        let thai = if neutral(c) {
+            let before = chars.get(..k).and_then(|s| s.iter().rev().map(|(_, c)| *c).find(|c| !neutral(*c)));
+            let after = chars.get(k + 1..).and_then(|s| s.iter().map(|(_, c)| *c).find(|c| !neutral(*c)));
+            before.is_some_and(is_thai) && after.is_some_and(is_thai)
+        } else {
+            is_thai(c)
+        };
+        flags.push(thai);
+    }
+    let mut out = Vec::new();
+    let mut from = 0;
+    for k in 1..=chars.len() {
+        if k == chars.len() || flags.get(k) != flags.get(k - 1) {
+            let a = chars.get(from).map_or(text.len(), |(b, _)| *b);
+            let b = chars.get(k).map_or(text.len(), |(b, _)| *b);
+            out.push((text.get(a..b).unwrap_or_default(), flags.get(from).copied().unwrap_or(false)));
+            from = k;
+        }
+    }
+    out
+}
+
+/// A run's properties marked complex script (`w:cs`) for its Thai text. Word then takes bold and
+/// italic only from `w:bCs`/`w:iCs`, so those copy `w:b`/`w:i` when unset: the Thai looks as it
+/// did before the mark.
+fn complex_script_props(props: &CharProps) -> CharProps {
+    let mut p = props.clone();
+    p.cs = Some(true);
+    if p.bold_cs.is_none() {
+        p.bold_cs = p.bold;
+    }
+    if p.italic_cs.is_none() {
+        p.italic_cs = p.italic;
+    }
+    p
 }

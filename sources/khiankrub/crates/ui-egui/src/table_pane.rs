@@ -827,17 +827,21 @@ mod tests {
         );
     }
 
-    /// Navigation is the left panel (owner, 2026-11-24: the Pages-style layout), shown on a
-    /// wide window; the right panel shows Text while nothing is selected, a table's pane while
+    /// Navigation is the left panel (owner, 2026-11-24: the Pages-style layout), closed at first
+    /// (owner, 2026-11-29) and shown from View; the right panel, shown at first, shows Text while nothing is selected, a table's pane while
     /// the caret is in one, and Text again after. The bar's buttons hide and show each panel; a
     /// hidden right panel stays hidden when an object is selected.
     #[test]
     fn the_dock_stays_with_navigation_and_folds() {
-        let app = WordApp::new(Session::new(wordcraft_doc::Document::from_text("Before")), crate::Services::default());
+        let mut app = WordApp::new(Session::new(wordcraft_doc::Document::from_text("Before")), crate::Services::default());
+        app.show_startup_panels();
         let mut h = window(app);
         let width = |h: &H, id: &str| egui::PanelState::load(&h.ctx, egui::Id::new(id)).map(|p| p.outer_rect.width());
         let active = |h: &H| crate::panes::right_active(&h.ctx);
-        assert!(h.state().session.view.nav_pane, "Navigation shows on a 1440 pt window");
+        assert!(!h.state().session.view.nav_pane, "Navigation starts closed (Show at start's default)");
+        assert!(!crate::panes::right_collapsed(&h.ctx), "the right panel starts open (Show at start's default)");
+        h.state_mut().run("view.navigationPane", json!({"value": true})).unwrap();
+        h.run_steps(3);
         assert_eq!(width(&h, "left_nav"), width(&h, "right_dock"), "both panels share one width");
         assert_eq!(active(&h), Some("text"), "Text while nothing is selected");
         h.state_mut().run("caret.docEnd", json!({})).unwrap();
@@ -866,5 +870,80 @@ mod tests {
         h.run_steps(3);
         assert!(!h.state().session.view.nav_pane);
         assert!(width(&h, "left_nav").is_none() || h.query_by_label(tl!("Show Navigation Panel")).is_some());
+    }
+
+    /// File › Options › General › Side panels (SIDE.1): swapped, Navigation is on the right and
+    /// the side panel on the left; the bar's left button hides whichever panel is on the left.
+    #[test]
+    fn the_side_panels_swap() {
+        let app = WordApp::new(Session::new(wordcraft_doc::Document::from_text("Before")), crate::Services::default());
+        let mut h = window(app);
+        let rect = |h: &H, id: &str| egui::PanelState::load(&h.ctx, egui::Id::new(id)).map(|p| p.outer_rect);
+        h.state_mut().run("view.navigationPane", json!({"value": true})).unwrap();
+        h.run_steps(3);
+        let (nav, dock) = (rect(&h, "left_nav").unwrap(), rect(&h, "right_dock").unwrap());
+        assert!(nav.max.x <= dock.min.x, "by default Navigation is left of the side panel");
+        assert_eq!(crate::panes::panel_widths(h.state(), &h.ctx), (crate::panes::PANE_W, crate::panes::PANE_W));
+        h.state_mut().ui.panels_swapped = true;
+        h.run_steps(3);
+        let (nav, dock) = (rect(&h, "left_nav").unwrap(), rect(&h, "right_dock").unwrap());
+        assert!(dock.max.x <= nav.min.x, "swapped, Navigation is right of the side panel");
+        // Only the side panel shows: its width is on the left.
+        h.state_mut().run("view.navigationPane", json!({"value": false})).unwrap();
+        h.run_steps(3);
+        assert_eq!(crate::panes::panel_widths(h.state(), &h.ctx), (crate::panes::PANE_W, 0.0));
+        h.state_mut().run("view.navigationPane", json!({"value": true})).unwrap();
+        h.run_steps(3);
+        // The button at the bar's left now hides the side panel, the one at its right Navigation.
+        let middle = h.ctx.content_rect().center().x;
+        let left = h.get_by_label(tl!("Hide Side Panel"));
+        assert!(left.rect().center().x < middle, "the side panel's button is at the bar's left");
+        left.click();
+        h.run_steps(3);
+        assert!(crate::panes::right_collapsed(&h.ctx), "the left button hides the side panel");
+        assert!(h.state().session.view.nav_pane, "Navigation stays");
+        let right = h.get_by_label(tl!("Hide Navigation Panel"));
+        assert!(right.rect().center().x > middle, "Navigation's button is at the bar's right");
+        right.click();
+        h.run_steps(3);
+        assert!(!h.state().session.view.nav_pane);
+        assert_eq!(crate::panes::panel_widths(h.state(), &h.ctx), (0.0, 0.0));
+    }
+
+    /// File › Options › General › Show at start (SIDE.2): each choice sets both panels at launch,
+    /// whatever they were left as; a window under 900 pt starts with neither.
+    #[test]
+    fn the_panels_start_as_set() {
+        use crate::StartupPanels as S;
+        for (width, which, nav, side) in [
+            (1440.0, S::SidePanelOnly, false, true),
+            (1440.0, S::Both, true, true),
+            (1440.0, S::NavigationOnly, true, false),
+            (1440.0, S::None, false, false),
+            (700.0, S::Both, false, false),
+        ] {
+            let app = WordApp::new(Session::new(wordcraft_doc::Document::from_text("Before")), crate::Services::default());
+            let mut h = egui_kittest::Harness::builder().with_size(vec2(width, 900.0)).build_ui_state(
+                |ui, app: &mut WordApp| {
+                    let ctx = ui.ctx().clone();
+                    app.logic(&ctx);
+                    app.ui(ui);
+                },
+                app,
+            );
+            h.run_steps(2);
+            // Last run left them the other way round.
+            h.state_mut().session.view.nav_pane = !nav;
+            crate::panes::set_right_collapsed(&h.ctx, side);
+            h.state_mut().ui.startup_panels = which;
+            h.state_mut().show_startup_panels();
+            h.run_steps(3);
+            assert_eq!(h.state().session.view.nav_pane, nav, "{which:?} at {width}: Navigation");
+            assert_eq!(!crate::panes::right_collapsed(&h.ctx), side, "{which:?} at {width}: side panel");
+            // Only at launch: the bar's buttons change them freely afterwards.
+            h.state_mut().run("view.navigationPane", json!({"value": !nav})).unwrap();
+            h.run_steps(3);
+            assert_eq!(h.state().session.view.nav_pane, !nav, "{which:?} at {width}: Navigation follows the user");
+        }
     }
 }

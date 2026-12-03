@@ -47,6 +47,11 @@ fn drop_copies_sheet(m: egui::Modifiers, mac: bool) -> bool {
     m.command || (mac && m.alt)
 }
 
+/// A Control-click on a Mac (without ⌘) is a right-click there, not a group toggle.
+fn mac_control_click(m: egui::Modifiers, mac: bool) -> bool {
+    mac && m.ctrl && !m.mac_cmd
+}
+
 /// `sheet.move` params for tab `i` dropped `steps` tabs away, or `None` when it lands where it started.
 fn tab_drop(i: usize, steps: i64, copy: bool) -> Option<serde_json::Value> {
     if steps == 0 {
@@ -231,12 +236,18 @@ pub fn sheet_tabs(app: &mut SheetApp, ui: &mut Ui) {
                             }
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 0.0;
+                                // Tabs chosen together (⌘/Ctrl- or Shift-click): a tint, a check and the accent line.
+                                let group = crate::sheet_group::grouped(app);
                                 for (i, name, color, active) in sheets {
                                     let renaming = app.grid.renaming_tab == Some(i);
+                                    let in_group = group.contains(&i);
+                                    let check = if in_group { 16.0 } else { 0.0 };
                                     let font = if active { theme::ui_bold(13.0) } else { theme::ui_font(13.0) };
                                     let tw = ui.painter().layout_no_wrap(name.clone(), font.clone(), t.text).size().x;
-                                    let w = (tw + 32.0).max(72.0);
+                                    let w = (tw + 32.0 + check).max(72.0);
                                     let (r, resp) = ui.allocate_exact_size(vec2(w, 30.0), Sense::click_and_drag());
+                                    // A tab to screen readers (and tests), by its name.
+                                    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Tab, true, &name));
                                     if active && reveal_active {
                                         resp.scroll_to_me(None);
                                     }
@@ -249,14 +260,16 @@ pub fn sheet_tabs(app: &mut SheetApp, ui: &mut Ui) {
                                             Stroke::new(1.0, t.ribbon_border),
                                             StrokeKind::Inside,
                                         );
+                                    } else if in_group {
+                                        ui.painter().rect_filled(r, 4.0, t.accent.gamma_multiply(if resp.hovered() { 0.22 } else { 0.14 }));
                                     } else if resp.hovered() {
                                         ui.painter().rect_filled(r, 4.0, t.hover);
                                     }
                                     if let Some(c) = color {
                                         let band = Rect::from_min_size(pos2(r.left() + 6.0, r.bottom() - 4.0), vec2(r.width() - 12.0, 3.0));
                                         ui.painter().rect_filled(band, 1.0, theme::color32(c));
-                                    } else if active {
-                                        let band = Rect::from_center_size(pos2(r.center().x, r.bottom() - 3.0), vec2(tw.min(48.0), 2.5));
+                                    } else if active || in_group {
+                                        let band = Rect::from_center_size(pos2(r.center().x, r.bottom() - 3.0), vec2((tw + check).min(48.0), 2.5));
                                         ui.painter().rect_filled(band, 1.0, t.accent);
                                     }
                                     if renaming {
@@ -276,12 +289,38 @@ pub fn sheet_tabs(app: &mut SheetApp, ui: &mut Ui) {
                                             app.grid.renaming_tab = None;
                                         }
                                     } else {
-                                        ui.painter().text(r.center(), Align2::CENTER_CENTER, &name, font, if active { t.accent } else { t.text });
+                                        let at = pos2(r.center().x + check / 2.0, r.center().y);
+                                        if in_group {
+                                            let tick = Rect::from_center_size(pos2(at.x - tw / 2.0 - 9.0, at.y), vec2(13.0, 13.0));
+                                            krub_icons::paint_named(ui.painter(), tick, "check", t.accent, false, false);
+                                        }
+                                        ui.painter().text(at, Align2::CENTER_CENTER, &name, font, if active || in_group { t.accent } else { t.text });
                                     }
                                     // A right-click activates the tab too, as in Excel, so the menu's sheet commands (Protect
                                     // Sheet, Select All Sheets) act on the sheet that was clicked rather than the one that was active.
-                                    if resp.clicked() || (resp.secondary_clicked() && !active) {
-                                        activate_sheet(app, i);
+                                    // ⌘/Ctrl-click adds a tab to the group or takes it out, Shift-click takes the run from the
+                                    // active tab; a right-click inside the group keeps it, so the menu acts on all of them.
+                                    let mods = ui.input(|inp| inp.modifiers);
+                                    let mac = ui.ctx().os() == egui::os::OperatingSystem::Mac;
+                                    // On a Mac, Control-click is the right-click (a one-button mouse or trackpad), and a
+                                    // browser hands it over as a plain click with Control held: it opens the menu too.
+                                    let menu_click = resp.secondary_clicked() || (resp.clicked() && mac_control_click(mods, mac));
+                                    if menu_click {
+                                        if !in_group {
+                                            crate::sheet_group::clear(app);
+                                            if !active {
+                                                activate_sheet(app, i);
+                                            }
+                                        }
+                                    } else if resp.clicked() && mods.command {
+                                        crate::sheet_group::toggle(app, i);
+                                    } else if resp.clicked() && mods.shift {
+                                        crate::sheet_group::extend(app, i);
+                                    } else if resp.clicked() {
+                                        crate::sheet_group::clear(app);
+                                        if !active {
+                                            activate_sheet(app, i);
+                                        }
                                     }
                                     if resp.double_clicked() {
                                         app.grid.renaming_tab = Some(i);
@@ -301,54 +340,14 @@ pub fn sheet_tabs(app: &mut SheetApp, ui: &mut Ui) {
                                             app.run_or_alert("sheet.move", params);
                                         }
                                     }
-                                    resp.context_menu(|ui| {
-                                        ui.set_min_width(180.0);
-                                        if ui.button(app.ui.language.tr("Insert Sheet")).clicked() {
-                                            app.run_or_alert("home.insertSheet", json!({"before": i}));
-                                        }
-                                        if ui.button(app.ui.language.tr("Delete")).clicked() {
-                                            app.run_or_alert("home.deleteSheet", json!({"sheet": i}));
-                                        }
-                                        if ui.button(app.ui.language.tr("Rename")).clicked() {
-                                            app.grid.renaming_tab = Some(i);
-                                            app.grid.rename_text = name.clone();
-                                        }
-                                        if ui.button(app.ui.language.tr("Move or Copy…")).clicked() {
-                                            app.open_dialog("moveSheet", json!({"sheet": i}));
-                                        }
-                                        if ui.button(app.ui.language.tr("Duplicate")).clicked() {
-                                            app.run_or_alert("sheet.move", json!({"sheet": i, "to": i + 1, "copy": true}));
-                                        }
-                                        ui.menu_button(app.ui.language.tr("Tab Color"), |ui| {
-                                            let colors = app.session.active().map(|d| d.wb.theme.colors).unwrap_or_default();
-                                            if let Some(c) = crate::widgets::color_palette_fixed(ui, &colors, app.ui.language.tr("No Color")) {
-                                                app.run_or_alert("sheet.tabColor", json!({"sheet": i, "color": c}));
-                                                ui.close();
-                                            }
-                                        });
-                                        ui.separator();
-                                        if ui.button(app.ui.language.tr("Hide")).clicked() {
-                                            app.run_or_alert("sheet.hide", json!({"sheet": i}));
-                                        }
-                                        if ui.button(app.ui.language.tr("Unhide…")).clicked() {
-                                            app.run_or_alert("sheet.unhide", json!({}));
-                                        }
-                                        ui.separator();
-                                        let protected = app.active_sheet_protected();
-                                        if ui
-                                            .button(if protected {
-                                                app.ui.language.tr("Unprotect Sheet…")
-                                            } else {
-                                                app.ui.language.tr("Protect Sheet…")
-                                            })
-                                            .clicked()
-                                        {
-                                            app.open_dialog("protectSheet", json!({}));
-                                        }
-                                        if ui.button(app.ui.language.tr("Select All Sheets")).clicked() {
-                                            ui.close();
-                                        }
-                                    });
+                                    let open = if menu_click {
+                                        Some(egui::SetOpenCommand::Bool(true))
+                                    } else if resp.clicked() {
+                                        Some(egui::SetOpenCommand::Bool(false))
+                                    } else {
+                                        None
+                                    };
+                                    egui::Popup::context_menu(&resp).open_memory(open).show(|ui| tab_menu(app, ui, i, &name));
                                 }
                             });
                         });
@@ -382,6 +381,86 @@ pub fn sheet_tabs(app: &mut SheetApp, ui: &mut Ui) {
     });
 }
 
+/// The tab's context menu, a picture beside every item (owner, 2026-11-30). With several tabs chosen
+/// it acts on all of them: Delete and Rename say how many and ask twice; what works on one sheet only
+/// is greyed out.
+fn tab_menu(app: &mut SheetApp, ui: &mut Ui, i: usize, name: &str) {
+    use crate::sheet_group::{menu_item, paint_menu_picture};
+    ui.set_min_width(210.0);
+    let lang = app.ui.language;
+    let group = crate::sheet_group::grouped(app);
+    let many = group.len() >= 2;
+    let n = group.len().to_string();
+    let locked = app.session.active().is_some_and(|d| d.wb.protected_structure);
+    let one = !many && !locked;
+    if ui.add_enabled_ui(one, |ui| menu_item(ui, "textToTable", lang.tr("Insert Sheet"), false)).inner.clicked() {
+        app.run_or_alert("home.insertSheet", json!({"before": i}));
+    }
+    let delete = if many { lang.tr_fill("Delete {n} Sheets…", &[("n", &n)]) } else { lang.tr("Delete").to_owned() };
+    if ui.add_enabled_ui(!locked, |ui| menu_item(ui, "delete", &delete, true)).inner.clicked() {
+        if many {
+            crate::sheet_group::open_delete(app);
+        } else {
+            app.run_or_alert("home.deleteSheet", json!({"sheet": i}));
+        }
+    }
+    let rename = if many { lang.tr_fill("Rename {n} Sheets…", &[("n", &n)]) } else { lang.tr("Rename").to_owned() };
+    if ui.add_enabled_ui(!locked, |ui| menu_item(ui, "pencil", &rename, false)).inner.clicked() {
+        if many {
+            crate::sheet_group::open_rename(app);
+        } else {
+            app.grid.renaming_tab = Some(i);
+            app.grid.rename_text = name.to_owned();
+        }
+    }
+    if ui.add_enabled_ui(one, |ui| menu_item(ui, "switch-row-col", lang.tr("Move or Copy…"), false)).inner.clicked() {
+        app.open_dialog("moveSheet", json!({"sheet": i}));
+    }
+    if ui.add_enabled_ui(one, |ui| menu_item(ui, "copy", lang.tr("Duplicate"), false)).inner.clicked() {
+        app.run_or_alert("sheet.move", json!({"sheet": i, "to": i + 1, "copy": true}));
+    }
+    let targets = if many { group.clone() } else { vec![i] };
+    let atom = egui::Atom::custom(egui::IdSalt::new("tab color picture"), vec2(20.0, 18.0));
+    let color = ui.menu_button((atom, lang.tr("Tab Color")), |ui| {
+        let colors = app.session.active().map(|d| d.wb.theme.colors).unwrap_or_default();
+        if let Some(c) = crate::widgets::color_palette_fixed(ui, &colors, lang.tr("No Color")) {
+            for &k in &targets {
+                app.run_or_alert("sheet.tabColor", json!({"sheet": k, "color": c}));
+            }
+            ui.close();
+        }
+    });
+    paint_menu_picture(ui, &color.response, "palette");
+    ui.separator();
+    if ui.add_enabled_ui(!locked, |ui| menu_item(ui, "eye-off", lang.tr("Hide"), false)).inner.clicked() {
+        // From the last, so each index still names its sheet; a refusal (no visible sheet left) stops there.
+        crate::sheet_group::clear(app);
+        for &k in targets.iter().rev() {
+            if let Err(e) = app.run("sheet.hide", json!({"sheet": k})) {
+                app.message = Some(("KhitKrub".into(), crate::clean_error(&e)));
+                break;
+            }
+        }
+    }
+    if ui.add_enabled_ui(!locked, |ui| menu_item(ui, "eye", lang.tr("Unhide…"), false)).inner.clicked() {
+        app.run_or_alert("sheet.unhide", json!({}));
+    }
+    ui.separator();
+    let protected = app.active_sheet_protected();
+    let protect = if protected { lang.tr("Unprotect Sheet…") } else { lang.tr("Protect Sheet…") };
+    if ui.add_enabled_ui(!many, |ui| menu_item(ui, "lock", protect, false)).inner.clicked() {
+        app.open_dialog("protectSheet", json!({}));
+    }
+    if menu_item(ui, "ccDropDown", lang.tr("Select All Sheets"), false).clicked() {
+        crate::sheet_group::select_all(app);
+        ui.close();
+    }
+    if many && menu_item(ui, "del_cell", lang.tr("Ungroup Sheets"), false).clicked() {
+        crate::sheet_group::clear(app);
+        ui.close();
+    }
+}
+
 /// Draws status mode/messages, zoom controls/view-mode buttons and selection statistics.
 pub fn status_bar(app: &mut SheetApp, ui: &mut Ui) {
     let t = Tokens::get(ui.ctx());
@@ -403,6 +482,28 @@ pub fn status_bar(app: &mut SheetApp, ui: &mut Ui) {
                     gridcraft_engine::Mode::Point => "Point",
                 };
                 text(ui, egui::RichText::new(app.ui.language.tr(mode)).font(theme::ui_font(12.5)).color(t.text_dim));
+                // Several tabs chosen: a gold badge, so it isn't forgotten before an edit.
+                let group = crate::sheet_group::grouped(app).len();
+                if group >= 2 {
+                    ui.add_space(12.0);
+                    let label = app.ui.language.tr_fill("{n} sheets selected", &[("n", &group.to_string())]);
+                    // The badge is also a button: its menu holds the group's commands, so no right-click is needed.
+                    let badge = egui::Frame::new()
+                        .fill(t.warning)
+                        .corner_radius(9.0)
+                        .inner_margin(egui::Margin { left: 8, right: 4, top: 1, bottom: 1 })
+                        .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.x = 2.0;
+                            text(ui, egui::RichText::new(&label).font(theme::ui_bold(12.0)).color(t.on_warning));
+                            let (r, _) = ui.allocate_exact_size(vec2(14.0, 14.0), egui::Sense::hover());
+                            krub_icons::paint_named(ui.painter(), r, "ccDropDown", t.on_warning, false, false);
+                        })
+                        .response
+                        .interact(egui::Sense::click())
+                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                    badge.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
+                    egui::Popup::menu(&badge).show(|ui| crate::sheet_group::group_menu(app, ui));
+                }
                 crate::macro_ui::status(app, ui);
                 if let Some(d) = app.session.active() {
                     if d.wb.vba_project.is_some() {

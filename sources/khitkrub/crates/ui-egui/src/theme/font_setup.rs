@@ -483,6 +483,10 @@ pub enum HostFace {
     /// The same for Thai letters ([`WEB_SYSTEM_UI_THAI`]).
     SystemUiThai,
     SystemUiThaiBold,
+    /// The interface font, [`UI_FONT`] (Lomaputta), and its bold, shipped with the page: they lead
+    /// the menus and ribbon in every language, ahead of the system faces.
+    UiFont,
+    UiFontBold,
 }
 
 /// Platform interface families the web asks the computer for, best first.
@@ -509,6 +513,11 @@ impl HostFace {
         matches!(self, Self::SystemUi | Self::SystemUiBold | Self::SystemUiThai | Self::SystemUiThaiBold)
     }
 
+    /// Faces only for the interface: never a fallback in cells, never embedded in PDFs.
+    fn is_ui_only(self) -> bool {
+        self.is_system() || matches!(self, Self::UiFont | Self::UiFontBold)
+    }
+
     fn key(self) -> &'static str {
         match self {
             Self::Sarabun => "host-sarabun",
@@ -521,6 +530,8 @@ impl HostFace {
             Self::SystemUiBold => "host-system-ui-bold",
             Self::SystemUiThai => "host-system-ui-thai",
             Self::SystemUiThaiBold => "host-system-ui-thai-bold",
+            Self::UiFont => "host-ui-font",
+            Self::UiFontBold => "host-ui-font-bold",
         }
     }
 }
@@ -561,7 +572,7 @@ fn readable(faces: Vec<(HostFace, Vec<u8>)>) -> Vec<(HostFace, Arc<FontData>)> {
 /// Registers the faces the host loaded. Replaces any earlier registration.
 pub fn set_host_faces(faces: Vec<(HostFace, Vec<u8>)>) {
     *HOST_PDF_FACES.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-        faces.iter().filter(|(h, _)| !h.is_system()).map(|(h, b)| (*h, Arc::<[u8]>::from(b.as_slice()))).collect();
+        faces.iter().filter(|(h, _)| !h.is_ui_only()).map(|(h, b)| (*h, Arc::<[u8]>::from(b.as_slice()))).collect();
     *HOST_FACES.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = readable(faces);
     HOST_REVISION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     sync_pdf_faces();
@@ -640,7 +651,7 @@ fn host_faces() -> Vec<(HostFace, Arc<FontData>)> {
 fn apply_host_faces(fonts: &mut FontDefinitions, language: crate::i18n::Language, host: &[(HostFace, Arc<FontData>)]) -> Vec<String> {
     for (face, data) in host {
         fonts.font_data.insert(face.key().to_string(), Arc::clone(data));
-        if face.is_system() {
+        if face.is_ui_only() {
             continue; // leads the interface below; never a fallback in cells
         }
         // The copy that catches Thai letters in a Latin cell or interface font, drawn larger: TH
@@ -674,6 +685,15 @@ fn apply_host_faces(fonts: &mut FontDefinitions, language: crate::i18n::Language
                 chain.retain(|k| k != face.key());
                 chain.insert(0, face.key().to_string());
             }
+        }
+    }
+    // The interface font (Lomaputta) leads the menus and ribbon ahead of everything else, Latin and
+    // Thai, when the host shipped it (the web); its bold falls back to its regular face.
+    for (role, face, regular) in [(UI, HostFace::UiFont, HostFace::UiFont), (UI_BOLD, HostFace::UiFontBold, HostFace::UiFont)] {
+        let Some(face) = [face, regular].into_iter().find(|f| has(*f)) else { continue };
+        if let Some(chain) = fonts.families.get_mut(&FontFamily::Name(role.into())) {
+            chain.retain(|k| k != face.key());
+            chain.insert(0, face.key().to_string());
         }
     }
     // Cells are drawn in Sarabun (Latin, digits and Thai from one family), so a mixed line such as
@@ -711,7 +731,7 @@ fn apply_host_faces(fonts: &mut FontDefinitions, language: crate::i18n::Language
             FontFamily::Name(name) => preferred(name),
             _ => None,
         };
-        let order = first.filter(|f| has(*f)).into_iter().chain(host.iter().map(|(face, _)| *face).filter(|f| Some(*f) != first && !f.is_system()));
+        let order = first.filter(|f| has(*f)).into_iter().chain(host.iter().map(|(face, _)| *face).filter(|f| Some(*f) != first && !f.is_ui_only()));
         for face in order {
             if !chain.iter().any(|k| k == face.key()) {
                 chain.push(fallback_key(face));
@@ -859,6 +879,7 @@ pub(super) fn font_definitions_impl(
     if system {
         bound.extend(apply_host_faces(&mut fonts, language, &host_faces()));
         apply_linux_sarabun_ui(&mut fonts);
+        apply_bundled_ui_font(&mut fonts);
     }
     // Default proportional text in widgets uses the UI font.
     if let Some(ui) = fonts.families.get(&FontFamily::Name(UI.into())).cloned() {
@@ -903,9 +924,48 @@ fn apply_linux_sarabun_ui(fonts: &mut FontDefinitions) {
     }
 }
 
+/// The interface font (owner, 2026-11-29): Lomaputta (โลมาบุตร), a hinted TLWG Loma by
+/// thaitux.info under GPL-2+ with the font exception. It draws the menus, ribbon and dialogs, Thai
+/// and Latin, on Windows, Linux and the web; the macOS app keeps the system font ([`USES_UI_FONT`]).
+/// Cells keep their own fonts. Characters it lacks (€, CJK, symbols) fall through to the faces
+/// behind it.
+pub const UI_FONT: &str = "Lomaputta";
+
+/// Whether this build draws its interface in [`UI_FONT`]: everywhere but the macOS app, which uses
+/// the system font (SF and Thonburi) (owner, 2026-11-29). The web uses it on a Mac too.
+pub const USES_UI_FONT: bool = !cfg!(all(target_os = "macos", not(target_arch = "wasm32")));
+
+/// The credit line for [`UI_FONT`] (About › Licences), in English; translated in `th.rs`.
+pub const UI_FONT_CREDIT: &str = "Interface font: Lomaputta (โลมาบุตร) by wd, thaitux.info, based on Loma by Sirichai Lerdvorawut, © NECTEC 2003, modified by TLWG. GNU GPL 2 or later, with the font exception.";
+
+/// Where [`UI_FONT`] comes from.
+pub const UI_FONT_URL: &str = "https://www.thaitux.info/node/582";
+
+/// [`UI_FONT`]'s files: regular, and bold for the bold interface family.
+const UI_FONT_FILES: (&str, &str) = ("Lomaputta.ttf", "Lomaputta-Bold.ttf");
+
+/// On Windows and Linux, [`UI_FONT`] from the `fonts` folder KrubOffice installs next to the
+/// program leads the interface families (ahead of the Linux Sarabun). Without it the interface
+/// keeps the faces found above.
+fn apply_bundled_ui_font(fonts: &mut FontDefinitions) {
+    if !USES_UI_FONT || cfg!(target_arch = "wasm32") {
+        return;
+    }
+    let Ok(exe) = std::env::current_exe() else { return };
+    if let Some(dir) = super::pdf_faces::bundled_dirs(&exe).into_iter().find(|d| d.join(UI_FONT_FILES.0).is_file()) {
+        lead_with_bundled_faces(fonts, &dir, UI_FONT_FILES, "krubui-font");
+    }
+}
+
 /// Puts `Sarabun-Regular.ttf` (and `Sarabun-SemiBold.ttf` for the bold interface family) from
 /// `dir` in front of the interface families. Returns whether the regular face was added.
 fn apply_sarabun_ui_from(fonts: &mut FontDefinitions, dir: &std::path::Path) -> bool {
+    lead_with_bundled_faces(fonts, dir, ("Sarabun-Regular.ttf", "Sarabun-SemiBold.ttf"), "krubui-sarabun")
+}
+
+/// Puts the `files` (regular, then the face for the bold family) from `dir` in front of the
+/// interface families under `key` and `{key}-semibold`. Returns whether the regular face was added.
+fn lead_with_bundled_faces(fonts: &mut FontDefinitions, dir: &std::path::Path, files: (&str, &str), key: &str) -> bool {
     let read = |file: &str| -> Option<Vec<u8>> {
         let path = dir.join(file);
         let meta = std::fs::metadata(&path).ok()?;
@@ -918,13 +978,13 @@ fn apply_sarabun_ui_from(fonts: &mut FontDefinitions, dir: &std::path::Path) -> 
         let thai = skrifa::FontRef::new(&bytes).is_ok_and(|f| f.charmap().map('ก').is_some());
         (font_parses(&bytes, 0) && thai).then_some(bytes)
     };
-    let Some(regular) = read("Sarabun-Regular.ttf") else { return false };
-    let semibold = read("Sarabun-SemiBold.ttf").unwrap_or_else(|| regular.clone());
-    for (key, bytes, role) in [("krubui-sarabun", regular, UI), ("krubui-sarabun-semibold", semibold, UI_BOLD)] {
-        fonts.font_data.insert(key.into(), Arc::new(FontData::from_owned(bytes)));
+    let Some(regular) = read(files.0) else { return false };
+    let semibold = read(files.1).unwrap_or_else(|| regular.clone());
+    for (key, bytes, role) in [(key.to_string(), regular, UI), (format!("{key}-semibold"), semibold, UI_BOLD)] {
+        fonts.font_data.insert(key.clone(), Arc::new(FontData::from_owned(bytes)));
         if let Some(chain) = fonts.families.get_mut(&FontFamily::Name(role.into())) {
-            chain.retain(|n| n != key);
-            chain.insert(0, key.into());
+            chain.retain(|n| n != &key);
+            chain.insert(0, key);
         }
     }
     true
@@ -1047,6 +1107,35 @@ mod font_binding_tests {
             assert_eq!(chain(CELL), before.get(&FontFamily::Name(CELL.into())).cloned().unwrap_or_default());
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_interface_font_leads_the_interface_but_never_cells() {
+        // Bundled beside the program (a Thai craft-fonts face standing in for Lomaputta).
+        let dir = std::env::temp_dir().join(format!("gridcraft-ui-font-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(std::fs::create_dir_all(&dir).is_ok());
+        let mut fonts = pinned_font_definitions();
+        let before = fonts.families.clone();
+        assert!(!lead_with_bundled_faces(&mut fonts, &dir, UI_FONT_FILES, "krubui-font"));
+        if let Some(thai) = craft_fonts::CRAFT_FONTS.iter().find(|f| f.scripts.contains(&"Thai")) {
+            assert!(std::fs::write(dir.join(UI_FONT_FILES.0), thai.bytes).is_ok());
+            assert!(lead_with_bundled_faces(&mut fonts, &dir, UI_FONT_FILES, "krubui-font"));
+            let chain = |role: &str| fonts.families.get(&FontFamily::Name(role.into())).cloned().unwrap_or_default();
+            assert_eq!(chain(UI).first().map(String::as_str), Some("krubui-font"));
+            assert_eq!(chain(UI_BOLD).first().map(String::as_str), Some("krubui-font-semibold"));
+            assert_eq!(chain(CELL), before.get(&FontFamily::Name(CELL.into())).cloned().unwrap_or_default());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        // Shipped by the web host: it leads the interface in English too, and stays out of cells.
+        let ubuntu = epaint_default_fonts::UBUNTU_LIGHT.to_vec();
+        let host = readable(vec![(HostFace::UiFont, ubuntu.clone()), (HostFace::Sarabun, ubuntu)]);
+        let mut fonts = pinned_font_definitions();
+        apply_host_faces(&mut fonts, crate::i18n::Language::En, &host);
+        let chain = |role: &str| fonts.families.get(&FontFamily::Name(role.into())).cloned().unwrap_or_default();
+        assert_eq!(chain(UI).first().map(String::as_str), Some(HostFace::UiFont.key()));
+        assert_eq!(chain(UI_BOLD).first().map(String::as_str), Some(HostFace::UiFont.key()));
+        assert!(!chain(CELL).iter().any(|k| k.contains("ui-font")));
     }
 
     /// Synthetic bytes make this metadata check independent of the host's installed fonts.

@@ -150,10 +150,10 @@ point.
 As in Word, a new blank document takes its paper from the system **region**, not the interface
 language: US Letter in the territories CLDR lists for it (US, Canada, Mexico, the Philippines,
 Chile, Colombia, Venezuela and a few Central American ones), A4 everywhere else. Lengths are shown
-in inches in the US (and Liberia, Myanmar) and centimetres elsewhere, written with the region's
-decimal separator (`2,54 cm` in Poland, Germany, France…); fields take either separator and any
+in centimetres everywhere unless the user picks another unit (UNITS.1; before, the US, Liberia
+and Myanmar got inches), written with the region's decimal separator (`2,54 cm` in Poland, Germany, France…); fields take either separator and any
 unit (`1 in` in a centimetre field). An explicit File › Options › Advanced › Measurement units
-choice still wins; its Automatic entry follows the region again.
+choice still wins (inches included); its Automatic entry is centimetres.
 
 Where the region comes from:
 - **File › Options › Advanced › Region** (saved; agents: `file.options {"region": "pl-PL"}`, `auto`

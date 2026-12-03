@@ -11,6 +11,7 @@ workspace = true
 [dependencies]
 egui = { workspace = true, features = ["default_fonts"] }
 krub-chart-format = { path = "../krub-chart-format" }
+krub-qr = { path = "../krub-qr" }
 craft-drawingml = { workspace = true }
 kurbo = { workspace = true }
 image = { workspace = true }

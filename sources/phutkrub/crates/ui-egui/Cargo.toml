@@ -11,6 +11,7 @@ workspace = true
 [dependencies]
 krub-chart-format = { path = "../krub-chart-format" }
 krub-icons = { path = "../krub-icons" }
+krub-qr = { path = "../krub-qr" }
 krub-drive = { path = "../krub-drive" }
 deckcraft-geom = { workspace = true }
 deckcraft-color = { workspace = true }

@@ -350,6 +350,11 @@ pub enum Dialog {
     /// Caption, Index, Mark Index Entry, Table of Contents, Source Manager and Create / Edit
     /// Source ([`crate::dialogs_refs`], #402).
     Refs(Box<crate::dialogs_refs::RefsDialog>),
+    /// Insert › QR Code (QR.1): the shared form; its preview texture stays out of the state.
+    QrCode {
+        #[serde(skip)]
+        form: Box<krub_icons::qr_dialog::QrForm>,
+    },
     /// Insert › Icons: the icon library, searchable and filtered by category (empty for all).
     Icons {
         query: String,
@@ -926,6 +931,7 @@ impl Dialog {
             Dialog::Insert(d) => d.name(),
             Dialog::Refs(d) => d.name(),
             Dialog::Icons { .. } => "icons",
+            Dialog::QrCode { .. } => "qrCode",
             Dialog::PasteSpecial { .. } => "pasteSpecial",
             Dialog::About { .. } => "about",
             Dialog::SaveChanges { .. } => "saveChanges",
@@ -1117,6 +1123,7 @@ impl Dialog {
             "manageStyles" => Dialog::ManageStyles { alphabetical: false, selected: s("style") },
             "newTableStyle" | "modifyTableStyle" => crate::dialogs_table_style::open(app, name)?,
             "commands" => Dialog::Commands { query: String::new(), swallow: true },
+            "qrCode" => crate::qr::open(app),
             "icons" => Dialog::Icons { query: String::new(), category: String::new(), selected: String::new() },
             "tableProperties" => {
                 let form = Box::new(TableForm::read(app)?);
@@ -1340,6 +1347,7 @@ fn about(ctx: &egui::Context, tab: &mut u8) -> bool {
         source_label: source_label.to_string(),
         source_url,
         credits: vec![(tl!("Contributed patches").to_string(), "KhianKrub Plus".to_string())],
+        font_credit: crate::theme::USES_UI_FONT.then(|| (tl!(crate::theme::UI_FONT_CREDIT).to_string(), crate::theme::UI_FONT_URL)),
     };
     let mut i = usize::from(*tab);
     let closed = krub_icons::about::show(ctx, &info, &mut i, &|s: &str| tl!(s).to_string(), &mut AboutHost);
@@ -1387,6 +1395,7 @@ pub fn show(app: &mut WordApp, ctx: &egui::Context) {
         Dialog::Insert(d) => d.title(),
         Dialog::Refs(d) => d.title(),
         Dialog::Icons { .. } => "Icons",
+        Dialog::QrCode { .. } => crate::qr::TITLE,
         Dialog::PasteSpecial { .. } => "Paste Special",
         Dialog::About { .. } => "About KhianKrub",
         Dialog::SaveChanges { .. } => "KhianKrub",
@@ -2624,6 +2633,7 @@ fn body(app: &mut WordApp, ui: &mut Ui, d: &mut Dialog) -> bool {
             run.is_some() || find || ui.input(|i| i.key_pressed(egui::Key::Escape))
         }
         Dialog::Icons { query, category, selected } => icons_body(app, ui, query, category, selected),
+        Dialog::QrCode { form } => crate::qr::body(app, ui, form),
         Dialog::PasteSpecial { formats, choice, payload, note } => {
             ui.label(egui::RichText::new(tl!("Paste as:")).font(semibold(12.5)));
             if formats.is_empty() {
@@ -4553,7 +4563,7 @@ mod tests {
         let Some(Dialog::Paragraph { rtl, align, left, right, .. }) = Dialog::open("paragraph", &mut app) else { panic!() };
         assert!(rtl);
         assert_eq!(align, "right", "a start-aligned right-to-left paragraph shows as right aligned");
-        assert_eq!((left, right), (0.0, 0.5), "the start indent is the right one");
+        assert_eq!((left, right), (0.0, 1.27), "the start indent is the right one (0.5\" in centimetres)");
     }
 
     #[test]
@@ -4602,12 +4612,12 @@ mod tests {
     #[test]
     fn paragraph_dialog_changes_direction() {
         let mut app = app_with("Hello");
-        // Right to left, aligned right on the page, 1" from the right edge.
+        // Right to left, aligned right on the page, 1" (2.54 cm) from the right edge.
         ok_edit(&mut app, |d| {
             if let Dialog::Paragraph { rtl, align, right, .. } = d {
                 *rtl = true;
                 *align = "right".into();
-                *right += 1.0;
+                *right += 2.54;
             }
         });
         let p = props(&app);
@@ -4891,8 +4901,11 @@ mod tests {
     fn page_setup_paper_widgets_work_together() {
         use egui::accesskit::Role;
         use egui_kittest::kittest::Queryable;
-        let ppu = crate::options::unit().pt_per_unit();
-        let mut h = app_harness(app_with("Page"));
+        // In inches (the user's choice; centimetres are the default since UNITS.1).
+        let ppu = wordcraft_geom::Unit::Inches.pt_per_unit();
+        let mut app = app_with("Page");
+        app.session.prefs.units = Some(wordcraft_geom::Unit::Inches);
+        let mut h = app_harness(app);
         h.state_mut().run("ui.dialog", json!({"name": "pageSetup"})).unwrap();
         h.run_steps(3);
         let state = |h: &egui_kittest::Harness<'_, WordApp>| match &h.state().dialog {

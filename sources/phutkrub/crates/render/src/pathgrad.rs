@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use deckcraft_color::Rgba;
 use kurbo::{Affine, BezPath, PathEl, Point, Rect};
-use vello_cpu::{Pixmap, RenderContext, peniko};
+use vello_cpu::{RenderContext, peniko};
 
 /// Longest side of the rasterised gradient, in pixels (bilinear sampling smooths the rest).
 const MAX_SIDE: f64 = 384.0;
@@ -322,7 +322,7 @@ pub fn fill(ctx: &mut RenderContext, kind: &str, focus: [f64; 4], stops: &[(f64,
             data.push(vello_cpu::color::PremulRgba8 { r: mul(c.r), g: mul(c.g), b: mul(c.b), a: ca as u8 });
         }
     }
-    let pm = Arc::new(Pixmap::from_parts(data, pw as u16, ph as u16));
+    let pm = Arc::new(crate::images::premul_pixmap(&data, pw as u16, ph as u16));
     ctx.set_transform(m);
     ctx.set_paint(vello_cpu::Image {
         image: vello_cpu::ImageSource::Pixmap(pm),

@@ -527,8 +527,8 @@ fn main() -> eframe::Result {
         "WordCraft",
         options,
         Box::new(move |cc| {
-            // The system region picks the new document's paper, the units and the decimal
-            // separator (#838).
+            // The system region picks the new document's paper and the decimal separator
+            // (#838); units are centimetres unless the user picks others (UNITS.1).
             let region = region::system();
             let doc = if sample { wordcraft_engine::sample::sample_document() } else { wordcraft_engine::blank_document(&region) };
             let (file_dialog, dialogs) = file_dialogs::hook(&cc.egui_ctx);
@@ -537,6 +537,8 @@ fn main() -> eframe::Result {
             let mut app = WordApp::new(session, services(file_dialog, &cc.egui_ctx));
             app.tell_about_font_downloads();
             load_prefs(&mut app);
+            // File › Options › General › Show at start picks the side panels (SIDE.2).
+            app.show_startup_panels();
             load_user_dictionary(&mut app);
             // A region chosen in File › Options replaces the system's for the first blank
             // document too (#838).

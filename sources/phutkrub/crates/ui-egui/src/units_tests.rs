@@ -1,4 +1,4 @@
-//! Measurement units (#1326): with centimetres chosen in Preferences, the Format pane, the ribbon
+//! Measurement units (#1326): with centimetres (the default since UNITS.1) in Preferences, the Format pane, the ribbon
 //! and the Slide Size dialog show and take centimetres, and the deck keeps its sizes in points.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -72,9 +72,10 @@ fn the_format_pane_shows_and_takes_centimetres() {
     assert!((x.h - 108.0).abs() < 1e-6, "the height is untouched: {x:?}");
 }
 
+/// Inches when the user picked them in Preferences.
 #[test]
-fn the_format_pane_keeps_inches_by_default() {
-    let mut app = app_with_shape(Unit::default());
+fn the_format_pane_shows_inches_when_chosen() {
+    let mut app = app_with_shape(Unit::Inches);
     app.ui.pane = Some("format".into());
     app.ui.format_tab = "size".into();
     let mut h = harness(app);
@@ -228,7 +229,7 @@ fn type_into(h: &mut Harness<'_, SlideApp>, shown: &str, text: &str) {
 /// Format Shape › Size & Properties: Scale Width/Height and the From origin of Position.
 #[test]
 fn the_format_pane_scales_and_positions_from_the_centre() {
-    let mut app = app_with_shape(Unit::default());
+    let mut app = app_with_shape(Unit::Inches);
     app.ui.pane = Some("format".into());
     app.ui.format_tab = "size".into();
     let mut h = harness(app);
@@ -257,7 +258,7 @@ fn the_format_pane_scales_and_positions_from_the_centre() {
 /// apps): a percentage typed in becomes the outline colour's alpha.
 #[test]
 fn the_shape_pane_takes_a_line_transparency() {
-    let mut h = harness(app_with_shape(Unit::default()));
+    let mut h = harness(app_with_shape(deckcraft_engine::Prefs::default().units));
     h.run_steps(3);
     // Fill and Line shows Area's and Line's Transparency boxes (Glow's is under Effects); the
     // Line one is the second.
@@ -274,4 +275,17 @@ fn the_shape_pane_takes_a_line_transparency() {
     let sh = st.shape(*st.selection.shapes.first().unwrap()).unwrap();
     let Some(deckcraft_model::Fill::Solid { color }) = sh.line.as_ref().and_then(|l| l.fill.clone()) else { panic!("a solid outline") };
     assert!((color.alpha() - 0.6).abs() < 1e-6, "{color:?}");
+}
+
+/// UNITS.1: a new user sees centimetres without choosing anything.
+#[test]
+fn the_format_pane_shows_centimetres_by_default() {
+    let mut app = app_with_shape(deckcraft_engine::Prefs::default().units);
+    app.ui.pane = Some("format".into());
+    app.ui.format_tab = "size".into();
+    let mut h = harness(app);
+    h.run_steps(3);
+    let shown = text_values(&h);
+    assert!(shown.iter().any(|s| s == "5.08 cm"), "{shown:?}");
+    assert!(shown.iter().all(|s| !s.ends_with('"')), "{shown:?}");
 }

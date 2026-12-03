@@ -75,6 +75,12 @@ impl Host for PhutKrub<'_> {
     }
 
     fn button(&mut self, ui: &mut Ui, icon: &str, label: &str, name: &str, width: f32) -> bool {
+        // The flips show the same pictures as Rotate's menu (PICMENU.1).
+        let pic = match icon {
+            "flipVertical" => Some("pm_flip_vertical"),
+            "flipHorizontal" => Some("pm_flip_horizontal"),
+            _ => None,
+        };
         let (icon, id) = match icon {
             "flipVertical" => (Icon::FlipV, "arrange.flipVertical"),
             "flipHorizontal" => (Icon::FlipH, "arrange.flipHorizontal"),
@@ -101,7 +107,10 @@ impl Host for PhutKrub<'_> {
             clip.min.x = clip.min.x.max(cell.min.x);
             clip.max.x = clip.max.x.min(cell.max.x);
             ui.set_clip_rect(clip);
-            widgets::small_button_named(ui, icon, label, name, enabled, false, false).0.clicked()
+            match pic {
+                Some(pic) => widgets::small_picture_button_named(ui, pic, label, name, enabled).clicked(),
+                None => widgets::small_button_named(ui, icon, label, name, enabled, false, false).0.clicked(),
+            }
         })
         .inner
     }

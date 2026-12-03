@@ -18,7 +18,9 @@
 //! button between two window points (logical, 1440×900 frame); with `"hold": true` the button
 //! stays down (a shot mid-drag) until `{"release": [x, y]}`. `{"rightClick": [x, y]}` right-clicks
 //! there (the context menu); `{"clickAt": [x, y]}` clicks there. `"printHook": true` on the first
-//! line gives the host a print hook, so File › Print shows its Print button.
+//! line gives the host a print hook, so File › Print shows its Print button. `"startupPanels":
+//! "both"` (or `sidePanelOnly`, `navigationOnly`, `none`) starts the side panels as File › Options
+//! › Show at start says, as the apps do.
 
 use wordcraft_engine::Session;
 use wordcraft_ui_egui::{ControlRequest, Services, WordApp};
@@ -73,6 +75,10 @@ fn main() {
             fragile: Box::new(|| false),
             open_draft: Box::new(move || open.then_some(true)),
         });
+    }
+    if let Some(which) = lines.first().and_then(|l| l.get("startupPanels")) {
+        app.ui.startup_panels = serde_json::from_value(which.clone()).expect("startupPanels");
+        app.show_startup_panels();
     }
     if lines.first().is_some_and(|l| l.get("startScreen").is_some()) {
         app.start_screen();

@@ -191,6 +191,28 @@ pub fn small_button_named(
     selected: bool,
     split: bool,
 ) -> (Response, Option<Response>) {
+    let paint = |p: &egui::Painter, r: Rect, t: &Tokens| icons::paint_ex(p, r, icon, t.text, !enabled, t.flat_icons);
+    small_button_painted(ui, &paint, label, name, enabled, selected, split)
+}
+
+/// [`small_button_named`] with a picture from the shared set, by name (the object menus' pictures,
+/// `krub_icons::picture_menus`), in place of an [`Icon`].
+pub fn small_picture_button_named(ui: &mut Ui, pic: &str, label: &str, name: &str, enabled: bool) -> Response {
+    let paint = |p: &egui::Painter, r: Rect, t: &Tokens| {
+        krub_icons::paint_named(p, r, pic, t.text, t.flat_icons, !enabled);
+    };
+    small_button_painted(ui, &paint, label, name, enabled, false, false).0
+}
+
+fn small_button_painted(
+    ui: &mut Ui,
+    paint: &dyn Fn(&egui::Painter, Rect, &Tokens),
+    label: &str,
+    name: &str,
+    enabled: bool,
+    selected: bool,
+    split: bool,
+) -> (Response, Option<Response>) {
     // Small buttons carry no text in the two-size ribbon (owner, 2026-11-13): a label that used to
     // be drawn beside the icon is the tooltip instead.
     let (label, name) = (crate::i18n::t(label), crate::i18n::t(name));
@@ -235,14 +257,7 @@ pub fn small_button_named(
             painter.rect_filled(arrow_rect, CornerRadius::same(4), c);
         }
     }
-    icons::paint_ex(
-        &painter,
-        Rect::from_center_size(pos2(rect.min.x + SMALL_W / 2.0, rect.center().y), vec2(SMALL_ICON, SMALL_ICON)),
-        icon,
-        t.text,
-        !enabled,
-        t.flat_icons,
-    );
+    paint(&painter, Rect::from_center_size(pos2(rect.min.x + SMALL_W / 2.0, rect.center().y), vec2(SMALL_ICON, SMALL_ICON)), &t);
     if let Some(g) = text {
         let col = if enabled { t.text } else { t.text_faint };
         painter.galley_with_override_text_color(pos2(rect.min.x + SMALL_W, rect.center().y - g.size().y / 2.0), g, col);
@@ -477,6 +492,33 @@ pub fn icon_menu_item(ui: &mut Ui, icon: Icon, label: &str, enabled: bool) -> Re
     }
     result.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     result.response
+}
+
+/// [`icon_menu_item`] with a picture from the shared set, by name (Shape Effects › Shadow).
+pub fn named_icon_menu_item(ui: &mut Ui, pic: &str, label: &str, enabled: bool) -> Response {
+    let atom = egui::IdSalt::new(("menu picture", pic, label));
+    let result = ui
+        .add_enabled_ui(enabled, |ui| egui::Button::new((egui::Atom::custom(atom, vec2(20.0, 18.0)), label)).min_size(vec2(200.0, 0.0)).atom_ui(ui))
+        .inner;
+    if let Some(rect) = result.rect(atom) {
+        let t = Tokens::of(ui);
+        krub_icons::paint_named(ui.painter(), rect.shrink(1.0), pic, t.text, t.flat_icons, !enabled);
+    }
+    result.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
+    result.response
+}
+
+/// A submenu button inside a menu with a picture before its label (Shape Effects › Shadow,
+/// Reflection, Glow).
+pub fn picture_submenu<R>(ui: &mut Ui, pic: &str, label: &str, content: impl FnOnce(&mut Ui) -> R) {
+    let atom = egui::IdSalt::new(("submenu picture", pic, label));
+    let (resp, _) = egui::containers::menu::SubMenuButton::new((egui::Atom::custom(atom, vec2(20.0, 18.0)), label)).ui(ui, content);
+    // The submenu button doesn't hand back its atoms' rects: the picture is its first atom, one
+    // button padding in from the left, centred.
+    let pad = ui.spacing().button_padding.x;
+    let rect = Rect::from_min_size(pos2(resp.rect.left() + pad, resp.rect.center().y - 9.0), vec2(20.0, 18.0));
+    let t = Tokens::of(ui);
+    krub_icons::paint_named(ui.painter(), rect.shrink(1.0), pic, t.text, t.flat_icons, !resp.enabled());
 }
 
 /// Two or three rows of small controls stacked in one ribbon column.

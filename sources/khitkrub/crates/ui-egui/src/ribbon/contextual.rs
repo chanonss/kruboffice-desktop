@@ -215,7 +215,6 @@ pub(super) fn chart_design(app: &mut SheetApp, ui: &mut Ui) {
 /// Sheet units are 96-dpi pixels; an inch is this many.
 const PX_PER_INCH: f64 = 96.0;
 
-/// Whether sizes show in centimetres (every language but English, as on the rulers).
 /// A corner radius of `v` (the anchor's size unit) as the Shape pane's Corner radius box shows it:
 /// two decimals in centimetres or inches ("0.85 cm").
 pub(crate) fn corner_number(app: &SheetApp, v: f64) -> String {
@@ -223,8 +222,10 @@ pub(crate) fn corner_number(app: &SheetApp, v: f64) -> String {
     format!("{:.2}{suffix}", if v.is_finite() { v / per } else { 0.0 })
 }
 
-fn metric_sizes(app: &SheetApp) -> bool {
-    !matches!(app.ui.language, crate::i18n::Language::En)
+/// Whether sizes show in centimetres: always, as on the rulers (UNITS.1; English used to get
+/// inches). The inch path stays for a possible File › Options choice later.
+fn metric_sizes(_app: &SheetApp) -> bool {
+    true
 }
 
 /// The Size group: Height and Width boxes for the selected floating object, in inches or
@@ -390,8 +391,8 @@ impl krub_icons::shape_pane::Host for KhitKrub<'_> {
     fn button(&mut self, ui: &mut Ui, icon: &str, label: &str, name: &str, width: f32) -> bool {
         let t = Tokens::get(ui.ctx());
         let icon = match icon {
-            "flipVertical" => "flip-v",
-            "flipHorizontal" => "flip-h",
+            "flipVertical" => "pm_flip_vertical",
+            "flipHorizontal" => "pm_flip_horizontal",
             "bringToFront" => "bring-to-front",
             "sendToBack" => "send-to-back",
             other => other,

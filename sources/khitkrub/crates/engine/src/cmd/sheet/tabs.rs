@@ -37,62 +37,133 @@ fn edit_doc<R>(d: &mut crate::DocState, f: impl FnOnce(&mut Ctx) -> Result<R>) -
 }
 
 pub(super) fn delete_sheet(s: &mut Session, p: &Json) -> Result<Json> {
-    let i = target_sheet(s, p)?;
+    // Several sheets chosen together (`sheets`) go in one step, undone together.
+    let mut targets = match p.get("sheets").and_then(Json::as_array) {
+        Some(list) => sheet_list(s, list)?,
+        None => vec![target_sheet(s, p)?],
+    };
+    targets.sort_unstable();
+    targets.dedup();
     let d = s.doc()?;
     if d.wb.protected_structure {
         return Err(EngineError::Other("The workbook is protected and cannot be changed.".into()));
     }
-    if d.wb.sheets.iter().filter(|s| s.visibility == Visibility::Visible).count() <= 1 {
+    let visible_left = d.wb.sheets.iter().enumerate().filter(|(i, s)| s.visibility == Visibility::Visible && !targets.contains(i)).count();
+    if visible_left == 0 {
         return Err(EngineError::Other("A workbook must contain at least one visible worksheet.".into()));
     }
-    let name = d.wb.sheet(i).map(|s| s.name.clone()).unwrap_or_default();
-    let order: Vec<String> = d.wb.sheets.iter().map(|s| s.name.clone()).collect();
     let d = s.doc_mut()?;
     edit_doc(d, |cx| {
-        cx.wb.sheets.remove(i);
-        for si in 0..cx.wb.sheets.len() {
-            let keys: Vec<(CellRef, Arc<gridcraft_model::Formula>)> =
-                cx.wb.sheets.get(si).map(|s| s.cells.iter().filter_map(|(c, x)| x.formula.clone().map(|f| (c, f))).collect()).unwrap_or_default();
-            let Some(sh) = cx.wb.sheet_mut(si) else { continue };
-            for (c, f) in keys {
-                // Only formulas whose tree changes are rewritten; the others keep their text.
-                let changed = f.with_expr(|e| Some(gridcraft_formula::adjust::delete_sheet(e.clone(), &name, &order)).filter(|ne| ne != e));
-                if let Some(Some(ne)) = changed
-                    && let Some(cell) = sh.cells.get_mut(c)
-                {
-                    cell.formula = Some(Arc::new(gridcraft_model::Formula::from_expr(ne)));
-                }
-            }
-        }
-        crate::cmd::edit::rewrite_python_refs(&mut cx.wb, &|_, e| gridcraft_formula::adjust::delete_sheet(e, &name, &order))?;
-        // Chart series into the deleted sheet become #REF!, like formulas.
-        crate::cmd::edit::rewrite_cell_links(&mut cx.wb, |_, e| gridcraft_formula::adjust::delete_sheet(e, &name, &order));
-        cx.wb.names.retain(|n| n.scope != Some(i));
-        for n in cx.wb.names.iter_mut() {
-            if let Some(sc) = n.scope.as_mut()
-                && *sc > i
-            {
-                *sc -= 1;
-            }
-            // Names referring to the sheet become #REF!.
-            if let Ok(e) = gridcraft_formula::parse_name(&n.formula) {
-                let ne = gridcraft_formula::adjust::delete_sheet(e.clone(), &name, &order);
-                if ne != e {
-                    n.formula = gridcraft_formula::print(&ne);
-                }
-            }
-        }
-        if cx.wb.active_sheet() >= cx.wb.sheets.len() || cx.wb.active_sheet() > i {
-            cx.wb.set_active_sheet(cx.wb.active_sheet().saturating_sub(1).min(cx.wb.sheets.len().saturating_sub(1)));
+        // From the last, so the indices still to go stay put.
+        for &i in targets.iter().rev() {
+            delete_in(cx, i)?;
         }
         *cx.sel = crate::Selection::default();
         cx.structural = true;
         Ok(())
     })?;
-    if i < d.sheet_selections.len() {
-        d.sheet_selections.remove(i);
+    for &i in targets.iter().rev() {
+        if i < d.sheet_selections.len() {
+            d.sheet_selections.remove(i);
+        }
     }
     ok()
+}
+
+/// The sheets a `sheets` list names, by index or name; every one must exist.
+fn sheet_list(s: &Session, list: &[Json]) -> Result<Vec<usize>> {
+    if list.is_empty() {
+        return Err(bad("sheets", "no sheets named"));
+    }
+    list.iter()
+        .map(|v| {
+            target_sheet(s, &json!({ "sheet": v }))
+                .and_then(|i| if v.is_u64() || v.is_string() { Ok(i) } else { Err(bad("sheets", "not a sheet index or name")) })
+        })
+        .collect()
+}
+
+/// Removes sheet `i`: references to it become #REF!, names scoped to it go, the active sheet follows.
+fn delete_in(cx: &mut Ctx, i: usize) -> Result<()> {
+    let name = cx.wb.sheet(i).map(|s| s.name.clone()).unwrap_or_default();
+    let order: Vec<String> = cx.wb.sheets.iter().map(|s| s.name.clone()).collect();
+    if i >= cx.wb.sheets.len() {
+        return Ok(());
+    }
+    cx.wb.sheets.remove(i);
+    for si in 0..cx.wb.sheets.len() {
+        let keys: Vec<(CellRef, Arc<gridcraft_model::Formula>)> =
+            cx.wb.sheets.get(si).map(|s| s.cells.iter().filter_map(|(c, x)| x.formula.clone().map(|f| (c, f))).collect()).unwrap_or_default();
+        let Some(sh) = cx.wb.sheet_mut(si) else { continue };
+        for (c, f) in keys {
+            // Only formulas whose tree changes are rewritten; the others keep their text.
+            let changed = f.with_expr(|e| Some(gridcraft_formula::adjust::delete_sheet(e.clone(), &name, &order)).filter(|ne| ne != e));
+            if let Some(Some(ne)) = changed
+                && let Some(cell) = sh.cells.get_mut(c)
+            {
+                cell.formula = Some(Arc::new(gridcraft_model::Formula::from_expr(ne)));
+            }
+        }
+    }
+    crate::cmd::edit::rewrite_python_refs(&mut cx.wb, &|_, e| gridcraft_formula::adjust::delete_sheet(e, &name, &order))?;
+    // Chart series into the deleted sheet become #REF!, like formulas.
+    crate::cmd::edit::rewrite_cell_links(&mut cx.wb, |_, e| gridcraft_formula::adjust::delete_sheet(e, &name, &order));
+    cx.wb.names.retain(|n| n.scope != Some(i));
+    for n in cx.wb.names.iter_mut() {
+        if let Some(sc) = n.scope.as_mut()
+            && *sc > i
+        {
+            *sc -= 1;
+        }
+        // Names referring to the sheet become #REF!.
+        if let Ok(e) = gridcraft_formula::parse_name(&n.formula) {
+            let ne = gridcraft_formula::adjust::delete_sheet(e.clone(), &name, &order);
+            if ne != e {
+                n.formula = gridcraft_formula::print(&ne);
+            }
+        }
+    }
+    if cx.wb.active_sheet() >= cx.wb.sheets.len() || cx.wb.active_sheet() > i {
+        cx.wb.set_active_sheet(cx.wb.active_sheet().saturating_sub(1).min(cx.wb.sheets.len().saturating_sub(1)));
+    }
+    // A hidden sheet must not end up active (the visible ones before it went).
+    if cx.wb.sheet(cx.wb.active_sheet()).is_some_and(|s| s.visibility != Visibility::Visible)
+        && let Some(v) = cx.wb.sheets.iter().position(|s| s.visibility == Visibility::Visible)
+    {
+        cx.wb.set_active_sheet(v);
+    }
+    Ok(())
+}
+
+/// How many formulas on the other sheets (and defined names) refer to `sheets`, and the first such cell
+/// (`Sheet!A1`): Delete Sheets warns that they will show #REF!.
+pub(super) fn sheet_references(s: &mut Session, p: &Json) -> Result<Json> {
+    let targets = match p.get("sheets").and_then(Json::as_array) {
+        Some(list) => sheet_list(s, list)?,
+        None => vec![target_sheet(s, p)?],
+    };
+    let wb = &s.doc()?.wb;
+    let order: Vec<String> = wb.sheets.iter().map(|s| s.name.clone()).collect();
+    let names: Vec<String> = targets.iter().filter_map(|&i| order.get(i).cloned()).collect();
+    let refers = |e: &gridcraft_formula::Expr| names.iter().any(|n| &gridcraft_formula::adjust::delete_sheet(e.clone(), n, &order) != e);
+    let (mut count, mut first) = (0usize, None);
+    for (si, sh) in wb.sheets.iter().enumerate() {
+        if targets.contains(&si) {
+            continue;
+        }
+        for (c, x) in sh.cells.iter() {
+            if let Some(f) = &x.formula
+                && f.with_expr(|e| refers(e)) == Some(true)
+            {
+                count = count.saturating_add(1);
+                if first.is_none() {
+                    first = Some(format!("{}!{}", gridcraft_core::quote_sheet(&sh.name), c.a1()));
+                }
+            }
+        }
+    }
+    let defined = wb.names.iter().filter(|n| gridcraft_formula::parse_name(&n.formula).is_ok_and(|e| refers(&e))).count();
+    Ok(json!({"count": count, "first": first, "names": defined}))
 }
 
 pub(super) fn rename_sheet(s: &mut Session, p: &Json) -> Result<Json> {
@@ -104,39 +175,105 @@ pub(super) fn rename_sheet(s: &mut Session, p: &Json) -> Result<Json> {
     s.doc()?.wb.check_sheet_name(&name, Some(i)).map_err(EngineError::Other)?;
     edit(s, |cx| {
         let old = cx.wb.sheet(i).map(|s| s.name.clone()).unwrap_or_default();
-        cx.sheet_mut(i)?.name = name.clone();
-        for si in 0..cx.wb.sheets.len() {
-            let keys: Vec<(CellRef, Arc<gridcraft_model::Formula>)> =
-                cx.wb.sheets.get(si).map(|s| s.cells.iter().filter_map(|(c, x)| x.formula.clone().map(|f| (c, f))).collect()).unwrap_or_default();
-            let Some(sh) = cx.wb.sheet_mut(si) else { continue };
-            for (c, f) in keys {
-                // Compares trees, so unchanged formulas are not printed; they keep their text.
-                let changed = f.with_expr(|e| Some(gridcraft_formula::adjust::rename_sheet(e.clone(), &old, &name)).filter(|ne| ne != e));
-                if let Some(Some(ne)) = changed
-                    && let Some(cell) = sh.cells.get_mut(c)
-                {
-                    cell.formula = Some(Arc::new(gridcraft_model::Formula::from_expr(ne)));
-                }
-            }
-            for ch in sh.charts.iter_mut() {
-                // A PivotChart follows its PivotTable's sheet.
-                if let Some((sheet, pivot)) = ch.pivot.as_deref().and_then(crate::pivot::parse_chart_link)
-                    && sheet.eq_ignore_ascii_case(&old)
-                {
-                    ch.pivot = Some(crate::pivot::chart_link(&name, &pivot));
-                }
-            }
-        }
-        crate::cmd::edit::rewrite_cell_links(&mut cx.wb, |_, e| gridcraft_formula::adjust::rename_sheet(e, &old, &name));
-        for n in cx.wb.names.iter_mut() {
-            if let Ok(e) = gridcraft_formula::parse_name(&n.formula) {
-                n.formula = gridcraft_formula::print(&gridcraft_formula::adjust::rename_sheet(e, &old, &name));
-            }
-        }
-        crate::cmd::edit::rewrite_python_refs(&mut cx.wb, &|_, e| gridcraft_formula::adjust::rename_sheet(e, &old, &name))?;
+        rename_in(cx, i, &old, &name)?;
         cx.structural = true;
         Ok(Json::Null)
     })
+}
+
+/// Renames several sheets in one step, undone together: `renames` is a list of `{sheet, name}`.
+/// The names are checked as they will be afterwards, so two sheets may swap names.
+pub(super) fn rename_sheets(s: &mut Session, p: &Json) -> Result<Json> {
+    if s.doc()?.wb.protected_structure {
+        return Err(EngineError::Other("The workbook is protected and cannot be changed.".into()));
+    }
+    let Some(list) = p.get("renames").and_then(Json::as_array).filter(|l| !l.is_empty()) else {
+        return Err(bad("renames", "missing `renames`: a list of {sheet, name}"));
+    };
+    let mut plan: Vec<(usize, String)> = Vec::new();
+    for r in list {
+        let i = target_sheet(s, &json!({ "sheet": r.get("sheet").cloned().unwrap_or(Json::Null) }))?;
+        if r.get("sheet").is_none_or(|v| !(v.is_u64() || v.is_string())) {
+            return Err(bad("renames", "each rename needs a `sheet` index or name"));
+        }
+        let Some(name) = r.get("name").and_then(Json::as_str).map(|n| n.trim().to_string()) else {
+            return Err(bad("renames", "each rename needs a `name`"));
+        };
+        if plan.iter().any(|(j, _)| *j == i) {
+            return Err(bad("renames", "a sheet is named twice"));
+        }
+        plan.push((i, name));
+    }
+    let wb = &s.doc()?.wb;
+    // The names after the change: every one checked on its own, then all of them together.
+    let after: Vec<String> =
+        wb.sheets.iter().enumerate().map(|(i, sh)| plan.iter().find(|(j, _)| *j == i).map_or_else(|| sh.name.clone(), |(_, n)| n.clone())).collect();
+    for (i, name) in &plan {
+        if let Err(e) = wb.check_sheet_name(name, Some(*i)) {
+            // Taken by a sheet that is itself being renamed: decided below, on the names afterwards.
+            let taker = wb.sheet_index(name);
+            if !taker.is_some_and(|t| plan.iter().any(|(j, _)| *j == t)) {
+                return Err(EngineError::Other(e));
+            }
+        }
+        let clash = after.iter().enumerate().any(|(k, other)| k != *i && other.to_lowercase() == name.to_lowercase());
+        if clash {
+            return Err(EngineError::Other("That name is already taken. Try a different one.".into()));
+        }
+    }
+    let plan: Vec<(usize, String, String)> =
+        plan.into_iter().filter_map(|(i, n)| wb.sheet(i).map(|sh| (i, sh.name.clone(), n))).filter(|(_, old, new)| old != new).collect();
+    if plan.is_empty() {
+        return ok();
+    }
+    edit(s, |cx| {
+        // Through names no sheet has, so a swap never meets itself halfway.
+        let temp = |k: usize| format!("\u{1}krub-rename-{k}");
+        for (k, (i, old, _)) in plan.iter().enumerate() {
+            rename_in(cx, *i, old, &temp(k))?;
+        }
+        for (k, (i, _, new)) in plan.iter().enumerate() {
+            rename_in(cx, *i, &temp(k), new)?;
+        }
+        cx.structural = true;
+        Ok(())
+    })?;
+    ok()
+}
+
+/// Renames sheet `i` from `old` to `name` and follows it in formulas, charts, names and Python cells.
+fn rename_in(cx: &mut Ctx, i: usize, old: &str, name: &str) -> Result<()> {
+    cx.sheet_mut(i)?.name = name.to_string();
+    for si in 0..cx.wb.sheets.len() {
+        let keys: Vec<(CellRef, Arc<gridcraft_model::Formula>)> =
+            cx.wb.sheets.get(si).map(|s| s.cells.iter().filter_map(|(c, x)| x.formula.clone().map(|f| (c, f))).collect()).unwrap_or_default();
+        let Some(sh) = cx.wb.sheet_mut(si) else { continue };
+        for (c, f) in keys {
+            // Compares trees, so unchanged formulas are not printed; they keep their text.
+            let changed = f.with_expr(|e| Some(gridcraft_formula::adjust::rename_sheet(e.clone(), old, name)).filter(|ne| ne != e));
+            if let Some(Some(ne)) = changed
+                && let Some(cell) = sh.cells.get_mut(c)
+            {
+                cell.formula = Some(Arc::new(gridcraft_model::Formula::from_expr(ne)));
+            }
+        }
+        for ch in sh.charts.iter_mut() {
+            // A PivotChart follows its PivotTable's sheet.
+            if let Some((sheet, pivot)) = ch.pivot.as_deref().and_then(crate::pivot::parse_chart_link)
+                && sheet.eq_ignore_ascii_case(old)
+            {
+                ch.pivot = Some(crate::pivot::chart_link(name, &pivot));
+            }
+        }
+    }
+    crate::cmd::edit::rewrite_cell_links(&mut cx.wb, |_, e| gridcraft_formula::adjust::rename_sheet(e, old, name));
+    for n in cx.wb.names.iter_mut() {
+        if let Ok(e) = gridcraft_formula::parse_name(&n.formula) {
+            n.formula = gridcraft_formula::print(&gridcraft_formula::adjust::rename_sheet(e, old, name));
+        }
+    }
+    crate::cmd::edit::rewrite_python_refs(&mut cx.wb, &|_, e| gridcraft_formula::adjust::rename_sheet(e, old, name))?;
+    Ok(())
 }
 
 pub(super) fn move_sheet(s: &mut Session, p: &Json) -> Result<Json> {

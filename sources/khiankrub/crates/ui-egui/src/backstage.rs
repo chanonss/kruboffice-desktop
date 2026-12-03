@@ -1177,9 +1177,8 @@ fn export_page(app: &mut WordApp, ui: &mut Ui) {
         crate::print_page::show(app, ui);
         return;
     }
+    // Files only: paper is on File › Print (EXPORT.1).
     heading(ui, "Export");
-    ui.label(tl!("Save a copy in another format. Printing goes through a PDF you can print from any viewer."));
-    ui.add_space(12.0);
     crate::print_page::export_formats(app, ui);
 }
 
@@ -1749,6 +1748,77 @@ mod tests {
         h.run_steps(4);
         assert!(h.query_by_label("Browse…").is_some(), "Save As has Browse button");
         assert!(h.query_by_label("Recent").is_none(), "Save As has no list that opens documents");
+    }
+
+    /// EXPORT.1: a window on File › `page` with a document, its saves recorded by file name (each
+    /// cancelled).
+    fn export_window(page: &str, width: f32) -> (egui_kittest::Harness<'static, WordApp>, std::rc::Rc<std::cell::RefCell<Vec<String>>>) {
+        let mut a = WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::from_text("Text")), Services::default());
+        let asked = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let seen = asked.clone();
+        a.services.pick_save = Some(Box::new(move |name: &str| {
+            seen.borrow_mut().push(name.to_owned());
+            None
+        }));
+        a.run("ui.backstage", json!({"value": true, "page": page})).unwrap();
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(width, 900.0)).build_ui_state(
+            |ui, app: &mut WordApp| {
+                let ctx = ui.ctx().clone();
+                app.logic(&ctx);
+                app.ui(ui);
+            },
+            a,
+        );
+        h.run_steps(4);
+        (h, asked)
+    }
+
+    /// EXPORT.1: Print is for paper; it no longer saves copies in other formats but links to Export.
+    #[test]
+    fn the_print_page_links_to_export_instead_of_saving_copies() {
+        let (mut h, _) = export_window("print", 1440.0);
+        assert!(h.query_by_label("Save a copy as").is_none(), "no Save a copy as footer");
+        assert!(h.query_by_label("Word document (*.docx)").is_none(), "no format list on Print");
+        assert!(h.query_by_label("Need another file type?").is_some());
+        h.get_by_label("Go to Export").click();
+        h.run_steps(4);
+        assert_eq!(h.state().ui.backstage_page, "export", "the link opens Export");
+        assert!(h.query_by_label("Create PDF…").is_some(), "Export is showing");
+    }
+
+    /// EXPORT.1: Export shows Create PDF… and every other format once, wide or narrow, and a click
+    /// on a format asks where to save a copy of that type.
+    #[test]
+    fn the_export_page_lists_every_format_once_and_exports_on_click() {
+        use egui_kittest::kittest::By;
+        for width in [1440.0, 760.0] {
+            let (h, _) = export_window("export", width);
+            assert_eq!(h.query_all(By::new().label("Create PDF…")).count(), 1, "width {width}: Create PDF…");
+            assert!(h.query_by_label("Create PDF document").is_some());
+            assert!(h.query_by_label("Change file type").is_some());
+            for f in crate::print_page::FORMATS.iter().filter(|f| f.ext != "pdf") {
+                assert_eq!(h.query_all(By::new().label(f.label)).count(), 1, "width {width}: one row for {}", f.label);
+            }
+            assert!(h.query_by_label("PDF document (*.pdf)").is_none(), "PDF has its own card");
+        }
+        let (mut h, asked) = export_window("export", 1440.0);
+        h.get_by_label("OpenDocument Text (*.odt)").click();
+        h.run_steps(2);
+        h.get_by_label("Create PDF…").click();
+        h.run_steps(2);
+        let asked = asked.borrow().clone();
+        assert_eq!(asked.len(), 2, "two saves asked: {asked:?}");
+        assert!(asked[0].ends_with(".odt") && asked[1].ends_with(".pdf"), "{asked:?}");
+    }
+
+    /// EXPORT.1: the PDF card's checkbox is Print Markup.
+    #[test]
+    fn the_export_pdf_card_turns_print_markup_on_and_off() {
+        let (mut h, _) = export_window("export", 1440.0);
+        let before = h.state().session.prefs.print_markup;
+        h.get_by_label("Include comments and tracked changes").click();
+        h.run_steps(2);
+        assert_eq!(h.state().session.prefs.print_markup, !before);
     }
 
     /// File tab, then Back (after Options) to the document: the Backstage closes, the page gets the

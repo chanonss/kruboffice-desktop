@@ -4430,6 +4430,57 @@ const T_PUZZLE: Glyph = Glyph {
     ],
     fills: &[],
 };
+/// Tabler `qrcode`.
+const T_QRCODE: Glyph = Glyph {
+    strokes: &[
+        M(4.0, 5.0),
+        C(4.0, 4.448, 4.448, 4.0, 5.0, 4.0),
+        L(9.0, 4.0),
+        C(9.552, 4.0, 10.0, 4.448, 10.0, 5.0),
+        L(10.0, 9.0),
+        C(10.0, 9.552, 9.552, 10.0, 9.0, 10.0),
+        L(5.0, 10.0),
+        C(4.448, 10.0, 4.0, 9.552, 4.0, 9.0),
+        L(4.0, 5.0),
+        M(7.0, 17.0),
+        L(7.0, 17.01),
+        M(14.0, 5.0),
+        C(14.0, 4.448, 14.448, 4.0, 15.0, 4.0),
+        L(19.0, 4.0),
+        C(19.552, 4.0, 20.0, 4.448, 20.0, 5.0),
+        L(20.0, 9.0),
+        C(20.0, 9.552, 19.552, 10.0, 19.0, 10.0),
+        L(15.0, 10.0),
+        C(14.448, 10.0, 14.0, 9.552, 14.0, 9.0),
+        L(14.0, 5.0),
+        M(7.0, 7.0),
+        L(7.0, 7.01),
+        M(4.0, 15.0),
+        C(4.0, 14.448, 4.448, 14.0, 5.0, 14.0),
+        L(9.0, 14.0),
+        C(9.552, 14.0, 10.0, 14.448, 10.0, 15.0),
+        L(10.0, 19.0),
+        C(10.0, 19.552, 9.552, 20.0, 9.0, 20.0),
+        L(5.0, 20.0),
+        C(4.448, 20.0, 4.0, 19.552, 4.0, 19.0),
+        L(4.0, 15.0),
+        M(17.0, 7.0),
+        L(17.0, 7.01),
+        M(14.0, 14.0),
+        L(17.0, 14.0),
+        M(20.0, 14.0),
+        L(20.0, 14.01),
+        M(14.0, 14.0),
+        L(14.0, 17.0),
+        M(14.0, 20.0),
+        L(17.0, 20.0),
+        M(17.0, 17.0),
+        L(20.0, 17.0),
+        M(20.0, 17.0),
+        L(20.0, 20.0),
+    ],
+    fills: &[],
+};
 /// Tabler `quote`.
 const T_QUOTE: Glyph = Glyph {
     strokes: &[
@@ -6424,6 +6475,56 @@ const T_USER_SQUARE: Glyph = Glyph {
     ],
     fills: &[],
 };
+/// Tabler `vector`.
+const T_VECTOR: Glyph = Glyph {
+    strokes: &[
+        M(3.0, 4.0),
+        C(3.0, 3.448, 3.448, 3.0, 4.0, 3.0),
+        L(6.0, 3.0),
+        C(6.552, 3.0, 7.0, 3.448, 7.0, 4.0),
+        L(7.0, 6.0),
+        C(7.0, 6.552, 6.552, 7.0, 6.0, 7.0),
+        L(4.0, 7.0),
+        C(3.448, 7.0, 3.0, 6.552, 3.0, 6.0),
+        L(3.0, 4.0),
+        M(17.0, 4.0),
+        C(17.0, 3.448, 17.448, 3.0, 18.0, 3.0),
+        L(20.0, 3.0),
+        C(20.552, 3.0, 21.0, 3.448, 21.0, 4.0),
+        L(21.0, 6.0),
+        C(21.0, 6.552, 20.552, 7.0, 20.0, 7.0),
+        L(18.0, 7.0),
+        C(17.448, 7.0, 17.0, 6.552, 17.0, 6.0),
+        L(17.0, 4.0),
+        M(17.0, 18.0),
+        C(17.0, 17.448, 17.448, 17.0, 18.0, 17.0),
+        L(20.0, 17.0),
+        C(20.552, 17.0, 21.0, 17.448, 21.0, 18.0),
+        L(21.0, 20.0),
+        C(21.0, 20.552, 20.552, 21.0, 20.0, 21.0),
+        L(18.0, 21.0),
+        C(17.448, 21.0, 17.0, 20.552, 17.0, 20.0),
+        L(17.0, 18.0),
+        M(3.0, 18.0),
+        C(3.0, 17.448, 3.448, 17.0, 4.0, 17.0),
+        L(6.0, 17.0),
+        C(6.552, 17.0, 7.0, 17.448, 7.0, 18.0),
+        L(7.0, 20.0),
+        C(7.0, 20.552, 6.552, 21.0, 6.0, 21.0),
+        L(4.0, 21.0),
+        C(3.448, 21.0, 3.0, 20.552, 3.0, 20.0),
+        L(3.0, 18.0),
+        M(5.0, 7.0),
+        L(5.0, 17.0),
+        M(19.0, 7.0),
+        L(19.0, 17.0),
+        M(7.0, 5.0),
+        L(17.0, 5.0),
+        M(7.0, 19.0),
+        L(17.0, 19.0),
+    ],
+    fills: &[],
+};
 /// Tabler `volume`.
 const T_VOLUME: Glyph = Glyph {
     strokes: &[
@@ -6863,6 +6964,7 @@ pub fn tabler_name(name: &str) -> Option<&'static str> {
         "hide-slide" => "presentation-off",
         "print" | "print-area" => "printer",
         "addins" | "quickParts" => "puzzle",
+        "qr-code" | "qrCode" => "qrcode",
         "citation" | "pastCitation" => "quote",
         "landscape" => "rectangle",
         "portrait" => "rectangle-vertical",
@@ -6964,6 +7066,7 @@ pub fn tabler_name(name: &str) -> Option<&'static str> {
         "user" => "user",
         "account" => "user-circle",
         "cameo" => "user-square",
+        "svgFile" => "vector",
         "audio" | "readAloud" | "sound" | "volume" => "volume",
         "artistic-effects" => "wand",
         "webLayout" => "world",
@@ -7217,6 +7320,7 @@ fn glyph(tabler: &str) -> Option<&'static Glyph> {
         "presentation-off" => &T_PRESENTATION_OFF,
         "printer" => &T_PRINTER,
         "puzzle" => &T_PUZZLE,
+        "qrcode" => &T_QRCODE,
         "quote" => &T_QUOTE,
         "rectangle" => &T_RECTANGLE,
         "rectangle-vertical" => &T_RECTANGLE_VERTICAL,
@@ -7317,6 +7421,7 @@ fn glyph(tabler: &str) -> Option<&'static Glyph> {
         "user" => &T_USER,
         "user-circle" => &T_USER_CIRCLE,
         "user-square" => &T_USER_SQUARE,
+        "vector" => &T_VECTOR,
         "volume" => &T_VOLUME,
         "wand" => &T_WAND,
         "world" => &T_WORLD,
@@ -7338,6 +7443,14 @@ fn glyph(tabler: &str) -> Option<&'static Glyph> {
 /// (35% of it when `disabled`). `false` when `name` keeps its KrubOffice drawing. While the caller
 /// has accent colours on (`crate::tabler_colour::with_colour`), the parts listed there take colour.
 pub fn paint(p: &Painter, r: Rect, name: &str, ink: Color32, disabled: bool) -> bool {
+    // Page margins are drawn in `margins.rs`, adapted from Tabler's file, box-margin and arrows-horizontal.
+    if crate::margins::paint(p, r, name, ink, disabled) {
+        return true;
+    }
+    // Object submenu pictures (PICMENU.1), adapted from Tabler photo / rotate / flip / align-justified / letter-a.
+    if crate::picture_menus::paint(p, r, name, ink, disabled) {
+        return true;
+    }
     let Some(tabler) = tabler_name(name) else {
         return false;
     };

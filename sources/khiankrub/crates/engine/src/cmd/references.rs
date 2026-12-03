@@ -19,6 +19,26 @@ pub fn specs() -> Vec<CommandSpec> {
             update_toc(s)?;
             sel_result(s)
         }),
+        // The table's own Update menu (TOC boundary, owner 2026-12-01): only the page numbers, so
+        // text typed into the entries stays.
+        CommandSpec::new("references.updateTocPages", "Update Page Numbers Only", "References › Table of Contents", |s, _| {
+            update_toc_pages(s)?;
+            sel_result(s)
+        }),
+        // The caption's gold frame (owner, 2026-12-01): number the captions again, or remove the
+        // caption the caret is in.
+        CommandSpec::new("references.updateCaptionNumbers", "Update Numbering", "References › Captions", |s, _| {
+            update_caption_numbers(s)?;
+            sel_result(s)
+        }),
+        CommandSpec::new("references.removeCaption", "Remove Caption", "References › Captions", |s, _| {
+            let Some((i, _)) = caption_at_caret(s) else {
+                return Err(CmdError::Failed("the caret is not in a caption".into()));
+            };
+            s.doc.remove_block(StoryRef::Body, &Path::top(i))?;
+            s.clamp_selection();
+            sel_result(s)
+        }),
         CommandSpec::new("references.removeToc", "Remove Table of Contents", "References › Table of Contents", |s, _| {
             if let Some((start, end)) = toc_range(s) {
                 for i in (start..=end).rev() {
@@ -326,7 +346,7 @@ fn toc_entries(s: &Session, f: &FieldCode) -> Vec<TocEntry> {
 
 /// The TOC block range in the body: the paragraph holding the TOC field and the TOC entries after
 /// it. A TOC with `\c` is a table of figures, kept by the generated lists.
-pub(crate) fn toc_range(s: &Session) -> Option<(usize, usize)> {
+pub fn toc_range(s: &Session) -> Option<(usize, usize)> {
     let start = s.doc.body.iter().position(|b| b.as_para().is_some_and(|p| toc_field(p).is_some()))?;
     let mut end = start;
     while let Some(Block::Para(p)) = s.doc.body.get(end + 1).map(|b| &**b) {
@@ -337,6 +357,62 @@ pub(crate) fn toc_range(s: &Session) -> Option<(usize, usize)> {
         }
     }
     Some((start, end))
+}
+
+/// The caption the caret is in: a top-level body paragraph in a Caption style that numbers
+/// itself with a `SEQ` field. Its body block and the SEQ identifier (`Figure`, `ภาพที่`…).
+pub fn caption_at_caret(s: &Session) -> Option<(usize, String)> {
+    let at = &s.sel.focus;
+    if at.story != StoryRef::Body || at.path.depth() != 0 {
+        return None;
+    }
+    let i = at.path.last();
+    let p = s.doc.body.get(i)?.as_para()?;
+    let style = s.doc.styles.resolve_para(&p.props).style;
+    if !style.starts_with("Caption") {
+        return None;
+    }
+    p.objects.iter().find_map(|o| match o {
+        InlineObject::Field { instr, .. } => {
+            let f = FieldCode::parse(instr);
+            (f.name == "SEQ").then(|| f.args.first().cloned()).flatten().map(|id| (i, id))
+        }
+        _ => None,
+    })
+}
+
+/// Number the captions again (their `SEQ` fields) and refresh the cross-references to them
+/// (`REF` fields), without rebuilding the tables of contents or figures.
+pub fn update_caption_numbers(s: &mut Session) -> Result<(), CmdError> {
+    update_seq(s)?;
+    for path in s.doc.para_paths(StoryRef::Body) {
+        let Some(p) = s.doc.para(StoryRef::Body, &path) else { continue };
+        let updates: Vec<(usize, String)> = p
+            .objects
+            .iter()
+            .enumerate()
+            .filter_map(|(k, o)| match o {
+                InlineObject::Field { instr, locked: false, .. } if wordcraft_layout::fields::field_name(instr) == "REF" => {
+                    let target = instr.split_whitespace().nth(1).unwrap_or("");
+                    bookmark_text(&s.doc, target).map(|t| (k, t))
+                }
+                _ => None,
+            })
+            .collect();
+        if updates.is_empty() {
+            continue;
+        }
+        let para = s.doc.para_mut(StoryRef::Body, &path)?;
+        for (k, r) in updates {
+            if let Some(InlineObject::Field { result, dirty, .. }) = para.objects.get_mut(k) {
+                *result = r;
+                *dirty = false;
+            }
+        }
+        para.touch();
+    }
+    s.touch();
+    Ok(())
 }
 
 /// The caret is in the table of contents (its heading or an entry), where Word's context menu
@@ -544,6 +620,126 @@ pub(crate) fn toc_bookmark(s: &mut Session, i: usize, lead: usize) -> Result<Str
 /// Regenerate the TOC entries with page numbers (two layout passes: entries change pagination).
 pub fn update_toc(s: &mut Session) -> Result<(), CmdError> {
     regenerate_toc(s, None, None)
+}
+
+/// The text of a TOC entry without its page number, for matching an entry to its heading:
+/// what comes before the last page separator, with runs of white space as one space.
+pub(crate) fn entry_key(text: &str, sep: &str) -> String {
+    let head = if sep.is_empty() { text } else { text.rfind(sep).and_then(|i| text.get(..i)).unwrap_or(text) };
+    head.replace(OBJ, "").split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Update page numbers only: each entry keeps its text (and anything typed into it) and gets the
+/// page its heading is on now. An entry whose page is a `PAGEREF` field follows its bookmark; any
+/// other entry is matched to its heading by its text, else by its place in the table when the
+/// table has as many entries as there are headings. Entries with no heading left keep their page.
+pub fn update_toc_pages(s: &mut Session) -> Result<(), CmdError> {
+    range_toc_to_field(s)?;
+    let Some((start, end)) = toc_range(s) else { return Ok(()) };
+    let Some(instr) = s.doc.body.get(start).and_then(|b| b.as_para()).and_then(toc_field) else { return Ok(()) };
+    let f = FieldCode::parse(&instr);
+    let sep = f.arg('p').map(str::to_string).unwrap_or_else(|| "\t".into());
+    let entries = toc_entries(s, &f);
+    let formats = page_formats(s);
+    let l = s.layout();
+    let pages: Vec<String> =
+        entries.iter().map(|e| page_label_or_first(&l, &formats, &Pos { story: StoryRef::Body, path: e.path.clone(), off: e.lead }).1).collect();
+    let mut marks: std::collections::HashMap<String, String> = Default::default();
+    for (name, mut pos) in s.doc.bookmarks() {
+        // The page of the heading's text: past page breaks (and bookmark marks) at its start,
+        // into the next paragraph when a page break split the heading off from its bookmark.
+        for _ in 0..4 {
+            let Some(p) = s.doc.para(StoryRef::Body, &pos.path) else { break };
+            let rest = p.text.get(pos.off..).unwrap_or("");
+            match rest.char_indices().find(|(_, c)| *c != '\u{000C}' && *c != OBJ) {
+                Some((i, _)) => {
+                    pos.off += i;
+                    break;
+                }
+                None if pos.path.depth() == 0 && s.doc.body.get(pos.path.last() + 1).and_then(|b| b.as_para()).is_some() => {
+                    pos = Pos { story: StoryRef::Body, path: Path::top(pos.path.last() + 1), off: 0 };
+                }
+                None => break,
+            }
+        }
+        let page = page_label_or_first(&l, &formats, &pos).1;
+        marks.entry(name).or_insert(page);
+    }
+    drop(l);
+    let keys: Vec<String> = entries.iter().map(|e| entry_key(&e.text, &sep)).collect();
+    let rows: Vec<usize> = (start + 1..=end)
+        .filter(|i| s.doc.body.get(*i).and_then(|b| b.as_para()).is_some_and(|p| !super::continued::is_part(p, super::continued::TOC)))
+        .collect();
+    set_entry_pages(s, &rows, &keys, &pages, &sep, &marks)?;
+    s.touch();
+    Ok(())
+}
+
+/// Give the entry paragraphs `rows` of a generated list their new page numbers, keeping their
+/// text: a `PAGEREF` page follows its bookmark (`marks`: bookmark → page); a plain page number
+/// (after the last `sep`) is that of the fresh entry with the same text (`keys`, `pages`), else of
+/// the fresh entry in the same place when the counts agree. Entries with no match keep theirs.
+pub(crate) fn set_entry_pages(
+    s: &mut Session,
+    rows: &[usize],
+    keys: &[String],
+    pages: &[String],
+    sep: &str,
+    marks: &std::collections::HashMap<String, String>,
+) -> Result<(), CmdError> {
+    let by_place = rows.len() == keys.len();
+    let mut used = vec![false; keys.len()];
+    for (k, i) in rows.iter().enumerate() {
+        let path = Path::top(*i);
+        let Some(p) = s.doc.para(StoryRef::Body, &path) else { continue };
+        // A PAGEREF page number: the page of its bookmark.
+        let fields: Vec<(usize, String)> = p
+            .objects
+            .iter()
+            .enumerate()
+            .filter_map(|(n, o)| match o {
+                InlineObject::Field { instr, locked: false, .. } if wordcraft_layout::fields::field_name(instr) == "PAGEREF" => {
+                    let target = instr.split_whitespace().nth(1).unwrap_or("");
+                    marks.get(target).map(|page| (n, page.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        if !fields.is_empty() {
+            let para = s.doc.para_mut(StoryRef::Body, &path)?;
+            for (n, page) in fields {
+                if let Some(InlineObject::Field { result, dirty, .. }) = para.objects.get_mut(n) {
+                    *result = page;
+                    *dirty = false;
+                }
+            }
+            para.touch();
+            continue;
+        }
+        // Plain text: the number after the last separator.
+        let text = p.text.clone();
+        let Some(at) = (!sep.is_empty()).then(|| text.rfind(sep)).flatten() else { continue };
+        let from = at + sep.len();
+        let tail = text.get(from..).unwrap_or("");
+        if tail.contains(OBJ) || tail.trim().is_empty() {
+            continue;
+        }
+        let key = entry_key(&text, sep);
+        let hit = keys.iter().enumerate().position(|(n, k)| !used.get(n).copied().unwrap_or(true) && *k == key).or_else(|| by_place.then_some(k));
+        let Some(n) = hit else { continue };
+        if let Some(u) = used.get_mut(n) {
+            *u = true;
+        }
+        let Some(page) = pages.get(n) else { continue };
+        if tail == page {
+            continue;
+        }
+        let props = p.props_of_char(from).clone();
+        let para = s.doc.para_mut(StoryRef::Body, &path)?;
+        para.delete(from, text.len())?;
+        para.insert_text(from, page, &props)?;
+    }
+    Ok(())
 }
 
 /// Rebuild the entries the TOC field's switches ask for. The tab leader is `leader`, or the one

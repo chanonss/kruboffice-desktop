@@ -20,6 +20,7 @@ mod chart;
 mod cond_format;
 mod links;
 pub mod objects;
+mod qr;
 mod shape_text;
 mod table;
 
@@ -146,6 +147,15 @@ pub fn specs() -> Vec<CommandSpec> {
             "{path? | base64?: \"...\", mime?, at?: \"B2\", width?, height?, alt?, mode?: moveOnly|moveAndSize|absolute, placement?: cell|overCells}",
             has_doc,
             insert_picture
+        ),
+        cmd!(
+            "insert.qrCode",
+            "QR Code",
+            ["Insert", "Links"],
+            None,
+            "{text: a link or any text, size?: pt (default 4 cm), color?: RRGGBB (default black), caption?: bool (default true: the text in a box under the code), at?: \"B2\"}",
+            has_doc,
+            qr::insert_qr_code
         ),
         cmd!(
             "insert.shape",

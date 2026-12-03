@@ -66,6 +66,43 @@ fn chart_data_table_prints_formatted_values_and_follows_recalculation() {
 }
 
 #[test]
+fn print_range_covers_text_overflowing_the_last_column() {
+    let mut s = s();
+    s.execute("cell.set", json!({"cell": "A1", "input": "AAAAAAAAAAAAAAAAAAAA"})).unwrap();
+    let pv = s.execute("file.printPreview", json!({})).unwrap();
+    assert_eq!(pv["pageList"][0]["range"], "A1:D1");
+    // Text from an earlier column that runs past the last used one counts too.
+    s.execute("cell.set", json!({"cell": "B2", "input": "x"})).unwrap();
+    let pv = s.execute("file.printPreview", json!({})).unwrap();
+    assert_eq!(pv["pageList"][0]["range"], "A1:D2");
+    // A print area set by the user is kept as it is.
+    s.execute("pageLayout.pageSetup", json!({"printArea": "A1:B2"})).unwrap();
+    let pv = s.execute("file.printPreview", json!({})).unwrap();
+    assert_eq!(pv["pageList"][0]["range"], "A1:B2");
+}
+
+#[test]
+fn print_range_ignores_overflowing_text_in_hidden_rows_and_columns() {
+    let long = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+    let mut rows = s();
+    rows.execute("cell.set", json!({"cell": "A1", "input": "x"})).unwrap();
+    rows.execute("cell.set", json!({"cell": "A2", "input": long})).unwrap();
+    rows.execute("home.hideRows", json!({"rows": "2:2"})).unwrap();
+    let pv = rows.execute("file.printPreview", json!({})).unwrap();
+    assert_eq!(pv["pageList"][0]["range"], "A1:A2");
+    rows.execute("home.unhideRows", json!({"rows": "2:2"})).unwrap();
+    let pv = rows.execute("file.printPreview", json!({})).unwrap();
+    assert_ne!(pv["pageList"][0]["range"], "A1:A2", "visible long text still widens the range");
+
+    let mut cols = s();
+    cols.execute("cell.set", json!({"cell": "A1", "input": "x"})).unwrap();
+    cols.execute("cell.set", json!({"cell": "C1", "input": long})).unwrap();
+    cols.execute("home.hideColumns", json!({"cols": "C:C"})).unwrap();
+    let pv = cols.execute("file.printPreview", json!({})).unwrap();
+    assert_eq!(pv["pageList"][0]["range"], "A1:C1");
+}
+
+#[test]
 fn pdf_export_keeps_safe_links_on_their_printed_pages() {
     let mut s = s();
     s.execute("insert.link", json!({"cell": "A1", "target": "https://example.org/report"})).unwrap();
@@ -1378,4 +1415,42 @@ fn rich_text_prints_each_run_in_its_own_font() {
     assert!(contains(&pdf, "/Helvetica-Bold"));
     assert!(contains(&pdf, "/Helvetica-Oblique"));
     assert!(!contains(&pdf, "(Plain bold italic) Tj"), "the cell is not printed in one font");
+}
+
+#[test]
+fn page_setup_sets_header_footer_options_and_first_page_number_in_one_step() {
+    // PAGESETUP.1: the tabbed Page Setup dialog sends everything in one `pageLayout.pageSetup`.
+    let mut s = s();
+    s.execute(
+        "pageLayout.pageSetup",
+        json!({
+            "differentFirst": true, "differentOddEven": true, "scaleWithDoc": false, "alignWithMargins": false,
+            "firstHeader": "&CCover", "firstFooter": "&C1", "evenHeader": "&LEven", "evenFooter": "&R&P",
+            "firstPageNumber": 5,
+        }),
+    )
+    .unwrap();
+    let pr = s.doc().unwrap().wb.active().unwrap().print.clone();
+    assert!(pr.different_first && pr.different_odd_even && !pr.hf_scale_with_doc && !pr.hf_align_with_margins);
+    assert_eq!(
+        [pr.first_header.as_str(), pr.first_footer.as_str(), pr.even_header.as_str(), pr.even_footer.as_str()],
+        ["&CCover", "&C1", "&LEven", "&R&P"]
+    );
+    assert_eq!(pr.first_page_number, Some(5));
+    // Empty (or "auto") is automatic again; a typed number in text is taken.
+    s.execute("pageLayout.pageSetup", json!({"firstPageNumber": "12"})).unwrap();
+    assert_eq!(s.doc().unwrap().wb.active().unwrap().print.first_page_number, Some(12));
+    s.execute("pageLayout.pageSetup", json!({"firstPageNumber": ""})).unwrap();
+    assert_eq!(s.doc().unwrap().wb.active().unwrap().print.first_page_number, None);
+    // Out of range is refused and changes nothing.
+    for bad in [json!(0), json!(40000), json!(1.5), json!("x")] {
+        assert!(s.execute("pageLayout.pageSetup", json!({"firstPageNumber": bad, "differentFirst": false})).is_err(), "{bad}");
+    }
+    assert!(s.doc().unwrap().wb.active().unwrap().print.different_first);
+    // One undo step takes the whole first call back.
+    s.execute("edit.undo", json!({})).unwrap();
+    s.execute("edit.undo", json!({})).unwrap();
+    s.execute("edit.undo", json!({})).unwrap();
+    let pr = s.doc().unwrap().wb.active().unwrap().print.clone();
+    assert!(!pr.different_first && pr.hf_scale_with_doc && pr.first_header.is_empty() && pr.first_page_number.is_none());
 }

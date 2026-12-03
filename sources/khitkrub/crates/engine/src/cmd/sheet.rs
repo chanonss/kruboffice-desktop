@@ -16,7 +16,9 @@ mod book;
 mod tabs;
 
 use book::sheet_to_book;
-use tabs::{activate, delete_sheet, hide_sheet, insert_sheet, move_sheet, rename_sheet, step_sheet, tab_color, unhide_sheet};
+use tabs::{
+    activate, delete_sheet, hide_sheet, insert_sheet, move_sheet, rename_sheet, rename_sheets, sheet_references, step_sheet, tab_color, unhide_sheet,
+};
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
@@ -57,8 +59,34 @@ pub fn specs() -> Vec<CommandSpec> {
         ),
         cmd!("home.deleteCells", "Delete Cells…", ["Home", "Cells", "Delete"], None, "{range?, shift: left|up|row|column}", has_doc, delete_cells),
         cmd!("home.insertSheet", "Insert Sheet", ["Home", "Cells", "Insert"], Some("Shift+F11"), "{name?, before?: index}", has_doc, insert_sheet),
-        cmd!("home.deleteSheet", "Delete Sheet", ["Home", "Cells", "Delete"], None, "{sheet?}", has_doc, delete_sheet),
+        cmd!(
+            "home.deleteSheet",
+            "Delete Sheet",
+            ["Home", "Cells", "Delete"],
+            None,
+            "{sheet?, sheets?: [index | name]}: `sheets` deletes several in one step",
+            has_doc,
+            delete_sheet
+        ),
         cmd!("sheet.rename", "Rename Sheet", ["Home", "Cells", "Format"], None, "{sheet?, name}", has_doc, rename_sheet),
+        cmd!(
+            "sheet.renameMany",
+            "Rename Sheets",
+            [],
+            None,
+            "{renames: [{sheet: index | name, name}]}: renames several sheets in one step; the names are checked as they will be afterwards",
+            has_doc,
+            rename_sheets
+        ),
+        cmd!(
+            query "sheet.references",
+            "Sheet References",
+            [],
+            None,
+            "{sheet? | sheets?: [index | name]} → {count, first, names}: formulas on other sheets (and defined names) that refer to these sheets",
+            has_doc,
+            sheet_references
+        ),
         cmd!("sheet.move", "Move or Copy Sheet…", ["Home", "Cells", "Format"], None, "{sheet?, to: index, copy?: bool}", has_doc, move_sheet),
         cmd!(
             "sheet.toBook",

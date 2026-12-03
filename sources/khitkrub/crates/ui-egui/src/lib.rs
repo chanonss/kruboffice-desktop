@@ -11,7 +11,7 @@ mod ribbon_layout;
 /// KhitKrub's own version number, shown on the Account page and in the About dialog and read by
 /// `packaging/web/publish.sh`. The GridCraft version this fork is based on is in the crates' own
 /// `Cargo.toml` (0.14.2 at the fork) and in `FORK-CHANGES.md`; change this one for each release.
-pub const APP_VERSION: &str = "0.9.0";
+pub const APP_VERSION: &str = "0.10.0";
 
 /// GridCraft as craft-update knows it, with its 128 px icon and accent colour: the update
 /// prompt shows both, and an AppImage's menu entry gets the icon.
@@ -60,8 +60,10 @@ pub mod paper_view;
 pub mod pivot_pane;
 pub mod pointer;
 pub mod printing;
+pub mod qr;
 pub mod ribbon;
 pub mod selection_glide;
+pub mod sheet_group;
 pub mod tabs;
 pub mod text_box;
 mod text_direction;

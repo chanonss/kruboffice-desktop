@@ -16,15 +16,19 @@ pub const PREFS_FILE: &str = "prefs.json";
 /// Larger settings files are not settings.
 pub const MAX_BYTES: u64 = 4 << 20;
 
-/// The JSON in `path`, when it is a regular file of a sane size that holds a `T`.
-fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
+/// The JSON in `path`, when it is a regular file of a sane size that holds a `T`. `migrate`
+/// updates an older file's JSON first.
+fn read<T: serde::de::DeserializeOwned>(path: &Path, migrate: fn(&mut serde_json::Value)) -> Option<T> {
     let meta = std::fs::metadata(path).ok()?;
     if !meta.is_file() || meta.len() > MAX_BYTES {
         log::warn!("{}: not a settings file; using the defaults", path.display());
         return None;
     }
     let bytes = std::fs::read(path).ok()?;
-    match serde_json::from_slice(&bytes) {
+    match serde_json::from_slice::<serde_json::Value>(&bytes).and_then(|mut v| {
+        migrate(&mut v);
+        serde_json::from_value(v)
+    }) {
         Ok(v) => Some(v),
         Err(e) => {
             log::warn!("{}: {e}; using the defaults", path.display());
@@ -35,7 +39,10 @@ fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
 
 /// The saved UI state and preferences in `dir` (each `None` when missing or unusable).
 pub fn load(dir: &Path) -> (Option<UiState>, Option<Prefs>) {
-    (read::<UiState>(&dir.join(UI_FILE)).map(UiState::sanitized), read::<Prefs>(&dir.join(PREFS_FILE)).map(Prefs::sanitized))
+    (
+        read::<UiState>(&dir.join(UI_FILE), |_| {}).map(UiState::sanitized),
+        read::<Prefs>(&dir.join(PREFS_FILE), Prefs::migrate_saved).map(Prefs::sanitized),
+    )
 }
 
 /// Write `bytes` to `path` through a temporary file beside it.
@@ -139,6 +146,34 @@ mod tests {
         // A settings folder that is a file: nothing saved, no panic.
         std::fs::write(d.join("blocked"), "file").unwrap();
         save(&d.join("blocked"), &ui, &prefs);
+    }
+
+    /// UNITS.1: a `prefs.json` from before has `"units": "inches"` whether or not the user
+    /// chose it (the old default), so it moves to centimetres; any other old unit was a choice
+    /// and is kept; a `measurementUnits` saved since (inches included) wins.
+    #[test]
+    fn old_saved_units_move_to_centimetres_unless_chosen() {
+        use deckcraft_geom::Unit;
+        let d = dir("units");
+        for (json, want) in [
+            (r#"{"author": "Ann", "units": "inches"}"#, Unit::Centimeters),
+            (r#"{"units": "centimeters"}"#, Unit::Centimeters),
+            (r#"{"units": "points"}"#, Unit::Points),
+            (r#"{"author": "Ann"}"#, Unit::Centimeters),
+            (r#"{"units": "inches", "measurementUnits": "inches"}"#, Unit::Inches),
+            (r#"{"measurementUnits": "inches"}"#, Unit::Inches),
+            (r#"{"units": "centimeters", "measurementUnits": "inches"}"#, Unit::Inches),
+        ] {
+            std::fs::write(d.join(PREFS_FILE), json).unwrap();
+            assert_eq!(load(&d).1.unwrap().units, want, "{json}");
+        }
+        // An inch choice made now is saved under the new key and loads as inches again.
+        let prefs = Prefs { units: Unit::Inches, ..Default::default() };
+        save(&d, &UiState::default(), &prefs);
+        let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(d.join(PREFS_FILE)).unwrap()).unwrap();
+        assert_eq!((saved.get("units"), saved["measurementUnits"].as_str()), (None, Some("inches")));
+        assert_eq!(load(&d).1.unwrap().units, Unit::Inches);
+        assert_eq!(Prefs::default().units, Unit::Centimeters);
     }
 
     /// The window opens with the worst `ui.json` values once they are sanitized; a zoom of

@@ -7,7 +7,7 @@
 
 use std::ops::Range;
 
-use harfrust::{Direction, Feature, Language, Script, ShapeOptions, Tag, UnicodeBuffer};
+use harfrust::{Buffer, Direction, Feature, Language, Script, ShapeOptions, ShaperFont, Tag};
 use skrifa::MetadataProvider;
 use skrifa::instance::Size;
 
@@ -54,49 +54,52 @@ pub fn shape_range(face: &FontFace, para: &str, range: Range<usize>, params: &Sh
     };
     let chunks = chunks(text, MAX_SHAPE_CHUNK);
     let mut pieces: Vec<Vec<ShapedGlyph>> = Vec::with_capacity(chunks.len());
-    let shaped = face.hb().map(|hb| {
-        let shaper = face.shaper.shaper(&hb).instance(face.instance.as_ref()).build();
+    {
+        let shaper = ShaperFont::new(&face.shaper);
         // Pieces of one item share the script the whole item would be guessed to have.
-        let item_script = (chunks.len() > 1 && params.script.is_none()).then(|| {
-            let mut probe = UnicodeBuffer::new();
-            for c in text.chars() {
-                probe.add(map(c), 0);
-            }
-            probe.guess_segment_properties();
-            probe.script()
-        });
+        let item_script = (chunks.len() > 1 && params.script.is_none())
+            .then(|| {
+                let mut probe = Buffer::new();
+                for c in text.chars() {
+                    probe.push(u32::from(map(c)), 0);
+                }
+                probe.guess_segment_properties();
+                probe.script()
+            })
+            .flatten();
         for c in &chunks {
             let r = (range.start + c.start)..(range.start + c.end);
             let (Some(pre), Some(piece), Some(post)) = (para.get(..r.start), para.get(r.clone()), para.get(r.end..)) else { continue };
-            let mut buf = UnicodeBuffer::new();
+            let mut buf = Buffer::new();
             buf.set_pre_context(pre);
             buf.set_post_context(post);
             for (i, c) in piece.char_indices() {
-                buf.add(map(c), (r.start + i) as u32);
+                buf.push(u32::from(map(c)), (r.start + i) as u32);
             }
             buf.guess_segment_properties();
             if let Some(s) = params.script.and_then(|t| Script::from_iso15924_tag(Tag::new(&t))) {
-                buf.set_script(s);
+                buf.set_script(Some(s));
             } else if let Some(s) = item_script {
-                buf.set_script(s);
+                buf.set_script(Some(s));
             }
             if let Some(l) =
                 params.language.or_else(|| params.script.and_then(crate::script::default_language)).and_then(|l| l.parse::<Language>().ok())
             {
-                buf.set_language(l);
+                buf.set_language(Some(l));
             }
             buf.set_direction(if params.rtl { Direction::RightToLeft } else { Direction::LeftToRight });
-            let gb = shaper.shape(buf, ShapeOptions::new().features(params.features));
             let budget = piece.chars().count().saturating_mul(MAX_GLYPHS_PER_CHAR);
-            if gb.len() > budget {
+            // harfrust 0.16 refuses a malformed font instead of shaping it with a fallback: lay
+            // such a piece out from the cmap, as for a font expanded past the budget.
+            if harfrust::shape(&shaper, &mut buf, ShapeOptions::new().features(params.features)).is_err() || buf.len() > budget {
                 // Font-controlled expansion past anything real text needs: keep it bounded.
                 pieces.push(cmap_glyphs(face, para, r, params.rtl, &map));
                 continue;
             }
             pieces.push(
-                gb.glyph_infos()
+                buf.glyph_infos()
                     .iter()
-                    .zip(gb.glyph_positions())
+                    .zip(buf.glyph_positions())
                     .map(|(info, pos)| ShapedGlyph {
                         gid: info.glyph_id,
                         cluster: info.cluster as usize,
@@ -107,10 +110,6 @@ pub fn shape_range(face: &FontFace, para: &str, range: Range<usize>, params: &Sh
                     .collect(),
             );
         }
-    });
-    if shaped.is_none() {
-        // No shaper for this face: one glyph per character from the cmap, in visual order.
-        return cmap_glyphs(face, para, range, params.rtl, &map);
     }
     // Each piece is in visual order; right to left, the later pieces come first.
     if params.rtl {

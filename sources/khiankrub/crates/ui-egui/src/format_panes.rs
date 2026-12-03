@@ -334,7 +334,7 @@ pub fn page(app: &mut WordApp, ui: &mut Ui) {
                 menu_button(ui, app, "columns", Some("Columns"), "Columns", true, "layout.columns", columns_items);
                 menu_button(ui, app, "breaks", Some("Breaks"), "Breaks", true, "layout.break", |ui, app| {
                     for (l, k) in [("Page", "page"), ("Column", "column"), ("Next Page", "nextPage"), ("Continuous", "continuous")] {
-                        mi(ui, app, l, "layout.break", json!({"kind": k}));
+                        crate::ribbon::pic_item(ui, app, l, None, &crate::ribbon::break_picture(k), "layout.break", json!({"kind": k}));
                     }
                 });
             });

@@ -1,4 +1,7 @@
-use super::{Icon, ShapeId, SlideApp, Ui, big, big_button, big_button_ex, enabled, json, menu_item, rows, run, small_button_ex, theme, widgets};
+use super::{
+    Icon, ShapeId, SlideApp, Ui, big, big_button, big_button_ex, enabled, json, menu_item, picture_menu_item, rows, run, small_button_ex, theme,
+    widgets,
+};
 
 pub fn arrange_menu(app: &mut SlideApp, ui: &mut Ui) {
     ui.label(egui::RichText::new(tl!("Order Objects")).font(theme::bold(12.0)));
@@ -19,10 +22,10 @@ pub fn arrange_menu(app: &mut SlideApp, ui: &mut Ui) {
     ui.label(egui::RichText::new(tl!("Position Objects")).font(theme::bold(12.0)));
     ui.menu_button(tl!("Align"), |ui| align_menu(app, ui));
     ui.menu_button(tl!("Rotate"), |ui| {
-        menu_item(app, ui, Icon::RotateRight, tl!("Rotate Right 90°"), "arrange.rotateRight", json!({}));
-        menu_item(app, ui, Icon::RotateLeft, tl!("Rotate Left 90°"), "arrange.rotateLeft", json!({}));
-        menu_item(app, ui, Icon::FlipV, tl!("Flip Vertical"), "arrange.flipVertical", json!({}));
-        menu_item(app, ui, Icon::FlipH, tl!("Flip Horizontal"), "arrange.flipHorizontal", json!({}));
+        picture_menu_item(app, ui, "pm_rotate_right", tl!("Rotate Right 90°"), "arrange.rotateRight", json!({}));
+        picture_menu_item(app, ui, "pm_rotate_left", tl!("Rotate Left 90°"), "arrange.rotateLeft", json!({}));
+        picture_menu_item(app, ui, "pm_flip_vertical", tl!("Flip Vertical"), "arrange.flipVertical", json!({}));
+        picture_menu_item(app, ui, "pm_flip_horizontal", tl!("Flip Horizontal"), "arrange.flipHorizontal", json!({}));
     });
     if ui.button(tl!("Selection Pane…")).clicked() {
         let _ = app.run("view.pane", json!({"pane": "selection"}));
@@ -111,10 +114,10 @@ pub(super) fn arrange_group(app: &mut SlideApp, ui: &mut Ui) {
             }
             if let Some(arrow) = arrow {
                 egui::Popup::menu(&arrow).show(|ui| {
-                    menu_item(app, ui, Icon::RotateRight, tl!("Rotate Right 90°"), "arrange.rotateRight", json!({}));
-                    menu_item(app, ui, Icon::RotateLeft, tl!("Rotate Left 90°"), "arrange.rotateLeft", json!({}));
-                    menu_item(app, ui, Icon::FlipV, tl!("Flip Vertical"), "arrange.flipVertical", json!({}));
-                    menu_item(app, ui, Icon::FlipH, tl!("Flip Horizontal"), "arrange.flipHorizontal", json!({}));
+                    picture_menu_item(app, ui, "pm_rotate_right", tl!("Rotate Right 90°"), "arrange.rotateRight", json!({}));
+                    picture_menu_item(app, ui, "pm_rotate_left", tl!("Rotate Left 90°"), "arrange.rotateLeft", json!({}));
+                    picture_menu_item(app, ui, "pm_flip_vertical", tl!("Flip Vertical"), "arrange.flipVertical", json!({}));
+                    picture_menu_item(app, ui, "pm_flip_horizontal", tl!("Flip Horizontal"), "arrange.flipHorizontal", json!({}));
                 });
             }
         });

@@ -26,6 +26,13 @@ list (author, source, license) is in ATTRIBUTION.md.
 - Sarabun (Copyright 2018 The Sarabun Project Authors) — SIL Open Font License 1.1. Only the outline of the letter ข
   is used, traced into the app icon (assets/app-icon/wordcraft.svg); the font itself is not bundled.
   See assets/app-icon/OFL-Sarabun.txt.
+- Lomaputta (โลมาบุตร), the interface font on Windows, Linux and the web (not the macOS app) —
+  by wd, thaitux.info (https://www.thaitux.info/node/582), a hinted version of Loma designed by
+  Sirichai Lerdvorawut, Copyright (c) NECTEC 2003, modified under the GNU GPL by TLWG. GNU General
+  Public License version 2 or later, with the font exception. Not in this repository: the web
+  bundle (packaging/web/lomaputta-fonts.json) and the KrubOffice desktop packages ship
+  Lomaputta.ttf and Lomaputta-Bold.ttf unmodified with LICENSE-Lomaputta.txt, GPL-2.0.txt and the
+  corresponding source (Lomaputta-src-20100602.tar.gz). The apps credit it in Help › About › Licences.
 - Japanese fonts (craft-fonts): builds made with craft-fonts (CRAFT_FONTS_DIR; all official
   releases) embed the fonts listed in
   https://github.com/storytold/craft-fonts/blob/main/ATTRIBUTION.md (BIZ UDPGothic, BIZ UDMincho,

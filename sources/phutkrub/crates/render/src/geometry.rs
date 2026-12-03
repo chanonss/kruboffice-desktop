@@ -197,7 +197,11 @@ pub(crate) fn scale_of(m: Affine) -> f64 {
 }
 
 pub(crate) fn blur(sigma: f64) -> Filter {
-    Filter::from_primitive(FilterPrimitive::GaussianBlur { std_deviation: sigma.clamp(0.0, 500.0) as f32, edge_mode: EdgeMode::None })
+    Filter::from_primitive(FilterPrimitive::GaussianBlur {
+        std_deviation_x: sigma.clamp(0.0, 500.0) as f32,
+        std_deviation_y: sigma.clamp(0.0, 500.0) as f32,
+        edge_mode: EdgeMode::None,
+    })
 }
 
 /// The widest a shape may reach on screen, in pixels, and still be drawn: ten thousand screens

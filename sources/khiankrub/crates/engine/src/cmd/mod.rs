@@ -181,7 +181,7 @@ pub fn insert_point(s: &mut Session) -> Result<Pos, CmdError> {
 
 /// A revision record for the current author.
 pub fn new_revision(s: &mut Session, kind: RevisionKind) -> u32 {
-    let date = now_iso();
+    let date = revision_date();
     // Never one end of a move, nor the deletion a cut may still turn into one.
     let held = s.pending_move.as_ref().map(|m| m.rev);
     if let Some((i, _)) = s
@@ -458,6 +458,18 @@ pub fn now_iso() -> String {
     iso_from_unix_secs(now_unix())
 }
 
+/// The date a tracked change made now is stamped with: the local wall-clock time with a `Z`, as
+/// Word writes and reads `w:date`. A UTC stamp showed in Word 7 hours early in Thailand
+/// (upstream WordCraft #6851). Comments keep their UTC dates.
+pub fn revision_date() -> String {
+    word_date(now_unix(), local_utc_offset())
+}
+
+/// [`revision_date`] for the instant `unix` in a zone `offset_secs` east of UTC.
+pub fn word_date(unix: u64, offset_secs: i64) -> String {
+    iso_from_unix_secs(unix.saturating_add_signed(offset_secs.clamp(-26 * 3600, 26 * 3600)))
+}
+
 /// The computer's offset from UTC now, seconds (east positive: +25200 in Thailand). 0 when the
 /// time zone can't be read.
 pub fn local_utc_offset() -> i64 {
@@ -562,6 +574,20 @@ mod local_time_tests {
         assert_eq!(crate::cmd::insert::format_date_parts("dddd", 2026, 11, 5, (6, 30, 0), bangkok), "Thursday");
         let _ = super::local_day(u64::MAX, i64::MAX);
         let _ = super::local_day(0, i64::MIN);
+    }
+
+    /// Word writes and reads a tracked change's `w:date` as local wall-clock time with a `Z`, so a
+    /// change made at 01:30 UTC in Thailand is dated 08:30 (upstream WordCraft #6851).
+    #[test]
+    fn tracked_changes_are_dated_in_local_time() {
+        let unix = 1_796_175_000; // 2026-12-02T01:30:00Z
+        assert_eq!(super::iso_from_unix_secs(unix), "2026-12-02T01:30:00Z");
+        assert_eq!(super::word_date(unix, 7 * 3600), "2026-12-02T08:30:00Z");
+        assert_eq!(super::word_date(unix, 0), "2026-12-02T01:30:00Z");
+        // West of UTC the date can go back a day; a hostile offset is held to ±26 hours.
+        assert_eq!(super::word_date(unix, -5 * 3600), "2026-12-01T20:30:00Z");
+        let _ = super::word_date(u64::MAX, i64::MAX);
+        let _ = super::word_date(0, i64::MIN);
     }
 
     /// The local clock is the UTC clock moved by the computer's offset, without a zone letter, and

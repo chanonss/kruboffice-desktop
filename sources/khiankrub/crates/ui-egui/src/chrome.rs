@@ -335,11 +335,10 @@ pub(crate) fn bar_right(app: &mut WordApp, ui: &mut Ui) -> f32 {
         // Accent colours (owner, 2026-11-25: style A), as the same icons elsewhere.
         krub_icons::tabler_colour::with_colour(&ui.ctx().clone(), true, || user_menu(ui, app));
     });
-    // UI experiment: the right panel's button, left of the user icon.
+    // UI experiment: the button for the panel on the right, left of the user icon.
     ui.add_space(4.0);
     if crate::panes::panel_toggle(ui, app, true) {
-        let ctx = ui.ctx().clone();
-        crate::panes::set_right_collapsed(&ctx, !crate::panes::right_collapsed(&ctx));
+        crate::panes::toggle_side(app, &ui.ctx().clone(), true);
     }
     ui.min_rect().min.x
 }

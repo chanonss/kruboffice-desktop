@@ -297,7 +297,69 @@ pub fn font_definitions_for(lang: crate::i18n::Lang, extra: &[std::sync::Arc<dec
     // The computer's own interface font goes in front of the Thai face too.
     apply_system_ui_fonts(&mut defs, deckcraft_fonts::FontDb::global());
     apply_linux_sarabun_ui(&mut defs);
+    apply_ui_font(&mut defs, deckcraft_fonts::FontDb::global());
     defs
+}
+
+/// The interface font (owner, 2026-11-29): Lomaputta (โลมาบุตร), a hinted TLWG Loma by
+/// thaitux.info under GPL-2+ with the font exception. It draws the whole interface, Thai and
+/// Latin, on Windows, Linux and the web; the macOS app keeps the system font ([`USES_UI_FONT`]).
+/// Slide fonts are untouched. Characters it lacks (€, CJK, symbols) fall through to the faces
+/// behind it.
+pub const UI_FONT: &str = "Lomaputta";
+
+/// Whether this build draws its interface in [`UI_FONT`]: everywhere but the macOS app, which uses
+/// the system font (SF and Thonburi) (owner, 2026-11-29). The web uses it on a Mac too.
+pub const USES_UI_FONT: bool = !cfg!(all(target_os = "macos", not(target_arch = "wasm32")));
+
+/// The credit line for [`UI_FONT`] (About › Licences), in English; translated in `th.tsv`.
+pub const UI_FONT_CREDIT: &str = "Interface font: Lomaputta (โลมาบุตร) by wd, thaitux.info, based on Loma by Sirichai Lerdvorawut, © NECTEC 2003, modified by TLWG. GNU GPL 2 or later, with the font exception.";
+
+/// Where [`UI_FONT`] comes from.
+pub const UI_FONT_URL: &str = "https://www.thaitux.info/node/582";
+
+/// [`UI_FONT`]'s files: regular, and bold for the bold family.
+#[cfg(not(target_arch = "wasm32"))]
+const UI_FONT_FILES: (&str, &str) = ("Lomaputta.ttf", "Lomaputta-Bold.ttf");
+
+/// Leads the interface families with [`UI_FONT`]: from the `fonts` folder next to the program
+/// (Windows, Linux), else a loaded or installed face (the web loads it at startup). Without it
+/// the interface keeps the faces chosen before.
+fn apply_ui_font(defs: &mut FontDefinitions, db: &deckcraft_fonts::FontDb) {
+    if cfg!(test) || !USES_UI_FONT {
+        return;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(dir) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|d| d.join("fonts")))
+        && lead_with_bundled_faces(defs, &dir, UI_FONT_FILES, "krubui-font")
+    {
+        return;
+    }
+    apply_ui_font_from_db(defs, db);
+}
+
+/// [`apply_ui_font`] with the faces of `db`. Returns whether the regular face was added.
+fn apply_ui_font_from_db(defs: &mut FontDefinitions, db: &deckcraft_fonts::FontDb) -> bool {
+    if !db.has_family(UI_FONT) {
+        return false;
+    }
+    let usable = |face: &std::sync::Arc<deckcraft_fonts::FontFace>| face.family.eq_ignore_ascii_case(UI_FONT) && face.covers('ก') && face.covers('A');
+    let regular = db.face(UI_FONT, "Regular");
+    if !usable(&regular) {
+        return false;
+    }
+    let bold = Some(db.face(UI_FONT, "Bold")).filter(usable).unwrap_or_else(|| regular.clone());
+    for (face, family) in [(&regular, FontFamily::Proportional), (&bold, FontFamily::Name("bold".into()))] {
+        let name = format!("krubui-font {} {}", face.style, face.id());
+        let mut data = FontData::from_owned(face.data().to_vec());
+        data.index = face.index();
+        defs.font_data.insert(name.clone(), std::sync::Arc::new(data));
+        if let Some(chain) = defs.families.get_mut(&family) {
+            chain.retain(|n| n != &name);
+            chain.insert(0, name);
+        }
+    }
+    true
 }
 
 /// On Linux the whole interface (Latin and Thai) is drawn in Sarabun from the `fonts` folder
@@ -321,6 +383,12 @@ const MAX_BUNDLED_UI_FACE_BYTES: u64 = 4 << 20;
 /// Puts `Sarabun-Regular.ttf` (and `Sarabun-SemiBold.ttf` for the bold family) from `dir` in
 /// front of the interface families. Returns whether the regular face was added.
 fn apply_sarabun_ui_from(defs: &mut FontDefinitions, dir: &std::path::Path) -> bool {
+    lead_with_bundled_faces(defs, dir, ("Sarabun-Regular.ttf", "Sarabun-SemiBold.ttf"), "krubui-sarabun")
+}
+
+/// Puts the `files` (regular, then the face for the bold family) from `dir` in front of the
+/// interface families under `key` and `{key}-semibold`. Returns whether the regular face was added.
+fn lead_with_bundled_faces(defs: &mut FontDefinitions, dir: &std::path::Path, files: (&str, &str), key: &str) -> bool {
     let read = |file: &str| -> Option<Vec<u8>> {
         let path = dir.join(file);
         let meta = std::fs::metadata(&path).ok()?;
@@ -333,8 +401,8 @@ fn apply_sarabun_ui_from(defs: &mut FontDefinitions, dir: &std::path::Path) -> b
         let face = skrifa::FontRef::new(&bytes).ok()?;
         face.charmap().map('ก').is_some().then_some(bytes)
     };
-    let Some(regular) = read("Sarabun-Regular.ttf") else { return false };
-    let bold = read("Sarabun-SemiBold.ttf");
+    let Some(regular) = read(files.0) else { return false };
+    let bold = read(files.1);
     let mut put = |key: &str, bytes: Vec<u8>, family: FontFamily| {
         defs.font_data.insert(key.into(), std::sync::Arc::new(FontData::from_owned(bytes)));
         if let Some(chain) = defs.families.get_mut(&family) {
@@ -343,8 +411,8 @@ fn apply_sarabun_ui_from(defs: &mut FontDefinitions, dir: &std::path::Path) -> b
         }
     };
     let bold_bytes = bold.unwrap_or_else(|| regular.clone());
-    put("krubui-sarabun", regular, FontFamily::Proportional);
-    put("krubui-sarabun-semibold", bold_bytes, FontFamily::Name("bold".into()));
+    put(key, regular, FontFamily::Proportional);
+    put(&format!("{key}-semibold"), bold_bytes, FontFamily::Name("bold".into()));
     true
 }
 
@@ -536,6 +604,27 @@ pub fn to_color32(c: deckcraft_color::Rgba) -> Color32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_interface_font_leads_only_when_it_is_there() {
+        // No such family: nothing changes.
+        let mut defs = font_definitions(&[]);
+        let before = defs.families.clone();
+        assert!(!apply_ui_font_from_db(&mut defs, &deckcraft_fonts::FontDb::with_font_dirs(vec![])));
+        assert_eq!(defs.families, before);
+        // Its files beside the program (a Thai face standing in) lead both interface families.
+        let dir = std::env::temp_dir().join(format!("deckcraft-ui-font-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(std::fs::create_dir_all(&dir).is_ok());
+        if let Some(thai) = deckcraft_fonts::CRAFT_FONTS.iter().find(|f| f.scripts.contains(&"Thai")) {
+            assert!(std::fs::write(dir.join(UI_FONT_FILES.0), thai.bytes).is_ok());
+            assert!(lead_with_bundled_faces(&mut defs, &dir, UI_FONT_FILES, "krubui-font"));
+            let lead = |f: FontFamily| defs.families.get(&f).and_then(|c| c.first().cloned()).unwrap_or_default();
+            assert_eq!(lead(FontFamily::Proportional), "krubui-font");
+            assert_eq!(lead(FontFamily::Name("bold".into())), "krubui-font-semibold");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn the_bundled_sarabun_leads_the_interface_only_when_it_draws_thai() {

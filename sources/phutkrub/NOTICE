@@ -20,6 +20,13 @@ list (author, source, license) is in ATTRIBUTION.md.
 - Ubuntu Light (via the epaint_default_fonts crate) — Ubuntu Font Licence 1.0.
 - Hack, Noto Emoji and the egui emoji icon font (via epaint_default_fonts) — MIT, Bitstream Vera,
   OFL-1.1.
+- Lomaputta (โลมาบุตร), the interface font on Windows, Linux and the web (not the macOS app) — by wd,
+  thaitux.info (https://www.thaitux.info/node/582), a hinted version of Loma designed by Sirichai
+  Lerdvorawut, Copyright (c) NECTEC 2003, modified under the GNU GPL by TLWG. GNU General Public
+  License version 2 or later, with the font exception. Not in this repository: the web site and the
+  KrubOffice desktop packages ship Lomaputta.ttf and Lomaputta-Bold.ttf unmodified with
+  LICENSE-Lomaputta.txt, the GPL text and the corresponding source (Lomaputta-src-20100602.tar.gz).
+  The app credits it in Help › About › Licences.
 - Builds made with craft-fonts (CRAFT_FONTS_DIR; all official releases) embed the fonts listed in
   ATTRIBUTION.md (Inter, Carlito, Caladea, Liberation, Montserrat, Lato, Open Sans, Roboto,
   Merriweather, Playfair Display, Poppins, Nunito Sans, BIZ UD, Shippori Mincho, Noto Sans

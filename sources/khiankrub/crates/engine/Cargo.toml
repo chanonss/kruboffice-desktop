@@ -10,6 +10,7 @@ workspace = true
 
 [dependencies]
 krub-chart-format = { path = "../krub-chart-format" }
+krub-qr = { path = "../krub-qr" }
 wordcraft-geom = { workspace = true }
 wordcraft-doc = { workspace = true }
 wordcraft-fonts = { workspace = true }

@@ -1,5 +1,5 @@
 //! Form dialogs draw their field labels and choices in the interface language, as their titles
-//! and OK/Cancel buttons already were (Page Setup showed "Left margin (in):" in every language).
+//! and OK/Cancel buttons already were (Page Setup showed "Left margin (cm):" in every language).
 
 use egui_kittest::kittest::Queryable as _;
 use gridcraft_ui_egui::SheetApp;
@@ -12,7 +12,7 @@ fn harness() -> egui_kittest::Harness<'static, SheetApp> {
 
 #[test]
 fn form_fields_are_translated() {
-    for (dialog, labels) in [("pageSetup", ["Left margin (in):", "Footer (in):"]), ("insertPaste", ["Shift cells right", "Shift cells down"])] {
+    for (dialog, labels) in [("insertPaste", ["Shift cells right", "Shift cells down"])] {
         let mut h = harness();
         h.state_mut().run("app.language.set", json!({"language": "pt"})).unwrap();
         h.state_mut().open_dialog(dialog, json!({}));

@@ -762,11 +762,15 @@ impl Document {
             Block::Para(p) => {
                 let l = self.para_mut(pos.story, &left)?;
                 let keep = l.props.clone();
+                // Pasted at the start of a paragraph (an empty one, say), the first pasted
+                // paragraph is whole and keeps its own formatting (its list number, style), as in
+                // Word; pasted after text, it joins that paragraph and takes its formatting.
+                let starts_paragraph = l.is_empty();
                 let mut p2 = p;
                 let pprops = p2.props.clone();
                 p2.section = None;
                 l.append(p2);
-                l.props = if keep.is_empty() { pprops } else { keep };
+                l.props = if keep.is_empty() || starts_paragraph { pprops } else { keep };
             }
             t @ Block::Table(_) => {
                 self.insert_block(pos.story, &left.with_last(idx), t)?;

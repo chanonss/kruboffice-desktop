@@ -113,6 +113,7 @@ The gold **Report a problem** button beside Share opens a short form. The app fi
 |---|---|
 | เปิด แก้ไข และบันทึกไฟล์ Word (`.docx`) พร้อมส่งออก PDF | Open, edit and save Word documents (`.docx`), and export PDF |
 | เอกสารใหม่ใช้ TH Sarabun New 16 จุด พร้อมฟอนต์แห่งชาติ SIPA ครบ 13 ตระกูล และฟอนต์ TLWG 8 ตระกูล (Garuda, Kinnari, Laksaman, Loma, Norasi, Sawasdee, Umpush, Waree) ไม่ต้องติดตั้งเพิ่ม | New documents use TH Sarabun New, 16 pt; all 13 original SIPA national-font families and 8 TLWG families (Garuda, Kinnari, Laksaman, Loma, Norasi, Sawasdee, Umpush, Waree) are included, with no installation needed |
+| หน้าจอใช้ฟอนต์ Lomaputta (โลมาบุตร) ของคุณ wd แห่ง thaitux.info ซึ่งดัดแปลงจาก Loma ของ NECTEC และ TLWG บน Windows, Linux และเว็บ ส่วน macOS ใช้ฟอนต์ของระบบ | The interface uses Lomaputta (โลมาบุตร) by wd of thaitux.info, based on Loma by NECTEC and TLWG, on Windows, Linux and the web; macOS uses the system font |
 | ตัดคำไทย จัดข้อความแบบกระจายไทย และใช้เลขหรือตัวอักษรไทยในรายการ | Thai word breaking, Thai Distribution, and Thai list numbering |
 | จัดรูปแบบข้อความ ย่อหน้า สไตล์ หัวเรื่อง ตาราง และรูปภาพ | Format text, paragraphs, styles, headings, tables and pictures |
 | เมนูหลักภาษาไทยและภาษาอังกฤษ บางกล่องโต้ตอบยังเป็นภาษาอังกฤษ | Thai and English interface options; some dialogs remain in English |

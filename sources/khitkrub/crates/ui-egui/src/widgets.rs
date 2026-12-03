@@ -98,6 +98,18 @@ pub fn icon_menu_item(ui: &mut Ui, icon: Icon, label: &str, min_width: f32) -> R
     result.response
 }
 
+/// [`icon_menu_item`] with a picture from the shared set, by name (Page Layout › Margins).
+pub fn named_icon_menu_item(ui: &mut Ui, pic: &str, label: &str, min_width: f32) -> Response {
+    let atom = egui::IdSalt::new(("menu picture", pic));
+    let result =
+        egui::Button::new((egui::Atom::custom(atom, vec2(20.0, 18.0)), label)).frame_when_inactive(false).min_size(vec2(min_width, 22.0)).atom_ui(ui);
+    if let Some(rect) = result.rect(atom) {
+        let t = Tokens::of(ui);
+        krub_icons::paint_named(ui.painter(), rect.shrink(1.0), pic, t.text, false, false);
+    }
+    result.response
+}
+
 pub fn ribbon_icon_button(ui: &mut Ui, icon: Icon, color: Color32, tip: &str) -> Response {
     icon_button_sized(ui, icon, color, tip, vec2(SMALL_W, SMALL_H), SMALL_ICON)
 }

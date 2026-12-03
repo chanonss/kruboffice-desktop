@@ -60,9 +60,7 @@ pub(super) fn interact(app: &mut SheetApp, ui: &mut egui::Ui, resp: &egui::Respo
     let mods = ctx.input(|i| i.modifiers);
     // Hit-testing works in logical coordinates (see `Geo::rtl`).
     let pos = pointer.interact_pos().or(pointer.hover_pos()).map(|p| geo.mirror_pos(p));
-    let in_cells = pos.is_some_and(|p| geo.in_cells(p));
-    let in_col_header = pos.is_some_and(|p| p.y < geo.cells.top() && p.y >= geo.head_top() && p.x >= geo.cells.left());
-    let in_row_header = pos.is_some_and(|p| p.x < geo.cells.left() && p.x >= geo.head_left() && p.y >= geo.cells.top());
+    let (in_cells, in_col_header, in_row_header) = pos.map_or((false, false, false), |p| areas(geo, p));
     let in_corner = pos.is_some_and(|p| p.x < geo.cells.left() && p.y < geo.cells.top() && p.x >= geo.head_left() && p.y >= geo.head_top());
     // Insert › Controls places a control; a click works a form control (Ctrl or Cmd+click, or a
     // right-click, selects it instead).
@@ -384,6 +382,7 @@ fn handle_column_header_press(app: &mut SheetApp, input: &InteractionInput<'_>, 
         let range = if mods.shift { RangeRef::cols(sel.anchor.col.min(c), sel.anchor.col.max(c)) } else { RangeRef::cols(c, c) };
         note_selecting_press(app);
         select_ranges(app, range, mods.command, CellRef::new(geo.row_at(sh, geo.cells.top() + 1.0), c));
+        app.grid.header_add = (mods.command && !mods.shift).then(|| header_add_base(app, range));
         app.grid.drag = Drag::Cols(if mods.shift { sel.anchor.col } else { c });
     }
 }
@@ -406,6 +405,7 @@ fn handle_row_header_press(app: &mut SheetApp, input: &InteractionInput<'_>, p: 
         let range = if mods.shift { RangeRef::rows(sel.anchor.row.min(r), sel.anchor.row.max(r)) } else { RangeRef::rows(r, r) };
         note_selecting_press(app);
         select_ranges(app, range, mods.command, CellRef::new(r, geo.col_at(sh, geo.cells.left() + 1.0)));
+        app.grid.header_add = (mods.command && !mods.shift).then(|| header_add_base(app, range));
         app.grid.drag = Drag::Rows(if mods.shift { sel.anchor.row } else { r });
     }
 }
@@ -422,6 +422,12 @@ fn handle_press(app: &mut SheetApp, input: &InteractionInput<'_>) {
 
     // Where the press began (a drag is only recognised after the pointer has moved).
     let Some(p) = pointer.map(|p| geo.mirror_pos(p)).or(pos) else { return };
+    // A right press that became a drag neither selects nor drags anything (only the fill
+    // handle has a right-drag): its release opens the context menu for the press point.
+    if resp.drag_started_by(egui::PointerButton::Secondary) && !on_handle(p) {
+        app.grid.right_press = Some(p);
+        return;
+    }
     // The outline band's − / + and level buttons act on release, like buttons.
     if let Some(action) = crate::outline::hit(geo, sh, p) {
         if primary_clicked {
@@ -626,16 +632,30 @@ fn object_under(app: &SheetApp, geo: &Geo, sh: &Sheet, p: Pos2) -> Option<(ObjRe
         .or_else(|| crate::chartview::hit(app, geo, sh, p).map(|(o, r)| (o, r, None)))
 }
 
+/// Whether `p` (logical coordinates) lies over the cells, the column headers or the row headers.
+fn areas(geo: &Geo, p: Pos2) -> (bool, bool, bool) {
+    (
+        geo.in_cells(p),
+        p.y < geo.cells.top() && p.y >= geo.head_top() && p.x >= geo.cells.left(),
+        p.x < geo.cells.left() && p.x >= geo.head_left() && p.y >= geo.cells.top(),
+    )
+}
+
 fn handle_context_menu_and_keyboard(app: &mut SheetApp, input: &InteractionInput<'_>) {
     let (geo, sh, sel, pos) = (input.geo, input.sheet, &input.selection, input.position);
     let resp = input.response;
     let primary_clicked = input.primary_clicked;
-    let (in_cells, in_col_header, in_row_header) = (input.in_cells, input.in_column_header, input.in_row_header);
     let ctx = input.context.clone();
+    // A right press egui turned into a drag (held a little long, or the hand moved a few pixels,
+    // as happens on touchpads) still opens the menu on release, for what was under the press,
+    // like Excel; egui only reports a quick, still press as a click.
+    let right_drag = if resp.drag_stopped_by(egui::PointerButton::Secondary) { app.grid.right_press.take() } else { None };
+    if !resp.dragged() && !resp.drag_stopped() {
+        app.grid.right_press = None;
+    }
     // Right-click: context menu.
-    if resp.secondary_clicked()
-        && let Some(p) = pos
-    {
+    if let Some(p) = if resp.secondary_clicked() { pos } else { right_drag } {
+        let (in_cells, in_col_header, in_row_header) = areas(geo, p);
         if in_cells && !sel.contains(geo.cell_at(sh, p)) {
             let _ = app.session.run("selection.set", json!({"cell": geo.cell_at(sh, p).a1()}));
         }
@@ -730,14 +750,12 @@ fn handle_dragging(app: &mut SheetApp, input: &InteractionInput<'_>) {
             }
             Drag::Rows(anchor) => {
                 let r = geo.row_at(sh, p.y);
-                let _ =
-                    app.session.run("selection.set", json!({"range": RangeRef::rows(anchor.min(r), anchor.max(r)).a1(), "active": sel.active.a1()}));
+                sweep_headers(app, RangeRef::rows(anchor.min(r), anchor.max(r)), r == anchor, sel.active);
                 scroll_by(app, vec2(0.0, auto.y));
             }
             Drag::Cols(anchor) => {
                 let c = geo.col_at(sh, p.x);
-                let _ =
-                    app.session.run("selection.set", json!({"range": RangeRef::cols(anchor.min(c), anchor.max(c)).a1(), "active": sel.active.a1()}));
+                sweep_headers(app, RangeRef::cols(anchor.min(c), anchor.max(c)), c == anchor, sel.active);
                 scroll_by(app, vec2(auto.x, 0.0));
             }
             drag @ (Drag::PointRows(_) | Drag::PointCols(_)) => {
@@ -1032,6 +1050,39 @@ fn select_to_pointer(app: &mut SheetApp, geo: &Geo, sh: &Sheet, wb: &Workbook, p
             d.selection.anchor = anchor;
         }
     }
+}
+
+/// After a Ctrl (Cmd on macOS) press on a header: the areas the drag keeps (the selection without
+/// the pressed line) and whether the press took that line out (it was already selected).
+fn header_add_base(app: &SheetApp, pressed: RangeRef) -> (Vec<String>, bool) {
+    let pressed = pressed.a1();
+    let mut keep: Vec<String> = app.session.active().map(|d| d.selection.ranges.iter().map(|r| r.a1()).collect()).unwrap_or_default();
+    let removed = !keep.contains(&pressed);
+    if let Some(i) = keep.iter().rposition(|r| *r == pressed) {
+        keep.remove(i);
+    }
+    (keep, removed)
+}
+
+/// A drag over the row or column headers: the swept lines become the selection, or, when the
+/// drag began with Ctrl (Cmd on macOS), join the areas already selected, as in Excel. A Ctrl
+/// press that took its line out adds nothing until the pointer leaves that line.
+fn sweep_headers(app: &mut SheetApp, swept: RangeRef, on_anchor: bool, active: CellRef) {
+    let (mut ranges, with_swept, adding) = match &app.grid.header_add {
+        Some((keep, removed)) => (keep.clone(), !(*removed && on_anchor), true),
+        None => (Vec::new(), true, false),
+    };
+    if with_swept {
+        ranges.push(swept.a1());
+    }
+    // While adding, the active cell stays only in the swept lines; otherwise `selection.set` puts
+    // it at the start of the last area.
+    let params = if !adding || (with_swept && swept.contains(active)) {
+        json!({"range": ranges.join(","), "active": active.a1()})
+    } else {
+        json!({"range": ranges.join(",")})
+    };
+    let _ = app.session.run("selection.set", params);
 }
 
 /// A drag size in points: NaN or negative becomes 0 (a hidden line).

@@ -19,7 +19,7 @@ kept for a Thai-speaking audience. KhitKrub is not an ArtCraft product, and it i
 </p>
 
 - **เมนูภาษาไทย · Thai interface**, written from the plain meaning of the English labels (clean room: no Microsoft localisation is consulted). The web app opens in Thai and remembers a switch to English.
-- **ฟอนต์ไทย · Thai fonts**: Sarabun for the interface, TH Sarabun New draws Thai letters in cells (SIL OFL 1.1 and GPL with the font exception; the files are loaded from the site, never committed). New workbooks keep GridCraft's default font (Calibri 11 pt).
+- **ฟอนต์ไทย · Thai fonts**: the interface uses Lomaputta (โลมาบุตร) by wd of thaitux.info, based on Loma by NECTEC and TLWG, on Windows, Linux and the web (macOS uses the system font); Sarabun backs up Thai in the interface, TH Sarabun New draws Thai letters in cells (SIL OFL 1.1 and GPL with the font exception; the files are loaded from the site, never committed). New workbooks keep GridCraft's default font (Calibri 11 pt).
 - **ธีม · Theme**: a teal band with gold highlights and a white active tab, as in the app's icon (a glass gold ค on teal), in light and dark.
 - **หน้าเริ่มต้นและฉบับร่างในอุปกรณ์นี้ · Start screen and drafts on this device**: new workbooks and samples open in new tabs, and a workbook not yet saved as a file or to Google Drive is kept as a draft in the browser (not uploaded): the title bar says "(draft) — Saved on this device", the tab closes without asking, and the start screen lists it as "Name (draft)".
 - **ไอคอนชุดใหม่ · New icons**: the shared KrubOffice icon set (also in KhianKrub and PhutKrub) and KhianKrub's larger, centred ribbon on every tab. Icons inserted into a workbook keep their original artwork.

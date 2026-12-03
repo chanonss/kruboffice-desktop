@@ -119,6 +119,9 @@ fn ui_shortcut(key: Key, m: Modifiers) -> Option<(&'static str, Value)> {
 
 /// Find and run the command bound to this key. Returns true if handled.
 fn dispatch(app: &mut WordApp, key: Key, m: Modifiers) -> bool {
+    if browser_clipboard_key(app, key, m) {
+        return false;
+    }
     if let Some((id, params)) = ui_shortcut(key, m) {
         let _ = app.run(id, params);
         return true;
@@ -138,6 +141,14 @@ fn dispatch(app: &mut WordApp, key: Key, m: Modifiers) -> bool {
         return true;
     }
     false
+}
+
+/// Web: Ctrl/⌘ + C, X or V, which reach the app as the browser's copy, cut and paste events
+/// (`Event::Copy`, `Event::Cut`, `Event::Paste`). Running them from the key press as well read the
+/// clipboard a second time and sometimes pasted twice (owner, 2026-12-02). The web is the host
+/// that reads the clipboard asynchronously.
+fn browser_clipboard_key(app: &WordApp, key: Key, m: Modifiers) -> bool {
+    app.services.read_clipboard_async.is_some() && m.command && !m.shift && !m.alt && matches!(key, Key::C | Key::X | Key::V)
 }
 
 /// Web: whether the browser's own action for this key press is cancelled because it is one of
@@ -345,6 +356,8 @@ pub fn canvas_events(app: &mut WordApp, ctx: &egui::Context) {
             egui::Event::Ime(egui::ImeEvent::Commit(text)) => {
                 app.canvas.ime_preedit.clear();
                 if !text.is_empty() {
+                    // Typing with a shape or text box selected types into it.
+                    crate::objects::enter_text_box(app);
                     let _ = app.run("text.insert", json!({"text": text}));
                 }
             }
@@ -598,8 +611,10 @@ pub fn global_shortcuts(app: &mut WordApp, ctx: &egui::Context) {
     }
     let events = ctx.input(|i| i.events.clone());
     // A Mod+key press this frame, which runs its command itself (below).
-    let pressed =
-        |k: Key| events.iter().any(|e| matches!(e, egui::Event::Key { key, pressed: true, modifiers, .. } if *key == k && modifiers.command));
+    // (On the web plain Ctrl/⌘ + C, X, V run nothing themselves: the events do, [`browser_clipboard_key`].)
+    let pressed = |k: Key| {
+        events.iter().any(|e| matches!(e, egui::Event::Key { key, pressed: true, modifiers, .. } if *key == k && modifiers.command && !browser_clipboard_key(app, k, *modifiers)))
+    };
     let (copy_key, cut_key, paste_key) = (pressed(Key::C), pressed(Key::X), pressed(Key::V));
     for e in events.iter().cloned() {
         match e {
@@ -726,6 +741,45 @@ mod tests {
         h.event(Event::Cut);
         h.step();
         assert!(body(&h).trim().is_empty(), "cut: {:?}", body(&h));
+    }
+
+    /// Web (owner, 2026-12-02): ⌘V pasted twice now and then. The browser's paste event pastes;
+    /// the key press read the clipboard again on its own, and pasted too when that read came back
+    /// before the first paste moved the caret.
+    #[test]
+    fn a_web_paste_key_pastes_once() {
+        use egui::Event;
+        let services = crate::Services {
+            read_clipboard_async: Some(Box::new(|| {
+                let (tx, rx) = std::sync::mpsc::channel();
+                let _ = tx.send(Ok(json!({"text": "x"})));
+                rx
+            })),
+            ..Default::default()
+        };
+        let a = WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::from_text("ab")), services);
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_ui_state(
+            |ui, app: &mut WordApp| {
+                let ctx = ui.ctx().clone();
+                app.logic(&ctx);
+                app.ui(ui);
+            },
+            a,
+        );
+        h.run_steps(4);
+        let body = |h: &egui_kittest::Harness<WordApp>| h.state().session.doc.plain_text(wordcraft_doc::StoryRef::Body);
+        let cmd = Modifiers { mac_cmd: true, command: true, ..Default::default() };
+        for focused in [true, false] {
+            h.state_mut().run("caret.docEnd", json!({})).unwrap();
+            h.state_mut().canvas.want_focus = focused;
+            h.run_steps(2);
+            let before = body(&h).trim_end().to_string();
+            h.event(Event::Key { key: Key::V, physical_key: Some(Key::V), pressed: true, repeat: false, modifiers: cmd });
+            h.event(Event::Paste("x".into()));
+            h.run_steps(3);
+            assert_eq!(body(&h).trim_end(), format!("{before}x"), "focused: {focused}");
+            assert!(h.state().pending_clipboard.is_none());
+        }
     }
 
     #[test]

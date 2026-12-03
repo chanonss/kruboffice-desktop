@@ -15,9 +15,11 @@ pub fn show(app: &mut WordApp, ui: &mut Ui) {
     // run the full height under the bar.
     left_panel(app, ui);
     right_dock(app, ui);
+    // Clipboard and the SmartArt Text Pane sit beside Navigation, on its side.
+    let nav_right = app.ui.panels_swapped;
     // SmartArt Design › Text Pane, while a SmartArt graphic WordCraft can edit is selected.
     if app.session.view.smart_art_pane && wordcraft_engine::cmd::smart_art::selected_smart_art(&app.session).is_some() {
-        side_pane(ui, "smart_art_pane", false, |ui| {
+        side_pane(ui, "smart_art_pane", nav_right, |ui| {
             if header(ui, "Text Pane") {
                 let _ = app.run("smartArt.textPane", json!({"value": false}));
                 return;
@@ -26,7 +28,7 @@ pub fn show(app: &mut WordApp, ui: &mut Ui) {
         });
     }
     if app.session.view.clipboard_pane {
-        side_pane(ui, "clipboard_pane", false, |ui| clipboard(app, ui));
+        side_pane(ui, "clipboard_pane", nav_right, |ui| clipboard(app, ui));
     }
 }
 
@@ -83,14 +85,15 @@ pub fn right_active(ctx: &egui::Context) -> Option<&'static str> {
     ctx.data(|d| d.get_temp::<Option<&'static str>>(egui::Id::new("right_dock_active"))).flatten()
 }
 
-/// Whether the right panel is hidden (remembered between sessions).
+/// Whether the right panel is hidden. At launch File › Options › Show at start sets it (SIDE.2).
 const COLLAPSED: &str = "krub_side_dock_collapsed";
 
 /// The object panes, which open by themselves while their object is selected.
 const OBJECT_PANES: [&str; 6] = ["headerFooter", "table", "picture", "smartArt", "shape", "chart"];
 
-/// Whether the right panel is hidden: as last chosen, or until then, hidden on a narrow window
-/// (a phone, a small browser tab).
+/// Whether the right panel is hidden: as last chosen (at launch, as Show at start says), or until then shown (owner, 2026-11-29:
+/// the right panel appears by default), except on a narrow window (a phone, a small browser
+/// tab) where it would cover the page and the status bar.
 pub fn right_collapsed(ctx: &egui::Context) -> bool {
     ctx.data_mut(|d| d.get_persisted::<bool>(egui::Id::new(COLLAPSED))).unwrap_or_else(|| ctx.content_rect().width() < 900.0)
 }
@@ -100,30 +103,58 @@ pub fn set_right_collapsed(ctx: &egui::Context, collapsed: bool) {
     ctx.data_mut(|d| d.insert_persisted(egui::Id::new(COLLAPSED), collapsed));
 }
 
-/// Whether the left navigation panel shows: View › Navigation Pane. Until the user chooses, it
-/// shows on a window wide enough for both panels and a page (1200 pt).
-pub fn left_shown(app: &mut WordApp, ctx: &egui::Context) -> bool {
-    let id = egui::Id::new("krub_left_panel_init");
-    if !ctx.data_mut(|d| d.get_persisted::<bool>(id)).unwrap_or(false) && ctx.content_rect().width() > 0.0 {
-        ctx.data_mut(|d| d.insert_persisted(id, true));
-        app.session.view.nav_pane = ctx.content_rect().width() >= 1200.0;
-    }
+/// Set the side panels as File › Options › General › Show at start says (SIDE.2): at launch, and
+/// when the setting changes. At launch a window under 900 pt wide starts with neither, so the
+/// page and the status bar have the room.
+pub(crate) fn show_at_start(app: &mut WordApp, ctx: &egui::Context) {
+    let narrow = ctx.content_rect().width() < 900.0;
+    show_panels(app, ctx, app.ui.startup_panels, narrow);
+}
+
+/// Show Navigation and the side panel as `which` says (neither on a `narrow` window).
+pub(crate) fn show_panels(app: &mut WordApp, ctx: &egui::Context, which: crate::StartupPanels, narrow: bool) {
+    let (nav, side) = which.shows();
+    app.session.view.nav_pane = nav && !narrow;
+    set_right_collapsed(ctx, !side || narrow);
+}
+
+/// Whether the left navigation panel shows: View › Navigation Pane. It starts closed (owner,
+/// 2026-11-29) and then follows the user's choice.
+pub fn left_shown(app: &mut WordApp, _ctx: &egui::Context) -> bool {
     app.session.view.nav_pane
 }
 
-/// Show or hide the left navigation panel as if the user had chosen (so the first frame's
-/// window-width default doesn't override it).
+/// Show or hide the left navigation panel as the user would.
 #[cfg(test)]
-pub(crate) fn set_left_shown(app: &mut WordApp, ctx: &egui::Context, shown: bool) {
-    ctx.data_mut(|d| d.insert_persisted(egui::Id::new("krub_left_panel_init"), true));
+pub(crate) fn set_left_shown(app: &mut WordApp, _ctx: &egui::Context, shown: bool) {
     app.session.view.nav_pane = shown;
 }
 
-/// The width of the document column's side panels now shown: (left, right).
+/// The width of the document column's side panels now shown: (left, right) on the screen.
 pub fn panel_widths(app: &WordApp, ctx: &egui::Context) -> (f32, f32) {
-    let left = if app.session.view.nav_pane { PANE_W } else { 0.0 };
-    let right = if right_collapsed(ctx) { 0.0 } else { PANE_W };
-    (left, right)
+    let nav = if app.session.view.nav_pane { PANE_W } else { 0.0 };
+    let dock = if right_collapsed(ctx) { 0.0 } else { PANE_W };
+    if app.ui.panels_swapped { (dock, nav) } else { (nav, dock) }
+}
+
+/// Whether the panel on the screen's `right` side is the side panel (the dock), not Navigation:
+/// File › Options › General › Side panels (SIDE.1).
+fn dock_on(app: &WordApp, right: bool) -> bool {
+    right != app.ui.panels_swapped
+}
+
+/// Whether the panel on the screen's `right` (or left) side shows.
+fn side_shown(app: &WordApp, ctx: &egui::Context, right: bool) -> bool {
+    if dock_on(app, right) { !right_collapsed(ctx) } else { app.session.view.nav_pane }
+}
+
+/// Show or hide the panel on the screen's `right` (or left) side, as its bar button does.
+pub(crate) fn toggle_side(app: &mut WordApp, ctx: &egui::Context, right: bool) {
+    if dock_on(app, right) {
+        set_right_collapsed(ctx, !right_collapsed(ctx));
+    } else {
+        app.session.view.nav_pane = !app.session.view.nav_pane;
+    }
 }
 
 /// The left navigation panel (UI experiment): the full height under the bar, the shared width.
@@ -133,7 +164,7 @@ fn left_panel(app: &mut WordApp, ui: &mut Ui) {
         return;
     }
     // Accent colours (owner, 2026-11-24: style A, side panels batch 1).
-    side_pane(ui, "left_nav", false, |ui| krub_icons::tabler_colour::with_colour(&ctx, true, || nav(app, ui)));
+    side_pane(ui, "left_nav", app.ui.panels_swapped, |ui| krub_icons::tabler_colour::with_colour(&ctx, true, || nav(app, ui)));
 }
 
 /// The pane the right panel picks by itself: Page on Design and Layout, otherwise the selected
@@ -186,7 +217,7 @@ fn right_dock(app: &mut WordApp, ui: &mut Ui) {
     }
     // Accent colours (owner, 2026-11-24/25: style A, side panels batches 1–3): everything the
     // right panel draws, its title row and menu included.
-    side_pane(ui, "right_dock", true, |ui| {
+    side_pane(ui, "right_dock", !app.ui.panels_swapped, |ui| {
         krub_icons::tabler_colour::with_colour(&ctx, true, || {
             title_row(app, ui, active, auto, &open);
             ui.data_mut(|d| d.insert_temp(egui::Id::new(IN_PANEL), true));
@@ -329,11 +360,13 @@ fn title_row(app: &mut WordApp, ui: &mut Ui, active: &'static str, auto: &'stati
     }
 }
 
-/// A side panel's show/hide button for the bar (original artwork): a window with its left or
-/// right panel marked off, filled while the panel shows. Returns whether it was clicked.
+/// The show/hide button for the panel on the screen's left or `right` side, for the bar
+/// (original artwork): a window with that side's panel marked off, filled while the panel shows.
+/// Its label names the panel there (Navigation or the side panel, as File › Options › General ›
+/// Side panels puts them). Returns whether it was clicked; [`toggle_side`] acts on it.
 pub(crate) fn panel_toggle(ui: &mut Ui, app: &WordApp, right: bool) -> bool {
     let t = Tokens::get(ui.ctx()).band();
-    let shown = if right { !right_collapsed(ui.ctx()) } else { app.session.view.nav_pane };
+    let shown = side_shown(app, ui.ctx(), right);
     let (r, resp) = ui.allocate_exact_size(vec2(28.0, 28.0), egui::Sense::click());
     if resp.hovered() {
         ui.painter().rect_filled(r, 5.0, t.hover);
@@ -351,7 +384,7 @@ pub(crate) fn panel_toggle(ui: &mut Ui, app: &WordApp, right: bool) -> bool {
     ui.painter().rect_stroke(window, 2.0, stroke, egui::StrokeKind::Middle);
     let edge = if right { 15.0 } else { 9.0 };
     ui.painter().line_segment([at(edge, 5.0), at(edge, 19.0)], stroke);
-    let label = match (right, shown) {
+    let label = match (dock_on(app, right), shown) {
         (false, true) => tl!("Hide Navigation Panel"),
         (false, false) => tl!("Show Navigation Panel"),
         (true, true) => tl!("Hide Side Panel"),

@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use deckcraft_color::Rgba;
 use kurbo::{Affine, BezPath, Point, Rect};
-use vello_cpu::{Pixmap, RenderContext, peniko};
+use vello_cpu::{RenderContext, peniko};
 
 use crate::light::Lighting;
 
@@ -168,7 +168,7 @@ pub fn draw(ctx: &mut RenderContext, bevel: &Bevel, fill: Option<Rgba>, path: &B
             data.push(px);
         }
     }
-    let pm = Arc::new(Pixmap::from_parts(data, pw as u16, ph as u16));
+    let pm = Arc::new(crate::images::premul_pixmap(&data, pw as u16, ph as u16));
     ctx.set_transform(m);
     ctx.set_paint(vello_cpu::Image {
         image: vello_cpu::ImageSource::Pixmap(pm),

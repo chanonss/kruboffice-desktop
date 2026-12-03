@@ -249,7 +249,7 @@ pub fn outline_menu(app: &mut SlideApp, ui: &mut Ui, sc: &deckcraft_color::Color
 }
 
 pub fn effects_menu(app: &mut SlideApp, ui: &mut Ui) {
-    ui.menu_button(tl!("Shadow"), |ui| {
+    crate::widgets::picture_submenu(ui, "pm_fx_shadow", tl!("Shadow"), |ui| {
         for (l, v) in [
             ("No Shadow", "none"),
             ("Outer", "outer"),
@@ -258,19 +258,20 @@ pub fn effects_menu(app: &mut SlideApp, ui: &mut Ui) {
             ("Inner", "inner"),
             ("Perspective", "perspective"),
         ] {
-            if ui.button(l).clicked() {
+            let pic = krub_icons::picture_menus::shadow_name(v).unwrap_or("pm_shadow_bottom_right");
+            if crate::widgets::named_icon_menu_item(ui, pic, l, true).clicked() {
                 run(app, "shape.effects", json!({"shadow": v}));
             }
         }
     });
-    ui.menu_button(tl!("Reflection"), |ui| {
+    crate::widgets::picture_submenu(ui, "pm_fx_reflection", tl!("Reflection"), |ui| {
         for (l, v) in [("No Reflection", "none"), ("Tight", "tight"), ("Half", "half"), ("Full", "full")] {
             if ui.button(l).clicked() {
                 run(app, "shape.effects", json!({"reflection": v}));
             }
         }
     });
-    ui.menu_button(tl!("Glow"), |ui| {
+    crate::widgets::picture_submenu(ui, "pm_fx_glow", tl!("Glow"), |ui| {
         if ui.button(tl!("No Glow")).clicked() {
             run(app, "shape.effects", json!({"glow": null}));
         }
@@ -280,14 +281,14 @@ pub fn effects_menu(app: &mut SlideApp, ui: &mut Ui) {
             }
         }
     });
-    ui.menu_button(tl!("Soft Edges"), |ui| {
+    crate::widgets::picture_submenu(ui, "pm_fx_soft_edges", tl!("Soft Edges"), |ui| {
         for r in [0.0, 1.0, 2.5, 5.0, 10.0, 25.0] {
             if ui.button(if r == 0.0 { "No Soft Edges".to_string() } else { format!("{r} pt") }).clicked() {
                 run(app, "shape.effects", json!({"softEdges": r}));
             }
         }
     });
-    ui.menu_button(tl!("Bevel"), |ui| {
+    crate::widgets::picture_submenu(ui, "pm_fx_bevel", tl!("Bevel"), |ui| {
         for b in [
             "none",
             "circle",

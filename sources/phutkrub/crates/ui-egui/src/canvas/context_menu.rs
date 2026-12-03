@@ -194,6 +194,11 @@ fn text_items(app: &mut SlideApp, ui: &mut egui::Ui) {
         app.dialog = Some(crate::dialogs::Dialog::new("hyperlink"));
         ui.close();
     }
+    // On a link: its QR code (QR.1).
+    if crate::dialogs::qr::link_at_selection(app).is_some() && ui.button(tl!("Make QR Code")).clicked() {
+        app.dialog = Some(crate::dialogs::qr::open(app));
+        ui.close();
+    }
     ui.separator();
     if ui.button(tl!("Format Shape…")).clicked() {
         let _ = app.run("view.pane", json!({"pane": "format"}));
@@ -253,6 +258,11 @@ fn shape_items(app: &mut SlideApp, ui: &mut egui::Ui) {
     }
     if ui.button(tl!("Link…")).clicked() {
         app.dialog = Some(crate::dialogs::Dialog::new("hyperlink"));
+        ui.close();
+    }
+    // On a link: its QR code (QR.1).
+    if crate::dialogs::qr::link_at_selection(app).is_some() && ui.button(tl!("Make QR Code")).clicked() {
+        app.dialog = Some(crate::dialogs::qr::open(app));
         ui.close();
     }
     if ui.button(tl!("Edit Alt Text…")).clicked() {

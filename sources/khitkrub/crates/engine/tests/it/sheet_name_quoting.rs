@@ -49,3 +49,18 @@ fn address_and_pivot_source_quote_a_sheet_named_like_a_cell() {
     let pivot = run(&mut s, "insert.pivotTable", json!({"rows": ["K"], "values": ["V"]}));
     assert_eq!(pivot["source"], json!("'A1'!$A$1:$B$3"));
 }
+
+#[test]
+fn a_thai_sheet_name_with_tone_marks_works_without_quotes() {
+    // ์ and the tone marks are combining marks: `=กุมภาพันธ์!A1` was refused as an unexpected character.
+    let mut s = Session::new();
+    s.new_workbook();
+    run(&mut s, "home.insertSheet", json!({"name": "กุมภาพันธ์"}));
+    run(&mut s, "cell.set", json!({"cell": "A1", "input": "5"}));
+    run(&mut s, "sheet.activate", json!({"sheet": "Sheet1"}));
+    run(&mut s, "cell.set", json!({"cell": "B1", "input": "=กุมภาพันธ์!A1*2"}));
+    let v = s.doc().unwrap().wb.active().unwrap().value(CellRef::parse("B1").unwrap());
+    assert_eq!(v, Value::Number(10.0));
+    // Stored quoted, as Excel writes such a name.
+    assert_eq!(formula(&s, "B1"), "'กุมภาพันธ์'!A1*2");
+}

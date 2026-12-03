@@ -145,6 +145,9 @@ struct Outline<'a> {
     indent: i64,
     pending_skip: usize,
     line: String,
+    /// The document's code page (`\ansicpg`), which `\'hh` bytes are in: Windows-1252 until it
+    /// names another single-byte one, such as 874 for Thai (upstream DeckCraft #2394).
+    code_page: u16,
     out: String,
 }
 
@@ -161,6 +164,7 @@ pub fn rtf_to_outline(rtf: &str) -> String {
         indent: 0,
         pending_skip: 0,
         line: String::new(),
+        code_page: 1252,
         out: String::new(),
     };
     p.run();
@@ -253,6 +257,12 @@ impl Outline<'_> {
             }
             "outlinelevel" => self.level = arg.map(|a| a.clamp(0, 9) as u32),
             "li" => self.indent = arg.unwrap_or(0),
+            // A code page read a byte at a time; any other (East Asian multibyte, unknown) keeps Windows-1252.
+            "ansicpg" => {
+                if let Some(cp) = arg.and_then(|a| u16::try_from(a).ok()).filter(|cp| craft_rtf::codepage::is_byte_code_page(*cp)) {
+                    self.code_page = cp;
+                }
+            }
             "tab" | "line" => self.line.push(' '),
             "uc" => self.st.uc = arg.unwrap_or(1).clamp(0, 8) as usize,
             "u" => self.unicode(arg.unwrap_or(0)),
@@ -288,7 +298,7 @@ impl Outline<'_> {
         }
     }
 
-    /// `\'hh`: one cp1252 byte.
+    /// `\'hh`: one byte in the document's code page.
     fn hex_escape(&mut self) {
         let hex =
             self.rtf.get(self.i + 1..self.i + 3).filter(|h| h.bytes().all(|b| b.is_ascii_hexdigit())).and_then(|h| u8::from_str_radix(h, 16).ok());
@@ -297,7 +307,7 @@ impl Outline<'_> {
             && let Some(h) = hex
             && h != 0
         {
-            self.line.push(craft_rtf::codepage::cp1252(h));
+            self.line.push(craft_rtf::codepage::code_page_byte(self.code_page, h));
         }
     }
 
@@ -541,6 +551,18 @@ mod tests {
     fn reads_word_style_rtf_by_indent_and_hex_escapes() {
         let rtf = r"{\rtf1\ansi{\fonttbl{\f0 Arial;}}{\*\generator X;}\pard\b Title one\b0\par\pard\li720 Point \'93a\'94\par\pard\li1440 Sub\par}";
         assert_eq!(rtf_to_outline(rtf), "Title one\n\t\tPoint “a”\n\t\t\t\tSub\n");
+    }
+
+    /// A Thai Word writes `\ansicpg874` and Thai letters as `\'hh` bytes of Windows-874; they were
+    /// read as Windows-1252 (upstream DeckCraft #2394). `\ansicpg1252`, no `\ansicpg` and a
+    /// multibyte page all stay Windows-1252.
+    #[test]
+    fn hex_escapes_decode_in_the_code_page_ansicpg_names() {
+        let thai = r"{\rtf1\ansi\ansicpg874\pard \'ca\'c7\'d1\'ca\'b4\'d5\par\pard\li720 \'e2\'c5\'a1\par}";
+        assert_eq!(rtf_to_outline(thai), "สวัสดี\n\t\tโลก\n");
+        assert_eq!(rtf_to_outline(r"{\rtf1\ansi\ansicpg1252\pard Caf\'e9\par}"), "Café\n");
+        assert_eq!(rtf_to_outline(r"{\rtf1\ansi\pard Caf\'e9\par}"), "Café\n");
+        assert_eq!(rtf_to_outline(r"{\rtf1\ansi\ansicpg932\pard Caf\'e9\par}"), "Café\n");
     }
 
     /// Word writes a list item's bullet as `{\\listtext\\pard\\plain …\\'b7\\tab}` (older writers:

@@ -178,6 +178,11 @@ fn has_content(d: &Document) -> bool {
 /// [`MAX_PASTE_BYTES`], or it holds nothing to paste (the caller pastes the text then).
 pub fn rich_fragment(s: &mut Session, v: &Value) -> Option<Fragment> {
     let fits = |k: &str| p::str(v, k).filter(|t| !t.trim().is_empty() && t.len() <= MAX_PASTE_BYTES);
+    // A copy from another KhianKrub window: its paragraphs as they are, with their lists and
+    // styles (a multilevel list keeps its numbers and levels).
+    if let Some(d) = fits("html").and_then(read_clip_payload).filter(has_content) {
+        return Some(adopt(s, d));
+    }
     let doc = fits("html").map(|html| wordcraft_formats::html::import(html_fragment(html)));
     let doc = match doc.filter(has_content) {
         Some(d) => d,
@@ -463,4 +468,68 @@ fn adopt(s: &mut Session, src: Document) -> Fragment {
     // Text box stories the imported shapes show; pasting gives each a new story of its own.
     let parts = src.parts.into_iter().filter(|(_, p)| p.kind == wordcraft_doc::PartKind::TextBox).collect();
     Fragment { blocks, parts }
+}
+
+/// Where a copy's own content starts in its HTML: a comment other programs ignore.
+const CLIP_MARK: &str = "<!--KhianKrubClip1:";
+/// Largest copy carried in the HTML as itself (base64); a larger one pastes from the HTML.
+const MAX_CLIP_PAYLOAD: usize = 8 << 20;
+
+/// A copy as a document of its own, for the system clipboard: the copied blocks with the source
+/// document's lists, styles, the pictures they show and their text boxes, so the HTML and RTF
+/// carry the numbering and paragraph styles and another window can paste it as it is.
+pub fn clip_document(src: &Document, f: &Fragment) -> Document {
+    let mut d = f.to_document();
+    d.numbering = src.numbering.clone();
+    d.styles = src.styles.clone();
+    d.parts = f.parts.clone();
+    let mut blocks = f.blocks.clone();
+    for b in &mut blocks {
+        each_para(b, 0, &mut |p| {
+            for o in &p.objects {
+                if let wordcraft_doc::InlineObject::Image { media, .. } = o
+                    && let Some(data) = src.media.get(media.as_str())
+                {
+                    d.media.insert(media.clone(), data.clone());
+                }
+            }
+        });
+    }
+    d
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct ClipPayload {
+    doc: Document,
+    /// Pictures, base64, by media key (kept out of `doc`, where they would be number arrays).
+    media: BTreeMap<String, String>,
+}
+
+/// The copy itself as an HTML comment to put after its HTML (empty when it is too large).
+pub fn clip_payload(d: &Document) -> String {
+    let mut doc = d.clone();
+    let media = std::mem::take(&mut doc.media).into_iter().map(|(k, v)| (k, super::insert::base64_encode(&v))).collect();
+    let Ok(json) = serde_json::to_vec(&ClipPayload { doc, media }) else { return String::new() };
+    if json.len() > MAX_CLIP_PAYLOAD / 4 * 3 {
+        return String::new();
+    }
+    format!("{CLIP_MARK}{}-->", super::insert::base64_encode(&json))
+}
+
+/// The copy a KhianKrub window put in its HTML ([`clip_payload`]), if this HTML carries one.
+fn read_clip_payload(html: &str) -> Option<Document> {
+    let at = html.find(CLIP_MARK)?.checked_add(CLIP_MARK.len())?;
+    let rest = html.get(at..)?;
+    let b64 = rest.get(..rest.find("-->")?)?;
+    if b64.len() > MAX_CLIP_PAYLOAD {
+        return None;
+    }
+    let json = super::insert::base64_decode(b64)?;
+    let ClipPayload { mut doc, media } = serde_json::from_slice(&json).ok()?;
+    for (k, v) in media {
+        if let Some(bytes) = super::insert::base64_decode(&v) {
+            doc.media.insert(k, Arc::new(bytes));
+        }
+    }
+    Some(doc)
 }

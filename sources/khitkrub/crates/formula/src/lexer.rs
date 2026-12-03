@@ -50,7 +50,16 @@ pub struct LexError {
 }
 
 fn is_word_char(c: char) -> bool {
-    c.is_alphanumeric() || matches!(c, '_' | '.' | '$' | '\\' | '?')
+    c.is_alphanumeric() || matches!(c, '_' | '.' | '$' | '\\' | '?') || is_mark(c)
+}
+
+/// A combining mark that belongs to the letter before it: Thai tone marks and ์ (กุมภาพันธ์,
+/// ข้อมูล), Indic viramas, Latin accents typed as separate marks. Rust's `is_alphanumeric` leaves
+/// most of them out, which cut a sheet or defined name in two at the mark.
+fn is_mark(c: char) -> bool {
+    use unicode_general_category::{GeneralCategory, get_general_category};
+    !c.is_ascii()
+        && matches!(get_general_category(c), GeneralCategory::NonspacingMark | GeneralCategory::SpacingMark | GeneralCategory::EnclosingMark)
 }
 
 /// `A1`, `$A$1`, `A`, `$A`, `1`, `$1`: a word that can end a range, so `A1.:` is a trim

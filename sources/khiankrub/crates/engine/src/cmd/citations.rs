@@ -347,6 +347,29 @@ pub fn specs() -> Vec<CommandSpec> {
             sel_result(s)
         })
         .params(r#"{"kind"?: "figure|table"}"#),
+        // The table of figures or tables the caret is in (its gold frame's tab, owner 2026-12-01).
+        CommandSpec::new("references.updateListHere", "Update Table", "References › Captions", |s, v| {
+            let Some((start, _, kind)) = caption_list_at_caret(s) else {
+                return Err(CmdError::Failed("the caret is not in a table of figures or tables".into()));
+            };
+            if p::bool(v, "pagesOnly").unwrap_or(false) {
+                update_list_pages(s, start)?;
+            } else {
+                update_generated_where(s, |k| k == kind)?;
+            }
+            sel_result(s)
+        })
+        .params(r#"{"pagesOnly"?: bool (only the page numbers; text typed into the entries stays)}"#),
+        CommandSpec::new("references.removeListHere", "Remove Table", "References › Captions", |s, _| {
+            let Some((start, end, _)) = caption_list_at_caret(s) else {
+                return Err(CmdError::Failed("the caret is not in a table of figures or tables".into()));
+            };
+            for i in (start..=end).rev() {
+                s.doc.remove_block(StoryRef::Body, &Path::top(i))?;
+            }
+            s.clamp_selection();
+            sel_result(s)
+        }),
         CommandSpec::new("references.markCitation", "Mark Citation", "References › Table of Authorities", |s, v| {
             let entry = p::str(v, "entry").map(str::to_string).unwrap_or_else(|| s.selected_text().trim().to_string());
             if entry.is_empty() {
@@ -772,6 +795,77 @@ pub(crate) fn caption_list_of(kind: &str, labels: &[&str]) -> bool {
         let label = label.split('"').next().unwrap_or("").trim();
         labels.contains(&label)
     })
+}
+
+/// The blocks of the generated list whose heading is body block `start`: its heading, then its
+/// entries and, in the report layout, its page labels and continued headings.
+fn list_end(s: &Session, start: usize) -> usize {
+    let in_list = |p: &Paragraph| p.props.style.as_deref() == Some(ENTRY_STYLE) || continued::is_part(p, continued::LIST);
+    let mut last = start;
+    while s.doc.body.get(last + 1).and_then(|b| b.as_para()).is_some_and(in_list) {
+        last += 1;
+    }
+    last
+}
+
+/// The table of figures or tables (a `TOC \c` list) the caret is in: its first and last body
+/// blocks and its field code.
+pub fn caption_list_at_caret(s: &Session) -> Option<(usize, usize, String)> {
+    let at = &s.sel.focus;
+    if at.story != StoryRef::Body || at.path.depth() != 0 {
+        return None;
+    }
+    let i = at.path.last();
+    // Back from the caret over the list's own blocks to its heading.
+    let mut start = i;
+    loop {
+        let p = s.doc.body.get(start)?.as_para()?;
+        if let Some(kind) = list_kind(p) {
+            if !kind.starts_with("TOC \\c") {
+                return None;
+            }
+            let end = list_end(s, start);
+            return (start..=end).contains(&i).then_some((start, end, kind));
+        }
+        let in_list = p.props.style.as_deref() == Some(ENTRY_STYLE) || continued::is_part(p, continued::LIST);
+        if !in_list || start == 0 {
+            return None;
+        }
+        start -= 1;
+    }
+}
+
+/// Whether a list's field code is a table of figures (`figure`), of tables (`table`) or of other
+/// captions (`other`).
+pub fn caption_list_kind(kind: &str) -> &'static str {
+    if caption_list_of(kind, &["Figure", THAI_FIGURE]) {
+        "figure"
+    } else if caption_list_of(kind, &["Table", THAI_TABLE]) {
+        "table"
+    } else {
+        "other"
+    }
+}
+
+/// Update page numbers only, for the list whose heading is body block `start` (see
+/// [`super::references::set_entry_pages`]).
+fn update_list_pages(s: &mut Session, start: usize) -> Result<(), CmdError> {
+    let Some(kind) = s.doc.body.get(start).and_then(|b| b.as_para()).and_then(list_kind) else { return Ok(()) };
+    let fresh = entries_for(s, &kind);
+    let (keys, pages): (Vec<String>, Vec<String>) = fresh
+        .iter()
+        .map(|(t, _)| {
+            let page = t.rfind('\t').and_then(|i| t.get(i + 1..)).unwrap_or("").to_string();
+            (super::references::entry_key(t, "\t"), page)
+        })
+        .unzip();
+    let end = list_end(s, start);
+    let rows: Vec<usize> = (start + 1..=end)
+        .filter(|i| s.doc.body.get(*i).and_then(|b| b.as_para()).is_some_and(|p| p.props.style.as_deref() == Some(ENTRY_STYLE)))
+        .collect();
+    super::references::set_entry_pages(s, &rows, &keys, &pages, "\t", &Default::default())?;
+    s.touch();
+    Ok(())
 }
 
 /// Rebuild every generated list.
@@ -1336,6 +1430,49 @@ mod tests {
         }
     }
 
+    /// The gold frame's tab on a table of figures or tables (owner, 2026-12-01): found from any of
+    /// its blocks; Update Page Numbers Only keeps text typed into an entry, Update rebuilds only
+    /// that list, Remove takes the whole list out.
+    #[test]
+    fn the_list_at_the_caret_updates_and_removes() {
+        let mut s = Session::new(wordcraft_doc::Document::from_text("เตาเผา\nตาราง\nท้าย"));
+        s.run("select.text", &json!({"text": "เตาเผา"})).unwrap();
+        s.run("references.caption", &json!({"label": THAI_FIGURE, "text": "เตาเผา"})).unwrap();
+        s.run("select.text", &json!({"text": "ตาราง"})).unwrap();
+        s.run("references.caption", &json!({"label": THAI_TABLE, "text": "ราคา"})).unwrap();
+        s.run("caret.docStart", &json!({})).unwrap();
+        s.run("references.tableOfFigures", &json!({})).unwrap();
+        s.run("caret.docStart", &json!({})).unwrap();
+        assert!(s.run("references.updateListHere", &json!({})).is_err(), "the caret is not in a list");
+        let entry = |s: &Session, label: &str| {
+            s.doc
+                .body
+                .iter()
+                .position(|b| b.as_para().is_some_and(|p| p.props.style.as_deref() == Some(ENTRY_STYLE) && p.plain_text().contains(label)))
+                .unwrap()
+        };
+        let fig = entry(&s, THAI_FIGURE);
+        s.run("caret.set", &json!({"pos": Pos::body(fig, 0)})).unwrap();
+        let (start, end, kind) = caption_list_at_caret(&s).unwrap();
+        assert!((start..=end).contains(&fig) && caption_list_kind(&kind) == "figure");
+        s.run("text.insert", &json!({"text": "(แก้) "})).unwrap();
+        // Push the figure caption onto page 2.
+        let cap = s.doc.body.iter().rposition(|b| b.as_para().is_some_and(|p| p.plain_text().starts_with(THAI_FIGURE))).unwrap();
+        s.run("caret.set", &json!({"pos": Pos::body(cap, 0)})).unwrap();
+        s.run("insert.pageBreak", &json!({})).unwrap();
+        let fig = entry(&s, THAI_FIGURE);
+        s.run("caret.set", &json!({"pos": Pos::body(fig, 0)})).unwrap();
+        s.run("references.updateListHere", &json!({"pagesOnly": true})).unwrap();
+        let line = s.doc.body[entry(&s, THAI_FIGURE)].as_para().unwrap().plain_text();
+        assert!(line.starts_with("(แก้) ") && line.ends_with("\t2"), "{line:?}");
+        s.run("references.updateListHere", &json!({})).unwrap();
+        let line = s.doc.body[entry(&s, THAI_FIGURE)].as_para().unwrap().plain_text();
+        assert!(!line.contains("(แก้)") && line.ends_with("\t2"), "{line:?}");
+        s.run("caret.set", &json!({"pos": Pos::body(entry(&s, THAI_FIGURE), 0)})).unwrap();
+        s.run("references.removeListHere", &json!({})).unwrap();
+        assert!(s.doc.body.iter().all(|b| b.as_para().is_none_or(|p| list_kind(p).is_none() && p.props.style.as_deref() != Some(ENTRY_STYLE))));
+    }
+
     /// Update Table of Figures and Update Table of Tables each refresh only their own list.
     #[test]
     fn update_by_kind_refreshes_only_that_list() {
@@ -1576,5 +1713,28 @@ mod tests {
         assert_eq!(find_style("ISO 690 - Numerical Reference").map(|x| x.name), Some("ISO 690 (numerical)"));
         assert_eq!(find_style("Harvard - Anglia 2008").map(|x| x.name), Some("Harvard (Anglia)"));
         assert!(find_style("").is_none() && find_style("Vancouver").is_none());
+    }
+}
+#[cfg(test)]
+mod reopen_tests {
+    use super::*;
+
+    /// A table of figures saved to .docx and opened again is still a list: its empty field came
+    /// back as a begin/end pair, which hid it from the gold frame and from Update (TOCBOX.4).
+    #[test]
+    fn a_list_is_still_a_list_after_reopening() {
+        for layout in ["general", "report"] {
+            let mut s = Session::new(wordcraft_doc::Document::from_text("เตาเผา\nท้าย"));
+            s.run("select.text", &json!({"text": "เตาเผา"})).unwrap();
+            s.run("references.caption", &json!({"label": THAI_FIGURE, "text": "เตาเผา"})).unwrap();
+            s.run("caret.docStart", &json!({})).unwrap();
+            s.run("references.list", &json!({"kind": "figures", "layout": layout})).unwrap();
+            let bytes = crate::io::save_bytes("a.docx", &s.doc).unwrap();
+            let mut s = Session::new(crate::io::open_bytes("a.docx", &bytes).unwrap());
+            let entry = s.doc.body.iter().position(|b| b.as_para().is_some_and(|p| p.props.style.as_deref() == Some(ENTRY_STYLE))).unwrap();
+            s.sel = Selection::caret(Pos::body(entry, 0));
+            let (_, end, kind) = caption_list_at_caret(&s).unwrap_or_else(|| panic!("{layout}: the list is found after reopening"));
+            assert_eq!((end, caption_list_kind(&kind)), (entry, "figure"), "{layout}");
+        }
     }
 }

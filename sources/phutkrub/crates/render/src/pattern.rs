@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use deckcraft_color::Rgba;
 use kurbo::{Affine, BezPath};
-use vello_cpu::{Pixmap, RenderContext, peniko};
+use vello_cpu::{RenderContext, peniko};
 
 /// Side of one pattern cell, in points.
 pub const CELL: f64 = 0.75;
@@ -107,7 +107,7 @@ pub fn fill(ctx: &mut RenderContext, name: &str, fg: Rgba, bg: Rgba, alpha: f64,
     let t = tile(name);
     let (f, b) = (premul(fg, alpha), premul(bg, alpha));
     let data: Vec<vello_cpu::color::PremulRgba8> = (0..64).map(|i| if is_fg(&t, i % 8, i / 8) { f } else { b }).collect();
-    let pm = Arc::new(Pixmap::from_parts(data, 8, 8));
+    let pm = Arc::new(crate::images::premul_pixmap(&data, 8, 8));
     ctx.set_transform(m);
     ctx.set_paint(vello_cpu::Image {
         image: vello_cpu::ImageSource::Pixmap(pm),

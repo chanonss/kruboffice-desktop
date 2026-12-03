@@ -162,7 +162,12 @@ pub(super) fn context_menu(app: &mut SheetApp, ui: &mut egui::Ui) {
             {
                 items.splice(
                     i..=i,
-                    [("Edit Hyperlink…", "ui:insertLink"), ("Open Hyperlink", "ui:openLink"), ("Remove Hyperlink", "edit.clearHyperlinks")],
+                    [
+                        ("Edit Hyperlink…", "ui:insertLink"),
+                        ("Open Hyperlink", "ui:openLink"),
+                        ("Remove Hyperlink", "edit.clearHyperlinks"),
+                        ("Make QR Code", "ui:qrCode"),
+                    ],
                 );
             }
             if show_details_offered(app)
@@ -189,6 +194,7 @@ pub(super) fn context_menu(app: &mut SheetApp, ui: &mut egui::Ui) {
                         "ui:newNote" => app.open_dialog("comment", json!({"threaded": false})),
                         "ui:defineName" => app.open_dialog("defineName", json!({})),
                         "ui:insertLink" => app.open_dialog("insertLink", json!({})),
+                        "ui:qrCode" => app.open_dialog("qrCode", json!({})),
                         "ui:openLink" => {
                             if let Some(target) = &link {
                                 super::interact::follow_link(app, target);

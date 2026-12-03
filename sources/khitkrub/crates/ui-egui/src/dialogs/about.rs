@@ -37,6 +37,7 @@ pub(super) fn window(ctx: &egui::Context, d: &mut Dialog) -> bool {
         source_label,
         source_url,
         credits: Vec::new(),
+        font_credit: crate::theme::USES_UI_FONT.then(|| (lang.tr(crate::theme::UI_FONT_CREDIT).to_string(), crate::theme::UI_FONT_URL)),
     };
     let names = ["About", "Contributors", "Models", "Licences"];
     let mut tab = names.iter().position(|n| *n == d.tab).unwrap_or(0);

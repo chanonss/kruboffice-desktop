@@ -296,6 +296,10 @@ pub struct GridState {
     pub reveal_from: Option<CellRef>,
     pub last_title: Option<String>,
     pub drag_select: bool,
+    /// Ctrl (Cmd on macOS) + press on a row or column header: the areas a drag over the headers
+    /// keeps beside the lines it sweeps, as in Excel, and whether that press took the pressed line
+    /// out of the selection. `None` while a header drag replaces the selection.
+    pub header_add: Option<(Vec<String>, bool)>,
     pub rect: Option<Rect>,
     pub cells_rect: Option<Rect>,
     /// Column and row of the clicked header cell, and where to open the menu.
@@ -320,6 +324,8 @@ pub struct GridState {
     pub last_font_color: String,
     pub trace: Option<Trace>,
     pub renaming_tab: Option<usize>,
+    /// Sheet tabs chosen together (⌘/Ctrl- or Shift-click): the workbook's uid and the sheets' names.
+    pub sheet_group: Option<(u64, Vec<String>)>,
     pub rename_text: String,
     pub list_picker: Option<CellRef>,
     /// Open task pane: comments, watch, selection, formatChart.
@@ -337,6 +343,9 @@ pub struct GridState {
     /// of it offers Show Details, and running it says why.
     pub show_details_cells: Option<DetailsCache>,
     pub header_menu: Option<(Pos2, bool)>,
+    /// Where a right-button press that egui turned into a drag began (logical coordinates); the
+    /// release opens the context menu for that point.
+    pub right_press: Option<Pos2>,
     /// Page Layout view pagination, cached per (doc uid, revision, sheet, rows, columns).
     pub paper: Option<crate::paper_view::PaperCache>,
     /// Header or footer being edited in place (Page Layout view).

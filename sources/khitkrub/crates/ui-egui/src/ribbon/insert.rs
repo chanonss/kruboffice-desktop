@@ -215,6 +215,12 @@ pub(super) fn insert(app: &mut SheetApp, ui: &mut Ui) {
     if __k.clicked() {
         app.open_dialog("insertLink", json!({}));
     }
+    // QR Code (QR.1): a link as a QR code picture, inserted or saved.
+    let __k = big_button(ui, Icon::QrCode, "QR\nCode", crate::qr::TIP, false);
+    control_keytip(app, ui, &__k, "dialog:qrCode");
+    if __k.clicked() {
+        app.open_dialog("qrCode", json!({}));
+    }
     let __k = big_button(ui, Icon::Comment, "Comment", "New Comment", false);
     control_keytip(app, ui, &__k, "dialog:comment");
     if __k.clicked() {

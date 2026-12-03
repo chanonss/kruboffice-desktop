@@ -84,6 +84,7 @@ pub mod pointer;
 pub mod previews;
 pub mod print_page;
 pub mod printing;
+pub mod qr;
 pub mod read_aloud;
 pub mod report;
 pub mod ribbon;
@@ -96,6 +97,7 @@ pub mod table_pen;
 pub mod table_resize;
 pub mod table_ruler;
 pub mod theme;
+pub mod toc_frame;
 pub mod updates;
 pub mod widgets;
 pub mod window_geometry;
@@ -315,11 +317,15 @@ pub struct UiState {
     pub ribbon_collapsed: bool,
     /// File › Options › General: show number badges before the ribbon tab names.
     pub show_ribbon_tab_numbers: bool,
-    /// File › Options › General: show the labels beneath ribbon groups.
-    pub show_ribbon_group_names: bool,
     /// File › Options › General: the ribbon tabs sit in the middle of the strip (the default) or
     /// start at the left after File, as in Word.
     pub ribbon_tabs_centered: bool,
+    /// File › Options › General: the side panels swapped, Navigation on the right and the side
+    /// panel (Text, Page, the selected object, tools) on the left. Off by default.
+    pub panels_swapped: bool,
+    /// File › Options › General: which side panels show when the app starts (SIDE.2). Old
+    /// settings files start with the side panel only, as before.
+    pub startup_panels: StartupPanels,
     /// The one-line ribbon's buttons as the user arranged them (owner, 2026-11-24): per tab, the
     /// keys (command ids or icon names) in order. A tab without an entry shows its own list.
     pub ribbon_line: std::collections::BTreeMap<String, Vec<String>>,
@@ -451,6 +457,42 @@ pub struct UiState {
 /// The ribbon tab the app opens on, and the one it falls back to when the tab that was showing
 /// no longer applies (a contextual tab after the selection moved away, a tab hidden in Customize
 /// Ribbon). Word opens on Home every launch; see [`UiState::tab`].
+/// Which side panels show when the app starts, File › Options › General › Show at start (SIDE.2).
+/// Named by panel, not by side, so it holds when the sides are swapped.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StartupPanels {
+    /// The side panel shown, Navigation closed: the behaviour before the setting.
+    #[default]
+    SidePanelOnly,
+    Both,
+    NavigationOnly,
+    None,
+}
+
+impl StartupPanels {
+    pub const ALL: [StartupPanels; 4] = [Self::SidePanelOnly, Self::Both, Self::NavigationOnly, Self::None];
+
+    /// Whether (Navigation, the side panel) show.
+    pub fn shows(self) -> (bool, bool) {
+        match self {
+            Self::SidePanelOnly => (false, true),
+            Self::Both => (true, true),
+            Self::NavigationOnly => (true, false),
+            Self::None => (false, false),
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::SidePanelOnly => "Side panel only (default)",
+            Self::Both => "Navigation and side panel",
+            Self::NavigationOnly => "Navigation only",
+            Self::None => "No panels",
+        }
+    }
+}
+
 pub const DEFAULT_TAB: &str = "Home";
 /// Most recent documents kept (File › Options › Advanced offers 0–50, as Word does).
 pub const MAX_RECENT: usize = 50;
@@ -467,8 +509,9 @@ impl Default for UiState {
             print: print_page::PrintSettings::default(),
             ribbon_collapsed: false,
             show_ribbon_tab_numbers: true,
-            show_ribbon_group_names: false,
             ribbon_tabs_centered: true,
+            panels_swapped: false,
+            startup_panels: StartupPanels::default(),
             ribbon_line: Default::default(),
             recent: Vec::new(),
             recent_symbols: Vec::new(),
@@ -543,9 +586,9 @@ impl UiState {
 }
 
 /// Settings saved before #838 kept the measurement unit as `editing.units`, which defaulted to
-/// inches; it now lives in `editing.measurementUnits`, and no value there follows the region. A
-/// unit other than inches under the old key was the user's own choice, so it carries over (an
-/// inch value can't be told from the old default, so it follows the region).
+/// inches; it now lives in `editing.measurementUnits`, and no value there is centimetres (UNITS.1).
+/// A unit other than inches under the old key was the user's own choice, so it carries over (an
+/// inch value can't be told from the old default, so it becomes centimetres).
 fn migrate_units(v: &mut Value) {
     let Some(editing) = v.get_mut("editing").and_then(Value::as_object_mut) else { return };
     if editing.contains_key("measurementUnits") {
@@ -628,6 +671,9 @@ pub struct WordApp {
     pub(crate) updates: updates::UpdateState,
     /// Whether the start-up update check was considered yet.
     pub(crate) update_started: bool,
+    /// The side panels are still to be set as File › Options › Show at start says, on the first
+    /// frame that knows the window's size ([`WordApp::show_startup_panels`]).
+    pub(crate) startup_panels_pending: bool,
     /// The document (id, revision) whose comment text [`WordApp::ensure_comment_fonts`] last
     /// looked at.
     comment_fonts_for: Option<(u64, u64)>,
@@ -785,6 +831,7 @@ impl WordApp {
             want_system_cjk: false,
             updates: updates::UpdateState::default(),
             update_started: false,
+            startup_panels_pending: false,
             comment_fonts_for: None,
             fonts_frames: 0,
             applied_theme: None,
@@ -930,6 +977,14 @@ impl WordApp {
         self.session.ribbon.retain_known(&reg);
         self.session.view.draw.pens = std::mem::take(&mut self.ui.ink_pens);
         self.ui.pinned_fonts = krub_icons::fonts::sanitized(std::mem::take(&mut self.ui.pinned_fonts));
+    }
+
+    /// At launch (the desktop app, the web page): set the side panels as File › Options › General
+    /// › Show at start says, once the first frame knows the window's size. The setting wins over
+    /// how the panels were left last time; during the run the bar's buttons and View › Navigation
+    /// Pane show and hide them freely.
+    pub fn show_startup_panels(&mut self) {
+        self.startup_panels_pending = true;
     }
 
     /// Select the picture or icon the person just inserted or pasted, so it shows its handles.
@@ -1692,6 +1747,11 @@ impl WordApp {
             // Save as Picture (owner, 2026-11-20): the selected picture's own bytes, as a download
             // on the web or to a file picked on the desktop.
             "ui.savePicture" => return Some(self.save_picture()),
+            // Insert › QR Code and a link's right-click menu (QR.1).
+            "ui.qrCode" => {
+                self.dialog = Some(qr::open(self));
+                json!({"dialog": "qrCode"})
+            }
             "ui.changePicture" => {
                 let Some(media) = self.selected_picture_media() else {
                     return Some(Err("select a picture first".into()));
@@ -2296,6 +2356,10 @@ impl WordApp {
             self.applied_editing = Some(lang);
         }
         options::sync(self);
+        if self.startup_panels_pending && ctx.content_rect().width() > 1.0 {
+            self.startup_panels_pending = false;
+            panes::show_at_start(self, ctx);
+        }
         self.settle_async_saves();
         // Chinese text wants the Chinese face before the Japanese one (one glyph style per line).
         // An installed CJK font is read only once CJK text is shown (#241): a CJK interface, the
@@ -3145,6 +3209,35 @@ fn control_click_as_secondary(events: &mut [egui::Event], held: &mut bool) {
             if !*pressed {
                 *held = false;
             }
+        }
+    }
+}
+
+/// Whether an installed Sarabun has Thai digits here. Thai Digits only changes digits where the
+/// font has them, so its tests need such a face; a machine without one (a Linux container with no
+/// Sarabun installed) skips them instead of failing.
+#[cfg(test)]
+pub(crate) fn thai_digit_font_available(test: &str) -> bool {
+    let ok = wordcraft_fonts::FontDb::global().face("Sarabun", "Regular").covers('\u{0E50}');
+    if !ok {
+        eprintln!("skipped {test}: no Sarabun with Thai digits (install Sarabun to run it)");
+    }
+    ok
+}
+
+/// Renders the harness, or `None` where wgpu finds no adapter (a container without a GPU or a
+/// software rasteriser such as lavapipe), so pixel tests skip there; any other failure panics.
+#[cfg(test)]
+pub(crate) fn render_or_skip<S>(h: &mut egui_kittest::Harness<'_, S>, test: &str) -> Option<image::RgbaImage> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| h.render())) {
+        Ok(img) => Some(img.unwrap()),
+        Err(e) => {
+            let msg = e.downcast_ref::<String>().cloned().or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
+            if !msg.contains("No adapter found") {
+                std::panic::resume_unwind(e);
+            }
+            eprintln!("skipped {test}: no wgpu adapter on this machine");
+            None
         }
     }
 }
@@ -4009,7 +4102,7 @@ mod tests {
         let mut f = (*form).clone();
         f.align = "center".into();
         f.row_height_on = true;
-        f.row_height = 0.5;
+        f.row_height = 1.27; // centimetres (UNITS.1): half an inch
         f.row_exact = true;
         f.header_row = true;
         let changes = f.changes(&basis);
@@ -4905,6 +4998,7 @@ mod tests {
             a.run("select.text", json!({"text": "three"})).unwrap();
             a.run("review.newComment", json!({"text": "Second"})).unwrap();
             a.session.view.comments_pane = false;
+            crate::panes::set_left_shown(&mut a, &ctx, true);
             a.run("caret.docEnd", json!({})).unwrap();
             let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 800.0));
             let mut t = 0.0;
@@ -5971,7 +6065,7 @@ mod tests {
             }
             assert!(h.state().ui.backstage && h.state().ui.backstage_page == "print", "the Print page is open");
             assert_eq!(h.query_by_label(BLURB).is_some(), hook, "hook {hook}: the Print button's blurb");
-            assert!(h.query_by_label("Word document (*.docx)").is_some(), "hook {hook}: the page rendered its Save a copy as list");
+            assert!(h.query_by_label("Go to Export").is_some(), "hook {hook}: the page rendered its link to Export");
             if hook {
                 // The page's own Print button (the backstage list has a Print entry too): the last.
                 let buttons: Vec<_> = h.query_all(egui_kittest::kittest::By::new().role(egui::accesskit::Role::Button).label("Print")).collect();

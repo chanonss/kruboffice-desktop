@@ -171,6 +171,11 @@ impl SheetApp {
             self.open_switch_windows = true;
             return;
         }
+        // Delete Sheet (ribbon, key tip, command search) with several tabs chosen and no sheet named
+        // asks first, for all of them (owner, 2026-11-30).
+        if id == "home.deleteSheet" && ["sheet", "sheets"].iter().all(|k| params.get(*k).is_none()) && crate::sheet_group::grouped(self).len() >= 2 {
+            return crate::sheet_group::open_delete(self);
+        }
         match self.run(id, params) {
             // A refused cell draft already shows its own message (with the rule's title).
             Err(e) if self.message.as_ref().is_some_and(|(_, m)| *m == e) => {}

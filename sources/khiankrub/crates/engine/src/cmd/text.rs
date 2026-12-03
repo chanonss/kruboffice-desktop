@@ -12,9 +12,10 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("text.insert", "Type Text", "Editing", insert).params(r#"{"text": string}"#),
         CommandSpec::new("text.newParagraph", "New Paragraph", "Editing", new_paragraph).key("Enter"),
-        CommandSpec::new("text.lineBreak", "Line Break", "Editing", |s, _| ins_char(s, '\n')).key("Shift+Enter"),
-        CommandSpec::new("text.pageBreak", "Page Break", "Insert › Pages", |s, _| super::insert::page_break(s)).key("Mod+Enter"),
-        CommandSpec::new("text.columnBreak", "Column Break", "Layout › Breaks", |s, _| ins_char(s, COLUMN_BREAK)).key("Mod+Shift+Enter"),
+        CommandSpec::new("text.lineBreak", "Line Break", "Editing", |s, _| insert_break(s, |s| ins_char(s, '\n'))).key("Shift+Enter"),
+        CommandSpec::new("text.pageBreak", "Page Break", "Insert › Pages", |s, _| insert_break(s, super::insert::page_break)).key("Mod+Enter"),
+        CommandSpec::new("text.columnBreak", "Column Break", "Layout › Breaks", |s, _| insert_break(s, |s| ins_char(s, COLUMN_BREAK)))
+            .key("Mod+Shift+Enter"),
         CommandSpec::new("text.tab", "Tab", "Editing", tab).key("Tab"),
         CommandSpec::new("text.backTab", "Shift+Tab", "Editing", back_tab).key("Shift+Tab"),
         CommandSpec::new("text.backspace", "Backspace", "Editing", backspace).key("Backspace"),
@@ -506,6 +507,20 @@ fn ins_char(s: &mut Session, c: char) -> CmdResult {
     sel_result(s)
 }
 
+/// A line, page or column break. On a selected picture or shape, Word puts the break in front of
+/// it and keeps it selected, rather than replacing it (upstream WordCraft #4126).
+fn insert_break(s: &mut Session, insert: impl FnOnce(&mut Session) -> CmdResult) -> CmdResult {
+    let Some(at) = super::objects::object_selection(s).map(|(p, _)| p) else { return insert(s) };
+    s.sel = Selection::caret(at);
+    insert(s)?;
+    // The caret is after the break, in front of the object (or of the content control around it).
+    let at = s.sel.focus.clone();
+    if s.sel.is_collapsed() && s.doc.para_at(&at).and_then(|p| p.object_at(at.off)).is_some_and(|o| o.is_drawing()) {
+        s.sel = Selection { anchor: at.clone(), focus: Pos { off: at.off + OBJ.len_utf8(), ..at } };
+    }
+    sel_result(s)
+}
+
 /// Exact sample-text formulas; bounded counts keep typed input from allocating without limit.
 fn sample_text(s: &Session) -> Option<String> {
     let at = &s.sel.focus;
@@ -559,8 +574,10 @@ fn sample_text(s: &Session) -> Option<String> {
 }
 
 fn new_paragraph(s: &mut Session, _: &Value) -> CmdResult {
-    // Enter in a one-line plain text control (or a check box or list) does nothing, as in Word.
-    if super::controls::refuses_paragraph(s) {
+    // Enter in a one-line plain text control (or a check box or list), or on a selected picture or
+    // shape, does nothing, as in Word (upstream WordCraft #4126). The window's Enter on a selected
+    // shape types into it (SHAPETEXT.1) before it gets here.
+    if super::controls::refuses_paragraph(s) || super::objects::object_selection(s).is_some() {
         return sel_result(s);
     }
     super::controls::prepare_edit(s)?;

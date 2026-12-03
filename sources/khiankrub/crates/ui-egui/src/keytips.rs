@@ -194,6 +194,7 @@ fn controls(tab: &str) -> Vec<Control> {
             c("Diagram", "insert.smartArt"),
             c("Chart", "insert.chart"),
             d("Link", "link"),
+            c("QR Code", "ui.qrCode"),
             d("Bookmark", "bookmark"),
             c("Cross-reference", "insert.crossReference"),
             c("Comment", "review.newComment"),

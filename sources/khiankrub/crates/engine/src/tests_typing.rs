@@ -1449,3 +1449,43 @@ fn next_page_section_break_leaves_an_empty_paragraph_to_type_into() {
     assert_eq!(sect_paras(&s), vec![("one".into(), true), ("".into(), false)]);
     assert_eq!(s.sel.focus.path.last(), 1);
 }
+
+/// `One`, a picture, `Two`, with the picture selected (a click on it).
+#[cfg(not(target_arch = "wasm32"))]
+fn picture_between_paragraphs() -> Session {
+    let mut s = s();
+    typ(&mut s, "One\n");
+    run(&mut s, "insert.picture", json!({"data": crate::cmd::insert::base64_encode(&crate::tests::tiny_png()), "width": 50}));
+    typ(&mut s, "\nTwo");
+    let pic = Pos::body(1, 0);
+    let end = Pos { off: pic.off + wordcraft_doc::para::OBJ.len_utf8(), ..pic.clone() };
+    run(&mut s, "select.range", json!({"anchor": pic, "focus": end}));
+    assert!(crate::cmd::objects::object_selection(&s).is_some(), "the picture is selected");
+    s
+}
+
+/// Enter on a selected picture does nothing (it used to replace the picture with an empty
+/// paragraph); a line, page or column break goes in front of it and the picture stays selected,
+/// as in Word (upstream WordCraft #4126).
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_selected_picture_survives_enter_and_breaks() {
+    let mut s = picture_between_paragraphs();
+    let before = s.doc.body.len();
+    run(&mut s, "text.newParagraph", json!({}));
+    assert_eq!(s.doc.body.len(), before, "Enter adds no paragraph");
+    assert!(crate::cmd::objects::object_selection(&s).is_some(), "the picture is still there and selected");
+
+    for (id, brk) in [("text.lineBreak", '\n'), ("text.columnBreak", wordcraft_doc::para::COLUMN_BREAK)] {
+        let mut s = picture_between_paragraphs();
+        run(&mut s, id, json!({}));
+        let para = s.doc.para_at(&Pos::body(1, 0)).unwrap();
+        assert!(para.text.starts_with(brk), "{id}: the break is in front of the picture: {:?}", para.text);
+        let (at, _) = crate::cmd::objects::object_selection(&s).unwrap_or_else(|| panic!("{id}: the picture stays selected"));
+        assert_eq!(at.off, brk.len_utf8(), "{id}");
+    }
+
+    let mut s = picture_between_paragraphs();
+    run(&mut s, "text.pageBreak", json!({}));
+    assert!(crate::cmd::objects::object_selection(&s).is_some(), "Page Break keeps the picture, selected");
+}

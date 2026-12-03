@@ -145,8 +145,19 @@ fn phonetic_props(e: &El) -> PhoneticProps {
     }
 }
 
-/// Converts input bytes to UTF-8 XML text (handles BOMs and UTF-16).
+/// Converts input bytes to UTF-8 XML text (handles BOMs and UTF-16). Bytes that are not valid
+/// UTF-8 become U+FFFD: quick-xml 0.42 refuses invalid UTF-8 outright, and a damaged part should
+/// still open with what can be read, as it did before.
 pub(crate) fn to_utf8(xml: &[u8]) -> std::borrow::Cow<'_, [u8]> {
+    let data = from_bom(xml);
+    if std::str::from_utf8(&data).is_ok() {
+        return data;
+    }
+    std::borrow::Cow::Owned(String::from_utf8_lossy(&data).into_owned().into_bytes())
+}
+
+/// Strips a UTF-8 BOM, or converts UTF-16 (with or without a BOM) to UTF-8.
+fn from_bom(xml: &[u8]) -> std::borrow::Cow<'_, [u8]> {
     if let Some(rest) = xml.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
         return std::borrow::Cow::Borrowed(rest);
     }
@@ -172,12 +183,11 @@ pub(crate) fn to_utf8(xml: &[u8]) -> std::borrow::Cow<'_, [u8]> {
     std::borrow::Cow::Borrowed(xml)
 }
 
-fn local(name: &[u8]) -> String {
-    let n = match name.iter().rposition(|&b| b == b':') {
-        Some(i) => name.get(i + 1..).unwrap_or(name),
-        None => name,
-    };
-    String::from_utf8_lossy(n).into_owned()
+fn local(name: &str) -> String {
+    match name.rsplit_once(':') {
+        Some((_, n)) => n.to_string(),
+        None => name.to_string(),
+    }
 }
 
 fn start_el(e: &BytesStart<'_>) -> El {
@@ -185,12 +195,12 @@ fn start_el(e: &BytesStart<'_>) -> El {
     for a in e.attributes().with_checks(false).flatten() {
         let key = a.key.as_ref();
         // Namespace declarations carry no data for us.
-        if key == b"xmlns" || key.starts_with(b"xmlns:") {
+        if key == "xmlns" || key.starts_with("xmlns:") {
             continue;
         }
         let v = match a.normalized_value(XmlVersion::Explicit1_0) {
             Ok(v) => v.into_owned(),
-            Err(_) => String::from_utf8_lossy(&a.value).into_owned(),
+            Err(_) => a.value.clone().into_owned(),
         };
         el.attrs.push((local(key), v));
     }
@@ -218,7 +228,8 @@ pub fn parse(xml: &[u8]) -> Result<El, IoError> {
 /// caption's unclosed `<br>`) neither hides nor moves it. `None` when there is none, or when the
 /// markup before it is malformed.
 pub fn first_start(xml: &[u8], local_name: &str) -> Option<El> {
-    let mut reader = Reader::from_reader(xml);
+    let data = to_utf8(xml);
+    let mut reader = Reader::from_reader(data.as_ref());
     {
         let cfg = reader.config_mut();
         cfg.check_end_names = false;
@@ -317,13 +328,12 @@ pub fn parse_streaming(xml: &[u8], split: &[&str], cb: &mut dyn FnMut(El) -> Res
             }
             Event::Text(t) => {
                 if let Some(top) = stack.last_mut() {
-                    let s = t.xml_content(XmlVersion::Explicit1_0).map_err(|e| IoError::Xml(e.to_string()))?;
-                    top.text.push_str(&s);
+                    top.text.push_str(&t.xml_content(XmlVersion::Explicit1_0));
                 }
             }
             Event::CData(t) => {
                 if let Some(top) = stack.last_mut() {
-                    top.text.push_str(&String::from_utf8_lossy(&t));
+                    top.text.push_str(&t);
                 }
             }
             Event::GeneralRef(r) => {
@@ -331,7 +341,7 @@ pub fn parse_streaming(xml: &[u8], split: &[&str], cb: &mut dyn FnMut(El) -> Res
                     match r.resolve_char_ref() {
                         Ok(Some(c)) => top.text.push(c),
                         _ => {
-                            let name = String::from_utf8_lossy(&r).into_owned();
+                            let name = r.to_string();
                             match named_entity(&name) {
                                 Some(c) => top.text.push(c),
                                 None => {
@@ -482,6 +492,18 @@ pub fn push_num(o: &mut String, n: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_part_with_bytes_that_are_not_utf8_still_parses() {
+        // quick-xml 0.42 refuses invalid UTF-8; a damaged shared-string part (a stray Latin-1 byte)
+        // still opens, the bad byte shown as U+FFFD, with the Thai text around it intact.
+        let mut xml = "<sst><si><t>สวัสดี ".as_bytes().to_vec();
+        xml.push(0xE9);
+        xml.extend_from_slice(" ครับ</t></si></sst>".as_bytes());
+        let root = parse(&xml).unwrap();
+        assert_eq!(rich_text(&root.children[0]), "สวัสดี \u{FFFD} ครับ");
+        assert_eq!(first_start(&xml, "t").map(|e| e.name), Some("t".to_string()));
+    }
 
     #[test]
     fn si_without_phonetics_is_written_exactly_as_before() {

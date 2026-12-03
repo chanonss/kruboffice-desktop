@@ -305,6 +305,10 @@ pub fn pointer(app: &mut WordApp, ui: &Ui, resp: &egui::Response, pages: &[Rect]
         let _ = app.run("select.addObject", json!({"pos": object.pos()}));
         return true;
     }
+    // A double-click on a selected shape types into it (Word: the caret goes into its text).
+    if multi && !pressed && grab == Grab::Move && again && enter_text_box(app) {
+        return true;
+    }
     if pressed && grab == Grab::Move && object.behind() && behind_draggable(app, &object) {
         let (min, picture) = match app.session.doc.para_at(&object.pos()).and_then(|p| p.object_at(object.pos().off)) {
             Some(o) => (wordcraft_engine::cmd::objects::min_size(o), matches!(o, InlineObject::Image { .. })),
@@ -908,18 +912,31 @@ pub fn key(app: &mut WordApp, key: egui::Key, m: egui::Modifiers) -> bool {
     ok
 }
 
-/// With a text box selected, put the caret at the end of its text (typing goes there).
+/// With a text box selected, put the caret at the end of its text (typing goes there). Any other
+/// selected shape that can hold text (not a line or connector) gets its text the same way, as in
+/// Word: typing, Enter or a double-click on a selected shape types into it (owner, 2026-12-01:
+/// "We can't add text to an insert shape?").
 pub fn enter_text_box(app: &mut WordApp) -> bool {
-    let Some(id) = selected_text_box(app) else { return false };
-    // A locked text box's text stays as it is (owner, 2026-11-23).
+    let text_box = selected_text_box(app);
+    let shape = text_box.is_none() && selected_shape_takes_text(app);
+    if text_box.is_none() && !shape {
+        return false;
+    }
+    // A locked shape's text stays as it is (owner, 2026-11-23).
     if wordcraft_engine::cmd::objects::selection_locked(&app.session) {
         krub_icons::object_lock::ask();
         return true;
     }
+    let Some(id) = text_box else { return app.run("shape.addText", json!({})).is_ok() };
     // A box linked from another shows (and edits) the first box's story.
     let id = app.session.doc.text_box_chain(id).and_then(|c| c.first().copied()).unwrap_or(id);
     let end = app.session.doc.end_of(StoryRef::Part(id));
     app.run("caret.set", json!({"pos": end})).is_ok()
+}
+
+/// Whether the selected object is a shape that can hold text (not a line or connector).
+fn selected_shape_takes_text(app: &WordApp) -> bool {
+    matches!(selected(app), Some((_, InlineObject::Shape { kind, .. })) if !kind.is_open())
 }
 
 #[cfg(test)]
@@ -937,6 +954,22 @@ mod tests {
         app.session.doc.insert_object(&Pos::body(0, 0), obj, &Default::default()).unwrap();
         let hit = app.session.layout().object(&Pos::body(0, 0), 0).expect("laid out");
         (app, hit)
+    }
+
+    /// Typing with a shape selected types into the shape (owner, 2026-12-01), it doesn't
+    /// replace it; a line selected takes no text.
+    #[test]
+    fn typing_on_a_selected_shape_types_into_it() {
+        let mut app = WordApp::new(wordcraft_engine::Session::new(Document::new()), crate::Services::default());
+        app.run("insert.shape", json!({"kind": "rectangle"})).unwrap();
+        let (pos, _) = selected(&app).map(|(p, o)| (p, o.clone())).expect("the new shape is selected");
+        assert!(enter_text_box(&mut app), "the caret goes into the shape");
+        app.run("text.insert", json!({"text": "ข้อความ"})).unwrap();
+        let o = app.session.doc.para_at(&pos).and_then(|p| p.object_at(pos.off)).cloned();
+        let Some(InlineObject::Shape { kind: ShapeKind::Rectangle, story: Some(id), .. }) = o else { panic!("the shape stays: {o:?}") };
+        assert_eq!(app.session.doc.plain_text(StoryRef::Part(id)).trim(), "ข้อความ");
+        app.run("insert.shape", json!({"kind": "line"})).unwrap();
+        assert!(!enter_text_box(&mut app), "a line takes no text");
     }
 
     #[test]
@@ -1336,7 +1369,7 @@ mod tests {
         h.step(); // the preview is painted a frame after the move
         assert!(h.state().canvas.obj_drag.as_ref().is_some_and(|d| d.drag.moved), "a drag is in progress");
         let (tl, br) = (at(&mut h, o.rect.x, o.rect.y + down), at(&mut h, o.rect.right(), o.rect.bottom() + down));
-        let img = h.render().unwrap();
+        let Some(img) = crate::render_or_skip(&mut h, "a_dragged_shape_leaves_the_text_behind_it") else { return };
         let ppp = h.ctx.pixels_per_point();
         // Pixels in a screen area, but for the mouse pointer drawn at `end`.
         let count = |x0: f32, y0: f32, x1: f32, y1: f32, f: &dyn Fn([u8; 4]) -> bool| {

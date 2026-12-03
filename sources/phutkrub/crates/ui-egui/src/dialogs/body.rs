@@ -28,6 +28,7 @@ pub(super) fn body(app: &mut SlideApp, ui: &mut Ui, d: &mut Dialog) -> bool {
         "sizePosition" => size_position_dialog(app, ui, d),
         "headerFooter" => dlg_header_footer(app, ui, d),
         "hyperlink" => dlg_hyperlink(app, ui, d),
+        "qrCode" => super::qr::qr_dialog(app, ui, d),
         "setupShow" => dlg_setup_show(app, ui, d),
         "quit" => dlg_quit(app, ui, d),
         "close" => dlg_close(app, ui, d),
@@ -1556,7 +1557,8 @@ fn preferences_advanced(app: &mut SlideApp, ui: &mut Ui) {
     ui.checkbox(&mut app.session.prefs.snap_to_grid, tl!("Snap objects to grid"));
     ui.add_space(8.0);
     options_section(ui, "Display");
-    // PowerPoint takes the unit from the system's measurement setting; DeckCraft asks here.
+    // PowerPoint takes the unit from the system's measurement setting; DeckCraft asks here,
+    // centimetres until the user picks inches (UNITS.1).
     ui.horizontal(|ui| {
         ui.label(tl!("Measurement units:"));
         let units = &mut app.session.prefs.units;

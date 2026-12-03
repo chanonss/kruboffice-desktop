@@ -47,6 +47,7 @@ pub(crate) fn line_name(name: &str) -> Option<&'static str> {
         "smart-art" => "smartArt",
         "chart" => "chart",
         "link" => "link",
+        "qr-code" => "qrCode",
         "text-box" => "textBox",
         "word-art" => "wordArt",
         "date-time" => "dateTime",

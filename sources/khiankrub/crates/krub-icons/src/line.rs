@@ -271,6 +271,7 @@ pub fn paint_ex(p: &Painter, r: Rect, name: &str, ink: Color32, disabled: bool, 
             | "smartArt"
             | "chart"
             | "link"
+            | "qrCode"
             | "crossRef"
             | "newComment"
             | "header"
@@ -1597,6 +1598,18 @@ pub fn paint_ex(p: &Painter, r: Rect, name: &str, ink: Color32, disabled: bool, 
             pen.line(&[(10.0, 14.0), (14.0, 10.0)]);
             pen.line(&[(9.0, 9.0), (7.0, 9.0), (4.5, 11.5), (4.5, 15.0), (7.0, 17.5), (10.0, 17.5), (12.0, 15.5)]);
             pen.line(&[(12.0, 8.5), (14.0, 6.5), (17.0, 6.5), (19.5, 9.0), (19.5, 12.5), (17.0, 15.0), (15.0, 15.0)]);
+        }
+        // QR Code (QR.1): three finder squares with gold centres, a few modules.
+        "qrCode" => {
+            for (x, y) in [(4.0, 4.0), (14.0, 4.0), (4.0, 14.0)] {
+                pen.rect(x, y, 6.0, 6.0);
+                pen.fill(x + 2.0, y + 2.0, 2.0, 2.0);
+            }
+            pen.line(&[(14.0, 14.0), (17.0, 14.0)]);
+            pen.line(&[(14.0, 14.0), (14.0, 17.0)]);
+            pen.line(&[(17.0, 17.0), (20.0, 17.0), (20.0, 20.0)]);
+            pen.line(&[(14.0, 20.0), (17.0, 20.0)]);
+            pen.dot(20.0, 14.0, 1.0);
         }
         "crossRef" => {
             pen.line(&[(4.0, 3.0), (14.0, 3.0), (14.0, 8.0)]);

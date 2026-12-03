@@ -113,6 +113,8 @@ const TABLE: &[(&str, &[Part])] = &[
     ("chart-bar", &[t(0, Blue), t(1, Teal), t(2, Orange)]),
     ("chalkboard", &[t(0, Teal)]),
     ("link", &[s(1, Blue), s(2, Blue)]),
+    // QR Code (QR.1, 2026-12-01): the three finder dots in gold.
+    ("qrcode", &[s(1, Gold), s(3, Gold), s(5, Gold)]),
     ("bookmark", &[t(0, Red)]),
     ("message-plus", &[s(3, Green), s(4, Green)]),
     ("layout-navbar", &[s(1, Blue)]),

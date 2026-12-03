@@ -505,6 +505,9 @@ pub fn specs() -> Vec<CommandSpec> {
         })
         .params(r#"{"anchor": "t|ctr|b"}  (top, middle, bottom of the box: for turned text, from the side its lines start on)"#)
         .when(has_text_box),
+        CommandSpec::new("shape.addText", "Add Text", "Shape Format › Insert Shapes", add_text)
+            .params(r#"{}  (the selected shape gets a text story if it has none, centred as in Word, and the caret goes to the end of its text: typing goes into the shape)"#)
+            .when(can_add_text),
         CommandSpec::new("shape.link", "Create Link", "Shape Format › Text", link_text_box)
             .params(r#"{"target": Pos | n}  (the empty text box the selected box's text continues in: its position, or its Selection Pane index)"#)
             .when(can_link),
@@ -523,6 +526,54 @@ pub fn specs() -> Vec<CommandSpec> {
             _ => Some("select a text box linked to another first"),
         }),
     ]
+}
+
+const NO_TEXT_SHAPE: &str = "select a shape that can hold text first";
+
+/// The shape `shape.addText` works on: the selected one (or the one beside the caret), when it
+/// can hold text (not a line or connector).
+fn text_shape(s: &Session) -> Option<(Pos, InlineObject)> {
+    let (pos, o) = object_selection(s).map(|(p, o)| (p, o.clone())).or_else(|| selected(s))?;
+    match &o {
+        InlineObject::Shape { kind, .. } if !kind.is_open() => Some((pos, o)),
+        _ => None,
+    }
+}
+
+fn can_add_text(s: &Session) -> Option<&'static str> {
+    if text_shape(s).is_some() { None } else { Some(NO_TEXT_SHAPE) }
+}
+
+/// `shape.addText` (Word's Add Text / Edit Text): put the caret in the selected shape's text,
+/// giving the shape a text story first if it has none. A new story is centred both ways, as
+/// Word's text in a shape is. A shape's text is a text box story, so layout, saving and the
+/// Shape pane's Text section treat it as one.
+fn add_text(s: &mut Session, _: &Value) -> CmdResult {
+    let (pos, o) = text_shape(s).ok_or_else(|| CmdError::Disabled(NO_TEXT_SHAPE.into()))?;
+    if is_locked(&o) {
+        return Err(CmdError::Disabled("this shape is locked".into()));
+    }
+    let id = match o.text_box() {
+        Some(id) if is_text_box(s, id) => id,
+        _ => {
+            let mut para = wordcraft_doc::para::Paragraph::with_text("", s.typing_props());
+            para.props.align = Some(wordcraft_doc::props::Align::Center);
+            let id = s.doc.try_add_part(wordcraft_doc::PartKind::TextBox, vec![wordcraft_doc::para_block(para)])?;
+            if let Some(part) = s.doc.parts.get_mut(&id) {
+                part.body.anchor = VAlign::Center;
+            }
+            edit_obj(s, &pos, |o| {
+                if let InlineObject::Shape { story, .. } = o {
+                    *story = Some(id);
+                }
+            })?;
+            id
+        }
+    };
+    // A box linked from another shows (and edits) the first box's story.
+    let id = s.doc.text_box_chain(id).and_then(|c| c.first().copied()).unwrap_or(id);
+    s.sel = Selection::caret(s.doc.end_of(StoryRef::Part(id)));
+    Ok(json!({"story": id}))
 }
 
 const NO_TEXT_BOX: &str = "select a text box first";
@@ -2440,6 +2491,43 @@ mod tests {
         t.run("shape.lock", &json!({"locked": false})).unwrap();
         let again = wordcraft_docx::read(&wordcraft_docx::write(&t.doc).unwrap()).unwrap();
         assert!(all_objects(&Session::new(again)).iter().all(|(_, o)| !is_locked(o)));
+    }
+
+    /// Add Text: any shape but a line takes text, centred; typing goes into it, it lays out
+    /// inside the shape and saves as the shape's text; a second Add Text reuses the story.
+    #[test]
+    fn shapes_take_text() {
+        let mut s = Session::new(wordcraft_doc::Document::new());
+        s.run("insert.shape", &json!({"kind": "ellipse"})).unwrap();
+        let (pos, _) = object_selection(&s).map(|(p, o)| (p, o.clone())).expect("the new shape is selected");
+        let story = s.run("shape.addText", &json!({})).unwrap()["story"].as_u64().unwrap() as u32;
+        assert_eq!(s.sel.focus.story, StoryRef::Part(story), "the caret is in the shape's text");
+        s.run("text.insert", &json!({"text": "สวัสดี"})).unwrap();
+        assert_eq!(s.doc.plain_text(StoryRef::Part(story)).trim(), "สวัสดี");
+        let o = s.doc.para_at(&pos).unwrap().object_at(pos.off).unwrap().clone();
+        assert!(matches!(o, InlineObject::Shape { kind: wordcraft_doc::para::ShapeKind::Ellipse, story: Some(id), .. } if id == story), "{o:?}");
+        assert_eq!(s.doc.parts.get(&story).map(|p| p.body.anchor), Some(VAlign::Center));
+        assert!(s.layout().text_box(story, 0).is_some(), "its text is laid out in the shape");
+        // Again on the selected shape: the same story, caret at its end.
+        s.sel = Selection { anchor: pos.clone(), focus: Pos { off: pos.off + wordcraft_doc::para::OBJ.len_utf8(), ..pos.clone() } };
+        assert_eq!(s.run("shape.addText", &json!({})).unwrap()["story"].as_u64(), Some(u64::from(story)));
+        // Saved and read back, the ellipse keeps its text.
+        let bytes = wordcraft_docx::write(&s.doc).unwrap();
+        let back = wordcraft_docx::read(&bytes).unwrap();
+        assert!(back.parts.values().any(|p| p.kind == wordcraft_doc::PartKind::TextBox && back_text(p).contains("สวัสดี")));
+        // A line takes none.
+        s.run("insert.shape", &json!({"kind": "line"})).unwrap();
+        assert!(s.run("shape.addText", &json!({})).is_err());
+    }
+
+    fn back_text(p: &wordcraft_doc::Part) -> String {
+        p.blocks
+            .iter()
+            .filter_map(|b| match b.as_ref() {
+                wordcraft_doc::Block::Para(q) => Some(q.plain_text().to_string()),
+                _ => None,
+            })
+            .collect()
     }
 
     #[test]

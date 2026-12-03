@@ -2981,6 +2981,73 @@ fn toc_and_fields() {
     assert_eq!(s.doc.plain_text(StoryRef::Body).matches("Summary\t").count(), 1, "one TOC entry after update");
 }
 
+/// Update page numbers only (TOC boundary menu, owner 2026-12-01): the entries keep what was typed
+/// into them and take the page their heading is on now, with and without hyperlinks (PAGEREF).
+#[test]
+fn update_toc_pages_keeps_entry_text() {
+    for hyperlinks in [false, true] {
+        let mut s = s();
+        run(&mut s, "document.setText", json!({"text": "Alpha\nBeta"}));
+        for i in 0..2 {
+            run(&mut s, "caret.set", json!({"pos": Pos::body(i, 0)}));
+            run(&mut s, "styles.apply", json!({"style": "Heading 1"}));
+        }
+        run(&mut s, "caret.docStart", json!({}));
+        run(&mut s, "references.toc", json!({"levels": 1, "hyperlinks": hyperlinks}));
+        let t = text(&s);
+        assert!(t.contains("Beta\t1"), "{hyperlinks}: {t}");
+        // Type into the first entry, then push Beta onto page 2.
+        let (start, _) = crate::cmd::references::toc_range(&s).unwrap();
+        let first = (start + 1..s.doc.body.len()).find(|i| text_of(&s, *i).starts_with("Alpha")).unwrap();
+        run(&mut s, "caret.set", json!({"pos": Pos::body(first, 0)}));
+        run(&mut s, "text.insert", json!({"text": "Chapter "}));
+        let beta = s
+            .doc
+            .body
+            .iter()
+            .position(|b| b.as_para().is_some_and(|p| p.props.style.as_deref() == Some("Heading1") && p.plain_text().contains("Beta")))
+            .unwrap();
+        let off = s.doc.body[beta].as_para().unwrap().text.find("Beta").unwrap();
+        run(&mut s, "caret.set", json!({"pos": Pos::body(beta, off)}));
+        run(&mut s, "insert.pageBreak", json!({}));
+        run(&mut s, "references.updateTocPages", json!({}));
+        let t = text(&s);
+        assert!(t.contains("Chapter Alpha\t1"), "{hyperlinks}: typed text kept: {t}");
+        assert!(t.contains("Beta\t2"), "{hyperlinks}: new page: {t}");
+        // Update Entire Table drops the typed text.
+        run(&mut s, "references.updateToc", json!({}));
+        let t = text(&s);
+        assert!(!t.contains("Chapter"), "{hyperlinks}: {t}");
+        assert!(t.contains("Beta\t2"), "{hyperlinks}: {t}");
+    }
+}
+
+/// The caption's gold frame (owner, 2026-12-01): the caret in a caption finds it; Remove Caption
+/// takes it out and Update Numbering numbers the rest again.
+#[test]
+fn caption_at_caret_removes_and_renumbers() {
+    let mut s = s();
+    run(&mut s, "document.setText", json!({"text": "หนึ่ง\nสอง"}));
+    run(&mut s, "caret.set", json!({"pos": Pos::body(0, 0)}));
+    run(&mut s, "references.caption", json!({"label": "ภาพที่", "text": "แรก"}));
+    run(&mut s, "caret.set", json!({"pos": Pos::body(2, 0)}));
+    run(&mut s, "references.caption", json!({"label": "ภาพที่", "text": "ที่สอง"}));
+    run(&mut s, "references.updateCaptionNumbers", json!({}));
+    assert!(text(&s).contains("ภาพที่ 2 ที่สอง"), "{}", text(&s));
+    run(&mut s, "caret.set", json!({"pos": Pos::body(0, 0)}));
+    assert!(crate::cmd::references::caption_at_caret(&s).is_none(), "body text is not a caption");
+    run(&mut s, "caret.set", json!({"pos": Pos::body(1, 2)}));
+    assert_eq!(crate::cmd::references::caption_at_caret(&s), Some((1, "ภาพที่".to_string())));
+    run(&mut s, "references.removeCaption", json!({}));
+    assert!(!text(&s).contains("แรก"), "{}", text(&s));
+    run(&mut s, "references.updateCaptionNumbers", json!({}));
+    assert!(text(&s).contains("ภาพที่ 1 ที่สอง"), "{}", text(&s));
+}
+
+fn text_of(s: &Session, i: usize) -> String {
+    s.doc.body.get(i).and_then(|b| b.as_para()).map(|p| p.plain_text()).unwrap_or_default()
+}
+
 #[test]
 fn toc_refresh_after_save_and_reopen() {
     for extension in ["docx", "json"] {
@@ -3964,7 +4031,7 @@ fn scratch_dir(name: &str) -> std::path::PathBuf {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn tiny_png() -> Vec<u8> {
+pub(crate) fn tiny_png() -> Vec<u8> {
     let mut png = Vec::new();
     image::RgbaImage::from_pixel(2, 2, image::Rgba([200, 30, 30, 255]))
         .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
@@ -7310,8 +7377,9 @@ fn bibliography_sorts_polish_authors() {
     assert!(at("Lis") < at("Łukasiewicz") && at("Łukasiewicz") < at("Mazur"), "{t}");
 }
 
-/// A new blank document takes its paper from the region, and lengths are shown in the region's
-/// unit with its decimal separator; an explicit Measurement units choice still wins (#838).
+/// A new blank document takes its paper from the region, and lengths are shown in centimetres
+/// (UNITS.1) with the region's decimal separator; an explicit Measurement units choice still
+/// wins (#838).
 #[test]
 fn new_documents_follow_the_region() {
     // Poland: A4, centimetres, decimal comma.
@@ -7324,10 +7392,11 @@ fn new_documents_follow_the_region() {
     assert_eq!(s.units(), wordcraft_geom::Unit::Centimeters);
     assert_eq!(s.format_length(sp.margin_left), "2,54 cm");
     let o = run(&mut s, "file.options", json!({"pane": "advanced", "units": "auto"}));
-    assert_eq!((o["units"].as_str(), o["unitsFromRegion"].as_bool()), (Some("centimeters"), Some(true)));
+    assert_eq!((o["units"].as_str(), o["unitsAutomatic"].as_bool()), (Some("centimeters"), Some(true)));
+    assert_eq!(o["unitsFromRegion"].as_bool(), Some(true), "the older name still answers");
     assert_eq!((o["region"]["paper"].as_str(), o["region"]["decimal"].as_str()), (Some("A4"), Some(",")));
 
-    // The user's own choice wins over the region, and `auto` gives the region's back.
+    // The user's own choice wins, and `auto` gives centimetres back.
     run(&mut s, "file.options", json!({"units": "inches"}));
     assert_eq!(s.units(), wordcraft_geom::Unit::Inches);
     assert_eq!(s.format_length(108.0), "1,5\"");
@@ -7348,16 +7417,22 @@ fn new_documents_follow_the_region() {
     run(&mut s, "file.options", json!({"region": ""}));
     assert_eq!(s.prefs.region, None);
 
-    // The United States: Letter and inches.
+    // The United States: Letter paper, but centimetres too unless the user picks inches
+    // (UNITS.1); the inch choice is saved and wins.
     let mut us = Session::new(wordcraft_doc::Document::new());
     run(&mut us, "file.options", json!({"region": "en-US"}));
     run(&mut us, "file.new", json!({"template": "blank"}));
     let sp = &us.doc.last_section;
     assert_eq!((sp.page_w, sp.page_h), (612.0, 792.0));
-    assert_eq!(us.units(), wordcraft_geom::Unit::Inches);
-    assert_eq!(us.format_length(72.0), "1\"");
-    run(&mut us, "file.options", json!({"units": "centimeters"}));
+    assert_eq!(us.units(), wordcraft_geom::Unit::Centimeters);
     assert_eq!(us.format_length(72.0), "2.54 cm");
+    let o = run(&mut us, "file.options", json!({"units": "inches"}));
+    assert_eq!((o["units"].as_str(), o["unitsAutomatic"].as_bool()), (Some("inches"), Some(false)));
+    assert_eq!(us.format_length(72.0), "1\"");
+    let saved: serde_json::Value = serde_json::to_value(&us.prefs).unwrap();
+    assert_eq!(saved["measurementUnits"], "inches");
+    let back: crate::Prefs = serde_json::from_value(saved).unwrap();
+    assert_eq!(back.units, Some(wordcraft_geom::Unit::Inches), "a saved inch choice loads as inches");
 
     // Templates keep their own size; a headless session is en-US; junk is refused or read as en-US.
     let mut t = Session::new(wordcraft_doc::Document::new());
@@ -9052,4 +9127,127 @@ fn set_as_default_saves_this_documents_font_for_new_documents() {
     web.prefs = s.prefs.clone();
     web.apply_default_font_to_blank();
     assert_eq!(web.doc.styles.default_chr.font.as_deref(), Some("Sarabun"));
+}
+
+/// Insert › QR Code (QR.1): one picture, square, in a centred paragraph, the link under it as a
+/// centred hyperlink, the text after the caret going on as before; one undo step takes it all out.
+#[test]
+fn insert_qr_code_adds_one_centred_picture_and_caption_in_one_undo_step() {
+    use wordcraft_doc::para::InlineObject;
+    use wordcraft_doc::props::Align;
+    let mut s = Session::new(wordcraft_doc::Document::from_text("Scan here: after"));
+    run(&mut s, "select.text", json!({"text": "after"}));
+    run(&mut s, "caret.left", json!({}));
+    let before = text(&s);
+    assert!(s.run("insert.qrCode", &json!({"text": "  "})).is_err());
+    assert!(s.run("insert.qrCode", &json!({"text": "x", "color": "navy"})).is_err());
+    let r = run(&mut s, "insert.qrCode", json!({"text": "https://khiankrub.pages.dev", "size": 113.4, "color": "0E2F84"}));
+    let w = r["width"].as_f64().unwrap();
+    assert!((w - 113.4).abs() < 0.1 && r["height"] == r["width"]);
+    assert_eq!(s.doc.media.len(), 1);
+    let paras: Vec<_> = s.doc.para_paths(StoryRef::Body).iter().filter_map(|p| s.doc.para(StoryRef::Body, p).cloned()).collect();
+    assert_eq!(paras.len(), 4, "text before, the code, the caption, text after");
+    assert_eq!(paras[0].text, "Scan here: ");
+    assert!(matches!(paras[1].objects.as_slice(), [InlineObject::Image { .. }]));
+    assert_eq!(paras[1].props.align, Some(Align::Center));
+    assert_eq!(paras[2].text, "https://khiankrub.pages.dev");
+    assert_eq!(paras[2].props.align, Some(Align::Center));
+    assert_eq!(paras[3].text, "after");
+    assert_eq!(paras[3].props.align, None);
+    let png = image::load_from_memory(s.doc.media.values().next().unwrap()).unwrap().to_rgba8();
+    assert_eq!(png.width(), png.height());
+    // One undo step.
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(text(&s), before);
+    // Without the caption: the code and the text after only.
+    let mut t = Session::new(wordcraft_doc::Document::new());
+    run(&mut t, "insert.qrCode", json!({"text": "hello", "caption": false}));
+    assert_eq!(t.doc.para_paths(StoryRef::Body).len(), 2);
+    // A caret inside a hyperlink: the code goes after the link, which stays whole.
+    let mut u = Session::new(wordcraft_doc::Document::new());
+    run(&mut u, "insert.link", json!({"url": "https://example.com", "text": "example"}));
+    run(&mut u, "caret.left", json!({}));
+    run(&mut u, "insert.qrCode", json!({"text": "https://example.com"}));
+    let first = u.doc.para_paths(StoryRef::Body).first().and_then(|p| u.doc.para(StoryRef::Body, p)).map(|p| p.text.clone());
+    assert_eq!(first.as_deref(), Some("example"));
+}
+
+/// The list labels of the body's paragraphs, in order ("" for a paragraph without one).
+fn list_labels(s: &Session) -> Vec<String> {
+    let mut c = wordcraft_doc::numbering::Counters::default();
+    let mut out = Vec::new();
+    for b in &s.doc.body {
+        if let wordcraft_doc::Block::Para(p) = &**b {
+            let n = p.props.numbering.or_else(|| s.doc.styles.resolve_para(&p.props).numbering).filter(|n| n.num != 0);
+            out.push(n.and_then(|n| c.next_label(&s.doc.numbering, n.num, n.level)).map(|(l, _)| l).unwrap_or_default());
+        }
+    }
+    out
+}
+
+#[test]
+fn a_multilevel_list_pasted_into_another_window_keeps_its_numbers() {
+    // Owner, 2026-12-02: a multilevel list copied from one KhianKrub document and pasted into
+    // another (another window, so only the system clipboard's text and HTML reach it) came out as
+    // plain Normal paragraphs. The copy now carries its lists and styles.
+    let mut s = s();
+    run(&mut s, "document.setText", json!({"text": "One\nIntro text\nOne.one\nOne.two\nTwo\nTwo.one"}));
+    run(&mut s, "select.all", json!({}));
+    run(&mut s, "para.multilevel", json!({}));
+    let num = s.doc.para_at(&Pos::body(0, 0)).unwrap().props.numbering.unwrap().num;
+    for (i, level) in [(1, None), (2, Some(1)), (3, Some(1)), (5, Some(1))] {
+        let p = s.doc.para_mut(StoryRef::Body, &wordcraft_doc::Path(vec![i])).unwrap();
+        p.props.numbering = level.map(|level| wordcraft_doc::props::NumRef { num, level });
+        p.props.style = Some("ListParagraph".into());
+        p.touch();
+    }
+    let want = list_labels(&s);
+    assert_eq!(want, vec!["1.", "", "1.1.", "1.2.", "2.", "2.1."]);
+    run(&mut s, "select.all", json!({}));
+    let r = run(&mut s, "edit.copy", json!({}));
+    let (clip, html) = (r["text"].as_str().unwrap().to_string(), r["html"].as_str().unwrap().to_string());
+    assert!(html.contains("<ol>"), "other programs get the list as a list: {html}");
+
+    // Another window: a new session with a list of its own already, so ids would collide.
+    let mut t = Session::new(wordcraft_doc::Document::new());
+    run(&mut t, "document.setText", json!({"text": "Mine\n"}));
+    run(&mut t, "para.numbering", json!({}));
+    run(&mut t, "caret.docEnd", json!({}));
+    run(&mut t, "edit.paste", json!({"text": clip, "html": html}));
+    let got = list_labels(&t);
+    assert_eq!(got.get(1..).map(<[String]>::to_vec), Some(want.clone()), "{got:?} {}", text(&t));
+    let style = t.doc.para_at(&Pos::body(3, 0)).unwrap().props.style.clone();
+    assert_eq!(style.as_deref(), Some("ListParagraph"));
+    assert_eq!(list_labels(&t).first().map(String::as_str), Some("1."), "the window's own list is untouched");
+
+    // HTML from elsewhere still pastes as HTML.
+    let mut u = Session::new(wordcraft_doc::Document::new());
+    run(&mut u, "edit.paste", json!({"text": "a", "html": "<p>a <b>b</b></p><!--KhianKrubClip1:@@@-->"}));
+    assert!(text(&u).starts_with("a b"), "{}", text(&u));
+}
+
+#[test]
+fn paragraphs_pasted_into_an_empty_formatted_paragraph_keep_their_list() {
+    // Owner, 2026-12-02: pasted into a new KhianKrub document (its empty paragraph has the Thai
+    // defaults), the first list item came without its number: it took the empty paragraph's
+    // formatting. Whole paragraphs pasted at the start of a paragraph keep their own, as in Word.
+    let mut s = s();
+    run(&mut s, "document.setText", json!({"text": "One\nTwo\nThree"}));
+    run(&mut s, "select.all", json!({}));
+    run(&mut s, "para.multilevel", json!({}));
+    let want = list_labels(&s);
+    run(&mut s, "select.all", json!({}));
+    let r = run(&mut s, "edit.copy", json!({}));
+    let (clip, html) = (r["text"].as_str().unwrap().to_string(), r["html"].as_str().unwrap().to_string());
+    let mut t = Session::new(wordcraft_doc::Document::new());
+    run(&mut t, "para.alignCenter", json!({}));
+    run(&mut t, "edit.paste", json!({"text": clip, "html": html}));
+    assert_eq!(list_labels(&t).get(..3).map(<[String]>::to_vec), Some(want), "{:?}", list_labels(&t));
+
+    // Pasted after text, the first paragraph joins it and takes its formatting.
+    let mut u = Session::new(wordcraft_doc::Document::new());
+    run(&mut u, "para.alignCenter", json!({}));
+    run(&mut u, "text.insert", json!({"text": "Lead "}));
+    run(&mut u, "edit.paste", json!({"text": clip, "html": html}));
+    assert_eq!(list_labels(&u).first().map(String::as_str), Some(""), "{:?}", list_labels(&u));
 }

@@ -364,6 +364,14 @@ w(r'''/// Draw the Tabler icon chosen for `name` into the largest square centred
 /// (35% of it when `disabled`). `false` when `name` keeps its KrubOffice drawing. While the caller
 /// has accent colours on (`crate::tabler_colour::with_colour`), the parts listed there take colour.
 pub fn paint(p: &Painter, r: Rect, name: &str, ink: Color32, disabled: bool) -> bool {
+    // Page margins are drawn in `margins.rs`, adapted from Tabler's file, box-margin and arrows-horizontal.
+    if crate::margins::paint(p, r, name, ink, disabled) {
+        return true;
+    }
+    // Object submenu pictures (PICMENU.1), adapted from Tabler photo / rotate / flip / align-justified / letter-a.
+    if crate::picture_menus::paint(p, r, name, ink, disabled) {
+        return true;
+    }
     let Some(tabler) = tabler_name(name) else {
         return false;
     };

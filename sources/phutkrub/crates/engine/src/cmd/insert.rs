@@ -18,6 +18,7 @@ mod album;
 mod chart;
 mod links;
 mod picture;
+mod qr;
 mod text_fields;
 
 use album::{photo_album, photo_album_edit};
@@ -52,6 +53,15 @@ pub fn specs() -> Vec<CommandSpec> {
         cmd!(query "insert.icons", "Icon Gallery", [], None, "{} → [{name, label, category}]", always, list_icons),
         cmd!(query "shape.presets", "Shape Gallery", [], None, "{} → [{name, label, category}]", always, presets),
         cmd!("insert.textBox", "Text Box", ["Insert", "Text"], None, "{rect?: [x,y,w,h], text?: string}", has_slide, text_box),
+        cmd!(
+            "insert.qrCode",
+            "QR Code",
+            ["Insert", "Links"],
+            None,
+            "{text: a link or any text, size?: pt (default 4 cm), color?: RRGGBB (default black), caption?: bool (default true: the text in a box under the code)}",
+            has_slide,
+            qr::qr_code
+        ),
         cmd!(
             "insert.picture",
             "Picture from File…",

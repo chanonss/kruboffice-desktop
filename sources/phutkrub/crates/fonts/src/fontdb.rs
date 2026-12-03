@@ -208,12 +208,12 @@ pub struct FontFace {
     /// Strikethrough position (top edge, above the baseline) and thickness in font units (OS/2;
     /// 0.26 and 0.05 em when the font has none). PowerPoint draws single strikethroughs there.
     pub strikeout: (f64, f64),
-    pub shaper: harfrust::ShaperData,
-    /// Variable fonts: the named instance's axis settings (user units; empty = default instance),
-    /// the normalised location and the shaper's view of it.
+    /// The face for the shaper, at the face's location (harfrust caches its layout tables in it).
+    pub shaper: harfrust::Font,
+    /// Variable fonts: the named instance's axis settings (user units; empty = default instance)
+    /// and the normalised location.
     pub coords: Vec<([u8; 4], f32)>,
     location: Location,
-    pub instance: Option<harfrust::ShaperInstance>,
     /// Basic Multilingual Plane coverage bitset, built on first use.
     bmp: std::sync::OnceLock<Box<[u64]>>,
     /// Colour glyph tables present (`is_color`), looked up on first use.
@@ -289,9 +289,6 @@ impl FontFace {
     /// fonts have)?
     pub fn is_color(&self) -> bool {
         *self.color.get_or_init(|| has_color_tables(self.data(), self.index))
-    }
-    pub fn hb(&self) -> Option<harfrust::FontRef<'_>> {
-        harfrust::FontRef::from_index(self.data(), self.index).ok()
     }
     /// Where in the design space glyphs, metrics and outlines come from.
     pub fn location(&self) -> LocationRef<'_> {
@@ -846,10 +843,16 @@ fn make_face(bytes: FontBytes, index: u32, family: String, style: String, coords
     let location = if coords.is_empty() { Location::default() } else { f.axes().location(settings.iter().copied()) };
     let m = f.metrics(Size::unscaled(), &location);
     let a = f.attributes();
-    let hb = harfrust::FontRef::from_index(data, index).ok()?;
-    let shaper = harfrust::ShaperData::new(&hb);
-    let instance = (!coords.is_empty())
-        .then(|| harfrust::ShaperInstance::from_variations(&hb, settings.iter().map(|(t, v)| harfrust::Variation { tag: *t, value: *v })));
+    // The shaper's font shares the bytes (no copy): a static slice, or the same Arc.
+    let blob: harfrust::font::Blob = match &bytes {
+        FontBytes::Static(b) => (*b).into(),
+        FontBytes::Owned(v) => {
+            let shared: Arc<dyn AsRef<[u8]> + Send + Sync> = v.clone();
+            shared.into()
+        }
+    };
+    let hb = harfrust::Font::new(blob, index)?;
+    let shaper = if coords.is_empty() { hb } else { hb.instance_builder().variations(settings.iter().copied()).build() };
     let axis = |tag: &[u8; 4]| coords.iter().find(|(t, _)| t == tag).map(|(_, v)| *v);
     let weight = axis(b"wght").unwrap_or(if coords.is_empty() { a.weight.value() } else { style_weight(&style) });
     let italic = axis(b"ital")
@@ -875,7 +878,6 @@ fn make_face(bytes: FontBytes, index: u32, family: String, style: String, coords
         shaper,
         coords,
         location,
-        instance,
         bytes,
         index,
         bmp: std::sync::OnceLock::new(),

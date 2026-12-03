@@ -49,8 +49,6 @@ pub struct PrintSettings {
     /// The File page showing before the preview opened; closing the preview restores it, so the
     /// File tab doesn't reopen the preview. Empty when none.
     pub preview_prev_page: String,
-    /// The format chosen under "Save a copy as" (a `FORMATS` id).
-    pub export_format: String,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -83,7 +81,6 @@ impl Default for PrintSettings {
             preview_key: None,
             preview_prev_page: String::new(),
             orientation: "auto".into(),
-            export_format: "docx".into(),
         }
     }
 }
@@ -165,11 +162,12 @@ const PANEL_W: f32 = 320.0;
 const THUMBS_W: f32 = 96.0;
 /// The gap between the thumbnails, the preview and the settings panel.
 const GAP: f32 = 20.0;
-/// The height of the panel's "Save a copy as" footer.
-const FOOTER_H: f32 = 92.0;
+/// The height of the panel's footer, which points to File › Export for other file types.
+const FOOTER_H: f32 = 52.0;
 
 /// The Print page (#641, redesigned): page thumbnails on the left, the preview in the middle and
-/// the settings in a panel on the right, with Print and PDF at its top and "save a copy" at its foot.
+/// the settings in a panel on the right, with Print and PDF at its top. Print is for paper (and a
+/// PDF of the same pages); other file types are on File › Export, linked from the panel's foot.
 pub fn show(app: &mut WordApp, ui: &mut Ui) {
     let ctx = ui.ctx().clone();
     let lay = layout_of(app, &ctx);
@@ -371,71 +369,23 @@ fn settings_panel(app: &mut WordApp, ui: &mut Ui, panel: Rect, lay: &DocLayout, 
         });
     });
 
-    // The footer: save a copy in another format, picked from a list with each format's icon.
+    // The footer: other file types are on File › Export (EXPORT.1).
     ui.painter().hline(panel.x_range().shrink(1.0), footer.min.y - 8.0, Stroke::new(1.0, t.border));
     ui.scope_builder(egui::UiBuilder::new().max_rect(footer).layout(egui::Layout::top_down(egui::Align::Min)), |ui| {
-        ui.label(egui::RichText::new(tl!("Save a copy as")).font(medium(12.5)).color(t.text_dim));
-        ui.add_space(2.0);
-        ui.horizontal(|ui| {
-            let save_w = 70.0;
-            format_picker(app, ui, w - save_w - ui.spacing().item_spacing.x);
-            if ui.add(egui::Button::new(egui::RichText::new(tl!("Save")).font(medium(13.5))).min_size(vec2(save_w, 32.0))).clicked() {
-                let ext = app.ui.print.export_format.clone();
-                app.export_dialog(&ext);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(egui::RichText::new(tl!("Need another file type?")).font(regular(12.5)).color(t.text_dim));
+            if ui.link(tl!("Go to Export")).clicked() {
+                app.ui.backstage_page = "export".into();
             }
         });
     });
 }
 
-/// The "Save a copy as" list: a button showing the chosen format that opens every format, each
-/// with its icon.
-fn format_picker(app: &mut WordApp, ui: &mut Ui, width: f32) {
-    let t = Tokens::get(ui.ctx());
-    let chosen = FORMATS.iter().find(|f| f.ext == app.ui.print.export_format).unwrap_or(&FORMATS[1]);
-    let (r, resp) = ui.allocate_exact_size(vec2(width, 32.0), Sense::click());
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, tl!(chosen.label)));
-    let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
-    let border = if open || resp.hovered() { t.accent } else { t.input_border };
-    ui.painter().rect(r, 6.0, t.input, Stroke::new(1.0, border), egui::StrokeKind::Inside);
-    let ic = Rect::from_min_size(pos2(r.min.x + 9.0, r.center().y - 9.0), vec2(15.0, 18.0));
-    paint_file_icon(ui.painter(), ic, chosen);
-    let text_rect = Rect::from_min_max(pos2(ic.max.x + 8.0, r.min.y), pos2(r.max.x - 26.0, r.max.y));
-    let galley = ui.painter().layout_no_wrap(tl!(chosen.label).to_owned(), regular(13.0), t.text);
-    ui.painter().with_clip_rect(text_rect).galley(pos2(text_rect.min.x, r.center().y - galley.size().y / 2.0), galley, t.text);
-    icons::paint(ui.painter(), Rect::from_center_size(pos2(r.max.x - 14.0, r.center().y), vec2(12.0, 12.0)), "dropdown", t.icon, t.accent);
-
-    egui::Popup::menu(&resp).align(egui::RectAlign::TOP_START).width(width.max(280.0)).show(|ui| {
-        let mut group = FORMATS.first().map_or(0, |f| f.group);
-        for f in FORMATS.iter() {
-            if f.group != group {
-                ui.separator();
-                group = f.group;
-            }
-            let selected = f.ext == app.ui.print.export_format;
-            let (row, item) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
-            item.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, tl!(f.label)));
-            if selected {
-                ui.painter().rect_filled(row, 4.0, t.accent.gamma_multiply(0.14));
-            } else if item.hovered() {
-                ui.painter().rect_filled(row, 4.0, t.hover);
-            }
-            paint_file_icon(ui.painter(), Rect::from_min_size(pos2(row.min.x + 8.0, row.center().y - 10.0), vec2(16.0, 20.0)), f);
-            let font = if selected { medium(13.0) } else { regular(13.0) };
-            ui.painter().text(pos2(row.min.x + 34.0, row.center().y), Align2::LEFT_CENTER, tl!(f.name), font, t.text);
-            ui.painter().text(pos2(row.max.x - 8.0, row.center().y), Align2::RIGHT_CENTER, f.suffix, regular(12.0), t.text_dim);
-            if item.clicked() {
-                app.ui.print.export_format = f.ext.to_string();
-                ui.close();
-            }
-        }
-    });
-}
-
 /// One "save a copy" format.
 pub(crate) struct Format {
-    /// The button label on the Export page, like `Word document (*.docx)`.
+    /// The accessible label of the format's row on the Export page, like `Word document (*.docx)`.
     pub label: &'static str,
-    /// The name in the Print page's list, like `Word document`.
+    /// The name on the format's row on the Export page, like `Word document`.
     pub name: &'static str,
     /// The file name suffix shown beside the name.
     pub suffix: &'static str,
@@ -444,7 +394,7 @@ pub(crate) struct Format {
     /// The short tag on the icon and its colour.
     pub tag: &'static str,
     pub color: (u8, u8, u8),
-    /// Formats of one group sit together between separators.
+    /// Formats of one group sit together under one heading on the Export page.
     pub group: u8,
 }
 
@@ -864,14 +814,134 @@ fn preview(app: &mut WordApp, ui: &mut Ui, lay: &DocLayout, total: usize) {
 /// The export "format" of a Word 2003 XML Document: an `.xml` file saved with `format: "wordml2003"`.
 pub(crate) const EXPORT_WORD_2003: &str = "wordml2003";
 
-/// The "save a copy" formats on File › Export (the Print page lists them under "Save a copy as").
+/// The Export page's cards' width: the PDF card, and each column of file types.
+const EXPORT_CARD_W: f32 = 330.0;
+/// The space between the Export page's cards.
+const EXPORT_GAP: f32 = 14.0;
+/// The Export page's "Change file type" groups, in order, each with the formats' `group`.
+const EXPORT_GROUPS: [(&str, u8); 4] = [("Microsoft Word", 0), ("Open formats", 1), ("Picture", 3), ("Web and text", 2)];
+
+/// File › Export (EXPORT.1): files only (paper is on File › Print). A "Create PDF document" card and
+/// a "Change file type" card listing every other format with its coloured file icon; one click on a
+/// format asks where to save the copy.
 pub fn export_formats(app: &mut WordApp, ui: &mut Ui) {
-    for f in FORMATS.iter() {
-        if ui.add(egui::Button::new(egui::RichText::new(tl!(f.label)).font(medium(13.5))).min_size(vec2(320.0, 34.0))).clicked() {
-            app.export_dialog(f.ext);
+    let avail = ui.available_width();
+    // Wide: the PDF card beside the file types in two columns; narrower: the PDF card above them,
+    // in two columns while they fit, else one.
+    let types_inner_two = 2.0 * EXPORT_CARD_W + EXPORT_GAP;
+    let side_by_side = avail >= EXPORT_CARD_W + EXPORT_GAP + types_inner_two + 4.0 * 16.0 + 4.0;
+    let two_columns = side_by_side || avail >= types_inner_two + 2.0 * 16.0 + 2.0;
+    if side_by_side {
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = EXPORT_GAP;
+            pdf_card(app, ui);
+            file_types_card(app, ui, true);
+        });
+    } else {
+        ui.spacing_mut().item_spacing.y = EXPORT_GAP;
+        pdf_card(app, ui);
+        file_types_card(app, ui, two_columns);
+    }
+}
+
+/// A card on the Export page, framed like the place cards on Save As.
+fn export_card<R>(ui: &mut Ui, width: f32, body: impl FnOnce(&mut Ui) -> R) -> R {
+    let t = Tokens::get(ui.ctx());
+    egui::Frame::new()
+        .stroke(Stroke::new(1.0, t.border_strong))
+        .corner_radius(10.0)
+        .inner_margin(egui::Margin::same(16))
+        .show(ui, |ui| {
+            ui.set_width(width);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 8.0;
+                body(ui)
+            })
+            .inner
+        })
+        .inner
+}
+
+/// The "Create PDF document" card: the PDF icon, what a PDF is good for, Print Markup and the
+/// button that saves the PDF.
+fn pdf_card(app: &mut WordApp, ui: &mut Ui) {
+    let t = Tokens::get(ui.ctx());
+    export_card(ui, EXPORT_CARD_W, |ui| {
+        let (tile, _) = ui.allocate_exact_size(vec2(38.0, 38.0), Sense::hover());
+        if let Some(pdf) = FORMATS.iter().find(|f| f.ext == "pdf") {
+            paint_file_icon(ui.painter(), Rect::from_center_size(tile.center(), vec2(30.0, 38.0)), pdf);
+        }
+        ui.label(egui::RichText::new(tl!("Create PDF document")).font(semibold(16.0)));
+        ui.label(egui::RichText::new(tl!("Looks the same as when printed; good for sharing or submitting.")).font(regular(13.0)).color(t.text_dim));
+        // The same setting as Print Markup on the Print page.
+        let mut markup = app.session.prefs.print_markup;
+        if ui.checkbox(&mut markup, tl!("Include comments and tracked changes")).changed() {
+            let _ = app.run("file.printMarkup", json!({"value": markup}));
         }
         ui.add_space(4.0);
+        if action_button(ui, vec2(170.0, 36.0), true, Icon::File("pdf"), tl!("Create PDF…"), true).clicked() {
+            app.export_dialog("pdf");
+        }
+    });
+}
+
+/// The "Change file type" card: every format but PDF, under group headings, one click each.
+fn file_types_card(app: &mut WordApp, ui: &mut Ui, two_columns: bool) {
+    let t = Tokens::get(ui.ctx());
+    let col_w = if two_columns { EXPORT_CARD_W } else { (ui.available_width() - 32.0).clamp(220.0, EXPORT_CARD_W) };
+    let width = if two_columns { 2.0 * col_w + EXPORT_GAP } else { col_w };
+    export_card(ui, width, |ui| {
+        let (tile, _) = ui.allocate_exact_size(vec2(38.0, 38.0), Sense::hover());
+        ui.painter().rect_filled(tile, 8.0, t.accent.linear_multiply(0.22));
+        icons::paint(ui.painter(), tile.shrink(8.0), "share", t.icon, t.accent);
+        ui.label(egui::RichText::new(tl!("Change file type")).font(semibold(16.0)));
+        let column = |app: &mut WordApp, ui: &mut Ui, groups: &[(&str, u8)]| {
+            ui.vertical(|ui| {
+                ui.set_width(col_w);
+                ui.spacing_mut().item_spacing.y = 2.0;
+                for (i, (title, group)) in groups.iter().enumerate() {
+                    if i > 0 {
+                        ui.add_space(8.0);
+                    }
+                    ui.label(egui::RichText::new(tl!(title)).font(medium(12.5)).color(t.text_dim));
+                    for f in FORMATS.iter().filter(|f| f.group == *group && f.ext != "pdf") {
+                        if format_row(ui, f, col_w).clicked() {
+                            app.export_dialog(f.ext);
+                        }
+                    }
+                }
+            });
+        };
+        let (first, second) = EXPORT_GROUPS.split_at(2);
+        if two_columns {
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = EXPORT_GAP;
+                column(app, ui, first);
+                column(app, ui, second);
+            });
+        } else {
+            column(app, ui, &EXPORT_GROUPS);
+        }
+    });
+}
+
+/// One format on the Export page: its coloured file icon, its name and its suffix; its accessible
+/// label is the format's full label, like `Word document (*.docx)`.
+fn format_row(ui: &mut Ui, f: &Format, width: f32) -> egui::Response {
+    let t = Tokens::get(ui.ctx());
+    let (row, resp) = ui.allocate_exact_size(vec2(width, 34.0), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tl!(f.label)));
+    if resp.hovered() {
+        ui.painter().rect_filled(row, 6.0, if resp.is_pointer_button_down_on() { t.accent.gamma_multiply(0.18) } else { t.hover });
     }
+    paint_file_icon(ui.painter(), Rect::from_min_size(pos2(row.min.x + 8.0, row.center().y - 10.0), vec2(16.0, 20.0)), f);
+    let suffix = ui.painter().layout_no_wrap(f.suffix.to_owned(), regular(12.0), t.text_dim);
+    let suffix_x = row.max.x - 10.0 - suffix.size().x;
+    let name_rect = Rect::from_min_max(pos2(row.min.x + 34.0, row.min.y), pos2(suffix_x - 8.0, row.max.y));
+    let name = ui.painter().layout_no_wrap(tl!(f.name).to_owned(), regular(13.5), t.text);
+    ui.painter().with_clip_rect(name_rect).galley(pos2(name_rect.min.x, row.center().y - name.size().y / 2.0), name, t.text);
+    ui.painter().galley(pos2(suffix_x, row.center().y - suffix.size().y / 2.0), suffix, t.text_dim);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 #[cfg(test)]

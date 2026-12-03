@@ -22,7 +22,7 @@ kept for a Thai-speaking audience. PhutKrub is not an ArtCraft product, and it i
   remembers a switch to English. Ribbon tabs, buttons, menus, the File pages and the command search have Thai text,
   written from the plain meaning of the English labels (clean room: no Microsoft localisation was consulted).
   Anything not yet translated shows in English.
-- **ฟอนต์ไทย · Thai fonts.** The interface uses Sarabun (SIL OFL 1.1); new slides use TH Sarabun New. The font files are
+- **ฟอนต์ไทย · Thai fonts.** The interface uses Lomaputta (โลมาบุตร) by wd of thaitux.info, based on Loma by NECTEC and TLWG (GPL with the font exception), on Windows, Linux and the web (macOS uses the system font), with Sarabun (SIL OFL 1.1) behind it; new slides use TH Sarabun New. The font files are
   loaded from the site and are never committed to this repository (`packaging/web/prepare-fonts.sh`).
 - **ธีม · Theme.** KhianKrub's design in PhutKrub's colour: a coral band (the icon's colour) with a white active tab joined to a flat ribbon and gold highlights; the app icon is a gold พ on coral.
 - **กระจายแบบไทย · Thai Distribution.** A ท button after Justify on the Home tab, also in the Paragraph dialog and the Format menu: it fills each line by spreading space over spaces and the gaps between Thai letters (vowels and tone marks stay attached, English words and a paragraph's last line aren't stretched). Saved in `.pptx` as `thaiDist`; undoable.

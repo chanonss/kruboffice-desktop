@@ -10,6 +10,7 @@ workspace = true
 
 [dependencies]
 krub-chart-format = { path = "../krub-chart-format" }
+krub-qr = { path = "../krub-qr" }
 gridcraft-core = { workspace = true }
 gridcraft-numfmt = { workspace = true }
 gridcraft-formula = { workspace = true }

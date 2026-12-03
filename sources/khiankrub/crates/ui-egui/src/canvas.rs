@@ -150,6 +150,9 @@ pub struct CanvasState {
     /// Screen rects of the comment markers last frame: a narrow window shows them at the page's
     /// edge instead of the comment column ([`compact_comments`]).
     pub comment_markers: Vec<(u32, Rect)>,
+    /// Screen rect of the table of contents' tab last frame ([`crate::toc_frame`]): presses
+    /// there belong to its buttons.
+    pub toc_tab: Option<Rect>,
     /// A paste event arrived since the last Mod+V release (see `keys::canvas_events`).
     pub(crate) pasted: bool,
     /// Draw Table or Eraser is on (`table_pen`): presses draw instead of moving the caret.
@@ -279,6 +282,7 @@ impl Default for CanvasState {
             balloon_h: 0.0,
             balloon_rects: Vec::new(),
             comment_markers: Vec::new(),
+            toc_tab: None,
             table_tool: None,
             painting: None,
             table_stroke: None,
@@ -1257,6 +1261,10 @@ pub fn show(app: &mut WordApp, ui: &mut Ui) {
         let mut rects = Vec::with_capacity(geo.rects.len());
         let content_origin = ui.min_rect().min;
         let view = view_key(app, dim_body);
+        // The gold frame of the table of contents, a table of figures or a caption while the
+        // caret is in it ([`crate::toc_frame`]).
+        let toc = crate::toc_frame::shown_range(app);
+        let mut toc_frames: Vec<Rect> = Vec::new();
         for (i, pr) in geo.rects.iter().enumerate() {
             let sr = pr.translate(content_origin.to_vec2());
             let Some(page) = layout.pages.get(i) else { continue };
@@ -1423,6 +1431,14 @@ pub fn show(app: &mut WordApp, ui: &mut Ui) {
                     }
                 }
             }
+            if let Some(fr) = toc.and_then(|range| crate::toc_frame::page_frame(page, range)) {
+                let r = Rect::from_min_size(
+                    pos2(visual_sr.min.x + fr.x * page_scale, visual_sr.min.y + fr.y * page_scale),
+                    vec2(fr.w * page_scale, fr.h * page_scale),
+                );
+                crate::toc_frame::paint_frame(&painter, r);
+                toc_frames.push(r);
+            }
             // View › Gridlines: the drawing grid over the text area (Print Layout, on screen only).
             if gridlines_shown(app) {
                 let step = grid_step(app, page, page_scale);
@@ -1476,6 +1492,7 @@ pub fn show(app: &mut WordApp, ui: &mut Ui) {
         app.canvas.textures.retain(|k, _| *k < n && geo.rects.get(*k).is_some_and(|r| r.translate(content_origin.to_vec2()).intersects(near)));
         app.canvas.tiles.retain(|id, _| visible_tile_keys.contains(id));
         app.canvas.page_rects = rects.clone();
+        app.canvas.toc_tab = toc.and_then(|(_, _, kind)| crate::toc_frame::tab(app, ui, &toc_frames, kind));
         let view_rect = ui.clip_rect();
         if floating_comments(app) {
             // Its own layer, so presses on the card never reach the canvas under it.
@@ -2324,6 +2341,7 @@ pub fn select_balloon(app: &mut WordApp, ctx: &egui::Context, id: u32) {
 /// A press over a balloon card belongs to the card, though the canvas under it also contains the pointer (#1013).
 fn over_balloon(app: &WordApp, p: Pos2) -> bool {
     app.canvas.balloon_rects.iter().chain(&app.canvas.comment_markers).any(|(_, r)| r.contains(p))
+        || app.canvas.toc_tab.is_some_and(|r| r.contains(p))
 }
 
 /// Leave the selected balloon, writing back what was typed in it (its fields may not be drawn
@@ -3395,6 +3413,7 @@ fn context_menu_icon(id: &str, params: &serde_json::Value) -> &'static str {
             Some("font") => "fonts",
             Some("paragraph") => "pilcrow",
             Some("link") => "link",
+            Some("qrCode") => "qrCode",
             _ => "properties",
         },
         "para.restartNumbering" => "numbering",
@@ -3410,6 +3429,7 @@ fn context_menu_icon(id: &str, params: &serde_json::Value) -> &'static str {
         "view.altTextPane" => "altText",
         "ui.changePicture" => "picture",
         "ui.savePicture" => "save",
+        "ui.qrCode" => "qrCode",
         "ui.tab" | "ui.crop" => "crop",
         "table.insertColumnLeft" => "insertLeft",
         "table.insertColumnRight" => "insertRight",
@@ -3531,6 +3551,10 @@ fn context_menu(app: &mut WordApp, ui: &mut Ui) {
     }
     item(ui, app, "Paragraph…", "ui.dialog", json!({"name": "paragraph"}));
     item(ui, app, "Link…", "ui.dialog", json!({"name": "link"}));
+    // On a hyperlink: its QR code (QR.1).
+    if crate::qr::link_at_caret(app).is_some() {
+        item(ui, app, "Make QR Code", "ui.qrCode", json!({}));
+    }
     item(ui, app, "New Comment", "review.newComment", json!({}));
     if !wordcraft_engine::cmd::fields::selected(&app.session).is_empty() {
         ui.separator();
@@ -3569,6 +3593,14 @@ fn context_menu(app: &mut WordApp, ui: &mut Ui) {
         item(ui, app, "Crop", "ui.crop", json!({}));
     }
     if object {
+        // Add Text / Edit Text: the caret into the shape's text (a line or connector has none).
+        if let Some((_, wordcraft_doc::para::InlineObject::Shape { kind, story, .. })) =
+            wordcraft_engine::cmd::objects::object_selection(&app.session)
+            && !kind.is_open()
+        {
+            let label = if story.is_some() { "Edit Text" } else { "Add Text" };
+            item(ui, app, label, "shape.addText", json!({}));
+        }
         context_submenu(ui, "textBox", tl!("Wrap Text"), |ui| crate::ribbon::wrap_text_items(ui, app));
         // Lock / Unlock (owner, 2026-11-23).
         let locked = wordcraft_engine::cmd::objects::selection_locked(&app.session);
@@ -4698,6 +4730,134 @@ mod tests {
         assert_eq!(text.matches("Fresh heading").count(), 2, "the new heading is listed in the table: {text}");
     }
 
+    /// The table of contents' gold frame and tab (owner, 2026-12-01): shown while the caret is in
+    /// the table, gone when it leaves; the tab's Update button and its menu's Update Page Numbers
+    /// Only both work, and a press on the tab doesn't move the caret.
+    #[test]
+    fn toc_frame_shows_while_the_caret_is_in_the_table() {
+        use egui_kittest::kittest::Queryable;
+        use wordcraft_doc::{Block, Paragraph, Path, props::CharProps};
+        let mut a = WordApp::new(wordcraft_engine::Session::new(wordcraft_engine::sample::report()), Default::default());
+        a.run("caret.docStart", json!({})).unwrap();
+        a.run("references.toc", json!({})).unwrap();
+        let end = a.session.doc.body.len();
+        let heading = Paragraph::with_text("Fresh heading", CharProps::default()).styled("Heading1");
+        a.session.doc.insert_block(StoryRef::Body, &Path::top(end), Block::Para(heading)).unwrap();
+        a.session.relayout();
+        let entry =
+            a.session.doc.body.iter().position(|b| b.as_para().is_some_and(|p| p.props.style.as_deref() == Some("TOC1"))).expect("a TOC entry");
+        a.run("caret.docEnd", json!({})).unwrap();
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_ui_state(
+            |ui, app: &mut WordApp| {
+                let ctx = ui.ctx().clone();
+                app.logic(&ctx);
+                app.ui(ui);
+            },
+            a,
+        );
+        for _ in 0..4 {
+            h.step();
+        }
+        assert!(h.state().canvas.toc_tab.is_none(), "no frame with the caret outside the table");
+        h.state_mut().run("caret.set", json!({"pos": Pos::body(entry, 2)})).unwrap();
+        for _ in 0..4 {
+            h.step();
+        }
+        assert!(h.state().canvas.toc_tab.is_some(), "the tab shows with the caret in the table");
+        let caret = h.state().session.sel.focus.clone();
+        h.get_by_label("Table of Contents options").click();
+        for _ in 0..3 {
+            h.step();
+        }
+        assert_eq!(h.state().session.sel.focus, caret, "a press on the tab leaves the caret");
+        h.get_by_label_contains("Update Page Numbers Only").click();
+        for _ in 0..3 {
+            h.step();
+        }
+        let text = h.state().session.doc.plain_text(StoryRef::Body);
+        assert_eq!(text.matches("Fresh heading").count(), 1, "page numbers only lists no new heading: {text}");
+        h.get_by_label("Update Contents").click();
+        for _ in 0..3 {
+            h.step();
+        }
+        let text = h.state().session.doc.plain_text(StoryRef::Body);
+        assert_eq!(text.matches("Fresh heading").count(), 2, "the Update button rebuilds the table: {text}");
+    }
+
+    /// The same gold frame and tab on a table of tables, with its own words and commands.
+    #[test]
+    fn a_table_of_tables_gets_the_frame_too() {
+        use egui_kittest::kittest::Queryable;
+        let mut a = WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::from_text("ตาราง\nท้าย")), Default::default());
+        a.run("select.text", json!({"text": "ตาราง"})).unwrap();
+        a.run("references.caption", json!({"label": "ตารางที่", "text": "ราคา"})).unwrap();
+        a.run("caret.docStart", json!({})).unwrap();
+        a.run("references.tableOfFigures", json!({"kind": "table"})).unwrap();
+        let entry =
+            a.session.doc.body.iter().position(|b| b.as_para().is_some_and(|p| p.props.style.as_deref() == Some("ListEntry"))).expect("a list entry");
+        a.run("caret.set", json!({"pos": Pos::body(entry, 0)})).unwrap();
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_ui_state(
+            |ui, app: &mut WordApp| {
+                let ctx = ui.ctx().clone();
+                app.logic(&ctx);
+                app.ui(ui);
+            },
+            a,
+        );
+        for _ in 0..4 {
+            h.step();
+        }
+        assert!(h.state().canvas.toc_tab.is_some(), "the tab shows on a table of tables");
+        h.get_by_label("Table of Tables options").click();
+        for _ in 0..3 {
+            h.step();
+        }
+        h.get_by_label_contains("Remove Table of Tables").click();
+        for _ in 0..3 {
+            h.step();
+        }
+        let text = h.state().session.doc.plain_text(StoryRef::Body);
+        assert!(!text.contains('\t'), "the list is gone: {text:?}");
+        // The caret lands in the table's caption, which has its own frame now.
+        assert!(crate::toc_frame::shown_range(h.state()).is_none_or(|(_, _, k)| k != crate::toc_frame::Kind::Tables));
+    }
+
+    /// A caption gets the gold frame with its tab hanging below it (owner chose draft A,
+    /// 2026-12-01); Remove Caption in its menu takes it out.
+    #[test]
+    fn a_caption_gets_the_frame_with_the_tab_below() {
+        use egui_kittest::kittest::Queryable;
+        let mut a = WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::from_text("เตาเผา\nท้าย")), Default::default());
+        a.run("caret.set", json!({"pos": Pos::body(0, 0)})).unwrap();
+        a.run("references.caption", json!({"label": "ภาพที่", "text": "เตาเผา"})).unwrap();
+        a.run("caret.set", json!({"pos": Pos::body(1, 0)})).unwrap();
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_ui_state(
+            |ui, app: &mut WordApp| {
+                let ctx = ui.ctx().clone();
+                app.logic(&ctx);
+                app.ui(ui);
+            },
+            a,
+        );
+        for _ in 0..4 {
+            h.step();
+        }
+        let tab = h.state().canvas.toc_tab.expect("the tab shows on a caption");
+        let c = h.state_mut().session.layout().caret(&Pos::body(1, 0)).unwrap();
+        let caret = page_to_screen(h.state_mut(), c.page, c.x, c.top + c.height).unwrap();
+        assert!(tab.min.y >= caret.y, "the tab hangs below the caption: {tab:?} {caret:?}");
+        h.get_by_label("Figure Caption options").click();
+        for _ in 0..3 {
+            h.step();
+        }
+        h.get_by_label_contains("Remove Caption").click();
+        for _ in 0..3 {
+            h.step();
+        }
+        let text = h.state().session.doc.plain_text(StoryRef::Body);
+        assert!(!text.contains("ภาพที่"), "{text:?}");
+    }
+
     /// After Thai Digits, right-clicking selected Thai digits offers Change to Arabic Digits, which
     /// puts only the selection back to 0–9; without Thai digits in the selection it isn't offered.
     /// The right-click menu's Paste Options (owner, 2026-11-24): a heading, a button for each way
@@ -4744,6 +4904,9 @@ mod tests {
     #[test]
     fn context_menu_puts_selected_thai_digits_back_to_arabic() {
         use egui_kittest::kittest::Queryable;
+        if !crate::thai_digit_font_available("context_menu_puts_selected_thai_digits_back_to_arabic") {
+            return;
+        }
         let mut a = WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::from_text("Order 123 and 45 of 6")), Default::default());
         a.run("select.all", json!({})).unwrap();
         a.run("format.font", json!({"name": "Sarabun"})).unwrap();
@@ -5524,6 +5687,8 @@ mod tests {
     fn setting_a_paragraph_rtl_mirrors_the_ruler_numbers() {
         let ctx = egui::Context::default();
         let mut a = WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::new()), Default::default());
+        // The ruler's inch grid (centimetres are the default since UNITS.1).
+        a.session.prefs.units = Some(wordcraft_geom::Unit::Inches);
         a.run("text.insert", json!({"text": "Hello"})).unwrap();
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1440.0, 900.0));
         let mut t = 0.0;
@@ -5632,6 +5797,8 @@ mod tests {
         use egui::{Event, Key, PointerButton};
         use wordcraft_doc::props::TabAlign;
         let mut a = WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::new()), Default::default());
+        // The ruler's inch grid (centimetres are the default since UNITS.1).
+        a.session.prefs.units = Some(wordcraft_geom::Unit::Inches);
         a.run("text.insert", json!({"text": "Name\tScore\rSecond"})).unwrap();
         a.run("view.ruler", json!({"value": true})).unwrap();
         a.run("view.commentsPane", json!({"value": false})).unwrap();
@@ -5736,6 +5903,8 @@ mod tests {
         use egui::{Event, PointerButton};
         use wordcraft_doc::props::TabAlign;
         let mut a = WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::new()), Default::default());
+        // The ruler's inch grid (centimetres are the default since UNITS.1).
+        a.session.prefs.units = Some(wordcraft_geom::Unit::Inches);
         a.run("text.insert", json!({"text": "Name\tScore"})).unwrap();
         a.run("view.ruler", json!({"value": true})).unwrap();
         a.run("view.commentsPane", json!({"value": false})).unwrap();

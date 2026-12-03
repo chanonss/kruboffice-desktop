@@ -361,7 +361,11 @@ pub struct Prefs {
     /// Minutes between AutoRecover saves of unsaved presentations.
     pub recovery_minutes: f64,
     /// The unit the rulers, the Format pane and the size dialogs show (Preferences); the deck
-    /// itself always stores points.
+    /// itself always stores points. Centimetres unless the user picks inches (UNITS.1). Saved
+    /// under `measurementUnits`: the older `units` key was written with the old inch default
+    /// whether or not anyone chose it, so [`Prefs::migrate_saved`] carries it over only when it
+    /// is not inches.
+    #[serde(rename = "measurementUnits")]
     pub units: deckcraft_geom::Unit,
     /// The font new blank presentations are written in (File › Options › General): the theme's
     /// heading and body fonts. `None` keeps the theme's own (the web writes TH Sarabun New).
@@ -398,13 +402,30 @@ impl Default for Prefs {
             author: "Presenter".into(),
             undo_limit: 500,
             recovery_minutes: 1.0,
-            units: deckcraft_geom::Unit::Inches,
+            units: deckcraft_geom::Unit::Centimeters,
             default_font: None,
         }
     }
 }
 
 impl Prefs {
+    /// Bring a saved `prefs.json` (as JSON) up to date before it is read as [`Prefs`]. Files
+    /// saved before UNITS.1 kept the unit under `units`, which defaulted to inches, so every
+    /// file says inches whether the user chose it or not. A unit other than inches there was the
+    /// user's own choice and carries over to `measurementUnits`; inches (indistinguishable from
+    /// the old default) is dropped, so it becomes the new default, centimetres. A file that
+    /// already has `measurementUnits` is left alone, so an inch choice made since stays.
+    pub fn migrate_saved(v: &mut Value) {
+        let Some(obj) = v.as_object_mut() else { return };
+        let old = obj.remove("units");
+        if obj.contains_key("measurementUnits") {
+            return;
+        }
+        if let Some(old) = old.filter(|u| u.as_str().is_some_and(|u| u != "inches")) {
+            obj.insert("measurementUnits".into(), old);
+        }
+    }
+
     /// The preferences with every value in a range the editor can use: `prefs.json` is a file
     /// on disk, and a hand-edited or damaged one (a zero grid, a huge paste offset or undo
     /// limit) must not break editing or exhaust memory. Out-of-range numbers take their

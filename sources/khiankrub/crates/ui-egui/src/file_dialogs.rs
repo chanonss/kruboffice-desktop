@@ -64,6 +64,8 @@ pub(crate) enum AfterPick {
     Font,
     /// Save as Picture: write the selected picture there.
     SavePicture,
+    /// Write these bytes there (Insert › QR Code › Save as File, QR.1).
+    SaveBytes { bytes: Vec<u8> },
     /// Hand the picked path to the open dialog (`WordApp::dialog_pick`): Templates and Add-ins,
     /// Organizer (#377).
     ForDialog,
@@ -199,6 +201,10 @@ impl WordApp {
             AfterPick::SavePicture => {
                 let Some(path) = picked else { return Ok(json!({"cancelled": true})) };
                 self.run("picture.save", json!({"path": path}))
+            }
+            AfterPick::SaveBytes { bytes } => {
+                let Some(path) = picked else { return Ok(json!({"cancelled": true})) };
+                crate::qr::write(&path, &bytes)
             }
             AfterPick::Font => {
                 let Some(path) = picked else { return Ok(json!({"cancelled": true})) };

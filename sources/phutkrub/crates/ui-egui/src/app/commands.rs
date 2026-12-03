@@ -307,7 +307,7 @@ impl SlideApp {
             }
             "app.dialog" => {
                 let d = p.get("id").and_then(Value::as_str).ok_or("missing `id`")?;
-                self.dialog = Some(dialogs::Dialog::new(d));
+                self.dialog = Some(if d == "qrCode" { dialogs::qr::open(self) } else { dialogs::Dialog::new(d) });
             }
             "app.links" => {
                 use deckcraft_engine::links::{APP_PAGE, APPS, DISCORD, GITHUB, WEBSITE};

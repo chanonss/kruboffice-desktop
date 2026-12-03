@@ -679,6 +679,9 @@ mod tests {
     #[test]
     fn the_bar_puts_selected_thai_digits_back_to_arabic() {
         use egui_kittest::kittest::Queryable;
+        if !crate::thai_digit_font_available("the_bar_puts_selected_thai_digits_back_to_arabic") {
+            return;
+        }
         let mut a = WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::new()), Default::default());
         a.run("text.insert", json!({"text": "Order 123 and 45 of 6"})).unwrap();
         a.run("select.all", json!({})).unwrap();

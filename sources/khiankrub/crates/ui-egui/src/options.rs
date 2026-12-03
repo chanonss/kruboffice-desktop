@@ -20,13 +20,13 @@ use crate::theme::{Tokens, semibold};
 thread_local! {
     // The unit dialogs and the ribbon show lengths in: File › Options › Advanced, copied from the
     // session each frame so dialog code without the app can read it.
-    static UNIT: Cell<Unit> = const { Cell::new(Unit::Inches) };
+    static UNIT: Cell<Unit> = const { Cell::new(Unit::Centimeters) };
     // The region's decimal separator (#838).
     static DECIMAL: Cell<char> = const { Cell::new('.') };
 }
 
-/// The unit lengths are shown in (File › Options › Advanced › Measurement units, else the
-/// region's).
+/// The unit lengths are shown in (File › Options › Advanced › Measurement units, else
+/// centimetres).
 pub fn unit() -> Unit {
     UNIT.get()
 }
@@ -164,6 +164,7 @@ fn general(app: &mut WordApp, ui: &mut Ui) {
     band_pickers(app, ui);
     interface_size_picker(app, ui);
     pointer_picker(app, ui);
+    side_panels_picker(app, ui);
     if let Some(load) = &app.services.load_system_ui_fonts {
         if ui.button(tl!("Use system interface fonts")).clicked() {
             load();
@@ -175,7 +176,6 @@ fn general(app: &mut WordApp, ui: &mut Ui) {
         ui.label(tl!("This browser cannot load system interface fonts. Bundled interface fonts are used."));
     }
     ui.checkbox(&mut app.ui.show_ribbon_tab_numbers, tl!("Show numbers on ribbon tabs"));
-    ui.checkbox(&mut app.ui.show_ribbon_group_names, tl!("Show ribbon group names"));
     ui.checkbox(&mut app.ui.ribbon_tabs_centered, tl!("Center the ribbon tabs (off: start at the left, as in Word)"));
     ui.checkbox(&mut app.ui.mini_toolbar, tl!("Show the mini toolbar when text is selected"));
     // The same setting as View › Text Boundaries, kept between runs.
@@ -582,7 +582,7 @@ fn advanced(app: &mut WordApp, ui: &mut Ui) {
         }
         ui.end_row();
         ui.label(tl!("Measurement units:"));
-        // The user's choice, else the region's (#838): Automatic follows the region.
+        // The user's choice, else centimetres (UNITS.1): Automatic shows "Automatic (Centimeters)".
         let units = app.session.units();
         let auto = app.session.prefs.units.is_none();
         let name = UNITS.iter().find(|(u, _)| *u == units).map_or("Inches", |(_, n)| n);
@@ -598,8 +598,8 @@ fn advanced(app: &mut WordApp, ui: &mut Ui) {
             }
         });
         ui.end_row();
-        // The region new documents, units and the decimal separator follow; Automatic is the
-        // system's (#838).
+        // The region new documents' paper and the decimal separator follow; Automatic is the
+        // system's (#838). Units no longer follow it (UNITS.1).
         ui.label(tl!("Region:"));
         let chosen = app.session.prefs.region.clone();
         let system = &app.session.system_region;
@@ -745,6 +745,44 @@ fn interface_size_picker(app: &mut WordApp, ui: &mut Ui) {
         .small()
         .weak(),
     );
+}
+
+/// Which side Navigation and the side panel sit on (owner, 2026-11-30: SIDE.1).
+fn side_panels_picker(app: &mut WordApp, ui: &mut Ui) {
+    const CHOICES: [(bool, &str); 2] = [(false, "Navigation left, side panel right"), (true, "Side panel left, Navigation right")];
+    let swapped = app.ui.panels_swapped;
+    let selected = tl!(CHOICES[usize::from(swapped)].1);
+    ui.horizontal(|ui| {
+        ui.label(tl!("Side panels:"));
+        egui::ComboBox::from_id_salt("side_panels").selected_text(selected).width(260.0).show_ui(ui, |ui| {
+            for (value, label) in CHOICES {
+                if ui.steady_label(swapped == value, tl!(label)).clicked() {
+                    app.ui.panels_swapped = value;
+                }
+            }
+        });
+    });
+    ui.label(RichText::new(tl!("The side panel shows Text, Page, the selected object and tools such as Comments.")).small().weak());
+    startup_panels_picker(app, ui);
+}
+
+/// Which side panels show when the app starts (owner, 2026-11-30: SIDE.2). A change shows its
+/// effect at once.
+fn startup_panels_picker(app: &mut WordApp, ui: &mut Ui) {
+    use crate::StartupPanels;
+    let current = app.ui.startup_panels;
+    ui.horizontal(|ui| {
+        ui.label(tl!("Show at start:"));
+        egui::ComboBox::from_id_salt("startup_panels").selected_text(tl!(current.label())).width(260.0).show_ui(ui, |ui| {
+            for value in StartupPanels::ALL {
+                if ui.steady_label(current == value, tl!(value.label())).clicked() && value != current {
+                    app.ui.startup_panels = value;
+                    crate::panes::show_panels(app, ui.ctx(), value, false);
+                }
+            }
+        });
+    });
+    note(ui, "You can still show or hide each panel with the buttons at the top.");
 }
 
 /// The mouse pointer's arrow: the system's or one of KrubOffice's eight pictures, each shown
@@ -950,11 +988,14 @@ mod tests {
         a.ui.print_backgrounds = true;
         assert!(a.ui.show_ribbon_tab_numbers);
         a.ui.show_ribbon_tab_numbers = false;
-        assert!(!a.ui.show_ribbon_group_names);
-        a.ui.show_ribbon_group_names = true;
         assert!(a.ui.ribbon_tabs_centered, "centred by default");
         a.ui.ribbon_tabs_centered = false;
+        assert!(!a.ui.panels_swapped, "Navigation on the left by default");
+        a.ui.panels_swapped = true;
+        assert_eq!(a.ui.startup_panels, crate::StartupPanels::SidePanelOnly, "side panel only by default");
+        a.ui.startup_panels = crate::StartupPanels::NavigationOnly;
         let saved = serde_json::to_vec(&a.prefs()).unwrap();
+        assert!(String::from_utf8_lossy(&saved).contains(r#""startupPanels":"navigationOnly""#));
         let mut b = app();
         b.apply_prefs(UiState::from_json(&saved).unwrap());
         assert_eq!(b.session.prefs, a.session.prefs);
@@ -962,8 +1003,9 @@ mod tests {
         assert_eq!(b.session.initials, "VK");
         assert_eq!((b.ui.recent_count, b.ui.print_backgrounds), (30, true));
         assert!(!b.ui.show_ribbon_tab_numbers);
-        assert!(b.ui.show_ribbon_group_names);
         assert!(!b.ui.ribbon_tabs_centered);
+        assert!(b.ui.panels_swapped);
+        assert_eq!(b.ui.startup_panels, crate::StartupPanels::NavigationOnly);
         assert!(wordcraft_engine::proof::user_dictionary().contains(&"zqxoptionsword".to_string()));
 
         let junk = br#"{"theme": "dark", "recentCount": "lots", "printBackgrounds": 7, "optionsPane": ["x"], "dark": true,
@@ -973,8 +1015,11 @@ mod tests {
         assert_eq!((ui.recent_count, ui.print_backgrounds, ui.options_pane.as_str()), (12, false, "general"));
         assert_eq!(ui.legacy_dark, Some(true));
         assert!(ui.show_ribbon_tab_numbers, "old settings keep the default");
-        assert!(!ui.show_ribbon_group_names, "old settings hide group names by default");
         assert!(ui.ribbon_tabs_centered, "old settings keep the tabs centred");
+        assert!(!ui.panels_swapped, "old settings keep Navigation on the left");
+        assert_eq!(ui.startup_panels, crate::StartupPanels::SidePanelOnly, "old settings start with the side panel only");
+        let odd = UiState::from_json(br#"{"startupPanels": "everything", "panelsSwapped": true}"#).unwrap();
+        assert_eq!((odd.startup_panels, odd.panels_swapped), (crate::StartupPanels::SidePanelOnly, true), "an unknown value is dropped");
         assert_eq!(ui.editing.units, None);
         assert!(!ui.editing.typing_replaces_selection);
         assert!(ui.editing.marks.spaces && !ui.editing.marks.tabs);
@@ -1052,6 +1097,39 @@ mod tests {
         h.run_steps(2);
         assert!(!h.state().session.prefs.typing_replaces_selection);
         assert!(h.query_by_label("Measurement units:").is_some());
+    }
+
+    /// File › Options › General › Show at start (SIDE.2): picking a choice saves it and shows the
+    /// panels it names at once.
+    #[test]
+    fn show_at_start_applies_at_once() {
+        let mut a = app();
+        a.run("file.options", json!({"pane": "general"})).unwrap();
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_ui_state(
+            |ui, app: &mut WordApp| {
+                let ctx = ui.ctx().clone();
+                app.logic(&ctx);
+                app.ui(ui);
+            },
+            a,
+        );
+        h.run_steps(4);
+        assert!(h.query_by_label("Show at start:").is_some());
+        let combo = |h: &egui_kittest::Harness<'_, WordApp>, value: &str| {
+            h.get_by(|n| n.role() == egui::accesskit::Role::ComboBox && n.value().as_deref() == Some(value)).click();
+        };
+        combo(&h, "Side panel only (default)");
+        h.run_steps(3);
+        h.get_by_label("Navigation and side panel").click();
+        h.run_steps(3);
+        assert_eq!(h.state().ui.startup_panels, crate::StartupPanels::Both);
+        assert!(h.state().session.view.nav_pane && !crate::panes::right_collapsed(&h.ctx), "both show now");
+        combo(&h, "Navigation and side panel");
+        h.run_steps(3);
+        h.get_by_label("No panels").click();
+        h.run_steps(3);
+        assert_eq!(h.state().ui.startup_panels, crate::StartupPanels::None);
+        assert!(!h.state().session.view.nav_pane && crate::panes::right_collapsed(&h.ctx), "neither shows now");
     }
 
     /// File › Options › Save › Privacy (#1062): the checkboxes are the document's
@@ -1193,6 +1271,6 @@ mod tests {
         assert_eq!(length(108.0), "1,5\"", "the user's unit, still the region's decimal comma");
         h.state_mut().run("file.options", json!({"units": "auto", "region": "en-US"})).unwrap();
         h.run_steps(4);
-        assert_eq!(length(72.0), "1\"");
+        assert_eq!(length(72.0), "2.54 cm", "Automatic is centimetres, in the US too (UNITS.1)");
     }
 }

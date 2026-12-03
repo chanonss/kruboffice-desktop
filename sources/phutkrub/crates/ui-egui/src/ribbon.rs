@@ -508,6 +508,17 @@ pub fn fmt_state(app: &mut SlideApp) -> Value {
     app.session.execute("format.state", &json!({})).unwrap_or_default()
 }
 
+/// [`menu_item`] with a picture from the shared set, by name (Rotate's turns and flips).
+pub fn picture_menu_item(app: &mut SlideApp, ui: &mut Ui, pic: &str, label: &str, id: &str, p: Value) {
+    let en = enabled(app, id);
+    let name = if label.is_empty() { "Options" } else { label };
+    let r = crate::widgets::small_picture_button_named(ui, pic, label, name, en);
+    if r.clicked() {
+        run(app, id, p);
+        ui.close();
+    }
+}
+
 pub fn menu_item(app: &mut SlideApp, ui: &mut Ui, icon: Icon, label: &str, id: &str, p: Value) {
     let en = enabled(app, id);
     let r = small_button(ui, icon, label, en, false);

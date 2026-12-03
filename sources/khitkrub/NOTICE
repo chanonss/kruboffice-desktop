@@ -20,6 +20,14 @@ GridCraft's original assets and the UI's bundled egui font inputs are listed in 
 Builds made with craft-fonts (CRAFT_FONTS_DIR) also embed the fonts listed there under the SIL Open
 Font License 1.1.
 
+Lomaputta (โลมาบุตร), the interface font on Windows, Linux and the web (not the macOS app), is by wd,
+thaitux.info (https://www.thaitux.info/node/582), a hinted version of Loma designed by Sirichai
+Lerdvorawut, Copyright (c) NECTEC 2003, modified under the GNU GPL by TLWG. GNU General Public
+License version 2 or later, with the font exception. It is not in this repository: the web site and
+the KrubOffice desktop packages ship Lomaputta.ttf and Lomaputta-Bold.ttf unmodified with
+LICENSE-Lomaputta.txt, the GPL text and the corresponding source (Lomaputta-src-20100602.tar.gz).
+The app credits it in Help › About › Licences.
+
 
 The UI's egui-icons.ttf subset and emoji-icon-font.ttf fallback are provided by epaint_default_fonts
 and registered through egui's default font definitions. They derive from emoji-icon-font by

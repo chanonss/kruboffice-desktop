@@ -94,6 +94,11 @@ pub(super) fn insert(app: &mut SlideApp, ui: &mut Ui) {
         let r = big_button(ui, Icon::Zoom, tl!("Zoom"), enabled(app, "insert.zoom"));
         egui::Popup::menu(&r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).width(300.0).show(|ui| zoom_menu(app, ui));
         big(app, ui, Icon::Link, tl!("Link"), "app.dialog", json!({"id": "hyperlink"}));
+        // QR Code (QR.1): a link as a QR code picture, inserted or saved.
+        let r = big_button(ui, Icon::QrCode, tl!("QR\nCode"), enabled(app, "insert.qrCode")).on_hover_text(tl!(crate::dialogs::qr::TIP));
+        if r.clicked() {
+            run(app, "app.dialog", json!({"id": "qrCode"}));
+        }
         let r = big_button(ui, Icon::Action, tl!("Action"), enabled(app, "insert.actionButton"));
         egui::Popup::menu(&r).show(|ui| {
             for k in ["back", "forward", "beginning", "end", "home", "information", "return", "movie", "document", "sound", "help", "custom"] {

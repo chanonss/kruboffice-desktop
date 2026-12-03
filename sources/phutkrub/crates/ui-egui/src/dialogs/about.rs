@@ -38,6 +38,7 @@ pub(super) fn window(ctx: &egui::Context, d: &mut super::Dialog) -> bool {
         source_label,
         source_url,
         credits: Vec::new(),
+        font_credit: crate::theme::USES_UI_FONT.then(|| (tl!(crate::theme::UI_FONT_CREDIT).to_string(), crate::theme::UI_FONT_URL)),
     };
     let current = d.fields.get("tab").cloned().unwrap_or_default();
     let mut tab = TABS.iter().position(|k| *k == current).unwrap_or(0);

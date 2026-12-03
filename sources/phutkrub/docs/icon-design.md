@@ -80,6 +80,7 @@ Targeted validation details and final build identifiers are recorded in the loca
 | Date | Change |
 |---|---|
 | 2026-11-01 | ICON.6: approved font-independent square ท icon and PhutKrub Thai Distribution. |
+| 2026-12-01 | PICMENU.1: pictures for Picture Styles, Rotate, Border weight, Wrap Text (+ sides), Shadow offsets and Text Effects menus, from Tabler photo / rotate / flip / align-justified / text-wrap / letter-a; border weights drawn by us. |
 
 ### ICON.6 final verification
 

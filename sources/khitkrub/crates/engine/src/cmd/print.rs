@@ -96,7 +96,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Page Setup…",
             ["Page Layout", "Page Setup"],
             None,
-            "{sheet?, orientation?: portrait|landscape, paper?: Letter|Legal|A4|A3|A5|A6|Tabloid|Executive|Ledger|B4|B5|B6|B4 (ISO)|B5 (ISO)|B6 (ISO)|Japanese Postcard|Japanese Double Postcard|Japanese Envelope #3|Japanese Envelope #4|Japanese Envelope Kaku #2|Japanese Envelope Kaku #3 (B4/B5/B6 are the JIS sizes), margins?: {left,right,top,bottom,header,footer} (inches; also accepted as top-level keys), scale?: 10..400, fitWidth?, fitHeight? (pages; 0 = automatic), fitToPage?: bool, centerH?, centerV?, gridlines?, headings?, header?: \"&L&A&RPage &P of &N\", footer?, printArea?: \"A1:F50\" (\"\" clears), titleRows?: \"1:2\", titleCols?: \"A:A\", rowBreaks?: [46, 91], colBreaks?: [\"K\"], pageOrder?: downThenOver|overThenDown} → the sheet's print settings",
+            "{sheet?, orientation?: portrait|landscape, paper?: Letter|Legal|A4|A3|A5|A6|Tabloid|Executive|Ledger|B4|B5|B6|B4 (ISO)|B5 (ISO)|B6 (ISO)|Japanese Postcard|Japanese Double Postcard|Japanese Envelope #3|Japanese Envelope #4|Japanese Envelope Kaku #2|Japanese Envelope Kaku #3 (B4/B5/B6 are the JIS sizes), margins?: {left,right,top,bottom,header,footer} (inches; also accepted as top-level keys), scale?: 10..400, fitWidth?, fitHeight? (pages; 0 = automatic), fitToPage?: bool, centerH?, centerV?, gridlines?, headings?, header?: \"&L&A&RPage &P of &N\", footer?, printArea?: \"A1:F50\" (\"\" clears), titleRows?: \"1:2\", titleCols?: \"A:A\", rowBreaks?: [46, 91], colBreaks?: [\"K\"], pageOrder?: downThenOver|overThenDown, differentFirst?, differentOddEven?, scaleWithDoc?, alignWithMargins?, firstHeader?, firstFooter?, evenHeader?, evenFooter?, firstPageNumber?: 1..32767 (null or empty = automatic)} → the sheet's print settings",
             has_doc,
             page_setup
         ),
@@ -390,6 +390,24 @@ fn page_setup(s: &mut Session, p: &Json) -> Result<Json> {
     let header = str_param(p, "header").map(|t| t.chars().take(255).collect::<String>());
     let footer = str_param(p, "footer").map(|t| t.chars().take(255).collect::<String>());
     let flags = [("centerH", 0usize), ("centerV", 1), ("gridlines", 2), ("headings", 3)].map(|(k, i)| (i, bool_param(p, k)));
+    // Header/footer options and the first/even variants, so the Page Setup dialog sets everything
+    // in one undo step (`pageLayout.headerFooter` sets them one at a time).
+    let hf_flags =
+        [("differentFirst", 0usize), ("differentOddEven", 1), ("scaleWithDoc", 2), ("alignWithMargins", 3)].map(|(k, i)| (i, bool_param(p, k)));
+    let hf_texts =
+        ["firstHeader", "firstFooter", "evenHeader", "evenFooter"].map(|k| str_param(p, k).map(|t| t.chars().take(255).collect::<String>()));
+    let first_page_number = match p.get("firstPageNumber") {
+        None => None,
+        Some(Json::Null) => Some(None),
+        Some(Json::String(t)) if t.trim().is_empty() || t.trim().eq_ignore_ascii_case("auto") => Some(None),
+        Some(v) => {
+            let n = v.as_f64().or_else(|| v.as_str().and_then(|t| t.trim().parse::<f64>().ok()));
+            match n {
+                Some(n) if n.is_finite() && n.fract() == 0.0 && (1.0..=32767.0).contains(&n) => Some(Some(n as u32)),
+                _ => return Err(bad(CMD, "firstPageNumber must be a whole number from 1 to 32767, or empty for automatic")),
+            }
+        }
+    };
     edit(s, |cx| {
         let pr = &mut cx.sheet_mut(si)?.print;
         if let Some(o) = orientation {
@@ -449,6 +467,30 @@ fn page_setup(s: &mut Session, p: &Json) -> Result<Json> {
         }
         if let Some(o) = page_order {
             pr.page_order = o;
+        }
+        for (i, v) in hf_flags {
+            if let Some(v) = v {
+                match i {
+                    0 => pr.different_first = v,
+                    1 => pr.different_odd_even = v,
+                    2 => pr.hf_scale_with_doc = v,
+                    _ => pr.hf_align_with_margins = v,
+                }
+            }
+        }
+        let [first_header, first_footer, even_header, even_footer] = &hf_texts;
+        for (slot, text) in [
+            (&mut pr.first_header, first_header),
+            (&mut pr.first_footer, first_footer),
+            (&mut pr.even_header, even_header),
+            (&mut pr.even_footer, even_footer),
+        ] {
+            if let Some(t) = text {
+                slot.clone_from(t);
+            }
+        }
+        if let Some(n) = first_page_number {
+            pr.first_page_number = n;
         }
         Ok(())
     })?;

@@ -403,7 +403,8 @@ fn write_parts_with(doc: &Document, flavor: Flavor, fonts: Option<&[EmbedFont]>)
     }
 
     rels.add(rt::STYLES, "styles.xml", false);
-    push_part(&mut entries, &mut overrides, "word/styles.xml", styles_xml(doc), &format!("{CT_WML}styles+xml"), PartRels::default());
+    let thai = has_thai(&body) || entries.iter().any(|(_, b)| has_thai(b));
+    push_part(&mut entries, &mut overrides, "word/styles.xml", styles_xml(doc, thai), &format!("{CT_WML}styles+xml"), PartRels::default());
     if !doc.numbering.nums.is_empty() || !doc.numbering.abstracts.is_empty() {
         rels.add(rt::NUMBERING, "numbering.xml", false);
         push_part(&mut entries, &mut overrides, "word/numbering.xml", numbering_xml(doc), &format!("{CT_WML}numbering+xml"), PartRels::default());
@@ -734,7 +735,17 @@ fn file_style_name(name: &str) -> String {
     name.to_string()
 }
 
-fn styles_xml(doc: &Document) -> Vec<u8> {
+/// The complex-script language written in `w:docDefaults` for a document with Thai text and
+/// no complex-script language of its own.
+const THAI_LANG_BIDI: &str = "th-TH";
+
+/// Does this UTF-8 part hold a character of the Thai block (U+0E00..=U+0E7F, encoded
+/// `E0 B8 xx` or `E0 B9 xx`)?
+fn has_thai(bytes: &[u8]) -> bool {
+    bytes.windows(2).any(|p| matches!(p, [0xE0, 0xB8 | 0xB9]))
+}
+
+fn styles_xml(doc: &Document, thai: bool) -> Vec<u8> {
     let s = &doc.styles;
     let mut w = W::new();
     let ns = xml::body_ns();
@@ -743,15 +754,21 @@ fn styles_xml(doc: &Document) -> Vec<u8> {
     w.open("w:docDefaults", &[]);
     w.open("w:rPrDefault", &[]);
     w.open("w:rPr", &[]);
-    if s.default_chr.size.is_none() {
+    let mut chr = s.default_chr.clone();
+    if chr.size.is_none() {
         // The reader reads an omitted `w:sz` as 10 pt, but the resolver falls back to
         // DEFAULT_FONT_SIZE, so writing nothing would change the size on reopening.
-        let mut chr = s.default_chr.clone();
         chr.size = Some(wordcraft_doc::props::DEFAULT_FONT_SIZE);
-        props::rpr_inner(&mut w, &chr);
-    } else {
-        props::rpr_inner(&mut w, &s.default_chr);
     }
+    if thai && chr.lang_bidi.is_none() {
+        // Word lays out complex-script text by its `w:lang/@w:bidi` language. With none in
+        // the chain, Word does not treat Thai runs as Thai: a `thaiDistribute` paragraph
+        // then spreads only at spaces, like `both`, although its ribbon says Thai
+        // Distributed. Word on a Thai system writes `th-TH` here, so we do too when the
+        // document holds Thai text.
+        chr.lang_bidi = Some(THAI_LANG_BIDI.into());
+    }
+    props::rpr_inner(&mut w, &chr);
     w.close("w:rPr");
     w.close("w:rPrDefault");
     if s.default_para_present || s.default_para != wordcraft_doc::props::ParaProps::default() {

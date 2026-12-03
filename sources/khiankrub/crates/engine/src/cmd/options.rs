@@ -22,7 +22,7 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("file.options", "Options", "File", options)
             .params(
-                r#"{"pane"?: "general|display|proofing|save|language|accessibility|advanced|agents", "author"?: string, "initials"?: string, "units"?: "inches|centimeters|millimeters|points|picas|auto" (auto: the region's), "region"?: string (a locale tag like pl-PL, saved: the paper File › New starts on, the default units and the decimal separator; auto: the system's), "typingReplacesSelection"?: bool, "insertKeyOvertype"?: bool, "overtype"?: bool, "marks"?: {"tabs"?: bool, "spaces"?: bool, "paragraphs"?: bool, "hidden"?: bool}, "checkSpelling"?: bool, "markGrammar"?: bool, "ignoreUppercase"?: bool, "ignoreNumbers"?: bool, "ignoreInternet"?: bool, "dictionariesFolder"?: string (a folder of Hunspell .aff/.dic files searched first, saved; auto: the system locations only), "addWords"?: [string], "removeWords"?: [string], "defaultFont"?: string (the font new documents are written in, saved; auto: KhianKrub's TH Sarabun New), "defaultFontSize"?: points 1–1638 | "auto" (body text size of new documents, saved; auto: 16)} — with any setting it changes them and opens nothing; without, it opens File › Options (at `pane`). Returns the settings."#,
+                r#"{"pane"?: "general|display|proofing|save|language|accessibility|advanced|agents", "author"?: string, "initials"?: string, "units"?: "inches|centimeters|millimeters|points|picas|auto" (auto: centimetres), "region"?: string (a locale tag like pl-PL, saved: the paper File › New starts on and the decimal separator; auto: the system's), "typingReplacesSelection"?: bool, "insertKeyOvertype"?: bool, "overtype"?: bool, "marks"?: {"tabs"?: bool, "spaces"?: bool, "paragraphs"?: bool, "hidden"?: bool}, "checkSpelling"?: bool, "markGrammar"?: bool, "ignoreUppercase"?: bool, "ignoreNumbers"?: bool, "ignoreInternet"?: bool, "dictionariesFolder"?: string (a folder of Hunspell .aff/.dic files searched first, saved; auto: the system locations only), "addWords"?: [string], "removeWords"?: [string], "defaultFont"?: string (the font new documents are written in, saved; auto: KhianKrub's TH Sarabun New), "defaultFontSize"?: points 1–1638 | "auto" (body text size of new documents, saved; auto: 16)} — with any setting it changes them and opens nothing; without, it opens File › Options (at `pane`). Returns the settings."#,
             )
             .pure(),
         CommandSpec::new("text.overtype", "Overtype", "File › Options › Advanced", |s, v| {
@@ -97,7 +97,7 @@ fn options(s: &mut Session, v: &Value) -> CmdResult {
     };
     let units = match v.get("units") {
         None | Some(Value::Null) => None,
-        // `auto` forgets the choice: lengths follow the region again (#838).
+        // `auto` forgets the choice: lengths are in centimetres again (UNITS.1).
         Some(Value::String(a)) if a == "auto" => Some(None),
         Some(u) => Some(Some(
             serde_json::from_value::<wordcraft_geom::Unit>(u.clone())
@@ -232,6 +232,8 @@ pub fn current(s: &Session) -> Value {
         "author": s.author,
         "initials": s.user_initials(),
         "units": s.units(),
+        // No choice made: centimetres. `unitsFromRegion` is the older name, kept for agents.
+        "unitsAutomatic": pr.units.is_none(),
         "unitsFromRegion": pr.units.is_none(),
         "region": {"language": region.language, "territory": region.territory, "paper": region.paper().0, "decimal": region.decimal().to_string()},
         "regionFromSystem": pr.region.is_none(),

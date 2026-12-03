@@ -43,6 +43,8 @@ pub const TABLE: &[(&str, Class)] = &[
     ("krub-drive", Class::Layer(0)),
     // Chart part formats (`chart.format`), shared by the three KrubOffice apps; no egui.
     ("krub-chart-format", Class::Layer(0)),
+    // QR codes (QR.1), shared by the three KrubOffice apps; no egui.
+    ("krub-qr", Class::Layer(0)),
     ("krub-icons", Class::Layer(6)),
     ("ui-egui", Class::Layer(6)),
     ("mcp", Class::Layer(6)),

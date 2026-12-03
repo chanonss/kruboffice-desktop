@@ -54,9 +54,10 @@ pub struct HfEdit {
     prev_tab: String,
 }
 
-/// Rulers measure in inches for English, centimetres otherwise.
-fn metric(app: &SheetApp) -> bool {
-    !matches!(app.ui.language, crate::i18n::Language::En)
+/// Rulers and margin tips measure in centimetres, in every language (UNITS.1; they used to be
+/// inches in English). The inch path stays for a possible File › Options choice later.
+fn metric(_app: &SheetApp) -> bool {
+    true
 }
 
 fn cache_key(app: &SheetApp, wb: &Workbook, si: usize) -> Option<(u64, u64, usize, usize)> {

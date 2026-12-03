@@ -32,6 +32,8 @@
 	This device	เครื่องนี้
 	Choose a file stored on this computer or iPad.	เลือกไฟล์ที่เก็บอยู่ในคอมพิวเตอร์หรือ iPad เครื่องนี้
 	Browse files on this device…	เรียกดูไฟล์ในเครื่อง…
+	Browse in KhianKrub…	เรียกดูในเขียนครับ…
+	Open a file with KhianKrub's own browser when the system file dialog doesn't appear.	เปิดไฟล์ด้วยหน้าต่างเรียกดูของเขียนครับเอง เมื่อหน้าต่างเลือกไฟล์ของระบบไม่ขึ้นมา
 	Choose a file stored on this computer.	เลือกไฟล์ที่เก็บอยู่ในคอมพิวเตอร์เครื่องนี้
 	Download a copy to this computer or iPad.	ดาวน์โหลดสำเนาลงในคอมพิวเตอร์หรือ iPad เครื่องนี้
 	Download a copy…	ดาวน์โหลดสำเนา…
@@ -72,6 +74,7 @@
 	Add\nPen	เพิ่ม\nปากกา
 	Add Pen	เพิ่มปากกา
 	Add Text	เพิ่มข้อความ
+	Edit Text	แก้ไขข้อความ
 	Add a Table	เพิ่มตาราง
 	Add to Dictionary	เพิ่มลงในพจนานุกรม
 	Add/Edit\nBibliography	เพิ่ม/แก้ไข\nบรรณานุกรม
@@ -602,6 +605,34 @@
 	Zoom In	ขยาย
 	Zoom Out	ย่อ
 	pt	พ.
+	Make a QR Code from a Link	สร้างคิวอาร์โค้ดจากลิงก์
+	Paste a web link, an e-mail address or any text	วางลิงก์เว็บ อีเมล หรือข้อความอะไรก็ได้
+	Small	เล็ก
+	Medium	กลาง
+	Large	ใหญ่
+	cm	ซม.
+	in	นิ้ว
+	Black color	สีดำ
+	Navy color	สีน้ำเงินเข้ม
+	Dark red color	สีแดงเข้ม
+	Dark green color	สีเขียวเข้ม
+	Show the link as text under the QR code	แสดงลิงก์เป็นตัวหนังสือใต้คิวอาร์
+	Scan to go to	สแกนแล้วไปที่
+	Copy Picture	คัดลอกรูป
+	Save as File	บันทึกเป็นไฟล์
+	PNG Picture	รูปภาพ PNG
+	Works everywhere: chat apps, the web	ใช้ได้ทั่วไป ส่งไลน์ แปะเว็บ
+	SVG Vector Picture	ภาพเวกเตอร์ SVG
+	Sharp at any size, good for print	ขยายเท่าไรก็คม เหมาะกับงานพิมพ์
+	Insert in Document	แทรกลงในเอกสาร
+	Type or paste a link	พิมพ์หรือวางลิงก์
+	This text is too long for a QR code	ข้อความนี้ยาวเกินกว่าจะทำเป็นคิวอาร์โค้ด
+	The link is very long: the QR code will be dense and hard to scan	ลิงก์ยาวมาก คิวอาร์จะแน่นและสแกนยาก
+	Make a QR code from a link, then insert it in the document or save it as a file	สร้างคิวอาร์โค้ดจากลิงก์ แล้วแทรกลงเอกสารหรือบันทึกเป็นไฟล์
+	QR\nCode	คิวอาร์\nโค้ด
+	QR Code	คิวอาร์โค้ด
+	Make QR Code	สร้างคิวอาร์โค้ด
+	Copied the QR code	คัดลอกคิวอาร์โค้ดแล้ว
 preview	Title	ชื่อเรื่อง
 template	Blank document	เอกสารเปล่า
 template	Letter	จดหมาย
@@ -922,6 +953,10 @@ template	Temple accounts, form 3: balance report	บัญชีวัด แบ
 	Ignore words with numbers	ข้ามคำที่มีตัวเลข
 	In the margin	ในระยะขอบ
 	Inches	นิ้ว
+	Centimeters	เซนติเมตร
+	Millimeters	มิลลิเมตร
+	Points	พอยต์
+	Picas	ไพคา
 	Include page numbers	ใส่หมายเลขหน้า
 	Indent from left:	เยื้องจากซ้าย:
 	Indentation	การเยื้อง
@@ -1086,7 +1121,6 @@ template	Temple accounts, form 3: balance report	บัญชีวัด แบ
 	Show rulers	แสดงไม้บรรทัด
 	Show the Start screen when KhianKrub starts	แสดงหน้าเริ่มต้นเมื่อเปิดเขียนครับ
 	Show numbers on ribbon tabs	แสดงหมายเลขบนแท็บริบบิ้น
-	Show ribbon group names	แสดงชื่อกลุ่มบนริบบิ้น
 	Remove custom tabs and groups and restore the default ribbon?	ลบแท็บและกลุ่มที่กำหนดเอง แล้วคืนค่าริบบิ้นเริ่มต้นหรือไม่
 	Show the mini toolbar when text is selected	แสดงแถบเครื่องมือย่อเมื่อเลือกข้อความ
 	Single	เดี่ยว
@@ -1714,6 +1748,7 @@ crop side	B	ล
 	The ArtCraft team and the {project} contributors	ทีม ArtCraft และผู้ร่วมพัฒนา {project}
 	Icons: Tabler Icons by Paweł Kuna	ไอคอน: Tabler Icons โดย Paweł Kuna
 	Fonts and the other open-source parts are listed in the NOTICE and ATTRIBUTION files that come with the program.	ฟอนต์และส่วนประกอบโอเพนซอร์สอื่น ๆ ระบุไว้ในไฟล์ NOTICE และ ATTRIBUTION ที่มากับโปรแกรม
+	Interface font: Lomaputta (โลมาบุตร) by wd, thaitux.info, based on Loma by Sirichai Lerdvorawut, © NECTEC 2003, modified by TLWG. GNU GPL 2 or later, with the font exception.	ฟอนต์หน้าจอ: Lomaputta (โลมาบุตร) โดย wd แห่ง thaitux.info ดัดแปลงจาก Loma ออกแบบโดยคุณศิริชัย เลิศวรวุฒิ © NECTEC 2003 ปรับปรุงโดย TLWG (กลุ่มผู้พัฒนาลินุกซ์ไทย) สัญญาอนุญาต GNU GPL รุ่น 2 ขึ้นไป พร้อมข้อยกเว้นสำหรับฟอนต์
 	Web	เว็บ
 	KrubOffice on GitHub	KrubOffice บน GitHub
 	A free, open-source word processor for Thai and English.	โปรแกรมพิมพ์เอกสาร ฟรีและโอเพนซอร์ส สำหรับภาษาไทยและภาษาอังกฤษ
@@ -2029,6 +2064,16 @@ pane tile	AutoFit	พอดีอัตโนมัติ
 	Show Navigation Panel	แสดงแผงนำทาง
 	Hide Side Panel	ซ่อนแผงด้านข้าง
 	Show Side Panel	แสดงแผงด้านข้าง
+	Side panels:	ตำแหน่งแผงข้าง:
+	Navigation left, side panel right	การนำทางซ้าย · แผงข้างขวา
+	Side panel left, Navigation right	แผงข้างซ้าย · การนำทางขวา
+	The side panel shows Text, Page, the selected object and tools such as Comments.	แผงข้างคือแผงข้อความ หน้า วัตถุ และเครื่องมือ เช่น ข้อคิดเห็น
+	Show at start:	แสดงตอนเปิด:
+	Side panel only (default)	เฉพาะแผงข้าง (ค่าเริ่มต้น)
+	Navigation and side panel	การนำทางและแผงข้าง
+	Navigation only	เฉพาะการนำทาง
+	No panels	ไม่แสดง
+	You can still show or hide each panel with the buttons at the top.	ยังเปิดหรือปิดแต่ละแผงได้จากปุ่มด้านบน
 	Everything on this tab	คำสั่งทั้งหมดของแท็บนี้
 	Style Set	ชุดสไตล์
 	Theme	ธีม
@@ -2099,3 +2144,38 @@ pane tile	AutoFit	พอดีอัตโนมัติ
 	LaTeX	LaTeX
 	Plain text	ข้อความธรรมดา
 	Page image	ภาพหน้า
+	Create PDF document	สร้างเอกสาร PDF
+	Create PDF…	สร้าง PDF…
+	Looks the same as when printed; good for sharing or submitting.	หน้าตาเหมือนตอนพิมพ์ เหมาะสำหรับส่งต่อหรือยื่นเอกสาร
+	Include comments and tracked changes	รวมความคิดเห็นและการแก้ไขที่ติดตาม
+	Change file type	เปลี่ยนชนิดไฟล์
+	Microsoft Word	Microsoft Word
+	Open formats	รูปแบบเปิด
+	Web and text	เว็บและข้อความ
+	Need another file type?	ต้องการไฟล์ชนิดอื่น?
+	Go to Export	ไปที่ ส่งออก
+	Update Contents	อัปเดตสารบัญ
+	Update Page Numbers Only	อัปเดตเฉพาะเลขหน้า
+	Keeps text typed into the table	คงข้อความที่แก้เองในสารบัญไว้
+	Update Entire Table	อัปเดตทั้งตาราง
+	Builds the table again from the headings	ดึงหัวข้อจากเนื้อหาใหม่ทั้งหมด
+	Custom Table of Contents…	ปรับแต่งสารบัญ…
+	Remove Table of Contents	ลบสารบัญ
+	Table of Contents options	ตัวเลือกสารบัญ
+	Table of Figures	สารบัญภาพ
+	Table of Tables	สารบัญตาราง
+	Table of Captions	สารบัญคำบรรยาย
+	Update Table of Captions	อัปเดตสารบัญคำบรรยาย
+	Builds the table again from the captions	ดึงคำบรรยายจากเนื้อหาใหม่ทั้งหมด
+	Table of Figures Settings…	ปรับแต่งสารบัญภาพ…
+	Table of Tables Settings…	ปรับแต่งสารบัญตาราง…
+	Table of Captions Settings…	ปรับแต่งสารบัญคำบรรยาย…
+	Remove Table of Figures	ลบสารบัญภาพ
+	Remove Table of Tables	ลบสารบัญตาราง
+	Remove Table of Captions	ลบสารบัญคำบรรยาย
+	Figure Caption	คำบรรยายภาพ
+	Table Caption	คำบรรยายตาราง
+	Update Numbering	อัปเดตเลขลำดับ
+	Numbers every caption again, and the cross-references to them	เรียงเลขคำบรรยายทั้งเอกสารใหม่ รวมถึงการอ้างอิงที่ชี้มา
+	Insert Cross-reference…	แทรกการอ้างอิงโยง…
+	Remove Caption	ลบคำบรรยาย

@@ -39,6 +39,9 @@ pub struct Info<'a> {
     pub source_url: &'a str,
     /// Extra credit rows on the Contributors tab: (role, names), already translated.
     pub credits: Vec<(String, String)>,
+    /// The interface font's credit line (translated) and its link, when the build draws its
+    /// interface in a bundled font (About › Licences).
+    pub font_credit: Option<(String, &'a str)>,
 }
 
 /// The tabs, in the segmented control's order.
@@ -263,6 +266,11 @@ fn licences(ui: &mut Ui, info: &Info, tr: &dyn Fn(&str) -> String) {
     ui.add_space(8.0);
     crate::tabler_credit(ui, &tr("Icons: Tabler Icons by Paweł Kuna"), "MIT License");
     ui.add_space(8.0);
+    if let Some((credit, url)) = &info.font_credit {
+        ui.label(RichText::new(credit).small());
+        ui.hyperlink_to(url.trim_start_matches("https://"), *url);
+        ui.add_space(8.0);
+    }
     ui.label(
         RichText::new(tr("Fonts and the other open-source parts are listed in the NOTICE and ATTRIBUTION files that come with the program.")).weak(),
     );
@@ -323,6 +331,7 @@ mod tests {
             source_label: "KrubOffice on GitHub".into(),
             source_url: "https://github.com/chanonss/kruboffice-desktop",
             credits: vec![("Patches".into(), "KhianKrub Plus".into())],
+            font_credit: Some(("Interface font: Lomaputta".into(), "https://www.thaitux.info/node/582")),
         }
     }
 

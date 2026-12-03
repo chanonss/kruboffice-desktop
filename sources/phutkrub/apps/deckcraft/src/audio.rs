@@ -56,23 +56,28 @@ impl AudioOut for CpalOut {
         let dev = cpal::default_host().default_output_device().ok_or("no audio output device")?;
         let cfg = dev.default_output_config().map_err(|e| e.to_string())?;
         let channels = cfg.channels() as usize;
-        let rate = cfg.sample_rate().0;
-        let config: cpal::StreamConfig = cfg.clone().into();
+        let rate = cfg.sample_rate();
+        let config: cpal::StreamConfig = cfg.into();
         let slot = self.error.clone();
         let dead = Arc::new(AtomicBool::new(false));
         self.dead = dead.clone();
-        let err = move |e: cpal::StreamError| {
-            if matches!(e, cpal::StreamError::DeviceNotAvailable) {
-                dead.store(true, Ordering::Relaxed);
+        let err = move |e: cpal::Error| {
+            match e.kind() {
+                // cpal 0.18 reports these while the stream keeps playing (a glitch, or the
+                // default output moved to another device): not worth keeping over a real error.
+                cpal::ErrorKind::Xrun | cpal::ErrorKind::DeviceChanged | cpal::ErrorKind::RealtimeDenied => return,
+                // The stream is dead and must be built again.
+                cpal::ErrorKind::DeviceNotAvailable | cpal::ErrorKind::StreamInvalidated => dead.store(true, Ordering::Relaxed),
+                _ => {}
             }
             keep_stream_error(&slot, &e);
         };
         let stream = match cfg.sample_format() {
-            cpal::SampleFormat::F32 => dev.build_output_stream(&config, move |buf: &mut [f32], _| fill(buf, channels, rate), err, None),
+            cpal::SampleFormat::F32 => dev.build_output_stream(config, move |buf: &mut [f32], _| fill(buf, channels, rate), err, None),
             cpal::SampleFormat::I16 => {
                 let mut tmp = Vec::new();
                 dev.build_output_stream(
-                    &config,
+                    config,
                     move |buf: &mut [i16], _| {
                         tmp.resize(buf.len(), 0.0);
                         fill(&mut tmp, channels, rate);

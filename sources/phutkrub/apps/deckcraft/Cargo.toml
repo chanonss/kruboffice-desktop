@@ -31,7 +31,7 @@ craft-update = { workspace = true }
 rfd = { workspace = true }
 arboard = { workspace = true, features = ["image-data"] }
 image = { workspace = true }
-cpal = "0.16"
+cpal = "0.18"
 # The displays Presenter View places the show on (#433); eframe brings winit already.
 winit = { version = "0.30", default-features = false }
 

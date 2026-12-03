@@ -592,3 +592,14 @@ fn wrappers_stacked_across_levels_are_bounded_as_a_whole() {
     assert!(parse(&format!("{}1{}", "(".repeat(200), ")".repeat(200))).is_ok());
     assert!(parse(&format!("={}", vec!["A1%"; 100].join("+"))).is_ok(), "siblings are not stacked");
 }
+
+#[test]
+fn thai_sheet_names_with_tone_marks_read_without_quotes() {
+    // ์ and the tone marks are combining marks, not letters: the name went on past them (owner, 2026-11-30).
+    assert_eq!(rt("กุมภาพันธ์!A1+ข้อมูล!B2"), "'กุมภาพันธ์'!A1+'ข้อมูล'!B2");
+    assert_eq!(rt("SUM('ไม่ใช้'!A1:A3)"), "SUM('ไม่ใช้'!A1:A3)");
+    // A defined name with a tone mark is one name too.
+    assert_eq!(rt("ยอดรวมทั้งปี+ค่าใช้จ่าย"), "ยอดรวมทั้งปี+ค่าใช้จ่าย");
+    // Names without marks keep printing without quotes.
+    assert_eq!(rt("มีนาคม!A1"), "มีนาคม!A1");
+}

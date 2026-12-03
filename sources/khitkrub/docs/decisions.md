@@ -84,8 +84,10 @@ steps, so the wheel and the buttons now step differently. Whether they should sh
 ## Equations are laid out by RaTeX, behind a guard
 
 GridCraft lays equations out with RaTeX (`ratex-parser`, `ratex-layout`, `ratex-types`,
-`ratex-font`, MIT), pinned exactly at 0.1.14. The gate that chose it, rather than an in-house
-LaTeX subset:
+`ratex-font`, MIT), pinned exactly (chosen at 0.1.14; moved to 0.1.16 on 2026-11-29, DEPS.2, after `gate.rs`
+passed in debug and release builds and a re-scan found still no `unsafe`, clock, thread, file or
+environment access; `fancy-regex` went to 0.20, whose default backtrack limit is unchanged). The gate that
+chose it, rather than an in-house LaTeX subset:
 
 - **Source scan.** The five crates hold about 31,700 lines. Outside tests and the bundled
   command-line tools there are 95 sites that can panic (`unwrap`, `expect`, `panic!`,

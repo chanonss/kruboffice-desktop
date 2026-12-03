@@ -1,6 +1,6 @@
 //! Ribbon widgets: large and small buttons, split buttons, groups, combo fields, colour grids.
 
-use egui::{Align2, Color32, CornerRadius, Rect, Response, Sense, Stroke, Ui, pos2, vec2};
+use egui::{Color32, CornerRadius, Rect, Response, Sense, Stroke, Ui, pos2, vec2};
 use serde_json::Value;
 
 use crate::theme::{Tokens, regular};
@@ -10,7 +10,6 @@ use crate::{WordApp, icons};
 /// large button as tall as both (owner's two-size ribbon, 2026-11-13).
 pub const CONTENT_H: f32 = krub_icons::chrome::CONTENT_H;
 /// Height of the group title row under the content.
-pub const LABEL_H: f32 = krub_icons::chrome::GROUP_NAMES_H;
 /// Large buttons: centre of the [`BIG_ICON`] icon, top of the first label line, and the pitch and
 /// height of a label line (`regular(11.5)`; a test checks the font's real line height).
 pub const BIG_ICON: f32 = 24.0;
@@ -270,6 +269,8 @@ pub fn key_text(sc: &str) -> String {
 fn tooltip(app: &WordApp, resp: Response, label: &str, id: &str) -> Response {
     let sc = shortcut_text(app, id);
     let desc = app.session.registry.get(id).map(|s| crate::i18n::location(s.location)).unwrap_or_default();
+    // Commands the front end runs itself, described in a line of their own.
+    let desc = if id == "ui.qrCode" { tl!(crate::qr::TIP).to_string() } else { desc };
     let enabled = app.session.registry.get(id).map(|s| (s.enabled)(&app.session).is_none()).unwrap_or(true);
     resp.on_hover_ui(|ui| {
         ui.set_max_width(260.0);
@@ -991,14 +992,6 @@ pub fn group(ui: &mut Ui, title: &str, app: &mut WordApp, add: impl FnOnce(&mut 
     group_titled(ui, title, tl!(title), app, add);
 }
 
-/// Height of the strip under the buttons: only there while group names are shown (File ›
-/// Options). Groups have no launchers (owner, 2026-11-13, as in OnlyOffice and the simplified
-/// Office ribbon): their dialogs open from the end of a related menu, the right-click menu, a
-/// shortcut and command search.
-pub fn label_strip_h(app: &WordApp) -> f32 {
-    if app.ui.show_ribbon_group_names { LABEL_H } else { 0.0 }
-}
-
 /// A ribbon group whose title is shown as is (a custom group's name, Customize Ribbon).
 pub fn group_titled(ui: &mut Ui, id_title: &str, title: &str, app: &mut WordApp, add: impl FnOnce(&mut Ui, &mut WordApp)) {
     let t = Tokens::get(ui.ctx());
@@ -1029,12 +1022,14 @@ pub fn group_titled(ui: &mut Ui, id_title: &str, title: &str, app: &mut WordApp,
         }
         return;
     }
-    let show_name = app.ui.show_ribbon_group_names;
-    let strip = label_strip_h(app);
-    let label_w = if show_name { ui.ctx().fonts_mut(|f| f.layout_no_wrap(title.to_string(), regular(11.0), t.group_label).size().x) } else { 0.0 };
+    // Groups show no names beneath them (owner, 2026-11-29: the Show ribbon group names option
+    // is gone) and have no launchers (owner, 2026-11-13, as in OnlyOffice and the simplified
+    // Office ribbon): their dialogs open from the end of a related menu, the right-click menu, a
+    // shortcut and command search. The title still keys the group.
+    let _ = title;
     let start = ui.cursor().min;
     let inner = ui.vertical(|ui| {
-        ui.set_min_width(label_w + 10.0);
+        ui.set_min_width(10.0);
         let content = ui.allocate_ui_with_layout(vec2(ui.available_width(), CONTENT_H), egui::Layout::left_to_right(egui::Align::Min), |ui| {
             ui.spacing_mut().item_spacing = vec2(1.0, 1.0);
             add(ui, app);
@@ -1046,14 +1041,10 @@ pub fn group_titled(ui: &mut Ui, id_title: &str, title: &str, app: &mut WordApp,
         #[cfg(not(test))]
         let _ = (content, id_title);
     });
-    let r = inner.response.rect;
-    let r = Rect::from_min_max(start, pos2(r.max.x, start.y + CONTENT_H + strip));
-    if show_name {
-        ui.painter().text(pos2(r.center().x, r.max.y - strip / 2.0), Align2::CENTER_CENTER, title, regular(11.0), t.group_label);
-    }
+    let _ = inner;
     ui.add_space(5.0);
     let x = ui.cursor().min.x;
-    ui.painter().line_segment([pos2(x, start.y + 4.0), pos2(x, start.y + CONTENT_H + strip - 4.0)], Stroke::new(1.0, t.border));
+    ui.painter().line_segment([pos2(x, start.y + 4.0), pos2(x, start.y + CONTENT_H - 4.0)], Stroke::new(1.0, t.border));
     ui.add_space(6.0);
 }
 

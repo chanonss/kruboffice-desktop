@@ -41,6 +41,8 @@ pub const TABLE: &[(&str, Class)] = &[
     ("color", Class::Layer(0)),
     // Shared with KhianKrub and KhitKrub (CHART.1): chart part formats, DrawingML read and write, no egui.
     ("krub-chart-format", Class::Layer(0)),
+    // QR codes (QR.1), shared by the three KrubOffice apps; no egui.
+    ("krub-qr", Class::Layer(0)),
     ("model", Class::Layer(1)),
     ("fonts", Class::Layer(1)),
     ("text", Class::Layer(2)),

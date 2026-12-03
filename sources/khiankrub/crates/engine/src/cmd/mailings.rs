@@ -491,7 +491,14 @@ fn insert_field(s: &mut Session, instr: &str, placeholder: &str) -> CmdResult {
 }
 
 /// Parse CSV (RFC 4180-ish: quotes, doubled quotes, commas/semicolons/tabs).
-pub fn parse_csv(text: &str) -> Vec<Vec<String>> {
+///
+/// A list over [`MAX_FIELDS`] columns, [`MAX_CELLS`] cells (its records times its widest record)
+/// or [`MAX_TEXT_BYTES`] of cell text is refused while it is read, so a hostile file is never
+/// built and then cut (upstream WordCraft #4055).
+pub fn parse_csv(text: &str) -> Result<Vec<Vec<String>>, CmdError> {
+    // The widest record read so far, and the bytes of cell text read so far.
+    let mut widest = 0usize;
+    let mut text_bytes = 0usize;
     let first = text.lines().next().unwrap_or("");
     let sep = [',', ';', '\t'].into_iter().max_by_key(|c| first.matches(*c).count()).unwrap_or(',');
     let mut rows = Vec::new();
@@ -514,34 +521,63 @@ pub fn parse_csv(text: &str) -> Vec<Vec<String>> {
         } else if c == '"' {
             q = true;
         } else if c == sep {
-            row.push(std::mem::take(&mut cell));
+            end_cell(&mut row, &mut cell, &mut text_bytes)?;
         } else if c == '\n' || c == '\r' {
             if c == '\r' && chars.peek() == Some(&'\n') {
                 chars.next();
             }
-            row.push(std::mem::take(&mut cell));
-            if row.iter().any(|x| !x.is_empty()) {
-                rows.push(std::mem::take(&mut row));
-            } else {
-                row.clear();
-            }
+            end_cell(&mut row, &mut cell, &mut text_bytes)?;
+            end_row(&mut rows, &mut row, &mut widest)?;
         } else {
             cell.push(c);
         }
-        if rows.len() > 100_000 {
+        // The text read so far: the finished cells and the one being read.
+        if text_bytes.saturating_add(cell.len()) > MAX_TEXT_BYTES {
+            return Err(CmdError::Failed(format!("the CSV can't have more than {} MB of text", MAX_TEXT_BYTES >> 20)));
+        }
+        if rows.len() > MAX_RECORDS {
             break;
         }
     }
-    row.push(cell);
-    if row.iter().any(|x| !x.is_empty()) {
-        rows.push(row);
+    // The last cell, when the file doesn't end with a line break.
+    end_cell(&mut row, &mut cell, &mut text_bytes)?;
+    end_row(&mut rows, &mut row, &mut widest)?;
+    Ok(rows)
+}
+
+/// A finished cell joins the record: the record's width stays inside [`MAX_FIELDS`].
+fn end_cell(row: &mut Vec<String>, cell: &mut String, text_bytes: &mut usize) -> Result<(), CmdError> {
+    *text_bytes = text_bytes.saturating_add(cell.len());
+    row.push(std::mem::take(cell));
+    if row.len() > MAX_FIELDS {
+        return Err(CmdError::Failed(format!("the CSV can't have more than {MAX_FIELDS} columns")));
     }
-    rows
+    Ok(())
+}
+
+/// A finished record joins the list (an empty one is dropped). The list costs its records times
+/// its widest record (a recipient list pads every record to the header's width), so a list over
+/// [`MAX_CELLS`] is refused here, while it is read.
+fn end_row(rows: &mut Vec<Vec<String>>, row: &mut Vec<String>, widest: &mut usize) -> Result<(), CmdError> {
+    if row.iter().any(|x| !x.is_empty()) {
+        *widest = (*widest).max(row.len());
+        rows.push(std::mem::take(row));
+    } else {
+        row.clear();
+    }
+    if rows.len().saturating_mul(*widest) > MAX_CELLS {
+        return Err(CmdError::Failed(format!("the CSV can't have more than {MAX_CELLS} cells (its records times its widest record)")));
+    }
+    Ok(())
 }
 
 /// Most records and fields a recipient list keeps.
 const MAX_RECORDS: usize = 100_000;
 const MAX_FIELDS: usize = 1_000;
+/// Most cells a recipient list keeps: its records times its widest record.
+const MAX_CELLS: usize = 2_000_000;
+/// Most bytes of cell text a recipient list keeps.
+const MAX_TEXT_BYTES: usize = 64 << 20;
 
 fn cell(x: &Value) -> String {
     match x {
@@ -589,7 +625,7 @@ fn recipients(s: &mut Session, v: &Value) -> CmdResult {
         table_from_rows(v.get("fields").and_then(Value::as_array), arr)?
     } else {
         let all = if let Some(c) = p::str(v, "csv") {
-            parse_csv(c)
+            parse_csv(c)?
         } else {
             let (bytes, ext) = if let Some(d) = p::str(v, "data") {
                 let b = super::insert::base64_decode(d.trim()).ok_or_else(|| CmdError::Params("`data` isn't valid base64".into()))?;
@@ -636,7 +672,7 @@ fn recipients(s: &mut Session, v: &Value) -> CmdResult {
                 sheet = json!(chosen);
                 rows
             } else {
-                parse_csv(&decode(&bytes, v)?)
+                parse_csv(&decode(&bytes, v)?)?
             }
         };
         header_split(all, p::bool(v, "headers").unwrap_or(true))?
@@ -1415,9 +1451,26 @@ mod tests {
 
     #[test]
     fn csv_parsing() {
-        let r = parse_csv("Name,City\n\"Smith, Ann\",Paris\r\nBo,\"Oslo \"\"N\"\"\"\n\n");
+        let r = parse_csv("Name,City\n\"Smith, Ann\",Paris\r\nBo,\"Oslo \"\"N\"\"\"\n\n").unwrap();
         assert_eq!(r, vec![vec!["Name", "City"], vec!["Smith, Ann", "Paris"], vec!["Bo", "Oslo \"N\""]]);
-        assert_eq!(parse_csv("a;b\n1;2")[1], vec!["1", "2"]);
+        assert_eq!(parse_csv("a;b\n1;2").unwrap()[1], vec!["1", "2"]);
+    }
+
+    /// A recipient list over what it keeps is refused while it is read, not built and then cut
+    /// (upstream WordCraft #4055): too many columns, too many cells, too much text.
+    #[test]
+    fn csv_over_the_limits_is_refused_while_read() {
+        let wide = vec!["x"; MAX_FIELDS + 1].join(",");
+        assert!(parse_csv(&wide).is_err(), "too many columns");
+        assert!(parse_csv(&vec!["x"; MAX_FIELDS].join(",")).is_ok(), "{MAX_FIELDS} columns are fine");
+        // 2,001 records of 1,000 fields: over 2 M cells.
+        let row = vec!["1"; MAX_FIELDS].join(",");
+        let many = std::iter::repeat_n(row.as_str(), MAX_CELLS / MAX_FIELDS + 1).collect::<Vec<_>>().join("\n");
+        assert!(parse_csv(&many).is_err(), "too many cells");
+        let big = "a".repeat(MAX_TEXT_BYTES + 1);
+        assert!(parse_csv(&big).is_err(), "too much text");
+        let mut s = Session::new(wordcraft_doc::Document::new());
+        assert!(s.run("mailings.recipients", &json!({"csv": wide})).is_err());
     }
 
     #[test]
