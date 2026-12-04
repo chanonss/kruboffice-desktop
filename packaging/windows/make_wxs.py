@@ -121,7 +121,7 @@ wxs = (f'''<?xml version="1.0" encoding="utf-8"?>
         <File Id="KhianKrubIcon" Source="$(var.BinDir)\\icons\\khiankrub-192.png" KeyPath="yes" />
         <File Id="KhitKrubIcon" Source="$(var.BinDir)\\icons\\khitkrub-192.png" />
         <File Id="PhutKrubIcon" Source="$(var.BinDir)\\icons\\phutkrub-192.png" />
-        <!-- Explorer's icons for the files each program opens (.docx shows KhianKrub's, and so on). -->
+        <!-- Explorer's icons for the files each program opens: a page with the program's icon (doc-icons/make_doc_icons.js). -->
         <File Id="KhianKrubFileIcon" Source="$(var.BinDir)\\icons\\khiankrub.ico" />
         <File Id="KhitKrubFileIcon" Source="$(var.BinDir)\\icons\\khitkrub.ico" />
         <File Id="PhutKrubFileIcon" Source="$(var.BinDir)\\icons\\phutkrub.ico" />

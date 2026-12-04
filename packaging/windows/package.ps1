@@ -60,7 +60,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Lomaputta font failed' }
 Copy-Item (Join-Path $KhianKrub 'assets\app-icon\khiankrub-192.png') (Join-Path $Stage 'icons')
 Copy-Item (Join-Path $KhitKrub 'assets\app-icon\khitkrub-192.png') (Join-Path $Stage 'icons')
 Copy-Item (Join-Path $PhutKrub 'assets\app-icon\phutkrub-192.png') (Join-Path $Stage 'icons')
-# Explorer's icons for each program's files (packed from the same artwork; see ATTRIBUTION.md).
+# Explorer's icons for each program's files: a page with the program's icon (doc-icons/make_doc_icons.js; see ATTRIBUTION.md).
 foreach ($a in 'khiankrub', 'khitkrub', 'phutkrub') { Copy-Item (Join-Path $Root "packaging\windows\$a.ico") (Join-Path $Stage 'icons') }
 
 # KrubOffice's licence (MIT OR Apache-2.0), and the notices of the open-source parts in this build (the three programs'
