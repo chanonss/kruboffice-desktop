@@ -1,15 +1,17 @@
 # Attribution
 
-This repository's image files are screenshots of KrubOffice itself, the Windows icon and the mouse pointer pictures (below). It holds no font files (only the GPL text in `packaging/fonts/`). The app icons in a built KrubOffice are made
-at build time (`packaging/macos/build-app.sh`) from the apps' own icons, each recorded in its
+This repository's image files are screenshots of KrubOffice itself, the Windows icons, the macOS app icons and the mouse pointer pictures (below). It holds no font files (only the GPL text in `packaging/fonts/`). The macOS app icons
+(`packaging/macos/icons/*-macos-1024.png`, packed into `.icns` by `packaging/macos/build-app.sh`)
+are made by `packaging/macos/icons/make-mac-icons.sh` from KrubOffice's own
+`packaging/macos/icons/kruboffice-macos.svg` and the apps' own icons, each recorded in its
 repository's `ATTRIBUTION.md`:
 
 | Used for | Source file | Repository | Licence |
 |---|---|---|---|
-| KrubOffice | `packaging/web/public/icons/krubOffice-maskable-512.png` | khiankrub-web | MIT OR Apache-2.0 |
-| KhianKrub | `assets/app-icon/khiankrub-512.png` | khiankrub-web | MIT OR Apache-2.0 (Thai outline: Sarabun, SIL OFL 1.1) |
-| KhitKrub | `assets/app-icon/khitkrub-512.png` | khitkrub-web | MIT OR Apache-2.0 (Thai outline: Sarabun, SIL OFL 1.1) |
-| PhutKrub | `assets/app-icon/phutkrub-512.png` | phutkrub-web | MIT OR Apache-2.0 (Thai outline: Sarabun, SIL OFL 1.1) |
+| KrubOffice | `packaging/macos/icons/kruboffice-macos.svg` (the logo of khiankrub-web `packaging/web/public/icons/krubOffice.svg` on Apple's grid) | this repository | MIT OR Apache-2.0 |
+| KhianKrub | `assets/app-icon/khiankrub.svg` | khiankrub-web | MIT OR Apache-2.0 (Thai outline: Sarabun, SIL OFL 1.1) |
+| KhitKrub | `assets/app-icon/khitkrub.svg` | khitkrub-web | MIT OR Apache-2.0 (Thai outline: Sarabun, SIL OFL 1.1) |
+| PhutKrub | `assets/app-icon/phutkrub.svg` | phutkrub-web | MIT OR Apache-2.0 (Thai outline: Sarabun, SIL OFL 1.1) |
 
 The Start Center draws its logo and app tiles in code (`src/start.rs`) and uses the operating
 system's own interface font, read from the system at runtime and never shipped (SF and Thonburi on

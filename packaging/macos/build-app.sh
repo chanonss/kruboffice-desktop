@@ -79,7 +79,8 @@ done
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
-# An .icns from one of our own square PNG icons (512 px), drawn for KrubOffice; no upstream art.
+# An .icns from one of our own 1024 px icons on Apple's grid (packaging/macos/icons, made by
+# make-mac-icons.sh), drawn for KrubOffice; no upstream art. The Dock shows this bundle icon.
 make_icns() {
     local png="$1" out="$2"
     local set
@@ -88,7 +89,7 @@ make_icns() {
     for s in 16 32 128 256 512; do
         sips -z "$s" "$s" "$png" --out "$set/icon_${s}x${s}.png" >/dev/null
         local d=$((s * 2))
-        if [ "$d" -le 512 ]; then sips -z "$d" "$d" "$png" --out "$set/icon_${s}x${s}@2x.png" >/dev/null; fi
+        sips -z "$d" "$d" "$png" --out "$set/icon_${s}x${s}@2x.png" >/dev/null
     done
     iconutil -c icns "$set" -o "$out"
 }
@@ -123,7 +124,8 @@ APP="$OUT/KrubOffice.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Helpers"
 cp "$LAUNCHER" "$APP/Contents/MacOS/kruboffice"
-make_icns "$KHIANKRUB_SRC/packaging/web/public/icons/krubOffice-maskable-512.png" "$APP/Contents/Resources/KrubOffice.icns"
+MAC_ICONS="$ROOT/packaging/macos/icons"
+make_icns "$MAC_ICONS/kruboffice-macos-1024.png" "$APP/Contents/Resources/KrubOffice.icns"
 
 # The Start Center's app icons (the apps' own glass artwork) and Sarabun (SIL OFL 1.1), its Thai
 # fallback when the system has no Thai font. The font files are the ones the web apps use: from
@@ -147,9 +149,9 @@ add_helper() {
     make_icns "$icon" "$h/Contents/Resources/$name.icns"
     helper_plist "$name" "$exe" "app.kruboffice.$(echo "$name" | tr '[:upper:]' '[:lower:]')" "$version" > "$h/Contents/Info.plist"
 }
-add_helper KhianKrub "$KHIAN_BIN" khiankrub "$KHIANKRUB_SRC/assets/app-icon/khiankrub-512.png" "$khian_version"
-add_helper KhitKrub "$KHIT_BIN" khitkrub "$KHITKRUB_SRC/assets/app-icon/khitkrub-512.png" "$khit_version"
-add_helper PhutKrub "$PHUT_BIN" phutkrub "$PHUTKRUB_SRC/assets/app-icon/phutkrub-512.png" "$phut_version"
+add_helper KhianKrub "$KHIAN_BIN" khiankrub "$MAC_ICONS/khiankrub-macos-1024.png" "$khian_version"
+add_helper KhitKrub "$KHIT_BIN" khitkrub "$MAC_ICONS/khitkrub-macos-1024.png" "$khit_version"
+add_helper PhutKrub "$PHUT_BIN" phutkrub "$MAC_ICONS/phutkrub-macos-1024.png" "$phut_version"
 
 # KrubOffice's Info.plist: one document type per program, with the extensions from the
 # launcher's own table (packaging/types.txt, which a unit test keeps equal to it).
