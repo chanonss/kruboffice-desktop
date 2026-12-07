@@ -1,10 +1,10 @@
 # KrubOffice สำหรับเดสก์ท็อป · KrubOffice for the desktop
 
-**รุ่นทดลอง / Beta.** [ดาวน์โหลดและวิธีติดตั้ง / Download and install](https://kruboffice.app/desktop.html)
+**รุ่นทดลอง / Beta** · [ดาวน์โหลดและวิธีติดตั้ง / Download and install](https://kruboffice.app/desktop.html) · [ใช้บนเว็บ / Use on the web](https://kruboffice.app/)
 
-KrubOffice เป็นแอปเดียวสำหรับ macOS และ Windows ที่รวมโปรแกรมสามตัวไว้ข้างใน เปิดไฟล์ใดก็ได้ แล้ว KrubOffice จะเลือกโปรแกรมให้เอง
+KrubOffice เป็นแอปเดียวสำหรับ Windows, macOS และ Linux ที่รวมโปรแกรมสามตัวไว้ข้างใน เปิดไฟล์ใดก็ได้ แล้ว KrubOffice จะเลือกโปรแกรมให้เอง
 
-KrubOffice is one app for macOS and Windows with three programs inside. Open any file and KrubOffice picks the program.
+KrubOffice is one app for Windows, macOS and Linux with three programs inside. Open any file and KrubOffice picks the program.
 
 | โปรแกรม / Program | ใช้กับ / For | ไฟล์ / Files |
 |---|---|---|
@@ -12,9 +12,74 @@ KrubOffice is one app for macOS and Windows with three programs inside. Open any
 | คิดครับ · KhitKrub | ตารางคำนวณ / spreadsheets | `.xlsx` `.xls` `.xlsb` `.ods` `.csv` `.tsv` … |
 | พูดครับ · PhutKrub | งานนำเสนอ / presentations | `.pptx` `.potx` `.ppsx` |
 
-เปิด KrubOffice โดยไม่เลือกไฟล์ จะเห็นหน้าเริ่มต้น "วันนี้ ...อยากทำอะไรดีครับ?" แบบเดียวกับ [kruboffice.app](https://kruboffice.app/) มีสามโปรแกรมให้เลือก ปุ่มเปิดไฟล์ และไฟล์ล่าสุดของทั้งสามโปรแกรม
+<p align="center">
+  <img src="docs/images/khiankrub-new-look.png" alt="เขียนครับ หน้าตาใหม่: แท็บเป็นปุ่มมนชิดซ้าย ปุ่มเครื่องมือทั้งหมดอยู่ในบรรทัดเดียว และแผงข้อความด้านขวา" width="100%">
+</p>
 
-Opened without a file, KrubOffice shows the same welcome as [kruboffice.app](https://kruboffice.app/): the three programs, Open File, and the recent files of all three.
+## หน้าตาใหม่และแนวคิดการออกแบบ · The new look and the idea behind it
+
+KrubOffice ไม่ได้ตั้งเป้าจะเป็นตัวโคลนของ Microsoft Office แต่ต้องการแนวทางที่เป็นของตัวเอง หน้าจอคอมพิวเตอร์ทุกวันนี้กว้างแต่ไม่สูง
+ริบบิ้นใหญ่ด้านบนกินพื้นที่แนวตั้งที่ใช้พิมพ์งาน ขณะที่ด้านซ้ายและขวายังว่างอีกมาก ส่วนการย้ายทุกอย่างไปไว้ด้านข้างแบบ Apple iWork
+ก็หักดิบเกินไปสำหรับคนที่คุ้นกับ Word เราจึงเดินทางสายกลาง
+
+- **ริบบิ้นบรรทัดเดียว** เก็บไว้เฉพาะเครื่องมือพื้นฐานที่ใช้บ่อย คนที่คุ้นกับ Word ยังหาเจอ ไม่มีเมนูซ่อนปุ่ม และเลือกเพิ่ม ซ่อน หรือจัดเรียงปุ่มเองได้
+- **แผงด้านข้าง** ตาราง รูปภาพ วัตถุ แผนภูมิ ฟอนต์ ย่อหน้า ตั้งค่าที่แผงด้านขวา แทนแท็บริบบิ้นชั่วคราว
+- **แท็บเป็นปุ่มมนชิดซ้าย** และแถบเครื่องมือด่วนมีแค่ เลิกทำ กับ ทำซ้ำ
+- **ไฟล์ › ตัวเลือก จัดใหม่** เป็นแถวในกล่อง มีสวิตช์เปิดปิด และช่องค้นหาการตั้งค่า
+- **ทั้งสามโปรแกรมใช้ภาษาการออกแบบเดียวกัน** โดยมีเขียนครับเป็นต้นแบบ
+
+KrubOffice does not try to be a clone of Microsoft Office. Screens today are wide but not tall: a big ribbon eats the
+vertical space you type in while the sides stay empty, yet moving everything to a side panel like Apple iWork is too
+abrupt for people used to Word. So KrubOffice takes the middle way: a one-line ribbon with only the everyday tools
+(add, hide or reorder buttons as you like), side panels for tables, pictures, objects, charts, fonts and paragraphs
+instead of temporary ribbon tabs, pill-shaped tabs on the left, a Quick Access bar with just Undo and Redo, and a
+redesigned File › Options with rows, switches and search. All three programs share this design, with KhianKrub as
+the reference.
+
+<p align="center">
+  <img src="docs/images/design-philosophy-poster.jpg" alt="โปสเตอร์ ทำไมเขียนครับลด Ribbon แล้วหันมาใช้ Side Panel: วิวัฒนาการ UI โปรแกรมเอกสารสี่ยุค (Drop-down Menu, Ribbon, Menu + Side Panel, Side Panel-based), จอสมัยนี้กว้างแต่ไม่สูง, และทางสายกลางของเขียนครับ (Ribbon แถวเดียว + Side Panel)" width="70%">
+</p>
+
+อ่านเรื่องเต็มได้ที่[โพสต์ "เบื้องหลังการปรับโฉม UI ของเขียนครับ"](https://www.facebook.com/kruboffice/posts/pfbid0JYxWJ2qMRvrrLbYC7cQuk8UEQNhVnPg2Jj4LTX7wWSUexGQCzdhYcdQm9iknfMxkl) บนเพจ Facebook ·
+The full story (in Thai) is in the Facebook post above.
+
+## มีอะไรใหม่ · What's new (0.11.0)
+
+- **ตรายางสำหรับหนังสือราชการ (เขียนครับ)** ตรายางสำเร็จรูป 10 แบบ สร้างตรายางของตัวเองและส่งต่อเป็นไฟล์ได้ ลายน้ำภาษาไทยและรูปภาพ ตราชั้นความลับและชั้นความเร็ว และแม่แบบหนังสือภายนอก
+- **QR code ใส่โลโก้ตรงกลางได้** ทั้งสามโปรแกรม เลือกขนาดโลโก้ได้
+- **ปุ่มพิมพ์เลขไทย (เขียนครับ)** กดครั้งเดียว พิมพ์ 0–9 ออกมาเป็น ๐–๙ และ Ctrl+Shift+V วางเฉพาะข้อความ
+- **บันทึกไฟล์ง่ายขึ้น** หน้าต่างบันทึกเปิดที่โฟลเดอร์ของไฟล์ และตั้งโฟลเดอร์บันทึกเริ่มต้นได้
+- **ดรอปดาวน์ในเซลล์ (คิดครับ)** และเส้นแบ่งหน้าในมุมมองปกติ
+- **ค้นหาแล้วไฮไลต์คำบนสไลด์ (พูดครับ)**
+- **Windows: ไฟล์ .docx .xlsx .pptx มีไอคอนของแต่ละโปรแกรม** และ **macOS: ไอคอนใน Dock ขนาดพอดี**
+
+Highlights: Thai official-document stamps, watermarks and templates (KhianKrub); QR codes with your logo in the
+centre; a Thai-digit typing toggle; save dialogs that open in the file's folder and a default save folder; in-cell
+dropdowns (KhitKrub); Find highlights on slides (PhutKrub); per-program document icons on Windows.
+Full notes: [KrubOffice 0.11.0](packaging/release-notes/v0.11.0.md) ·
+[เขียนครับ 0.24.0](release-notes/khiankrub/v0.24.0.md) · [คิดครับ 0.11.0](release-notes/khitkrub/v0.11.0.md) ·
+[พูดครับ 0.13.0](release-notes/phutkrub/v0.13.0.md) · [ทุกรุ่น / all versions](release-notes/)
+
+## kruboffice.app
+
+[kruboffice.app](https://kruboffice.app/) คือหน้าแรกของ KrubOffice
+
+- **"วันนี้ ...อยากทำอะไรดีครับ?"** เลือกโปรแกรมเพื่อเปิดไฟล์ หรือกดปุ่มสี + เอกสาร, + ตาราง, + งานนำเสนอ เพื่อเริ่มไฟล์ใหม่ทันที
+- **ใช้ฟรีบนเว็บ ไม่ต้องติดตั้ง** เอกสารประมวลผลในเบราว์เซอร์ ไฟล์อยู่ในเครื่องของท่าน ไม่ได้ส่งไปที่ไหน
+- **การ์ดของแต่ละโปรแกรม** บอกรุ่นล่าสุด และการ์ด KrubOffice for Desktop พาไปหน้าดาวน์โหลดสำหรับ Windows, macOS และ Linux
+- **แจ้งปัญหา / เสนอฟีเจอร์** ได้ที่ [bugs.kruboffice.app](https://bugs.kruboffice.app/) และ [ideas.kruboffice.app](https://ideas.kruboffice.app/)
+
+kruboffice.app is the home of KrubOffice: open a program or start a new document, spreadsheet or presentation in one
+click, free in the browser with your files kept on your own device; each program's card shows its latest version, the
+desktop card leads to the downloads, and the buttons at the bottom take bug reports and feature ideas.
+
+<p align="center">
+  <img src="docs/images/kruboffice-app.png" alt="หน้า kruboffice.app: ปุ่มสี + เอกสาร + ตาราง + งานนำเสนอ, หัวข้อ วันนี้ ...อยากทำอะไรดีครับ?, การ์ดเขียนครับ คิดครับ พูดครับ และ KrubOffice for Desktop, ปุ่มแจ้งปัญหาและเสนอฟีเจอร์" width="100%">
+</p>
+
+เปิด KrubOffice เดสก์ท็อปโดยไม่เลือกไฟล์ จะเห็นหน้าเริ่มต้นในแบบเดียวกัน มีสามโปรแกรมให้เลือก ปุ่มเปิดไฟล์ และไฟล์ล่าสุดของทั้งสามโปรแกรม
+
+Opened without a file, the desktop app shows the same kind of welcome: the three programs, Open File, and the recent files of all three.
 
 <p align="center">
   <img src="docs/images/start-light.png" alt="The KrubOffice Start Center in Thai: the KrubOffice logo, the welcome วันนี้ ...อยากทำอะไรดีครับ?, the three app icons เขียนครับ, คิดครับ and พูดครับ, the เปิดไฟล์… button and three recent files" width="49%">
@@ -40,7 +105,7 @@ KrubOffice เป็นโอเพนซอร์ส (MIT หรือ Apache-2
 ## How it is put together
 
 - **This repository** holds the launcher (`src/`: Start Center, file-type dispatch), the packaging
-  (`packaging/macos`, `packaging/windows`), the release workflow and the Releases page.
+  (`packaging/macos`, `packaging/windows`, `packaging/linux`), the release workflow and the Releases page.
 - **The programs come from the web apps' repositories** (`khiankrub-web`, `khitkrub-web`,
   `phutkrub-web`): one code line for the web and the desktop. Work lands on the web first; a
   desktop release bundles the latest web releases.
