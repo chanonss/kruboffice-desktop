@@ -266,5 +266,6 @@ pub(super) fn read_validation(v: &El) -> Option<Validation> {
             _ => ErrorStyle::Stop,
         },
         show_error: v.flag("showErrorMessage", false),
+        list: Default::default(),
     })
 }

@@ -23,7 +23,7 @@ impl SheetApp {
         let title = self.session.active().map(|d| d.display_title()).unwrap_or_else(|| "Book1".into());
         let stem = std::path::Path::new(&title).file_stem().and_then(std::ffi::OsStr::to_str).unwrap_or("Book1").to_string();
         let Some(pick) = &self.services.pick_save else { return };
-        let Some(path) = pick(&format!("{stem}.pdf")) else { return };
+        let Some(path) = pick(&self.save_suggestion(&format!("{stem}.pdf"))) else { return };
         // The picker may suggest a workbook extension; the export writes a PDF.
         let path = std::path::Path::new(&path).with_extension("pdf").to_string_lossy().into_owned();
         match &mut params {
@@ -34,6 +34,26 @@ impl SheetApp {
         }
         if let Err(e) = self.run("file.exportPdf", params) {
             self.alert(e);
+        }
+    }
+
+    /// The name to offer the save picker: inside the workbook's own folder once it has been saved,
+    /// so the system dialog opens there instead of wherever it last saved (a user's report on
+    /// macOS), or in the folder chosen for new files. A bare name otherwise; the desktop host then
+    /// opens the folder last used.
+    pub(crate) fn save_suggestion(&self, name: &str) -> String {
+        let own = self
+            .session
+            .active()
+            .and_then(|d| d.path.as_deref())
+            .and_then(|p| std::path::Path::new(p).parent())
+            .filter(|d| !d.as_os_str().is_empty());
+        // Else the folder chosen for new files in File ▸ Options ▸ Save (SAVEDIR.2).
+        let chosen = self.ui.save_folder.as_deref().map(std::path::Path::new).filter(|d| d.is_dir());
+        let dir = own.or(chosen);
+        match dir {
+            Some(dir) if std::path::Path::new(name).is_relative() => dir.join(name).to_string_lossy().into_owned(),
+            _ => name.to_string(),
         }
     }
 
@@ -48,7 +68,7 @@ impl SheetApp {
             return;
         }
         let Some(pick) = &self.services.pick_save else { return };
-        let Some(path) = pick(&name) else { return };
+        let Some(path) = pick(&self.save_suggestion(&name)) else { return };
         if let Err(e) = self.run("picture.save", json!({"id": id, "path": path})) {
             self.alert(e);
         }

@@ -16,7 +16,7 @@ pub(super) fn smartart_design(app: &mut SlideApp, ui: &mut Ui) {
             run(app, "view.pane", json!({"pane": "smartart", "toggle": true}));
         }
         rows(ui, |ui| {
-            ui.horizontal(|ui| {
+            widgets::line(ui, |ui| {
                 let (main, arrow) = small_button_ex(ui, Icon::Plus, tl!("Add Shape"), gid.is_some(), false, true);
                 if let Some(arrow) = arrow {
                     widgets::split_menu(&main, &arrow, |ui| {
@@ -35,8 +35,8 @@ pub(super) fn smartart_design(app: &mut SlideApp, ui: &mut Ui) {
                     });
                 }
             });
-            ui.add_space((crate::ribbon_layout::ROW_GAP - ui.spacing().item_spacing.y).max(0.0));
-            ui.horizontal(|ui| {
+            crate::ribbon_layout::row_gap(ui);
+            widgets::line(ui, |ui| {
                 if small_button(ui, Icon::DecreaseIndent, tl!("Promote"), n > 0, false).clicked() {
                     run(app, "smartArt.promote", json!({"id": gid, "index": at}));
                 }

@@ -70,14 +70,19 @@ pub(crate) fn fill(app: &mut WordApp, id: &str, params: &mut Value) -> Option<Re
 /// Put a copy on the system clipboard: its HTML beside the text (the formatting, #1523, and
 /// equations as MathML, #816) when the host can set it, else the text through egui. egui sets its
 /// text at the end of the frame, which would replace the HTML, so only one of them runs.
+///
+/// A copy with no text (a picture, a shape selected alone) still goes on with its HTML, which
+/// carries the copy itself, so another KhianKrub window pastes it (owner report, 2026-12-04).
 pub(crate) fn put(app: &WordApp, ctx: &egui::Context, text: &str, html: &str, rtf: &str) {
-    if text.is_empty() {
+    if text.is_empty() && html.is_empty() {
         return;
     }
     if !(html.is_empty() && rtf.is_empty()) && app.services.set_clipboard_rich.as_ref().is_some_and(|f| f(text, html, rtf)) {
         return;
     }
-    ctx.copy_text(text.to_string());
+    if !text.is_empty() {
+        ctx.copy_text(text.to_string());
+    }
 }
 
 /// Put what Copy or Cut returned on the system clipboard (see [`put`]).
@@ -325,5 +330,40 @@ mod tests {
         assert!(got_now[1].0.contains("Speed") && !got_now[1].0.contains("<math") && got_now[1].1 == "Speed", "{got_now:?}");
         // And RTF, for the programs that read that (from WordCraft #2630).
         assert!(got_now[1].2.starts_with("{\\rtf1") && got_now[1].2.contains("Speed"), "{got_now:?}");
+    }
+
+    /// A picture copied alone (its text is empty) still reaches the system clipboard, and another
+    /// KhianKrub window pastes it: Mod+V there finds no text, so the key's release runs Paste,
+    /// which reads the HTML with the copy in it (owner report, 2026-12-04).
+    #[test]
+    fn a_picture_copied_alone_pastes_in_another_window() {
+        type Clip = std::rc::Rc<std::cell::RefCell<(String, String)>>;
+        let clip: Clip = Clip::default();
+        let services = |clip: &Clip| {
+            let (set, text, html) = (clip.clone(), clip.clone(), clip.clone());
+            Services {
+                set_clipboard_rich: Some(Box::new(move |t, h, _| {
+                    *set.borrow_mut() = (t.to_string(), h.to_string());
+                    true
+                })),
+                clipboard_text: Some(Box::new(move || Some(text.borrow().0.clone()))),
+                clipboard_html: Some(Box::new(move || Some(html.borrow().1.clone()).filter(|h| !h.is_empty()))),
+                clipboard_picture: Some(Box::new(|| None)),
+                ..Default::default()
+            }
+        };
+        // What the clipboard held before: text copied somewhere else.
+        *clip.borrow_mut() = ("older text".into(), String::new());
+        let mut a = app(services(&clip));
+        let png = crate::paste_picture::png_from_rgba(4, 4, vec![200; 64]).unwrap();
+        a.run("insert.picture", json!({"data": wordcraft_engine::cmd::insert::base64_encode(&png)})).unwrap();
+        a.run("select.all", json!({})).unwrap();
+        let r = a.run("edit.copy", json!({})).unwrap();
+        put_result(&a, &egui::Context::default(), &r);
+        assert!(clip.borrow().1.contains("KhianKrubClip1"), "the copy reached the system clipboard");
+        let mut b = app(services(&clip));
+        b.run("edit.paste", json!({})).unwrap();
+        assert_eq!(b.session.doc.media.len(), 1, "the picture pasted");
+        assert!(!first_para(&b).contains("older text"));
     }
 }

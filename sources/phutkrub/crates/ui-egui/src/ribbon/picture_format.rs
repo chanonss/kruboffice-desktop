@@ -86,12 +86,12 @@ pub(super) fn picture_format(app: &mut SlideApp, ui: &mut Ui) {
             }
         });
         rows(ui, |ui| {
-            ui.horizontal(|ui| {
+            widgets::line(ui, |ui| {
                 small(app, ui, Icon::ChangePicture, tl!("Change Picture"), "app.changePictureDialog", json!({}));
                 small(app, ui, Icon::ResetPicture, tl!("Reset Picture"), "picture.reset", json!({}));
             });
-            ui.add_space((crate::ribbon_layout::ROW_GAP - ui.spacing().item_spacing.y).max(0.0));
-            ui.horizontal(|ui| {
+            crate::ribbon_layout::row_gap(ui);
+            widgets::line(ui, |ui| {
                 let (main, arrow) =
                     small_button_ex(ui, Icon::CompressPictures, tl!("Compress Pictures"), enabled(app, "picture.compress"), false, true);
                 if let Some(arrow) = arrow {
@@ -208,6 +208,10 @@ fn inline_styles(ui: &Ui) -> usize {
     use deckcraft_engine::cmd::picture_style::STYLES;
     // A tile plus the group's 1 pt spacing.
     let step = STYLE_TILE.x + 1.0;
+    if crate::widgets::pane_mode() {
+        // In a side pane: as many as fit beside the More arrow (and its spacing).
+        return (((ui.available_width() - 22.0) / (step + 3.0)).floor() as usize).clamp(MIN_INLINE_STYLES, STYLES.len());
+    }
     let id = egui::Id::unique("picture_styles_inline");
     let last = ui.ctx().data(|d| d.get_temp::<usize>(id)).unwrap_or(DEFAULT_INLINE_STYLES);
     let n = match super::spare_room(ui.ctx(), "Picture Format") {

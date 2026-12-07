@@ -35,7 +35,7 @@ pub fn show(app: &mut WordApp, ui: &mut Ui) {
 /// The right panel's panes: id, icon, name (UI experiment, branch `ui-pages-layout`,
 /// 2026-11-23). `text` and `page` are always there; the object panes while their object is
 /// selected; the tools while turned on.
-const RIGHT: [(&str, &str, &str); 15] = [
+const RIGHT: [(&str, &str, &str); 16] = [
     ("text", "fontcolor", "Text"),
     ("page", "margins", "Page"),
     ("headerFooter", "header", "Header & Footer"),
@@ -51,10 +51,11 @@ const RIGHT: [(&str, &str, &str); 15] = [
     ("altText", "altText", "Alt Text"),
     ("restrict", "restrict", "Restrict Editing"),
     ("comments", "comment", "Comments"),
+    ("stamps", "stamp", "Stamp"),
 ];
 
 /// The tools: they open in the right panel from their command or the title menu, with ×.
-const TOOLS: [&str; 6] = ["lists", "inspector", "accessibility", "altText", "restrict", "comments"];
+const TOOLS: [&str; 7] = ["lists", "inspector", "accessibility", "altText", "restrict", "comments", "stamps"];
 
 /// The right-hand panes open now, in [`RIGHT`]'s order. Every object pane's `wanted` runs each
 /// frame (they remember whether they were showing).
@@ -76,6 +77,7 @@ fn right_open(app: &WordApp, ctx: &egui::Context) -> Vec<&'static str> {
         v.alt_text_pane,
         app.restrict.open,
         v.comments_pane,
+        app.stamp_pane,
     ];
     RIGHT.iter().zip(on).filter(|(_, on)| *on).map(|((id, _, _), _)| *id).collect()
 }
@@ -188,7 +190,8 @@ fn right_dock(app: &mut WordApp, ui: &mut Ui) {
     let auto = auto_pane(app, &open);
     let prev_auto: Option<&'static str> = ctx.data(|d| d.get_temp(id_of("auto")));
     let mut active: &'static str = right_active(&ctx).unwrap_or(auto);
-    if prev_auto != Some(auto) {
+    // The Stamp pane stays while a stamp it put in is selected (that would show the Shape pane).
+    if prev_auto != Some(auto) && active != "stamps" {
         active = auto;
     }
     // A tool turned on (its command, the title menu) comes to the front; Styles opens Text's
@@ -196,11 +199,20 @@ fn right_dock(app: &mut WordApp, ui: &mut Ui) {
     for id in open.iter().copied().filter(|id| !prev_open.contains(id)) {
         if TOOLS.contains(&id) {
             active = id;
+            // Insert › Stamp shows the panel if it was hidden.
+            if id == "stamps" {
+                set_right_collapsed(&ctx, false);
+            }
         } else if id == "styles" {
             active = "text";
             ctx.data_mut(|d| d.insert_temp(id_of("sub_text"), "styles"));
             set_right_collapsed(&ctx, false);
         }
+    }
+    // Save as Stamp… (STAMP.4) brings the Stamp pane to the front, the panel shown.
+    if app.stamp_save_focus && open.contains(&"stamps") {
+        active = "stamps";
+        set_right_collapsed(&ctx, false);
     }
     if !open.contains(&active) || (OBJECT_PANES.contains(&active) && active != auto && !matches!(auto, "page")) {
         active = auto;
@@ -260,6 +272,7 @@ fn right_dock(app: &mut WordApp, ui: &mut Ui) {
                 "inspector" => inspector(app, ui),
                 "accessibility" => crate::a11y_pane::accessibility(app, ui),
                 "altText" => crate::a11y_pane::alt_text(app, ui),
+                "stamps" => crate::stamp_pane::show(app, ui),
                 "restrict" => {
                     if header(ui, "Restrict Editing") {
                         app.restrict.open = false;
@@ -334,7 +347,7 @@ fn title_row(app: &mut WordApp, ui: &mut Ui, active: &'static str, auto: &'stati
             item(ui, "page", &mut pick);
             ui.separator();
             heading(ui, "Tools");
-            for id in ["comments", "accessibility", "inspector", "lists", "restrict"] {
+            for id in ["comments", "stamps", "accessibility", "inspector", "lists", "restrict"] {
                 item(ui, id, &mut pick);
             }
         });
@@ -354,6 +367,7 @@ fn title_row(app: &mut WordApp, ui: &mut Ui, active: &'static str, auto: &'stati
             "inspector" => app.session.view.style_inspector = true,
             "lists" => app.lists_pane.open = true,
             "restrict" => app.restrict.open = true,
+            "stamps" => app.stamp_pane = true,
             _ => {}
         }
         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("right_dock_active"), Some(id)));

@@ -1,5 +1,5 @@
-//! The two-size ribbon (owner, 2026-11-13; KhianKrub is the standard): every group fits in two
-//! rows of small buttons, on every tab and every tab that comes with an object.
+//! The one-line ribbon (owner, 2026-12-06; KhianKrub is the standard): every group fits on one
+//! line of small buttons, on every tab and every tab that comes with an object.
 //!
 //! English only: the strict test font set has no Thai faces without `CRAFT_FONTS_DIR`.
 
@@ -51,7 +51,7 @@ fn png() -> String {
 }
 
 #[test]
-fn ribbon_groups_fit_in_two_rows() {
+fn ribbon_groups_fit_on_one_line() {
     let mut found = Vec::new();
     let mut session = Session::new();
     session.new_workbook();
@@ -90,5 +90,5 @@ fn ribbon_groups_fit_in_two_rows() {
     }
     found.sort();
     found.dedup();
-    assert!(found.is_empty(), "groups taller than the two rows: {found:#?}");
+    assert!(found.is_empty(), "groups taller than the line: {found:#?}");
 }

@@ -6,6 +6,13 @@ Thai-speaking audience and called **คิดครับ · KhitKrub**. It foll
 the original, newest first. The original's own progress notes are in `ROADMAP.md` and `docs/`; they are not
 edited here. Each entry matches commits on the `my-changes` branch.
 
+## 2026-12-03
+
+### Dropdown, a list without formulas (owner, 2026-12-03)
+- Data › Dropdown (and right-click › Insert Dropdown…) opens a dialog of its own beside Data Validation: entries typed one per line, picked from cells (any sheet), or filtered by another cell from a plain table (province → district, unsorted, header row, levels chain). Command `data.dropdown` (`crates/engine/src/cmd/data/validation.rs`).
+- Options Excel lacks: no repeats (entries chosen in the rule's other cells are left out, the list says "เหลือ x จาก y", typing one again is refused), list a repeated entry once, and clear a dependent cell that no longer fits when the cell it follows changes (`clear_stale_dependents`, from `cell.set`).
+- Model `Validation.list: ListOptions`. `.xlsx`: the options are kept in a worksheet `extLst` entry (`{6F1C2A57-3B0E-4D2B-9A8E-4B5A2C0D7E11}`, ns `https://kruboffice.app/ns/khitkrub/2026`); `formula1` still holds a list Excel can show (a dependent one as `OFFSET(INDEX(…),…,COUNTIF(…))`, which works in Excel when the table keeps each group together).
+
 ## 2026-11-28
 
 ### Bold or italic on some characters of a cell (owner, 2026-11-28)

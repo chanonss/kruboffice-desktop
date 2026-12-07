@@ -15,18 +15,25 @@ pub(super) fn table_design(app: &mut SlideApp, ui: &mut Ui) {
             let flags = tbl.as_ref().map(|t| (t.first_row, t.last_row, t.band_row, t.first_col, t.last_col, t.band_col)).unwrap_or_default();
             // Two rows, as the two-size ribbon's: the rows' options, then the columns', in aligned
             // columns with room between them (the Thai labels are long).
-            egui::Grid::new("table_style_options").num_columns(3).spacing(egui::vec2(10.0, crate::ribbon_layout::ROW_GAP + 4.0)).show(ui, |ui| {
-                for items in [
-                    [("Header Row", "headerRow", flags.0), ("Total Row", "totalRow", flags.1), ("Banded Rows", "bandedRows", flags.2)],
-                    [("First Column", "firstColumn", flags.3), ("Last Column", "lastColumn", flags.4), ("Banded Columns", "bandedColumns", flags.5)],
-                ] {
-                    for (label, key, on) in items {
-                        let mut v = on;
-                        if ui.checkbox(&mut v, tl!(label)).changed() {
-                            run(app, "table.options", json!({ key: v }));
-                        }
+            // In a side pane two to a row, so the six fit its width (owner, 2026-12-06).
+            let cols = if crate::widgets::pane_mode() { 2 } else { 3 };
+            egui::Grid::new("table_style_options").num_columns(cols).spacing(egui::vec2(10.0, crate::ribbon_layout::ROW_GAP + 4.0)).show(ui, |ui| {
+                let items = [
+                    ("Header Row", "headerRow", flags.0),
+                    ("Total Row", "totalRow", flags.1),
+                    ("Banded Rows", "bandedRows", flags.2),
+                    ("First Column", "firstColumn", flags.3),
+                    ("Last Column", "lastColumn", flags.4),
+                    ("Banded Columns", "bandedColumns", flags.5),
+                ];
+                for (i, (label, key, on)) in items.into_iter().enumerate() {
+                    let mut v = on;
+                    if ui.checkbox(&mut v, tl!(label)).changed() {
+                        run(app, "table.options", json!({ key: v }));
                     }
-                    ui.end_row();
+                    if (i + 1) % cols == 0 {
+                        ui.end_row();
+                    }
                 }
             });
         });
@@ -203,12 +210,12 @@ pub(super) fn table_layout(app: &mut SlideApp, ui: &mut Ui) {
     });
     crate::widgets::group_named(ui, "Alignment", |ui| {
         rows(ui, |ui| {
-            ui.horizontal(|ui| {
+            widgets::line(ui, |ui| {
                 toggle(app, ui, Icon::AlignLeft, tl!("Align Left"), "format.alignLeft", false);
                 toggle(app, ui, Icon::AlignCenter, tl!("Center"), "format.alignCenter", false);
                 toggle(app, ui, Icon::AlignRight, tl!("Align Right"), "format.alignRight", false);
             });
-            ui.horizontal(|ui| {
+            widgets::line(ui, |ui| {
                 for (l, a, icon) in
                     [("Top", "top", Icon::AlignObjTop), ("Middle", "middle", Icon::AlignObjMiddle), ("Bottom", "bottom", Icon::AlignObjBottom)]
                 {

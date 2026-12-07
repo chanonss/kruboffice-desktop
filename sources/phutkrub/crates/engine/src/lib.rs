@@ -370,6 +370,9 @@ pub struct Prefs {
     /// The font new blank presentations are written in (File › Options › General): the theme's
     /// heading and body fonts. `None` keeps the theme's own (the web writes TH Sarabun New).
     pub default_font: Option<String>,
+    /// The folder a new presentation's Save As (and Export) opens in (File › Options › Save,
+    /// SAVEDIR.2). `None`: the folder last used. A saved presentation always opens in its own folder.
+    pub save_folder: Option<String>,
 }
 
 /// The longest font name a default font may have.
@@ -404,6 +407,7 @@ impl Default for Prefs {
             recovery_minutes: 1.0,
             units: deckcraft_geom::Unit::Centimeters,
             default_font: None,
+            save_folder: None,
         }
     }
 }

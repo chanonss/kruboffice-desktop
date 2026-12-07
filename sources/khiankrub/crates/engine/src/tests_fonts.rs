@@ -519,3 +519,20 @@ fn a_missing_font_names_where_to_get_it() {
     assert_eq!((angsana["download"]["windows"].as_bool(), angsana["download"]["url"].is_null()), (Some(true), true));
     assert!(of("Wordcraft Nowhere Face").get("download").is_none());
 }
+
+#[test]
+fn an_added_font_is_embedded_when_the_document_is_saved_with_its_fonts() {
+    // What the web needs: a font added with Add Font… goes into the .docx like any other.
+    const FAMILY: &str = "Embedad Face 4";
+    let mut s = Session::new(wordcraft_doc::Document::new());
+    let data = base64_encode(&renamed("JetBrainsMono-Regular.ttf", "JetBrains Mono", FAMILY));
+    s.run("font.add", &json!({"data": data, "name": "EmbedadFace4-Regular.ttf"})).unwrap();
+    text_end_x(&mut s, FAMILY, "Embedded in the file");
+    s.run("file.embedFonts", &json!({"embed": true})).unwrap();
+    let bytes = crate::io::save_bytes("out.docx", &s.doc).unwrap();
+    let back = crate::io::open_bytes("out.docx", &bytes).unwrap();
+    assert!(crate::embed_fonts::file_embeds_fonts(&back), "the font table embeds a font");
+    let table = String::from_utf8_lossy(back.passthrough.get("word/fontTable.xml").unwrap()).to_string();
+    assert!(table.contains(FAMILY), "{FAMILY} is in the font table");
+    s.run("font.remove", &json!({"family": FAMILY})).unwrap();
+}

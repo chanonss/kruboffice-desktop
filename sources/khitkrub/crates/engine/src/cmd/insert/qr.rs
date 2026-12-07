@@ -18,7 +18,13 @@ pub(super) fn insert_qr_code(s: &mut Session, p: &Json) -> Result<Json> {
     };
     let size_pt = f64_param(p, "size").unwrap_or(f64::from(krub_qr::cm_to_pt(4.0))).clamp(18.0, 600.0);
     let caption = bool_param(p, "caption").unwrap_or(true);
-    let png = krub_qr::png(&text, rgb, krub_qr::PNG_TARGET).map_err(|e| bad("insert.qrCode", e.message()))?;
+    let logo = match str_param(p, "logo") {
+        Some(data) => Some(krub_qr::Logo::from_base64(data).map_err(|e| bad("insert.qrCode", e.message()))?),
+        None => None,
+    };
+    let logo_size = f64_param(p, "logoSize").map_or(krub_qr::DEFAULT_LOGO_SIZE, |n| n.clamp(0.0, (krub_qr::LOGO_SIZES.len() - 1) as f64) as usize);
+    let png =
+        krub_qr::png_with(&text, rgb, krub_qr::PNG_TARGET, logo.as_ref().map(|l| (l, logo_size))).map_err(|e| bad("insert.qrCode", e.message()))?;
     let d = s.doc()?;
     // Sheet protection locks drawing objects.
     if d.wb.active().is_some_and(|sh| sh.is_protected()) {

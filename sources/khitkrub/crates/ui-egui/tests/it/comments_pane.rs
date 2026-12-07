@@ -50,30 +50,22 @@ fn drag(h: &mut Harness, from: Pos2, to: Pos2) {
     h.run_steps(3);
 }
 
+/// The panel is one fixed width for every pane (owner, 2026-12-06, as in KhianKrub): a long comment
+/// doesn't widen it, and its edge doesn't drag.
 #[test]
-fn the_pane_does_not_grow_on_its_own_and_keeps_a_manual_resize() {
+fn the_pane_does_not_grow_on_its_own_and_keeps_its_width() {
     let mut h = harness();
     // Between the grid and the right edge of the window, before any pane is open.
     let gutter = WIDTH - grid_right(&h);
     open_pane_on_long_comment(&mut h);
     let opened = grid_right(&h);
-    assert!(WIDTH - opened < WIDTH / 2.0, "the pane opens at its default width, got {}", WIDTH - opened);
+    assert!(WIDTH - opened < WIDTH / 2.0, "the pane opens at its width, got {}", WIDTH - opened);
     h.run_steps(60);
     assert_eq!(grid_right(&h), opened, "the pane must not widen itself frame after frame");
 
-    // Drag the pane's left edge 150px to the left: the new width stays.
     let edge = pos2(opened + gutter, 450.0);
     drag(&mut h, edge, edge - vec2(150.0, 0.0));
-    let resized = grid_right(&h);
-    // The grab point is a few pixels off the exact edge, so allow some slack on the 150px.
-    assert!(opened - resized > 120.0, "the drag widens the pane, grid edge {opened} -> {resized}");
-    h.run_steps(60);
-    assert_eq!(grid_right(&h), resized, "a manual resize must hold");
-
-    // Dragged almost to the window's left edge, the pane stops at half the window.
-    let edge = pos2(resized + gutter, 450.0);
-    drag(&mut h, edge, pos2(60.0, 450.0));
-    assert!(grid_right(&h) > WIDTH / 2.0 - gutter - 30.0, "the pane is capped at half the window, grid edge {}", grid_right(&h));
+    assert_eq!(grid_right(&h), opened, "the edge doesn't drag");
 }
 
 /// How many separate ribbon buttons show `tip` when hovered, scanning the big-button row.

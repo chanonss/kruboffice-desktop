@@ -31,12 +31,13 @@ pub(super) const TITLE_BAR_H: f32 = if MAC { MAC_TITLE_BAR } else { krub_icons::
 /// The tallest title-bar controls, smaller on macOS to keep a margin in the shorter bar.
 pub(super) const TITLE_CONTROL_H: f32 = if MAC { 22.0 } else { 26.0 };
 
-/// The Quick Access Toolbar (`krub_icons::qat`): Save · Undo ▾ · Redo · ⌄. At the one bar's right
-/// end since 2026-11-18.
+/// The Quick Access Toolbar (`krub_icons::qat`): Undo ▾ · Redo · ⌄, with Save first once it is
+/// turned on in ⌄ (only Undo and Redo by default, RIBBON.2 owner 2026-12-06).
 fn quick_access(app: &mut SheetApp, ui: &mut Ui) {
     let t = Tokens::get(ui.ctx()).on_band();
     let ch = TITLE_CONTROL_H;
-    if icon_button(ui, Icon::Save, t.text_dim, "Save", vec2(26.0, ch)).clicked()
+    if app.ui.qat_save
+        && icon_button(ui, Icon::Save, t.text_dim, "Save", vec2(26.0, ch)).clicked()
         // File operations must include the cell the user is still editing (as the File > Save menu item already does).
         && app.commit_edit(0, 0, false, false)
     {
@@ -78,6 +79,11 @@ fn quick_access(app: &mut SheetApp, ui: &mut Ui) {
     let more = krub_icons::qat::customize_button(ui, egui::Id::unique("qat_more"), t.text_dim, t.hover);
     more.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, lang.tr("More commands")));
     egui::Popup::menu(&more.on_hover_text(lang.tr("More commands"))).show(|ui| {
+        // Save on the bar itself, off by default (RIBBON.2).
+        if ui.checkbox(&mut app.ui.qat_save, lang.tr("Show Save on the toolbar")).changed() {
+            ui.close();
+        }
+        ui.separator();
         for (label, id) in [
             ("New Workbook", "file.new"),
             ("Open…", "file.open"),
@@ -103,8 +109,12 @@ pub(super) fn bar_quick_access(app: &mut SheetApp, ui: &mut Ui) {
     });
 }
 
-/// The Quick Access Toolbar's width: Save, Undo, its list arrow, Redo and ⌄.
-pub(super) const QUICK_ACCESS_W: f32 = 3.0 * 26.0 + 2.0 * krub_icons::qat::ARROW.x + 4.0 * krub_icons::qat::GAP;
+/// The Quick Access Toolbar's width: Undo, its list arrow, Redo and ⌄, and Save when shown.
+pub(super) fn quick_access_width(app: &SheetApp) -> f32 {
+    let save = if app.ui.qat_save { 26.0 + krub_icons::qat::GAP } else { 0.0 };
+    // Undo, Redo and ⌄ are each a full button wide; the list arrow is narrower.
+    3.0 * 26.0 + krub_icons::qat::ARROW.x + 3.0 * krub_icons::qat::GAP + save
+}
 
 /// The user's initials for the user icon: the first letters of the first two words of the name
 /// comments are signed with.
@@ -129,6 +139,11 @@ pub(super) fn bar_right(app: &mut SheetApp, ui: &mut Ui) -> f32 {
         ui.set_min_width(240.0);
         user_menu(app, ui);
     });
+    // The side panel's show/hide button, left of the user icon (owner, 2026-12-06, as KhianKrub).
+    ui.add_space(6.0);
+    if crate::panes::panel_toggle(ui, t.text, t.hover, lang.tr("Show Side Panel"), lang.tr("Hide Side Panel")) {
+        crate::panes::toggle_panel(app, ui.ctx());
+    }
     ui.min_rect().left()
 }
 

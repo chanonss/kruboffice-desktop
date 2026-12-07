@@ -2,7 +2,7 @@ use super::analysis::{analysis_toolpak, cancel_solver_options, goal_seek, in_sol
 use super::charts::{recommended_charts, select_data};
 use super::command_search::command_search;
 use super::cond_format_rules::manage_rules;
-use super::data::{advanced_filter_form, data_validation_form, sort};
+use super::data::{advanced_filter_form, data_validation_form, dropdown_form, dropdown_params, sort};
 use super::find::{find, go_to};
 use super::format_cells::format_cells;
 use super::insert_function::insert_function;
@@ -58,6 +58,7 @@ pub fn build_params(d: &Dialog) -> Json {
                 }
             }
         }
+        "dropdown" => v = dropdown_params(d),
         "dataValidation" => {
             let kind = d.values.get("type").and_then(Json::as_str).unwrap_or("any");
             let operator = d.values.get("operator").and_then(Json::as_str).unwrap_or("between");
@@ -224,6 +225,7 @@ pub fn show(app: &mut SheetApp, ctx: &egui::Context) {
                 "formatCells" => format_cells(app, ui, &mut d, &mut confirm),
                 "pageSetup" => super::page_setup::page_setup(app, ui, &mut d, &mut confirm, &mut open),
                 "dataValidation" => data_validation_form(app, ui, &mut d, &mut confirm, &mut open),
+                "dropdown" => dropdown_form(app, ui, &mut d, &mut confirm, &mut open),
                 "advancedFilter" => advanced_filter_form(app, ui, &mut d, &mut confirm, &mut open),
                 "insertFunction" => insert_function(app, ui, &mut d, &mut confirm),
                 "find" => find(app, ui, &mut d),
@@ -362,9 +364,9 @@ pub fn show(app: &mut SheetApp, ctx: &egui::Context) {
                         // Windows), never where the user looks. The picker chooses the folder.
                         let pick = app.services.pick_save.as_ref();
                         let target = if path.is_empty() {
-                            pick.and_then(|f| f(&format!("Copy.{fmt}")))
+                            pick.and_then(|f| f(&app.save_suggestion(&format!("Copy.{fmt}"))))
                         } else if let Some(f) = pick.filter(|_| std::path::Path::new(&path).is_relative()) {
-                            f(&if path.ends_with(&format!(".{fmt}")) { path } else { format!("{path}.{fmt}") })
+                            f(&app.save_suggestion(&if path.ends_with(&format!(".{fmt}")) { path } else { format!("{path}.{fmt}") }))
                         } else {
                             Some(path)
                         };

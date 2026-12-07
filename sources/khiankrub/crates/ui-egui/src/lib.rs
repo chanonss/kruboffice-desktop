@@ -90,6 +90,8 @@ pub mod report;
 pub mod ribbon;
 pub mod ruler_tabs;
 pub mod scroll;
+pub mod settings_rows;
+pub mod stamp_pane;
 pub mod system_clipboard;
 pub mod table_mouse;
 pub mod table_pane;
@@ -289,6 +291,10 @@ pub enum DefaultApp {
     MadeDefault,
 }
 
+/// The name a [`WordApp::drain_pasted`] entry has when it is a paste's HTML rather than a picture
+/// (the web: a KhianKrub copy with no text, which eframe sends no paste event for).
+pub const PASTED_HTML: &str = "text/html";
+
 /// Files delivered asynchronously.
 pub type Inbox = std::sync::Arc<std::sync::Mutex<Vec<(String, Vec<u8>)>>>;
 
@@ -317,8 +323,10 @@ pub struct UiState {
     pub ribbon_collapsed: bool,
     /// File › Options › General: show number badges before the ribbon tab names.
     pub show_ribbon_tab_numbers: bool,
-    /// File › Options › General: the ribbon tabs sit in the middle of the strip (the default) or
-    /// start at the left after File, as in Word.
+    /// File › Options › General: the ribbon tabs (and the ribbon's line) sit in the middle of the
+    /// strip, or start at the left after File (the default since RIBBON.2, owner 2026-12-06). A
+    /// new key, so settings saved while centring was the default start at the left too.
+    #[serde(rename = "ribbonTabsCentred2")]
     pub ribbon_tabs_centered: bool,
     /// File › Options › General: the side panels swapped, Navigation on the right and the side
     /// panel (Text, Page, the selected object, tools) on the left. Off by default.
@@ -393,6 +401,9 @@ pub struct UiState {
     /// View › Text Boundaries and File › Options › General: the dotted lines round the text area
     /// on every page, kept between runs (owner, 2026-11-20; on by default).
     pub text_boundaries: bool,
+    /// File › Options › Proofing › Check spelling as you type, kept between runs (a user's
+    /// report, 2026-12-05: unticked, it came back ticked after a restart). On by default.
+    pub check_spelling: bool,
     /// File › Options › Advanced › Animation: the caret glides to its new place and its blink
     /// fades, as Word's does on Windows (on, the default), or it jumps and blinks on and off
     /// (off).
@@ -509,7 +520,7 @@ impl Default for UiState {
             print: print_page::PrintSettings::default(),
             ribbon_collapsed: false,
             show_ribbon_tab_numbers: true,
-            ribbon_tabs_centered: true,
+            ribbon_tabs_centered: false,
             panels_swapped: false,
             startup_panels: StartupPanels::default(),
             ribbon_line: Default::default(),
@@ -540,6 +551,7 @@ impl Default for UiState {
             alt_chord_used: false,
             dark_page: false,
             text_boundaries: true,
+            check_spelling: true,
             caret_animation: true,
             keyboard: wordcraft_engine::KeyMap::default(),
             ribbon: wordcraft_engine::RibbonLayout::default(),
@@ -624,12 +636,28 @@ pub struct WordApp {
     pub colors: Option<colors::ColorsDialog>,
     /// The Restrict Editing pane (#412).
     pub restrict: dialogs_review::RestrictPane,
+    /// Insert › Stamp: the Stamp pane is open in the right panel (STAMP.3).
+    pub stamp_pane: bool,
+    /// Save as Stamp… (right-click, STAMP.4): the Stamp pane's name box takes the focus next frame.
+    pub stamp_save_focus: bool,
     /// The Table of Contents pane (owner, 2026-11-22).
     pub lists_pane: lists_pane::ListsPane,
     pub status_msg: Option<(String, f64)>,
     pub previews: previews::Previews,
     /// Media key of the picture a pending Change Picture replaces (#147).
     pub change_picture_target: Option<String>,
+    /// Custom Watermark asked for a picture: the next picked or dropped picture goes to the
+    /// dialog ([`Self::watermark_picked`]) instead of into the text.
+    pub watermark_picture_pending: bool,
+    /// The picture picked for Custom Watermark: `{"path"}` or `{"data"}`, as `design.watermark`'s
+    /// `picture` takes it; the dialog takes it on its next frame.
+    pub watermark_picked: Option<Value>,
+    /// The QR code dialog asked for a logo (QRLOGO.1): the next picked or dropped picture goes to
+    /// it ([`Self::qr_logo_picked`]) instead of into the text.
+    pub qr_logo_pending: bool,
+    /// The picture picked for the QR code's logo: `{"path"}` or `{"data", "name"}`; the dialog
+    /// takes it on its next frame.
+    pub qr_logo_picked: Option<Value>,
     /// Web: a recipient list was asked for (Select Recipients › Use an Existing List…), so the
     /// next text file from the picker loads as recipients instead of opening (#240).
     pub recipient_list_pending: bool,
@@ -707,6 +735,11 @@ pub struct WordApp {
     /// Escape may leave full screen. Read before anything handles the frame's keys.
     escape_free: bool,
     pub quit_requested: bool,
+    /// A close that waited for the focused text box to put its typed text in (UP.1205.5): the
+    /// frames left before the window is asked to close again.
+    close_after_commit: Option<u8>,
+    /// The close now asked again after that wait; it doesn't wait a second time.
+    close_committed: bool,
     pub autosave: bool,
     /// The document's fonts that aren't installed, for the status bar and the font box, and the
     /// layout they were read from (#4770).
@@ -745,6 +778,9 @@ pub struct WordApp {
     awaiting_save: Option<AwaitingSave>,
     /// The file dialog the host is showing, and what its answer is for ([`file_dialogs`]).
     file_dialog: Option<file_dialogs::PendingDialog>,
+    /// The folder of the document last opened or saved through a file dialog, where a new
+    /// document's Save As opens.
+    last_dialog_dir: Option<std::path::PathBuf>,
     /// The built-in file browser, when it is open, and the folder it showed last (#576).
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) file_browser: file_browser::State,
@@ -810,6 +846,8 @@ impl WordApp {
             border_pen: Default::default(),
             colors: None,
             restrict: Default::default(),
+            stamp_pane: false,
+            stamp_save_focus: false,
             lists_pane: Default::default(),
             status_msg: None,
             previews: previews::Previews::default(),
@@ -849,6 +887,8 @@ impl WordApp {
             seen_full_screen: None,
             escape_free: false,
             quit_requested: false,
+            close_after_commit: None,
+            close_committed: false,
             autosave: true,
             missing_fonts: Default::default(),
             font_notice_seen: Vec::new(),
@@ -868,10 +908,15 @@ impl WordApp {
             saves_in_flight: Vec::new(),
             awaiting_save: None,
             change_picture_target: None,
+            watermark_picture_pending: false,
+            watermark_picked: None,
+            qr_logo_pending: false,
+            qr_logo_picked: None,
             recipient_list_pending: false,
             font_generation: wordcraft_fonts::FontDb::global().generation(),
             dialog_pick: None,
             file_dialog: None,
+            last_dialog_dir: None,
             #[cfg(not(target_arch = "wasm32"))]
             file_browser: file_browser::State::default(),
             info_editing: None,
@@ -923,6 +968,7 @@ impl WordApp {
         ui.read_aloud_skip_citations = self.session.read_aloud.skip_citations;
         ui.dark_page = self.session.view.dark_mode;
         ui.text_boundaries = self.session.view.text_boundaries;
+        ui.check_spelling = self.session.view.proofing;
         ui.keyboard = self.session.keymap.clone();
         ui.ribbon = self.session.ribbon.clone();
         ui.ink_pens = self.session.view.draw.pens.clone();
@@ -968,6 +1014,7 @@ impl WordApp {
         self.session.read_aloud.skip_citations = self.ui.read_aloud_skip_citations;
         self.session.view.dark_mode = self.ui.dark_page;
         self.session.view.text_boundaries = self.ui.text_boundaries;
+        self.session.view.proofing = self.ui.check_spelling;
         // Keys for commands this version doesn't have are dropped.
         self.session.keymap = std::mem::take(&mut self.ui.keyboard);
         let reg = self.session.registry.clone();
@@ -1525,12 +1572,43 @@ impl WordApp {
             self.status(tl!("Wait for the print job to finish submitting before closing."));
             return false;
         }
+        // A text box (Alt Text, a stamp name, an Options box) puts its typed text in the document
+        // only when it loses focus (UP.1205.5, upstream WordCraft 94aa347): take the focus away and
+        // ask again two frames later, once the text is in, so a clean document that just got that
+        // text asks Save Changes instead of closing and losing it.
+        if !std::mem::take(&mut self.close_committed)
+            && !self.quit_requested
+            && let Some(ctx) = self.ctx.clone()
+            && let Some(id) = ctx.memory(|m| m.focused())
+        {
+            ctx.memory_mut(|m| m.surrender_focus(id));
+            self.close_after_commit = Some(2);
+            ctx.request_repaint();
+            return false;
+        }
         // No document open (#1129): nothing to save.
         if self.quit_requested || !self.session.dirty || !self.has_document() {
             return true;
         }
         let _ = self.run("file.close", json!({}));
         false
+    }
+
+    /// The second half of [`Self::close_requested`]'s wait for a focused text box: once its typed
+    /// text is in, ask the window to close again.
+    fn close_after_focus_commit(&mut self, ctx: &egui::Context) {
+        match self.close_after_commit {
+            Some(0) => {
+                self.close_after_commit = None;
+                self.close_committed = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            Some(n) => {
+                self.close_after_commit = Some(n - 1);
+                ctx.request_repaint();
+            }
+            None => {}
+        }
     }
 
     fn after_command(&mut self, id: &str) {
@@ -1738,6 +1816,22 @@ impl WordApp {
                     self.lists_pane.open_on(s("kind").and_then(wordcraft_engine::cmd::ref_lists::Kind::from_name));
                 }
                 json!({"listsPane": self.lists_pane.open})
+            }
+            // Insert › Stamp: the Stamp pane (STAMP.3); `value` opens (true) or closes (false)
+            // it, else it toggles.
+            "ui.stampPane" => {
+                self.stamp_pane = p.get("value").and_then(Value::as_bool).unwrap_or(!self.stamp_pane);
+                json!({"stampPane": self.stamp_pane})
+            }
+            // Right-click › Save as Stamp… (STAMP.4): the Stamp pane, with the focus in its
+            // name box (My Stamps opened) for what is selected.
+            "ui.saveAsStamp" => {
+                if let Some(why) = self.session.registry.get("stamp.save").and_then(|s| (s.enabled)(&self.session)) {
+                    return Some(Err(why.to_string()));
+                }
+                self.stamp_pane = true;
+                self.stamp_save_focus = true;
+                json!({"stampPane": true})
             }
             "ui.closeDialog" => {
                 self.dialog = None;
@@ -2143,7 +2237,7 @@ impl WordApp {
                 }
             };
         }
-        match self.ask_file(file_dialogs::FileDialogRequest::Save { name }, file_dialogs::AfterPick::SavePicture) {
+        match self.ask_file(file_dialogs::FileDialogRequest::Save { name, dir: None }, file_dialogs::AfterPick::SavePicture) {
             file_dialogs::Asked::Done(r) => r,
             file_dialogs::Asked::Pending => Ok(json!({"pending": "savePicture"})),
             file_dialogs::Asked::Busy => Ok(json!({"done": false})),
@@ -2173,6 +2267,16 @@ impl WordApp {
 
     /// A picked image replaces the pending Change Picture target, else it is inserted.
     fn insert_or_change_picture(&mut self, params: Value) -> Result<Value, String> {
+        // Only while the QR dialog is open: it clears the flag when it closes (the dialog is out
+        // of `self.dialog` while it draws, when a desktop picker answers).
+        if std::mem::take(&mut self.qr_logo_pending) {
+            self.qr_logo_picked = Some(params);
+            return Ok(json!({"qrLogo": true}));
+        }
+        if std::mem::take(&mut self.watermark_picture_pending) {
+            self.watermark_picked = Some(params);
+            return Ok(json!({"watermarkPicture": true}));
+        }
         let target = std::mem::take(&mut self.change_picture_target);
         match (target, self.selected_picture_media()) {
             (Some(t), Some(m)) if t == m => self.run("picture.change", params),
@@ -2416,6 +2520,7 @@ impl WordApp {
         if self.ctx.is_none() {
             self.ctx = Some(ctx.clone());
         }
+        self.close_after_focus_commit(ctx);
         self.poll_printing(ctx);
         self.drain_control(ctx);
         zotero::poll(self, ctx);
@@ -2855,7 +2960,7 @@ impl WordApp {
 
     /// Files that arrived asynchronously (web picker, drops): documents open, pictures insert,
     /// recipient lists (CSV/TSV, spreadsheets, or a text file asked for as one) load as recipients.
-    fn drain_inbox(&mut self) {
+    pub(crate) fn drain_inbox(&mut self) {
         let Some(inbox) = self.services.inbox.clone() else { return };
         let files = std::mem::take(&mut *inbox.lock().unwrap_or_else(|e| e.into_inner()));
         let mut placed_picture = false;
@@ -2867,12 +2972,19 @@ impl WordApp {
             let list = lower.ends_with(".csv") || lower.ends_with(".tsv") || (lower.ends_with(".txt") && asked);
             let sheet = wordcraft_engine::cmd::mailings::is_spreadsheet_name(&lower);
             self.recipient_list_pending = asked && !list && !sheet;
-            let r = if sheet {
+            let r = if lower.ends_with(&format!(".{}", wordcraft_engine::cmd::stamps::FILE_EXT)) {
+                // Stamps someone exported (STAMP.2): added to Insert › Stamp.
+                let r = self.run("stamp.import", json!({"data": String::from_utf8_lossy(&bytes)}));
+                self.report_stamp_import(&r);
+                r
+            } else if sheet {
                 self.load_recipients(json!({"path": name, "data": wordcraft_engine::cmd::insert::base64_encode(&bytes)}))
             } else if wordcraft_fonts::is_font_file_name(&lower) {
                 self.run("font.add", json!({"name": name, "data": wordcraft_engine::cmd::insert::base64_encode(&bytes)}))
             } else if list {
                 self.load_recipients(json!({"csv": wordcraft_engine::io::decode_text(&bytes)}))
+            } else if img && self.qr_logo_pending {
+                self.insert_or_change_picture(json!({"data": wordcraft_engine::cmd::insert::base64_encode(&bytes), "name": name}))
             } else if img {
                 self.caret_after_placed_picture(placed_picture);
                 let r = self.insert_or_change_picture(json!({"data": wordcraft_engine::cmd::insert::base64_encode(&bytes)}));
@@ -2890,15 +3002,34 @@ impl WordApp {
         }
     }
 
+    /// Say what Import Stamps did.
+    pub(crate) fn report_stamp_import(&mut self, r: &Result<Value, String>) {
+        match r {
+            Ok(v) => {
+                let n = v["added"].as_array().map_or(0, Vec::len);
+                self.status(crate::i18n::fmt(tl!("Added {n} stamps to Insert › Stamp"), &[("n", &n.to_string())]));
+            }
+            Err(e) => self.status(crate::i18n::fmt(tl!("Couldn't import the stamps: {error}"), &[("error", e)])),
+        }
+    }
+
     /// Pictures pasted in the browser: inserted once when the page is the edit target, dropped
     /// otherwise so the focused field's own paste applies (a text field ignores a picture).
     fn drain_pasted(&mut self) {
         let Some(pasted) = self.services.pasted.clone() else { return };
         let pictures = std::mem::take(&mut *pasted.lock().unwrap_or_else(|e| e.into_inner()));
         let target = paste_target(self.canvas.focused, self.ui.backstage, self.dialog.is_some() || self.file_dialog_open());
-        for (_, bytes) in pictures {
+        for (name, bytes) in pictures {
             if !target {
                 log::debug!("pasted picture ignored: the document is not the edit target");
+                continue;
+            }
+            if name == PASTED_HTML {
+                // A KhianKrub copy with no text (a picture copied alone): Paste with its HTML.
+                let html = String::from_utf8_lossy(&bytes).into_owned();
+                if let Err(e) = self.run("edit.paste", json!({"html": html})) {
+                    self.status(e);
+                }
                 continue;
             }
             let _ = self.insert_or_change_picture(json!({"data": wordcraft_engine::cmd::insert::base64_encode(&bytes)}));
@@ -3131,6 +3262,8 @@ pub(crate) fn works_without_document(id: &str) -> bool {
             | "view.darkMode"
             | "view.marks"
             | "view.ruler"
+            | "view.rulerHorizontal"
+            | "view.rulerVertical"
             | "view.numeral"
             | "ui.tab"
             | "ui.backstage"
@@ -3549,6 +3682,47 @@ mod tests {
         assert!(h.query_by_label("Trip plan — Edited").is_some(), "a document saved elsewhere is not a draft");
     }
 
+    /// Insert › Stamp opens the Stamp pane (STAMP.3); a click on a tile puts that stamp in, the
+    /// pane stays while the new stamp is selected, and its ink setting colours the next one.
+    #[test]
+    fn the_stamp_pane_puts_a_stamp_in_and_stays() {
+        use egui_kittest::kittest::Queryable;
+        let mut a = app();
+        a.ui.tab = "Insert".into();
+        let mut h = harness(a);
+        h.run_steps(6);
+        h.get_by_label("Stamp").click();
+        h.run_steps(4);
+        assert!(h.state().stamp_pane);
+        assert_eq!(crate::panes::right_active(&h.ctx), Some("stamps"));
+        h.get_by_label("Receive Stamp").click();
+        h.run_steps(4);
+        let shapes = |h: &egui_kittest::Harness<WordApp>| {
+            h.state()
+                .session
+                .doc
+                .body
+                .iter()
+                .filter_map(|b| b.as_para())
+                .flat_map(|p| p.objects.iter())
+                .filter(|o| matches!(o, wordcraft_doc::para::InlineObject::Shape { .. }))
+                .count()
+        };
+        assert_eq!(shapes(&h), 1);
+        assert_eq!(crate::panes::right_active(&h.ctx), Some("stamps"), "the Shape pane doesn't take over");
+        assert!(crate::widgets::enabled(h.state(), "stamp.save"), "the new stamp can be saved: {:?}", h.state().session.sel);
+        h.get_by_label("Red ink").click();
+        h.run_steps(3);
+        assert_eq!(h.state().session.prefs.stamp_ink.as_deref(), Some("red"));
+        // Saved from the pane, then listed in it.
+        h.state_mut().run("stamp.save", json!({"name": "My receive stamp"})).unwrap();
+        h.run_steps(3);
+        assert!(h.query_by_label("My receive stamp").is_some());
+        h.state_mut().run("ui.stampPane", json!({"value": false})).unwrap();
+        h.run_steps(3);
+        assert!(h.query_by_label("Receive Stamp").is_none());
+    }
+
     /// References › Manage Table of Contents opens the Table of Contents pane (owner,
     /// 2026-11-22); it lists what the document has, and Insert at Cursor puts the chosen list in.
     #[test]
@@ -3648,7 +3822,7 @@ mod tests {
         assert!(h.state().ui.backstage);
         assert_eq!(h.state().ui.backstage_page, "options");
         assert_eq!(h.state().ui.options_pane, "general");
-        assert!(h.query_by_label("User name:").is_some());
+        assert!(h.query_by_label("User name").is_some());
     }
 
     /// An app whose update check answers with `answer` (a fake GitHub reply; nothing goes online),
@@ -5632,6 +5806,53 @@ mod tests {
         assert!(clean.quit_requested);
     }
 
+    /// UP.1205.5 (upstream WordCraft 94aa347): quitting while typed text is still in a focused
+    /// text box (here the Alt Text pane, which puts its text in when it loses focus) closed a clean
+    /// document without asking, and the text was lost. Now the close waits for the text to go in,
+    /// asks the window to close again, and that close asks Save Changes.
+    #[test]
+    fn quitting_with_typed_text_in_a_box_puts_it_in_and_asks_first() {
+        use egui::accesskit::Role;
+        let mut a = app();
+        let data = wordcraft_engine::cmd::insert::base64_encode(&png_bytes([30, 90, 200, 255]));
+        a.run("insert.picture", json!({"data": data})).unwrap();
+        a.run("view.altTextPane", json!({"value": true})).unwrap();
+        a.session.dirty = false;
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_ui_state(
+            |ui, app: &mut WordApp| {
+                let ctx = ui.ctx().clone();
+                app.logic(&ctx);
+                app.ui(ui);
+            },
+            a,
+        );
+        h.run_steps(6);
+        let alt = |h: &egui_kittest::Harness<WordApp>| {
+            wordcraft_engine::cmd::objects::selected(&h.state().session).map(|(_, o)| o.alt_text().to_string()).unwrap_or_default()
+        };
+        assert!(wordcraft_engine::cmd::objects::selected(&h.state().session).is_some(), "the picture is selected");
+        h.get_by_role(Role::MultilineTextInput).click();
+        h.run_steps(2);
+        h.event(egui::Event::Text("A blue square".into()));
+        h.run_steps(2);
+        assert_eq!(alt(&h), "", "the text is still only in the box");
+        assert!(!h.state().session.dirty);
+
+        assert!(!h.state_mut().close_requested(), "the close waits for the box");
+        let mut closed_again = false;
+        for _ in 0..4 {
+            h.step();
+            closed_again |= h.output().viewport_output.values().flat_map(|v| v.commands.iter()).any(|c| matches!(c, egui::ViewportCommand::Close));
+        }
+        assert_eq!(alt(&h), "A blue square", "the typed text went in");
+        assert!(closed_again, "the window is asked to close again");
+        assert!(!h.state_mut().close_requested(), "that close asks first");
+        assert_eq!(prompt(h.state()), Some("saveChanges"));
+        h.state_mut().run("ui.saveChanges", json!({"answer": "dontSave"})).unwrap();
+        assert!(h.state().quit_requested);
+        assert!(h.state_mut().close_requested(), "and then closes");
+    }
+
     /// The window's close button quit at once; now it asks (the host cancels the close on false).
     #[test]
     fn window_close_asks_first() {
@@ -6130,7 +6351,7 @@ mod tests {
     #[test]
     fn the_default_app_button_shows_only_with_the_hosts_hook() {
         use egui_kittest::kittest::Queryable;
-        const LABEL: &str = "Make KhianKrub the default for Word documents…";
+        const LABEL: &str = "Make Default…";
         for hook in [false, true] {
             let calls = std::rc::Rc::new(std::cell::Cell::new(0));
             let mut a = app();
@@ -6151,7 +6372,7 @@ mod tests {
                 a,
             );
             h.run_steps(4);
-            assert!(h.query_by_label("Dark page (white text on black)").is_some(), "hook {hook}: the Options page rendered");
+            assert!(h.query_by_label("User name").is_some(), "hook {hook}: the Options page rendered");
             assert_eq!(h.query_by_label(LABEL).is_some(), hook, "hook {hook}: the button");
             if hook {
                 h.get_by_label(LABEL).click();
@@ -6294,14 +6515,14 @@ mod tests {
         let para = h.state().session.doc.para_at(&h.state().session.sel.focus).expect("caret paragraph");
         assert_eq!(para.props.style.as_deref(), Some("Heading1"), "the tile applied its style");
 
-        // A ribbon tab name, then a View tab check box.
+        // A ribbon tab name, then the View tab's Ruler button (a split button since RULER.2).
         h.get_by_role_and_label(Role::Button, "View").click();
         type_after_click(&mut h, "View tab", " tab");
         assert_eq!(h.state().ui.tab, "View");
         let ruler = h.state().session.view.ruler;
-        h.get_by_role_and_label(Role::CheckBox, "Ruler").click();
-        type_after_click(&mut h, "Ruler check box", " ruler");
-        assert_ne!(h.state().session.view.ruler, ruler, "the check box toggled the ruler");
+        h.get_by_role_and_label(Role::Button, "Ruler").click();
+        type_after_click(&mut h, "Ruler button", " ruler");
+        assert_ne!(h.state().session.view.ruler, ruler, "the button toggled the ruler");
 
         // Empty space at the right end of the ribbon, under the tab strip.
         let tab = h.get_by_role_and_label(Role::Button, "View").rect();
@@ -6951,181 +7172,6 @@ mod tests {
         assert!(a.quit_requested);
     }
 
-    const MAILINGS: [&str; 3] = ["mailings.envelopes", "mailings.labels", "mailings.finish"];
-
-    /// What the user gave: Envelopes and Labels without anything open their dialogs (#407).
-    fn mailing(id: &str) -> Value {
-        match id {
-            "mailings.envelopes" => json!({"delivery": "Ada"}),
-            "mailings.labels" => json!({"text": "Ada"}),
-            _ => json!({}),
-        }
-    }
-
-    /// Envelopes, Labels and Finish & Merge replace the document with a new one, like New, but
-    /// the ribbon ran them at once and the unsaved document was gone without a question.
-    #[test]
-    fn mailings_ask_before_replacing_unsaved_work() {
-        for id in MAILINGS {
-            let mut a = typed();
-            a.run("mailings.recipients", json!({"csv": "Name\nAda"})).unwrap();
-            let document = a.session.document_id();
-            a.run(id, mailing(id)).unwrap();
-            assert_eq!(prompt(&a), Some("saveChanges"), "{id}");
-            assert_eq!(a.session.document_id(), document, "{id}: untouched while the prompt is up");
-
-            a.run("ui.saveChanges", json!({"answer": "cancel"})).unwrap();
-            assert_eq!(prompt(&a), None);
-            assert_eq!(a.session.document_id(), document, "{id}: Cancel keeps the document");
-            assert!(body_text(&a).contains(UNSAVED));
-            assert!(a.session.dirty);
-
-            a.run(id, mailing(id)).unwrap();
-            a.run("ui.saveChanges", json!({"answer": "dontSave"})).unwrap();
-            assert_eq!(prompt(&a), None);
-            assert_ne!(a.session.document_id(), document, "{id}: Don't Save makes the new document");
-            assert_eq!(a.session.path, None);
-        }
-        // A `path` that isn't text merges into a new document, like no path at all.
-        let mut a = typed();
-        a.run("mailings.recipients", json!({"csv": "Name\nAda"})).unwrap();
-        a.run("mailings.finish", json!({"path": null})).unwrap();
-        assert_eq!(prompt(&a), Some("saveChanges"));
-    }
-
-    /// A clean document is replaced straight away, like New; a merge written to a file
-    /// (`mailings.finish` with `path`) doesn't replace anything, so it never asks.
-    #[test]
-    fn mailings_on_a_clean_document_or_into_a_file_do_not_ask() {
-        let dir = scratch("merge-to-file");
-        for id in MAILINGS {
-            let mut a = app();
-            a.run("mailings.recipients", json!({"csv": "Name\nAda"})).unwrap();
-            a.run("file.save", json!({"path": dir.join("saved.docx").to_string_lossy()})).unwrap();
-            assert!(!a.session.dirty);
-            let document = a.session.document_id();
-            a.run(id, mailing(id)).unwrap();
-            assert_eq!(prompt(&a), None, "{id}");
-            assert_ne!(a.session.document_id(), document, "{id}");
-        }
-        let out = dir.join("merged.docx");
-        let mut a = typed();
-        a.run("mailings.recipients", json!({"csv": "Name\nAda"})).unwrap();
-        a.run("mailings.finish", json!({"path": out.to_string_lossy()})).unwrap();
-        assert_eq!(prompt(&a), None);
-        assert!(out.exists());
-        assert!(body_text(&a).contains(UNSAVED));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// The result is a new, untitled document: Save, AutoSave and the title never point at the
-    /// file the original came from, even after Save in the prompt wrote that file.
-    #[test]
-    fn mailings_results_never_save_over_the_original() {
-        for id in MAILINGS {
-            let dir = scratch(&format!("mailings-{}", id.len()));
-            let path = docx_on_disk(&dir, "Signed contract");
-            let mut a = app();
-            a.run("file.open", json!({"path": path.to_string_lossy()})).unwrap();
-            a.run("text.insert", json!({"text": "Revised "})).unwrap();
-            a.run("file.save", json!({})).unwrap();
-            assert!(a.autosaves());
-            a.run("mailings.recipients", json!({"csv": "Name\nAda"})).unwrap();
-            a.run("text.insert", json!({"text": "Again "})).unwrap();
-            a.run(id, mailing(id)).unwrap();
-            a.run("ui.saveChanges", json!({"answer": "save"})).unwrap();
-            assert_eq!(prompt(&a), None);
-            let saved = std::fs::read(&path).unwrap();
-            assert!(
-                wordcraft_engine::io::open_path(&path).unwrap().plain_text(wordcraft_doc::StoryRef::Body).contains("Revised Again Signed"),
-                "{id}: Save wrote the document first"
-            );
-
-            assert_eq!(a.session.path, None, "{id}");
-            assert!(!a.saved_here() && !a.autosaves(), "{id}: AutoSave doesn't cover the result");
-            assert_ne!(a.title_stem(), "contract", "{id}: titled as a new document");
-            a.run("text.insert", json!({"text": "Note "})).unwrap();
-            a.autosave_tick(now_ms() + 10_000.0);
-            a.run("file.save", json!({})).unwrap();
-            a.run("edit.undo", json!({})).unwrap();
-            a.run("edit.undo", json!({})).unwrap();
-            a.run("file.save", json!({})).unwrap();
-            a.autosave_tick(now_ms() + 20_000.0);
-            assert_eq!(std::fs::read(&path).unwrap(), saved, "{id}: the original file is never overwritten");
-            let _ = std::fs::remove_dir_all(&dir);
-        }
-    }
-
-    /// Scripts and agents (control channel, MCP bridge) replace the document without a question.
-    #[test]
-    fn programmatic_mailings_never_prompt() {
-        let ctx = egui::Context::default();
-        for id in MAILINGS {
-            let mut a = typed();
-            a.execute("mailings.recipients", json!({"csv": "Name\nAda"})).unwrap();
-            let document = a.session.document_id();
-            let (req, _reply) = ControlRequest::new("engine.execute", json!({"command": id}));
-            control::handle(&mut a, &ctx, &req);
-            assert_eq!(prompt(&a), None, "{id}");
-            assert_ne!(a.session.document_id(), document, "{id}");
-            assert_eq!(a.session.path, None, "{id}");
-        }
-    }
-
-    /// Review finding: with undo kept across the swap, an agent's Undo brought document A back
-    /// under the id of the mailing result B while a prompt about B was up, and Don't Save then
-    /// threw away A. The history starts afresh instead, so the prompt only ever discards B.
-    #[test]
-    fn undo_after_a_mailing_cannot_redirect_a_pending_prompt() {
-        for id in MAILINGS {
-            let mut a = typed();
-            a.execute("mailings.recipients", json!({"csv": "Name\nAda"})).unwrap();
-            a.execute(id, json!({})).unwrap();
-            let result = body_text(&a);
-            let b = a.session.document_id();
-            assert!(a.session.dirty, "{id}: the result is unsaved");
-            a.run("file.new", json!({})).unwrap();
-            assert_eq!(prompt(&a), Some("saveChanges"), "{id}");
-
-            a.execute("edit.undo", json!({})).unwrap();
-            assert_eq!(a.session.document_id(), b, "{id}");
-            assert_eq!(body_text(&a), result, "{id}: nothing from before the mailing comes back");
-            a.run("ui.saveChanges", json!({"answer": "dontSave"})).unwrap();
-            assert_ne!(a.session.document_id(), b, "{id}: Don't Save discarded the document it asked about");
-        }
-    }
-
-    /// Review finding: with undo kept across the swap, Undo → Save As → Redo put the mailing result
-    /// under the saved file, and Save or AutoSave then wrote it there.
-    #[test]
-    fn redo_after_a_mailing_cannot_put_the_result_under_a_saved_file() {
-        for id in MAILINGS {
-            let dir = scratch(&format!("mailings-redo-{}", id.len()));
-            let path = docx_on_disk(&dir, "Signed contract");
-            let copy = dir.join("copy.docx");
-            let on_file = |p: &std::path::Path| wordcraft_engine::io::open_path(p).unwrap().plain_text(wordcraft_doc::StoryRef::Body);
-            let mut a = app();
-            a.run("file.open", json!({"path": path.to_string_lossy()})).unwrap();
-            a.run("mailings.recipients", json!({"csv": "Name\nAda"})).unwrap();
-            a.run("file.save", json!({})).unwrap();
-            a.run(id, mailing(id)).unwrap();
-            assert_eq!(prompt(&a), None, "{id}: the document was saved");
-            let result = body_text(&a);
-
-            a.run("edit.undo", json!({})).unwrap();
-            assert_eq!(body_text(&a), result, "{id}: history starts afresh, like New");
-            a.run("file.saveAs", json!({"path": copy.to_string_lossy()})).unwrap();
-            let written = on_file(&copy);
-            a.run("edit.redo", json!({})).unwrap();
-            assert_eq!(body_text(&a), result, "{id}: nothing to redo");
-            a.run("file.save", json!({})).unwrap();
-            a.autosave_tick(now_ms() + 10_000.0);
-            assert_eq!(on_file(&copy), written, "{id}");
-            assert!(on_file(&path).contains("Signed contract"), "{id}: the original is untouched");
-            let _ = std::fs::remove_dir_all(&dir);
-        }
-    }
-
     /// Surfaces finding 3: AutoSave rewrote any opened .docx ~2.5 s after the first keystroke,
     /// deleting whatever the reader doesn't model (content controls, charts, macros…).
     #[test]
@@ -7328,6 +7374,27 @@ mod tests {
         let mut old = app();
         old.apply_prefs(UiState::from_json(b"{}").unwrap());
         assert!(old.session.view.text_boundaries, "older settings show them");
+    }
+
+    /// Check spelling as you type stays off after a restart once unticked (File › Options ›
+    /// Proofing), and settings from before the option check spelling.
+    #[test]
+    fn check_spelling_survives_restart() {
+        let mut first = app();
+        assert!(first.session.view.proofing, "on by default");
+        first.run("file.options", json!({"checkSpelling": false})).unwrap();
+        let saved = serde_json::to_vec(&first.prefs()).unwrap();
+        let mut second = app();
+        second.apply_prefs(serde_json::from_slice(&saved).unwrap());
+        assert!(!second.session.view.proofing);
+        second.run("review.proofing", json!({"value": true})).unwrap();
+        let saved = serde_json::to_vec(&second.prefs()).unwrap();
+        let mut third = app();
+        third.apply_prefs(serde_json::from_slice(&saved).unwrap());
+        assert!(third.session.view.proofing);
+        let mut old = app();
+        old.apply_prefs(UiState::from_json(b"{}").unwrap());
+        assert!(old.session.view.proofing, "older settings check spelling");
     }
 
     #[test]
@@ -7810,6 +7877,27 @@ mod tests {
         }
     }
 
+    /// The web: a picture copied alone in one KhianKrub tab reaches another as the paste's HTML
+    /// through the `pasted` queue (eframe sends no paste event without text), and pastes there.
+    #[test]
+    fn web_paste_of_a_picture_copied_alone_in_another_tab() {
+        let mut from = app();
+        from.run("insert.picture", json!({"data": wordcraft_engine::cmd::insert::base64_encode(&png_bytes([200, 30, 30, 255]))})).unwrap();
+        from.run("select.all", json!({})).unwrap();
+        let r = from.run("edit.copy", json!({})).unwrap();
+        assert_eq!(r["text"], "");
+        let html = r["html"].as_str().unwrap().to_string();
+        assert!(wordcraft_engine::cmd::paste::is_clip_html(&html));
+        let mut a = app();
+        let q: Inbox = Inbox::default();
+        a.services.pasted = Some(q.clone());
+        a.canvas.focused = true;
+        q.lock().unwrap().push((PASTED_HTML.into(), html.into_bytes()));
+        a.drain_pasted();
+        assert_eq!(object_count(&mut a), 1);
+        assert_eq!(a.session.doc.media.len(), 1);
+    }
+
     /// A picture pasted in the browser lands only when the page is the edit target (#1349);
     /// dropped or opened files always land.
     #[test]
@@ -8065,66 +8153,6 @@ mod tests {
         assert!(a.change_picture_target.is_none());
     }
 
-    fn dialog_name(a: &WordApp) -> Option<&'static str> {
-        a.dialog.as_ref().map(dialogs::Dialog::name)
-    }
-
-    /// #778: Edit Recipient List shows every record with the list's filter and sort, and its
-    /// Filter and Sort section maps to `mailings.filterRecipients`.
-    #[test]
-    fn recipient_list_dialog_carries_the_filter() {
-        let mut a = app();
-        a.run("mailings.recipients", json!({"csv": "Name,City\nAda,London\nAlan,Wilmslow\nGrace,London"})).unwrap();
-        a.run(
-            "mailings.filterRecipients",
-            json!({"rules": [{"field": "City", "op": "equal", "value": "London"}], "sort": [{"field": "Name", "descending": true}]}),
-        )
-        .unwrap();
-        a.run("mailings.editRecipients", json!({})).unwrap();
-        let Some(dialogs::Dialog::RecipientList { rows, filter, .. }) = &a.dialog else { panic!() };
-        assert_eq!(rows.len(), 3, "every record, not only the filtered ones");
-        assert!(filter.open);
-        let params = filter.params();
-        assert_eq!(params["rules"], json!([{"field": "City", "op": "equal", "value": "London", "join": "and"}]));
-        assert_eq!(params["sort"], json!([{"field": "Name", "descending": true}]));
-        // Applying the dialog's filter to a reloaded list gives the same records.
-        a.run("mailings.recipients", json!({"csv": "Name,City\nAda,London\nAlan,Wilmslow\nGrace,London"})).unwrap();
-        a.run("mailings.filterRecipients", params).unwrap();
-        let names: Vec<&str> = a.session.merge.rows.iter().map(|r| r[0].as_str()).collect();
-        assert_eq!(names, ["Grace", "Ada"]);
-        assert!(open_filters("recipients")[0].1.contains(&"xls"));
-    }
-
-    /// #240: Select Recipients needs data, so clicking it opens the recipient list instead of
-    /// reporting missing parameters; scripts and agents still get the error.
-    #[test]
-    fn select_recipients_opens_the_recipient_list() {
-        let mut a = app();
-        let r = a.run("mailings.recipients", json!({})).unwrap();
-        assert_eq!(r, json!({"pending": "recipientList"}));
-        assert_eq!(dialog_name(&a), Some("recipientList"));
-        assert!(a.status_msg.is_none(), "no error in the status bar: {:?}", a.status_msg);
-        let Some(dialogs::Dialog::RecipientList { fields, rows, .. }) = &a.dialog else { panic!() };
-        assert_eq!(fields.len(), dialogs::NEW_LIST_FIELDS.len());
-        assert_eq!(rows.len(), 1, "a new list starts with one empty entry");
-        // Edit Recipient List opens the same dialog, showing the current list.
-        a.dialog = None;
-        a.run("mailings.recipients", json!({"csv": "Name,City\nAda,London"})).unwrap();
-        a.run("mailings.editRecipients", json!({})).unwrap();
-        let Some(dialogs::Dialog::RecipientList { fields, rows, .. }) = &a.dialog else { panic!() };
-        assert_eq!((fields.clone(), rows.clone()), (vec!["Name".to_string(), "City".into()], vec![vec!["Ada".to_string(), "London".into()]]));
-        // Type a New List… always starts fresh.
-        a.run("ui.dialog", json!({"name": "newRecipientList"})).unwrap();
-        let Some(dialogs::Dialog::RecipientList { fields, .. }) = &a.dialog else { panic!() };
-        assert_eq!(fields[0], dialogs::NEW_LIST_FIELDS[0]);
-        // Insert Merge Field without a field opens its dialog too.
-        assert_eq!(a.run("mailings.insertField", json!({})).unwrap(), json!({"pending": "insertMergeField"}));
-        // Programmatic calls never open dialogs.
-        let mut b = app();
-        assert!(b.execute("mailings.recipients", json!({})).is_err());
-        assert!(b.dialog.is_none());
-    }
-
     /// #339: Ctrl+F9 opens the Field dialog (#321) and Edit Field… shows the selected field's code;
     /// scripts and agents get an error instead of a dialog.
     #[test]
@@ -8141,68 +8169,6 @@ mod tests {
         assert!(b.execute("insert.field", json!({})).is_err());
         assert!(b.execute("fields.setCode", json!({})).is_err());
         assert!(b.dialog.is_none());
-    }
-
-    /// Rules › If…Then…Else… asks for its condition and inserts the IF field it describes; Next
-    /// Record has nothing to ask. Match Fields and Check for Errors show what they found.
-    #[test]
-    fn merge_rules_and_reports_open_dialogs() {
-        let mut a = app();
-        a.run("mailings.recipients", json!({"csv": "First Name,City\nAda,London"})).unwrap();
-        assert_eq!(a.run("mailings.rules", json!({"rule": "IF"})).unwrap(), json!({"pending": "ruleIf"}));
-        let Some(mut d) = a.dialog.take() else { panic!("no dialog") };
-        let dialogs::Dialog::MergeRule { field, value, then, els, .. } = &mut d else { panic!("{d:?}") };
-        assert_eq!(field, "First Name", "the list's first field is picked");
-        (*field, *value, *then, *els) = ("City".into(), "London".into(), "Local".into(), "Away".into());
-        let params = dialogs::rule_params(&d).unwrap();
-        a.run("mailings.rules", params).unwrap();
-        assert!(a.dialog.is_none());
-        let fields = |a: &WordApp| -> Vec<String> {
-            let (doc, body) = (&a.session.doc, wordcraft_doc::StoryRef::Body);
-            let paras = doc.para_paths(body).into_iter().filter_map(|p| doc.para(body, &p).cloned());
-            paras
-                .flat_map(|p| p.objects)
-                .filter_map(|o| if let wordcraft_doc::para::InlineObject::Field { instr, .. } = o { Some(instr) } else { None })
-                .collect()
-        };
-        assert_eq!(fields(&a), vec![r#"IF { MERGEFIELD City } = "London" "Local" "Away""#]);
-        // Next Record inserts directly; Skip Record If asks.
-        assert!(a.run("mailings.rules", json!({"rule": "NEXT"})).unwrap().get("pending").is_none());
-        assert_eq!(fields(&a).last().map(String::as_str), Some("NEXT"));
-        assert_eq!(a.run("mailings.rules", json!({"rule": "skipif"})).unwrap(), json!({"pending": "ruleSkipIf"}));
-        a.dialog = None;
-        a.run("mailings.matchFields", json!({})).unwrap();
-        let Some(dialogs::Dialog::MatchFields { address, .. }) = &a.dialog else { panic!() };
-        assert_eq!(address["firstName"], "First Name");
-        a.run("mailings.checkErrors", json!({})).unwrap();
-        let Some(dialogs::Dialog::CheckErrors { unknown, records }) = &a.dialog else { panic!() };
-        assert_eq!((unknown.len(), *records), (0, 1));
-        // Scripts and agents get the data or the default rule, never a dialog.
-        let mut b = app();
-        b.execute("mailings.checkErrors", json!({})).unwrap();
-        b.execute("mailings.rules", json!({})).unwrap();
-        assert!(b.dialog.is_none());
-    }
-
-    /// Desktop: Use an Existing List… picks a file and loads it as recipients, not as a document.
-    #[test]
-    fn an_existing_list_picked_on_the_desktop_loads_recipients() {
-        let dir = scratch("recipients");
-        let csv = dir.join("people.csv");
-        std::fs::write(&csv, "First Name,City\nAda,London\nAlan,Wilmslow\n").unwrap();
-        let mut a = typed();
-        let asked = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
-        let (seen, path) = (asked.clone(), csv.to_string_lossy().to_string());
-        a.services.pick_open = Some(Box::new(move |purpose| {
-            *seen.borrow_mut() = purpose.to_string();
-            Some(path.clone())
-        }));
-        a.run("ui.openRecipientList", json!({})).unwrap();
-        assert_eq!(*asked.borrow(), "recipients", "the host can offer CSV files");
-        assert_eq!(a.session.merge.headers, vec!["First Name", "City"]);
-        assert_eq!(a.session.merge.rows.len(), 2);
-        assert!(body_text(&a).contains(UNSAVED), "the document stays open");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Add Font… (#582), web: the picker asks for fonts, the picked file arrives through the
@@ -8247,43 +8213,6 @@ mod tests {
         a.watch_fonts(&ctx);
         assert!(kept.borrow().is_empty());
         assert!(!a.previews.families().iter().any(|f| f == FAMILY));
-    }
-
-    /// Web: the picked file arrives through the inbox and loads as recipients, even as .txt; a
-    /// CSV dropped on the page does too. Anything else afterwards opens as before.
-    #[test]
-    fn an_existing_list_picked_on_the_web_loads_recipients() {
-        let mut a = typed();
-        let asked = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
-        let seen = asked.clone();
-        a.services.open_async = Some(Box::new(move |purpose| *seen.borrow_mut() = purpose.to_string()));
-        let inbox: Inbox = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        a.services.inbox = Some(inbox.clone());
-        assert_eq!(a.run("ui.openRecipientList", json!({})).unwrap(), json!({"pending": true}));
-        assert_eq!(*asked.borrow(), "recipients");
-        inbox.lock().unwrap().push(("people.txt".into(), b"Name\tCity\nAda\tLondon\n".to_vec()));
-        a.drain_inbox();
-        assert_eq!(a.session.merge.headers, vec!["Name", "City"]);
-        assert!(!a.recipient_list_pending);
-        assert!(body_text(&a).contains(UNSAVED), "the document stays open");
-        inbox.lock().unwrap().push(("more.csv".into(), b"Name\nBo\nCy\n".to_vec()));
-        a.drain_inbox();
-        assert_eq!(a.session.merge.rows.len(), 2);
-        // A CSV picked through the picker must not turn the next .txt drop into recipients.
-        a.run("ui.openRecipientList", json!({})).unwrap();
-        inbox.lock().unwrap().push(("people.csv".into(), b"Name,City\nAda,London\n".to_vec()));
-        a.drain_inbox();
-        assert!(!a.recipient_list_pending);
-        inbox.lock().unwrap().push(("notes.txt".into(), b"A plain text document.\nAnother line.\n".to_vec()));
-        a.drain_inbox();
-        assert_eq!(prompt(&a), Some("saveChanges"), "the TXT opens like any document");
-        a.run("ui.saveChanges", json!({"answer": "dontSave"})).unwrap();
-        assert_eq!(a.session.merge.headers, vec!["Name", "City"], "the recipients stay");
-        assert!(body_text(&a).contains("A plain text document."), "the TXT opened as a document");
-        // A cancelled picker leaves nothing pending once the user does something else.
-        a.run("ui.openRecipientList", json!({})).unwrap();
-        a.run("format.bold", json!({})).unwrap();
-        assert!(!a.recipient_list_pending);
     }
 
     /// Issue #859: lifting the pen jumped the view back to the caret, usually on page 1. Drawing

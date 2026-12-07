@@ -104,8 +104,13 @@ pub fn show(app: &mut SlideApp, ctx: &egui::Context) {
         .id(window_id)
         .collapsible(false)
         .resizable(false)
-        .anchor(Align2::CENTER_CENTER, vec2(0.0, -40.0))
         .open(&mut open);
+    window = if d.id == "find" {
+        // Find and Replace can be dragged off the slide, and moves off the match it found.
+        find::place(ctx, window_id, &mut d, app.find_hits.current.as_ref(), window)
+    } else {
+        window.anchor(Align2::CENTER_CENTER, vec2(0.0, -40.0))
+    };
     // Two columns of colour rows plus Save must fit the first frame (Theme Colors), as must Save
     // in Theme Fonts. A later resize clips the buttons (the window size sticks) and clicks miss them.
     if d.id == "themeColors" {
@@ -243,11 +248,12 @@ mod date_time;
 mod diagram;
 mod equation;
 mod export;
-mod find;
+pub(crate) mod find;
 mod font;
 mod grid_options;
 mod hyperlink;
 mod language;
+mod options;
 mod paragraph;
 mod photo_album;
 mod preferences;

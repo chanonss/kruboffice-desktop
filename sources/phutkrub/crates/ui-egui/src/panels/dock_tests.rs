@@ -63,7 +63,10 @@ fn an_open_task_pane_stays_in_front() {
     h.state_mut().session.execute("edit.select", &json!({"ids": [id]})).unwrap();
     h.run_steps(3);
     assert_eq!(crate::panes::active_pane(&h.ctx), Some("selection"), "the Selection pane stays in front");
-    h.get_by_label("Pane: Shape").click();
+    // The panel's title is a menu of what it can show (owner, 2026-12-06, as KhianKrub's).
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Selection").click();
+    h.run_steps(3);
+    h.get_all_by_label("Shape").last().unwrap().click();
     h.run_steps(3);
     assert_eq!(crate::panes::active_pane(&h.ctx), Some("obj:shape"));
     crate::panes::close_object_pane(&h.ctx, "shape");
@@ -122,20 +125,23 @@ fn the_dock_stays_open_so_the_slide_keeps_still() {
     let mut s = blank();
     let id = s.execute("shape.insert", &json!({"preset": "rect", "rect": [80.0, 80.0, 200.0, 120.0]})).unwrap()["id"].as_u64().unwrap();
     let mut h = harness(s);
-    assert_eq!(crate::panes::active_pane(&h.ctx), Some("obj:shape"));
-    let slide = h.state().slide_rect.unwrap();
+    // The app opens with the Text panel (owner, 2026-12-06).
+    h.state_mut().open_default_pane();
+    h.run_steps(3);
     h.state_mut().session.execute("edit.select", &json!({"ids": []})).unwrap();
     h.run_steps(3);
-    assert_eq!(crate::panes::active_pane(&h.ctx), Some("obj:idle"), "nothing selected: the placeholder");
-    assert_eq!(h.state().slide_rect.unwrap(), slide, "the slide stayed where it was");
+    assert_eq!(crate::panes::active_pane(&h.ctx), Some(crate::ribbon::TEXT_PANE), "nothing selected: the side panel");
+    let slide = h.state().slide_rect.unwrap();
     h.state_mut().session.execute("edit.select", &json!({"ids": [id]})).unwrap();
     h.run_steps(3);
-    assert_eq!(crate::panes::active_pane(&h.ctx), Some("obj:shape"));
-    assert_eq!(h.state().slide_rect.unwrap(), slide);
-    // The placeholder's × closes the dock.
+    assert_eq!(crate::panes::active_pane(&h.ctx), Some("obj:shape"), "a chosen shape shows its pane");
+    assert_eq!(h.state().slide_rect.unwrap(), slide, "the slide stayed where it was");
     h.state_mut().session.execute("edit.select", &json!({"ids": []})).unwrap();
     h.run_steps(3);
-    h.get_by_label("Close").click();
+    assert_eq!(crate::panes::active_pane(&h.ctx), Some(crate::ribbon::TEXT_PANE), "back to the side panel");
+    assert_eq!(h.state().slide_rect.unwrap(), slide);
+    // The button beside the profile picture hides the panel.
+    h.get_by_label("Hide Side Panel").click();
     h.run_steps(3);
     assert_eq!(crate::panes::active_pane(&h.ctx), None, "closed");
 }

@@ -10,7 +10,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use gridcraft_core::{CellError, CellRef, DateSystem, MAX_COLS, MAX_ROWS, RangeRef, Value};
-use gridcraft_model::{Cell, NumFmt, Sheet};
+use gridcraft_model::{Cell, NumFmt};
 use serde_json::{Value as Json, json};
 
 use super::whatif::parse_range;
@@ -1829,7 +1829,7 @@ fn write_report(s: &mut Session, p: &Json, tool: &str, g: Grid) -> Result<Json> 
     let new_index = edit(s, |cx| {
         let pct_fmt = NumFmt::new("0.00%");
         if let Some(name) = &new_sheet {
-            cx.wb.sheets.push(std::sync::Arc::new(Sheet::new(name.clone())));
+            cx.wb.sheets.push(std::sync::Arc::new(cx.wb.new_sheet(name.clone())));
             cx.structural = true;
         }
         let pct_styles: Vec<(CellRef, gridcraft_model::StyleId)> = {

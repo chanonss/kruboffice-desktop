@@ -234,6 +234,7 @@ fn draw_0(p: &Painter, r: Rect, name: &str, c: Color32, flat: bool) -> bool {
         "thaiDistribute" => crate::thai::paint(p, r, c, flat),
         "thaiDigits" => crate::thai::paint_digits(p, r, c, flat),
         "arabicDigits" => crate::thai::paint_arabic_digits(p, r, c, flat),
+        "typeThaiDigits" => crate::thai::paint_type_digits(p, r, c, flat),
         // Text direction: lines set from the start edge, an arrow in the reading direction.
         "textLtr" => {
             pen.lines(3.0, 14.0, &[4.0, 8.0]);
@@ -1676,6 +1677,7 @@ pub const ALL: &[&str] = &[
     "thaiDistribute",
     "thaiDigits",
     "arabicDigits",
+    "typeThaiDigits",
     "textLtr",
     "textRtl",
     "lineSpacing",

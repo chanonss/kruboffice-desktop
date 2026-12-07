@@ -150,25 +150,29 @@ fn quick_access_toolbar_adds_removes_resets_and_persists() {
     );
     harness.run_steps(2);
     let ids = |app: &SlideApp| app.ui.qat.iter().map(|q| q.id.clone()).collect::<Vec<_>>();
-    // The KrubOffice layout: Save · Undo · Redo, then PhutKrub's own Start from Beginning.
-    assert_eq!(ids(harness.state()), ["file.save", "edit.undo", "edit.redo", "show.fromStart"]);
+    // The KrubOffice layout: only Undo · Redo (RIBBON.2).
+    assert_eq!(ids(harness.state()), ["edit.undo", "edit.redo"]);
     let app = harness.state_mut();
     app.run("app.qat", json!({"add": "insert.table", "label": "Table", "icon": "table"})).unwrap();
     app.run("app.qat", json!({"add": "insert.table"})).unwrap();
     app.run("app.qat", json!({"add": "view.pane", "params": {"pane": "selection"}, "label": "Selection Pane"})).unwrap();
     assert!(app.run("app.qat", json!({"add": "no.such"})).is_err());
     app.run("app.qat", json!({"remove": "edit.redo"})).unwrap();
-    assert_eq!(ids(app), ["file.save", "edit.undo", "show.fromStart", "insert.table", "view.pane"]);
-    assert_eq!(app.ui.qat[3].label, "Table");
+    assert_eq!(ids(app), ["edit.undo", "insert.table", "view.pane"]);
+    assert_eq!(app.ui.qat[1].label, "Table");
     // Saved with the rest of the UI state and read back.
     let back: UiState = serde_json::from_value(serde_json::to_value(&app.ui).unwrap()).unwrap();
     assert_eq!(back.qat, app.ui.qat);
     harness.run_steps(2);
     let app = harness.state_mut();
     app.run("app.qat", json!({"remove": "view.pane", "params": {"pane": "selection"}})).unwrap();
-    assert_eq!(app.ui.qat.len(), 4);
+    assert_eq!(app.ui.qat.len(), 2);
     app.run("app.qat", json!({"reset": true})).unwrap();
-    assert_eq!(ids(app), ["file.save", "edit.undo", "edit.redo", "show.fromStart"]);
+    assert_eq!(ids(app), ["edit.undo", "edit.redo"]);
+    // Save and Start from Beginning come back from the Customize menu, before Home.
+    for id in ["file.save", "show.fromStart"] {
+        app.run("app.qat", json!({"add": id})).unwrap();
+    }
     // Home, added back from the Customize menu, goes last: Alt+5 on Windows/Linux opens Backstage.
     app.run("app.qat", json!({"add": "app.home"})).unwrap();
     app.session.mac_keys = false;
@@ -190,10 +194,10 @@ fn quick_access_toolbar_adds_removes_resets_and_persists() {
     assert!(!crate::menus::ui_shortcut(app, egui::Key::Num5, deckcraft_engine::Mods { shift: false, alt: true, cmd: false }));
     app.session.active_mut().unwrap().selection.text = None;
     // Disabled QAT items (e.g. edit.undo when stack is empty) cannot run.
-    assert!(!crate::qat::run_index(app, 1));
+    assert!(!crate::qat::run_index(app, 0));
     // An older settings file without the toolbar gets the defaults.
     let old: UiState = serde_json::from_value(json!({"tab": "Home"})).unwrap();
-    assert_eq!(old.qat.len(), 4);
+    assert_eq!(old.qat.len(), 2);
 }
 
 /// A toolbar saved with the old default buttons (Home, Save, Export, Undo, Redo, Start from
@@ -205,7 +209,9 @@ fn an_untouched_old_toolbar_moves_to_the_shared_layout() {
         serde_json::from_value::<UiState>(json!({"qat": qat})).unwrap().sanitized()
     };
     let ids = |s: &UiState| s.qat.iter().map(|q| q.id.clone()).collect::<Vec<_>>();
-    assert_eq!(ids(&saved(&crate::qat::OLD_DEFAULTS)), ["file.save", "edit.undo", "edit.redo", "show.fromStart"]);
+    assert_eq!(ids(&saved(&crate::qat::OLD_DEFAULTS)), ["edit.undo", "edit.redo"]);
+    // The shared layout before RIBBON.2 (Save · Undo · Redo · Start from Beginning) too.
+    assert_eq!(ids(&saved(&crate::qat::SHARED_DEFAULTS_2025)), ["edit.undo", "edit.redo"]);
     let mine = ["app.home", "file.save", "app.exportDialog", "edit.undo"];
     assert_eq!(ids(&saved(&mine)), mine);
 }
@@ -743,7 +749,9 @@ fn preferences_cancel_restores_the_settings_done_keeps_them() {
     let change = |harness: &mut egui_kittest::Harness<'static, SlideApp>| {
         harness.state_mut().run("app.preferences", json!({})).unwrap();
         harness.run_steps(2);
-        crate::dialogs::preferences_tests::pick(harness, "Interface theme:", "Dark");
+        harness.get_by_role_and_label(egui::accesskit::Role::Tab, "Display").click();
+        harness.run_steps(2);
+        crate::dialogs::preferences_tests::pick(harness, "Interface theme", "Dark");
         harness.get_by_role_and_label(egui::accesskit::Role::Tab, "Advanced").click();
         harness.run_steps(2);
         for label in ["Show smart guides", "Snap objects to grid"] {
@@ -1795,7 +1803,7 @@ fn the_pen_ignores_a_swipe_during_the_show() {
     assert_eq!(harness.state().show.as_ref().map(|s| s.state.slide), Some(0));
 }
 
-/// Preferences › General › Interface size: a dropdown of sizes (a slider used to rescale under
+/// Preferences › Display › Interface size: a dropdown of sizes (a slider used to rescale under
 /// the pointer mid-drag, #767). The size applies as it is chosen and Preferences stays open.
 #[test]
 fn interface_size_applies_as_it_is_chosen() {
@@ -1807,9 +1815,9 @@ fn interface_size_applies_as_it_is_chosen() {
         SlideApp::new(Session::with_new(), Services::default()),
     );
     harness.run_steps(2);
-    harness.state_mut().run("app.preferences", json!({"pane": "general"})).unwrap();
+    harness.state_mut().run("app.preferences", json!({"pane": "display"})).unwrap();
     harness.run_steps(4);
-    crate::dialogs::preferences_tests::pick(&mut harness, "Interface size:", "150%");
+    crate::dialogs::preferences_tests::pick(&mut harness, "Interface size", "150%");
     assert!((harness.state().ui.ui_scale - 1.5).abs() < 1e-3, "{}", harness.state().ui.ui_scale);
     assert!(harness.state().dialog.is_some(), "Preferences stays open");
 }
@@ -2531,7 +2539,7 @@ fn overdue_visible_logic_does_not_reanchor_a_later_hidden_show() {
 /// #1431: a comment card's reply row was wider than the pane, so the Comments pane grew every
 /// frame until it stuck at its widest and dragging its edge did nothing.
 #[test]
-fn comments_pane_keeps_its_width_and_resizes() {
+fn comments_pane_has_the_side_panel_width() {
     let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1200.0, 800.0)).build_ui_state(
         |ui, app: &mut SlideApp| {
             app.logic(ui.ctx());
@@ -2545,32 +2553,12 @@ fn comments_pane_keeps_its_width_and_resizes() {
     h.state_mut().run("comment.resolve", json!({"index": 1, "resolved": true})).unwrap();
     h.state_mut().run("view.pane", json!({"pane": "comments"})).unwrap();
     h.run_steps(30);
-    let width = h.state().ui.pane_width;
-    assert!(width < 320.0, "the pane keeps its default width, not {width}");
+    // Every pane has the one width (owner, 2026-12-06, as KhianKrub's side panel), no drag handle.
+    let card = h.get_by_label("Check the figures on this slide").rect();
+    assert!(card.left() > 1200.0 - crate::panes::PANE_W - 1.0, "the pane is {} wide: {card:?}", crate::panes::PANE_W);
     // The cards stay compact: the second one starts near the top, not below a stretched first.
     let second = h.get_by_label("Resolved one").rect();
     assert!(second.top() < 450.0, "the second comment sits near the top, at {second:?}");
-
-    // Drag the pane's left edge: right narrows it, left widens it.
-    let drag = |h: &mut egui_kittest::Harness<'_, SlideApp>, dx: f32| {
-        // The pane's inner edge: the window's right edge, less the dock's strip and the pane.
-        let start = egui::pos2(1200.0 - crate::panes::STRIP_W - h.state().ui.pane_width - 1.0, 500.0);
-        let end = start + egui::vec2(dx, 0.0);
-        h.event(egui::Event::PointerMoved(start));
-        h.run_steps(1);
-        h.event(egui::Event::PointerButton { pos: start, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE });
-        for i in 1..=6 {
-            h.event(egui::Event::PointerMoved(start + (end - start) * (i as f32 / 6.0)));
-            h.run_steps(1);
-        }
-        h.event(egui::Event::PointerButton { pos: end, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE });
-        h.run_steps(10);
-        h.state().ui.pane_width
-    };
-    let narrow = drag(&mut h, 50.0);
-    assert!(narrow < width - 40.0, "dragging right narrows the pane: {width} -> {narrow}");
-    let wide = drag(&mut h, -150.0);
-    assert!(wide > narrow + 140.0, "dragging left widens the pane: {narrow} -> {wide}");
 }
 
 /// Cmd+D (Ctrl+D on Windows and Linux) duplicates the slide when nothing on it is selected, and
@@ -2612,11 +2600,11 @@ fn the_ribbon_is_the_krub_office_height() {
     );
     h.run_steps(3);
     let top = h.state().canvas_rect.expect("the slide area").top();
-    // One bar with the tabs (owner, 2026-11-18), then the ribbon; the slide area keeps its own
-    // 8-point margin under it.
+    // One bar with the tabs (owner, 2026-11-18), then the one-line ribbon (owner, 2026-12-06, as
+    // KhianKrub's); the slide area keeps its own 8-point margin under it.
     let bar = krub_icons::chrome::ONE_BAR_H;
-    assert_eq!(top - bar - 8.0, krub_icons::chrome::RIBBON_H, "slide area at {top}, bar {bar}");
-    assert_eq!(krub_icons::chrome::TABS_AND_RIBBON_H, 100.0);
+    assert_eq!(top - bar - 8.0, crate::ribbon_layout::RIBBON_H, "slide area at {top}, bar {bar}");
+    assert_eq!(crate::ribbon_layout::RIBBON_H, 42.0);
 }
 
 /// Choosing a ribbon tab by its number (owner, 2026-11-19): a bare Alt tap lights the numbers,
@@ -2688,4 +2676,68 @@ fn save_as_picture_hands_over_the_pictures_own_bytes() {
     insert(&mut app);
     app.run("app.saveMediaDialog", json!({})).unwrap();
     assert_eq!(written.lock().unwrap().first().cloned(), Some(("/tmp/Picture.svg".to_string(), svg)));
+}
+
+/// A user's report on macOS: Save As started in some other folder and they had to find the
+/// file's folder again every time. Once the presentation has a file, the picker is offered a path
+/// in its folder (the desktop host opens the dialog there); a new presentation gets a bare name.
+#[test]
+fn save_as_offers_the_presentations_own_folder() {
+    let dir = std::env::temp_dir().join(format!("deckcraft-save-folder-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let capture = asked.clone();
+    let services = Services {
+        pick_save: Some(Box::new(move |name: &str| {
+            capture.lock().unwrap().push(name.to_string());
+            None
+        })),
+        ..Default::default()
+    };
+    let mut app = SlideApp::new(Session::with_new(), services);
+    app.save_as_dialog("deckcraft");
+    let file = dir.join("Talk.deckcraft");
+    app.session.execute("file.saveAs", &json!({"path": file.to_string_lossy()})).unwrap();
+    app.save_as_dialog("deckcraft");
+    let asked = asked.lock().unwrap().clone();
+    assert!(!asked[0].contains(std::path::MAIN_SEPARATOR), "a new presentation: a bare name ({})", asked[0]);
+    assert_eq!(asked[1], file.to_string_lossy(), "a saved presentation: its own path");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// SAVEDIR.2: the folder chosen in File › Options › Save (Choose Folder… asks the host's picker)
+/// is where a new presentation's Save As opens; a saved one still opens in its own folder; `auto`
+/// forgets the choice.
+#[test]
+fn a_chosen_save_folder_is_offered_for_new_presentations() {
+    let dir = std::env::temp_dir().join(format!("deckcraft-chosen-folder-{}", std::process::id()));
+    let (chosen, other) = (dir.join("chosen"), dir.join("other"));
+    std::fs::create_dir_all(&chosen).unwrap();
+    std::fs::create_dir_all(&other).unwrap();
+    let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let capture = asked.clone();
+    let picked = chosen.to_string_lossy().into_owned();
+    let services = Services {
+        pick_save: Some(Box::new(move |name: &str| {
+            capture.lock().unwrap().push(name.to_string());
+            None
+        })),
+        pick_open: Some(Box::new(move |purpose: &str| (purpose == "folder").then(|| picked.clone()))),
+        ..Default::default()
+    };
+    let mut app = SlideApp::new(Session::with_new(), services);
+    assert!(app.session.execute("options.saveFolder", &json!({"folder": "relative/folder"})).is_err());
+    assert!(app.session.execute("options.saveFolder", &json!({"folder": dir.join("missing").to_string_lossy()})).is_err());
+    app.pick_save_folder();
+    assert_eq!(app.session.prefs.save_folder.as_deref(), Some(chosen.to_string_lossy().as_ref()));
+    app.save_as_dialog("deckcraft");
+    let file = other.join("Talk.deckcraft");
+    app.session.execute("file.saveAs", &json!({"path": file.to_string_lossy()})).unwrap();
+    app.save_as_dialog("deckcraft");
+    app.session.execute("options.saveFolder", &json!({"folder": "auto"})).unwrap();
+    assert_eq!(app.session.prefs.save_folder, None);
+    let asked = asked.lock().unwrap().clone();
+    assert!(asked[0].starts_with(&*chosen.to_string_lossy()), "a new presentation: the chosen folder ({})", asked[0]);
+    assert_eq!(asked[1], file.to_string_lossy(), "a saved presentation: its own folder");
+    let _ = std::fs::remove_dir_all(&dir);
 }

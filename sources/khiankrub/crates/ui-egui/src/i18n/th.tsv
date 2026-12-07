@@ -633,8 +633,15 @@
 	QR Code	คิวอาร์โค้ด
 	Make QR Code	สร้างคิวอาร์โค้ด
 	Copied the QR code	คัดลอกคิวอาร์โค้ดแล้ว
+	Logo in the middle	โลโก้กลางคิวอาร์
+	Choose Picture…	เลือกรูป…
+	Logo size	ขนาดโลโก้
+	A PNG or JPG picture. It is kept small enough for the QR code to still scan	ใช้รูป PNG หรือ JPG โลโก้จะถูกย่อให้พอดี เพื่อให้คิวอาร์ยังสแกนได้
+	This picture can't be used as a logo: choose a PNG or JPG picture	ใช้รูปนี้เป็นโลโก้ไม่ได้ เลือกรูป PNG หรือ JPG
+	This picture is too large for a logo	รูปนี้ใหญ่เกินไปสำหรับโลโก้
 preview	Title	ชื่อเรื่อง
 template	Blank document	เอกสารเปล่า
+template	External letter	หนังสือภายนอก
 template	Letter	จดหมาย
 template	Official memo	บันทึกข้อความ
 template	Report	รายงาน
@@ -873,6 +880,22 @@ template	Temple accounts, form 3: balance report	บัญชีวัด แบ
 	Croatian	โครเอเชีย
 	Custom	กำหนดเอง
 	Custom Watermark	ลายน้ำแบบกำหนดเอง
+	Custom Watermark…	ลายน้ำแบบกำหนดเอง…
+	Remove Watermark	เอาลายน้ำออก
+	Semitransparent	โปร่งแสง
+	Secrecy	ชั้นความลับ
+	Urgency	ชั้นความเร็ว
+	Secrecy and Urgency	ชั้นความลับและความเร็ว
+	Secrecy and\nUrgency	ชั้นความลับ\nและความเร็ว
+	Picture watermark	ลายน้ำรูปภาพ
+	Text watermark	ลายน้ำข้อความ
+	Select Picture…	เลือกรูปภาพ…
+	Scale:	มาตราส่วน:
+	Washout	ทำให้จาง
+	No picture	ยังไม่ได้เลือกรูป
+	The document's picture	รูปเดิมในเอกสาร
+	Picture chosen	เลือกรูปแล้ว
+	Layout:	การวาง:
 	Custom dictionary	พจนานุกรมของคุณ
 	Custom mark:	เครื่องหมายกำหนดเอง:
 	Customize	ปรับแต่ง
@@ -1542,6 +1565,10 @@ template	Temple accounts, form 3: balance report	บัญชีวัด แบ
 	Arabic Digits	ตัวเลขอารบิก
 	Change to Arabic Digits	เปลี่ยนเป็นตัวเลขอารบิก
 	Type Thai digits (๑ ๒ ๓) when the font has them	พิมพ์เลข 0–9 เป็นเลขไทย (๑ ๒ ๓) เมื่อฟอนต์มีเลขไทย
+	Type Thai Digits	พิมพ์เลขไทย
+	While on, typing 0–9 (top row or number pad) puts in ๐–๙, whatever the keyboard language. Click again to turn it off.	เมื่อเปิด กดเลข 0–9 (แถวบนหรือแป้นตัวเลขด้านขวา) จะได้ ๐–๙ ทันที ไม่ว่าจะใช้แป้นภาษาไหน กดอีกครั้งเพื่อปิด
+	Thai Digits: On	เลขไทย: เปิด
+	Click to type 0–9 again	คลิกเพื่อกลับไปพิมพ์ 0–9
 	Couldn't export {path}: {error}	ส่งออก {path} ไม่สำเร็จ: {error}
 	Center the ribbon tabs (off: start at the left, as in Word)	จัดแท็บริบบิ้นไว้กึ่งกลาง (ปิด: ชิดซ้าย เหมือนใน Word)
 	Hide Page Number on This Page	ซ่อนเลขหน้าในหน้านี้
@@ -1618,7 +1645,7 @@ crop side	B	ล
 	Embed only the characters used in the document (best for reducing file size)	ฝังเฉพาะตัวอักษรที่ใช้ในเอกสาร (ช่วยให้ไฟล์เล็กลง)
 	Do not embed common system fonts	ไม่ฝังฟอนต์ระบบทั่วไป
 	People who open the document see its text in the fonts you used, even without them installed. A font whose licence doesn't allow embedding is left out.	ผู้ที่เปิดเอกสารจะเห็นข้อความในฟอนต์ที่คุณใช้ แม้ไม่ได้ติดตั้งฟอนต์นั้นไว้ ฟอนต์ที่สัญญาอนุญาตไม่ให้ฝังจะไม่ถูกฝัง
-	In the browser, only the fonts that come with KhianKrub and fonts embedded in documents you opened can be embedded.	ในเบราว์เซอร์ ฝังได้เฉพาะฟอนต์ที่มากับเขียนครับและฟอนต์ที่ฝังมาในเอกสารที่คุณเปิด
+	In the browser, the fonts that come with KhianKrub, fonts you add with Add Font… (at the end of the font list) and fonts embedded in documents you opened can be embedded.	ในเบราว์เซอร์ ฝังได้ทั้งฟอนต์ที่มากับเขียนครับ ฟอนต์ที่คุณเพิ่มด้วย เพิ่มฟอนต์… (ท้ายรายการฟอนต์) และฟอนต์ที่ฝังมาในเอกสารที่คุณเปิด
 	Insert Above	แทรกด้านบน
 	Border Painter	ตัวระบายเส้นขอบ
 	Merge and Split	ผสานและแยก
@@ -1999,6 +2026,7 @@ crop side	B	ล
 	More Styles	สไตล์อื่น
 	Always show text boundaries	แสดงขอบเขตข้อความเสมอ
 	Save as Picture…	บันทึกเป็นรูปภาพ…
+	Save as Stamp…	บันทึกเป็นตรายาง…
 	Select a picture first.	เลือกรูปภาพก่อน
 	Couldn't download {name}: {error}	ดาวน์โหลด {name} ไม่ได้: {error}
 shapes	Lines	เส้น
@@ -2179,3 +2207,168 @@ pane tile	AutoFit	พอดีอัตโนมัติ
 	Numbers every caption again, and the cross-references to them	เรียงเลขคำบรรยายทั้งเอกสารใหม่ รวมถึงการอ้างอิงที่ชี้มา
 	Insert Cross-reference…	แทรกการอ้างอิงโยง…
 	Remove Caption	ลบคำบรรยาย
+# Customize Keyboard (Tools › Customize Keyboard; PASTEKEY.1, 2026-12-03)
+	Customize Keyboard	กำหนดแป้นพิมพ์ลัด
+	Choose a command	เลือกคำสั่ง
+	Categories:	หมวด:
+	Commands:	คำสั่ง:
+	All Commands	ทุกคำสั่ง
+	Choose a shortcut	เลือกแป้นพิมพ์ลัด
+	Keys for this command:	คีย์ของคำสั่งนี้:
+	New shortcut:	แป้นพิมพ์ลัดใหม่:
+	Press a key combination	กดคีย์ที่ต้องการ
+	Not used by any command	ยังไม่มีคำสั่งไหนใช้คีย์นี้
+	This command already has this key	คำสั่งนี้ใช้คีย์นี้อยู่แล้ว
+	{key} is used by “{command}”	{key} ใช้กับ “{command}” อยู่
+	Move Here gives {key} to “{new}”; “{command}” won't have it any more.	ถ้ากด “ย้ายมาที่นี่” {key} จะเป็นของ “{new}” และ “{command}” จะไม่มีคีย์นี้อีก
+	Moved {key} from “{command}” to “{new}”	ย้าย {key} จาก “{command}” มาที่ “{new}” แล้ว
+	Move Here	ย้ายมาที่นี่
+	Assign	กำหนด
+	Reset All…	คืนค่าทั้งหมด…
+	Remove every custom shortcut and restore the built-in keys?	ลบแป้นพิมพ์ลัดที่ตั้งเองทั้งหมด แล้วกลับไปใช้คีย์เดิมหรือไม่
+	Yes	ใช่
+	No	ไม่
+	Paste: Keep Text Only	วาง: เก็บเฉพาะข้อความ
+	Paste Formatting	วางรูปแบบ
+	Where to save files	ตำแหน่งที่บันทึกไฟล์
+	A file you have saved before opens the save window in its own folder, with its name. This choice is for new files.	ไฟล์ที่เคยบันทึกแล้ว หน้าต่างบันทึกจะเปิดที่โฟลเดอร์ของไฟล์นั้นพร้อมชื่อเดิมเสมอ ตัวเลือกนี้ใช้กับไฟล์ใหม่
+	New files: open the folder last used	ไฟล์ใหม่: เปิดที่โฟลเดอร์ที่ใช้ล่าสุด
+	New files: always open this folder	ไฟล์ใหม่: เปิดที่โฟลเดอร์นี้เสมอ
+	Choose a folder	เลือกโฟลเดอร์
+	Choose Folder…	เลือกโฟลเดอร์…
+	Stamp	ตรายาง
+	Receive	รับหนังสือ
+	Draft and Check	ร่าง/พิมพ์/ทาน
+	Assignment	มอบหมายงาน
+	Route and Sign	เกษียนและลงนาม
+	Receive Stamp	ตรารับหนังสือ
+	Receive Stamp with Sections	ตรารับ + ฝ่ายงาน
+	Draft, Type, Proofread	ร่าง / พิมพ์ / ทาน
+	Draft, Type, Proofread (Right)	ร่าง / พิมพ์ / ทาน (ชิดขวา)
+	Draft, Type, Proofread (Centred)	ร่าง / พิมพ์ / ทาน (กึ่งกลาง)
+	Type, Proofread, Check	พิมพ์ / ทาน / ตรวจ
+	Assign for Action	มอบพิจารณาดำเนินการ
+	Note to the Director	เกษียนเสนอ ผอ.
+	Director's Order	ผู้บริหารสั่งการ
+	Certified True Copy	สำเนาถูกต้อง
+	Unit name for stamps:	ชื่อหน่วยงานในตรายาง:
+	My Stamps	ตรายางของฉัน
+	Export My Stamps…	ส่งออกตรายางของฉัน…
+	Import Stamps…	นำเข้าตรายาง…
+	Select a text box on the page, then Save Selection as Stamp below. Your stamps are kept on this device.	เลือกกล่องข้อความบนหน้า แล้วกด บันทึก ด้านล่าง ตรายางของคุณจะเก็บไว้ในเครื่องนี้
+	Delete Stamp	ลบตรายาง
+	Save Selection as Stamp:	บันทึกส่วนที่เลือกเป็นตรายาง:
+	Stamp name	ชื่อตรายาง
+	Saved stamp {name}	บันทึกตรายาง {name} แล้ว
+	Select a text box, shape or picture on the page to save it as a stamp.	เลือกกล่องข้อความ รูปร่าง หรือรูปภาพบนหน้า เพื่อบันทึกเป็นตรายาง
+	KhianKrub stamps	ตรายางเขียนครับ
+	Added {n} stamps to Insert › Stamp	เพิ่มตรายาง {n} แบบใน แทรก › ตรายาง แล้ว
+	Couldn't import the stamps: {error}	นำเข้าตรายางไม่ได้: {error}
+	Search stamps	ค้นหาตรายาง
+	Stamp settings	ตั้งค่าตรายาง
+	Unit	หน่วยงาน
+	Place at	วางที่
+	Top right of the page	มุมขวาบน
+	Bottom right of the page	มุมขวาล่าง
+	Bottom left of the page	มุมซ้ายล่าง
+	Where each stamp usually goes	ตามแบบตรายาง
+	Blue ink	หมึกน้ำเงิน
+	Red ink	หมึกแดง
+	Black ink	หมึกดำ
+	Save Selection	บันทึกส่วนที่เลือก
+	Right-click one of your stamps to rename or delete it.	คลิกที่ตรายางเพื่อวางลงหน้า คลิกขวาที่ตรายางของคุณเพื่อเปลี่ยนชื่อหรือลบ
+	No stamps match	ไม่พบตรายางที่ค้นหา
+	Customize the line	ปรับแต่งแถบคำสั่ง
+	Arrange this tab's buttons: drag to move them, drag off the line to hide them	จัดปุ่มของแท็บนี้: ลากเพื่อย้าย ลากออกจากแถบเพื่อซ่อน
+	Every button of this tab: − hides it from the line, + shows it again	ปุ่มทั้งหมดของแท็บนี้: − ซ่อนจากแถบคำสั่ง + แสดงอีกครั้ง
+	Arrange All	จัดเรียงทั้งหมด
+	Block Authors	บล็อกผู้เขียน
+	Full Screen	เต็มหน้าจอ
+	Hide Ink	ซ่อนหมึก
+	Mark Citation	ทำเครื่องหมายการอ้างอิง
+	New Window	หน้าต่างใหม่
+	Undo	เลิกทำ
+	Repeat	ทำคำสั่งล่าสุดอีกครั้ง
+	More Commands…	คำสั่งเพิ่มเติม…
+	Horizontal Ruler	ไม้บรรทัดแนวนอน
+	Vertical Ruler	ไม้บรรทัดแนวตั้ง
+	A file you have saved before opens the save window in its own folder, with its name.	ไฟล์ที่เคยบันทึกแล้วจะเปิดหน้าต่างบันทึกในโฟลเดอร์ของมันเอง พร้อมชื่อไฟล์
+	A font whose licence doesn't allow embedding is left out.	ฟอนต์ที่สัญญาอนุญาตไม่ให้ฝัง จะไม่ถูกฝังลงในไฟล์
+	Animate the caret	เคอร์เซอร์เคลื่อนไหว
+	Animation effects	เอฟเฟกต์ภาพเคลื่อนไหว
+	Appearance	หน้าตาโปรแกรม
+	Best for reducing file size.	ช่วยให้ไฟล์เล็กลง
+	Center the ribbon tabs	จัดแท็บริบบิ้นไว้กลาง
+	Change the keys for any command.	เปลี่ยนปุ่มลัดของคำสั่งใดก็ได้
+	Default font	ฟอนต์เริ่มต้น
+	Dictionaries folder	โฟลเดอร์พจนานุกรม
+	Document page	หน้าเอกสาร
+	Embed only the characters used in the document	ฝังเฉพาะตัวอักษรที่ใช้ในเอกสาร
+	Fonts that can't be embedded	ฟอนต์ที่ฝังไม่ได้
+	For margins, indents and sizes in dialogs and on the ruler.	ใช้กับระยะขอบ การเยื้อง และขนาดในกล่องโต้ตอบและบนไม้บรรทัด
+	From comments, tracked changes and the file properties. The document you are editing keeps it.	ลบออกจากข้อคิดเห็น การติดตามการเปลี่ยนแปลง และคุณสมบัติไฟล์ เอกสารที่กำลังแก้ไขยังเก็บชื่อไว้
+	How digits look on screen. The document doesn't change.	รูปแบบตัวเลขบนจอ เอกสารไม่เปลี่ยน
+	Initials	อักษรย่อ
+	Interface size	ขนาดเมนู
+	Interface theme	ธีมของโปรแกรม
+	Its colour and a faint Thai pattern	สีและลายไทยจาง ๆ
+	Keyboard	แป้นพิมพ์
+	Keyboard shortcuts	แป้นพิมพ์ลัด
+	Language and Region	ภาษาและภูมิภาค
+	Letters on the ribbon to reach every button from the keyboard.	แสดงตัวอักษรบนริบบิ้น เพื่อกดทุกปุ่มได้จากแป้นพิมพ์
+	Makes the ribbon, menus and dialogs larger or smaller. Auto follows your system's display scaling. Document zoom is separate.	ปรับขนาดริบบิ้น เมนู และกล่องโต้ตอบ อัตโนมัติจะตามการปรับขนาดจอของระบบ ไม่เกี่ยวกับการย่อ/ขยายเอกสาร
+	Measurement units	หน่วยวัด
+	Misspelled words get a red wavy line.	คำที่สะกดผิดจะมีเส้นหยักสีแดง
+	Motion	การเคลื่อนไหว
+	Mouse pointer	ตัวชี้เมาส์
+	Move, hide or add buttons.	ย้าย ซ่อน หรือเพิ่มปุ่ม
+	My words	คำของฉัน
+	New documents	เอกสารใหม่
+	New documents' paper size and the decimal separator follow it.	ขนาดกระดาษของเอกสารใหม่และจุดทศนิยมจะเป็นไปตามภูมิภาคนี้
+	Numerals	ตัวเลข
+	Off	ปิด
+	Off: they start at the left, as in Word.	ปิด: แท็บเริ่มที่ด้านซ้าย เหมือนใน Word
+	On	เปิด
+	Opens on File › Home, with a blank document, the templates and your recent documents.	เปิดที่ ไฟล์ › หน้าแรก พร้อมเอกสารเปล่า แม่แบบ และเอกสารล่าสุด
+	Overtype	พิมพ์ทับ
+	Page numbers, dates and tables of contents are brought up to date first.	เลขหน้า วันที่ และสารบัญจะอัปเดตก่อนพิมพ์
+	Panels at start	แผงที่แสดงตอนเปิด
+	People who open the document see its text in the fonts you used, even without them installed.	คนที่เปิดเอกสารจะเห็นฟอนต์เดียวกับที่คุณใช้ แม้ไม่ได้ติดตั้งฟอนต์นั้น
+	Recent documents to show	จำนวนเอกสารล่าสุดที่แสดง
+	Region	ภูมิภาค
+	Region and units	ภูมิภาคและหน่วยวัด
+	Remove my name when saving	ลบชื่อของฉันเมื่อบันทึก
+	Ribbon and Quick Access Toolbar	ริบบิ้นและแถบเครื่องมือด่วน
+	Ribbon and side panels	ริบบิ้นและแผงข้าง
+	Save and Print	บันทึกและพิมพ์
+	Saving	การบันทึก
+	Search settings	ค้นหาการตั้งค่า
+	Show the Start screen	แสดงหน้าเริ่มต้น
+	Shows {count} documents	แสดง {count} รายการ
+	Side panels	ตำแหน่งแผงข้าง
+	The folder last used	โฟลเดอร์ที่ใช้ล่าสุด
+	Always this folder	โฟลเดอร์นี้เสมอ
+	No folder chosen yet	ยังไม่ได้เลือกโฟลเดอร์
+	The same as Home › Show/Hide ¶.	เหมือนปุ่ม หน้าแรก › แสดง/ซ่อน ¶
+	This document	เฉพาะเอกสารนี้
+	Top band	แถบด้านบน
+	Typing replaces the characters after the caret.	ตัวอักษรที่พิมพ์จะแทนที่ตัวอักษรหลังเคอร์เซอร์
+	Unit name for stamps	ชื่อหน่วยงานสำหรับตรายาง
+	User	ผู้ใช้
+	User name	ชื่อผู้ใช้
+	When KhianKrub starts	เมื่อเปิดโปรแกรม
+	When checking spelling	เมื่อตรวจการสะกด
+	Where to save new files	ที่บันทึกไฟล์ใหม่
+	Written on the stamps from Insert › Stamp.	ใส่ลงในตรายางที่แทรกจาก แทรก › ตรายาง
+	{name}: more settings	{name}: การตั้งค่าเพิ่มเติม
+	Make Default…	ตั้งเป็นค่าเริ่มต้น…
+	Load fonts	โหลดฟอนต์
+	Default app	โปรแกรมเริ่มต้น
+	Open Word documents with KhianKrub	ใช้เขียนครับเปิดไฟล์ Word
+	Interface fonts	ฟอนต์ของเมนู
+	In the browser	ในเบราว์เซอร์
+	Search results for “{query}”	ผลการค้นหา “{query}”
+	No settings match. Try another word.	ไม่พบการตั้งค่าที่ตรงกัน ลองคำอื่นดูครับ
+	Check for updates	ตรวจหาเวอร์ชันใหม่
+	{count} words	{count} คำ
+	Dictionaries for other languages	พจนานุกรมภาษาอื่น

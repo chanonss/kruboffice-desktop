@@ -6,7 +6,7 @@ use deckcraft_model::ColorRef;
 use egui::{Align2, Color32, CornerRadius, Rect, Response, Sense, Stroke, Ui, Vec2, pos2, vec2};
 
 use crate::icons::{self, Icon};
-use crate::ribbon_layout::{BIG_ICON, BIG_ICON_Y, BIG_LABEL_Y, CONTENT_H, LABEL_PITCH, SMALL_H, SMALL_ICON, SMALL_W};
+use crate::ribbon_layout::{BIG_H, BIG_ICON, BIG_ICON_Y, BIG_LABEL_Y, CONTENT_H, LABEL_PITCH, SMALL_H, SMALL_ICON, SMALL_W};
 use crate::theme::{self, Tokens};
 
 /// Height of the ribbon's content area.
@@ -63,6 +63,11 @@ pub fn big_button_ex(ui: &mut Ui, icon: Icon, label: &str, enabled: bool, split:
         let one_line = crate::i18n::t(label).replace('\n', " ");
         return small_button_named(ui, icon, &one_line, &one_line, enabled, selected, split);
     }
+    // The one-line ribbon (owner, 2026-12-06, as KhianKrub): icon only, the name is the tooltip.
+    if crate::ribbon_layout::in_ribbon(ui) {
+        let one_line = crate::i18n::t(label).replace('\n', " ");
+        return small_button_named(ui, icon, &one_line, &one_line, enabled, selected, split);
+    }
     let label = crate::i18n::t(label);
     let t = Tokens::of(ui);
     let font = theme::font(11.5);
@@ -71,7 +76,7 @@ pub fn big_button_ex(ui: &mut Ui, icon: Icon, label: &str, enabled: bool, split:
     let w = big_button_width(text_w, split);
     // The whole button runs the main command; the narrow strip at the end of the label row is the
     // dropdown. A split button therefore has two named targets, not a third unnamed row target.
-    let (rect, resp) = ui.allocate_exact_size(vec2(w, RIBBON_H), if enabled { Sense::click() } else { Sense::hover() });
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, BIG_H), if enabled { Sense::click() } else { Sense::hover() });
     // Named for screen readers and UI tests ("Ink to\nShape" reads "Ink to Shape").
     let spoken = label.replace('\n', " ");
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, &spoken));
@@ -151,7 +156,8 @@ fn small_surface(ui: &Ui, rect: Rect, response: &Response, selected: bool, t: &T
 /// The face every ribbon button sits on (KhianKrub's button style): a light card with a fine outline,
 /// gold when it is on or pressed. `false` outside the ribbon, where the caller paints its own.
 fn surface(ui: &Ui, rect: Rect, hovered: bool, pressed: bool, selected: bool, t: &Tokens) -> bool {
-    if !crate::ribbon_layout::in_ribbon(ui) {
+    // Side panes too (owner, 2026-12-06: pane buttons have KhianKrub's outline as on the ribbon).
+    if !crate::ribbon_layout::in_ribbon(ui) && !pane_mode() {
         return false;
     }
     let fill = if pressed {
@@ -166,6 +172,36 @@ fn surface(ui: &Ui, rect: Rect, hovered: bool, pressed: bool, selected: bool, t:
     let border = if selected || pressed { t.selected_border } else { t.separator.gamma_multiply(0.72) };
     crate::ribbon_layout::control_surface(ui.painter(), rect, fill, border, t.text, selected || pressed);
     true
+}
+
+/// Space between the buttons of a side pane's rows, across and down.
+pub const PANE_GAP: f32 = 4.0;
+
+/// In a wrapping row that already holds something, go on at the start of the next line.
+pub fn start_line(ui: &mut Ui) {
+    if ui.layout().is_horizontal() && ui.layout().main_wrap && ui.cursor().min.x > ui.max_rect().min.x + 0.5 {
+        ui.end_row();
+    }
+}
+
+/// A row of buttons inside a ribbon column: side by side on the ribbon; in a side pane the
+/// buttons join the pane's grid (two to a row) instead of keeping a row of their own.
+pub fn line<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    if pane_mode() { add(ui) } else { ui.horizontal(add).inner }
+}
+
+/// A row that must stay whole (a name and its field): side by side on the ribbon; in a side pane
+/// on a line of its own.
+pub fn whole_line<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    if !pane_mode() {
+        return ui.horizontal(add).inner;
+    }
+    start_line(ui);
+    let r = ui.horizontal(add).inner;
+    if ui.layout().main_wrap {
+        ui.end_row();
+    }
+    r
 }
 
 /// A small ribbon button: icon only (two-size ribbon); a non-empty `label` becomes its tooltip.
@@ -219,9 +255,34 @@ fn small_button_painted(
     let t = Tokens::of(ui);
     let arrow_w = if split { 12.0 } else { 0.0 };
     // In a side pane ([`in_pane`]) the name follows the icon, as on KhianKrub's panes.
-    let text = (pane_mode() && !label.is_empty()).then(|| ui.fonts_mut(|f| f.layout_no_wrap(label.replace('\n', " "), theme::font(11.5), t.text)));
-    let text_w = text.as_ref().map_or(0.0, |g| g.size().x + 6.0);
-    let w = SMALL_W + text_w + arrow_w;
+    let pane = pane_mode() && !label.is_empty();
+    let natural = if pane { ui.fonts_mut(|f| f.layout_no_wrap(label.replace('\n', " "), theme::font(11.5), t.text)).size().x + 6.0 } else { 0.0 };
+    let mut w = SMALL_W + natural + arrow_w;
+    let mut size = 11.5;
+    if pane {
+        // KhianKrub's pane grid: half the pane wide, two to a row, the name drawn smaller (down
+        // to 9.5 pt) to fit, or the whole row for a name still too long (owner, 2026-12-06: no
+        // ragged buttons).
+        let row = ui.max_rect().width().floor();
+        let half = ((row - PANE_GAP) / 2.0).floor();
+        let room = half - SMALL_W - arrow_w - 6.0;
+        if w <= half {
+            w = half;
+        } else if natural > 6.0 && 11.5 * room / (natural - 6.0) >= 9.5 {
+            size = 11.5 * room / (natural - 6.0);
+            w = half;
+        } else {
+            w = row.max(SMALL_W);
+        }
+    }
+    let text = pane.then(|| {
+        let room = (w - SMALL_W - arrow_w - 4.0).max(1.0);
+        let job = egui::text::LayoutJob {
+            wrap: egui::text::TextWrapping::truncate_at_width(room),
+            ..egui::text::LayoutJob::simple_singleline(label.replace('\n', " "), theme::font(size), t.text)
+        };
+        ui.fonts_mut(|f| f.layout_job(job))
+    });
     // As in `big_button_ex`, a split row is two targets and must not add a third named node.
     let (rect, resp) = ui.allocate_exact_size(vec2(w, SMALL_H), if enabled && !split { Sense::click() } else { Sense::hover() });
     if !name.is_empty() && !split {
@@ -244,12 +305,21 @@ fn small_button_painted(
             a.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, crate::i18n::fmt(tl!("{name} options"), &[("name", name)])));
         }
     }
-    if !small_surface(ui, main_rect, &main_resp, selected, &t)
+    // A split pane button is one face with a divider before its chevron.
+    let one_face = pane && split && {
+        let hovered = (main_resp.hovered() || arrow_resp.as_ref().is_some_and(Response::hovered)) && ui.is_enabled();
+        let pressed = main_resp.is_pointer_button_down_on() || arrow_resp.as_ref().is_some_and(Response::is_pointer_button_down_on);
+        surface(ui, rect, hovered, pressed, selected, &t)
+    };
+    if one_face {
+        painter
+            .line_segment([pos2(main_rect.right(), rect.top() + 5.0), pos2(main_rect.right(), rect.bottom() - 5.0)], Stroke::new(0.75, t.separator));
+    } else if !small_surface(ui, main_rect, &main_resp, selected, &t)
         && let Some(c) = bg(ui, &main_resp, selected, &t)
     {
         fill_button(&painter, main_rect, c, selected, &t);
     }
-    if let Some(a) = &arrow_resp {
+    if let Some(a) = arrow_resp.as_ref().filter(|_| !one_face) {
         let arrow_rect = Rect::from_min_max(pos2(rect.max.x - arrow_w, rect.min.y), rect.max);
         if !small_surface(ui, arrow_rect, a, false, &t)
             && let Some(c) = bg(ui, a, false, &t)
@@ -436,7 +506,7 @@ pub fn group_named<R>(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui) -> R) 
     krub_icons::pane_ui::section(ui, krub_icons::pane_ui::id(("pane_section", title)), crate::i18n::t(title), true, |ui| {
         out = Some(
             ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+                ui.spacing_mut().item_spacing = vec2(PANE_GAP, PANE_GAP);
                 add(ui)
             })
             .inner,
@@ -450,7 +520,7 @@ pub fn group_named<R>(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui) -> R) 
 pub fn group<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     if pane_mode() {
         let r = ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(2.0, 4.0);
+            ui.spacing_mut().item_spacing = vec2(PANE_GAP, PANE_GAP);
             add(ui)
         });
         ui.add_space(2.0);
@@ -458,8 +528,9 @@ pub fn group<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
         ui.add_space(2.0);
         return r.inner;
     }
-    let r = ui.horizontal_top(|ui| {
-        ui.spacing_mut().item_spacing = vec2(1.0, 1.0);
+    // On the one-line ribbon every control sits on the line's middle.
+    let r = ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing = vec2(2.0, 1.0);
         add(ui)
     });
     #[cfg(test)]
@@ -545,15 +616,23 @@ pub fn dropdown_closing(
     add_items: impl FnOnce(&mut Ui),
 ) -> Response {
     let t = Tokens::of(ui);
-    let (rect, resp) = ui.allocate_exact_size(vec2(width, 22.0), if enabled { Sense::click() } else { Sense::hover() });
+    // As tall as a button on the ribbon's line and in a side pane, so they share one middle line.
+    let h = if pane_mode() || crate::ribbon_layout::in_ribbon(ui) { SMALL_H } else { 22.0 };
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, h), if enabled { Sense::click() } else { Sense::hover() });
     let painter = ui.painter_at(rect);
-    painter.rect(
-        rect,
-        CornerRadius::same(4),
-        t.field_bg,
-        Stroke::new(1.0, if resp.hovered() { t.text_faint } else { t.border }),
-        egui::StrokeKind::Inside,
-    );
+    if h == SMALL_H {
+        // The buttons' outline beside it (KhianKrub's boxes on the ribbon and in panes).
+        let border = if resp.hovered() { t.text_faint } else { t.separator.gamma_multiply(0.72) };
+        crate::ribbon_layout::control_surface(&painter, rect, t.field_bg, border, t.text, false);
+    } else {
+        painter.rect(
+            rect,
+            CornerRadius::same(4),
+            t.field_bg,
+            Stroke::new(1.0, if resp.hovered() { t.text_faint } else { t.border }),
+            egui::StrokeKind::Inside,
+        );
+    }
     let clip = rect.shrink2(vec2(6.0, 0.0));
     painter.with_clip_rect(Rect::from_min_max(clip.min, pos2(clip.max.x - 12.0, clip.max.y))).text(
         pos2(rect.min.x + 6.0, rect.center().y),
@@ -758,7 +837,19 @@ pub fn spinner(ui: &mut Ui, id: &str, label: &str, value: f64, step: f64, suffix
     let mut out = None;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
-        let r = ui.add(egui::TextEdit::singleline(&mut text).desired_width(width).font(theme::font(12.0))).accessible_name(format!("{label} value"));
+        // On the ribbon's line and in a pane: KhianKrub's field, a button tall with a fine outline,
+        // its number on the line's middle.
+        let boxed = pane_mode() || crate::ribbon_layout::in_ribbon(ui);
+        let mut edit = egui::TextEdit::singleline(&mut text).desired_width(width).font(theme::font(12.0));
+        if boxed {
+            let frame = egui::Frame::NONE
+                .fill(t.field_bg)
+                .stroke(Stroke::new(1.0, t.border))
+                .corner_radius(CornerRadius::same(3))
+                .inner_margin(egui::Margin::symmetric(6, 0));
+            edit = edit.frame(frame).min_size(vec2(width, SMALL_H)).align(egui::Align2::LEFT_CENTER);
+        }
+        let r = ui.add(edit).accessible_name(format!("{label} value"));
         if r.has_focus() {
             ui.data_mut(|d| d.insert_temp(key, text.clone()));
         } else {
@@ -770,7 +861,7 @@ pub fn spinner(ui: &mut Ui, id: &str, label: &str, value: f64, step: f64, suffix
                 out = Some(v);
             }
         }
-        let (rect, _) = ui.allocate_exact_size(vec2(12.0, 22.0), Sense::hover());
+        let (rect, _) = ui.allocate_exact_size(vec2(if boxed { 14.0 } else { 12.0 }, if boxed { SMALL_H } else { 22.0 }), Sense::hover());
         let up = ui.interact(Rect::from_min_max(rect.min, pos2(rect.max.x, rect.center().y)), key.with("up"), Sense::click());
         up.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, crate::i18n::fmt(tl!("Increase {label}"), &[("label", label)])));
         let down = ui.interact(Rect::from_min_max(pos2(rect.min.x, rect.center().y), rect.max), key.with("dn"), Sense::click());
@@ -827,6 +918,19 @@ pub fn section(ui: &mut Ui, title: &str, open: bool) -> bool {
 pub fn drop_button(ui: &mut Ui, label: &str, size: egui::Vec2, enabled: bool) -> egui::Response {
     let label = crate::i18n::t(label);
     let t = Tokens::of(ui);
+    if !label.is_empty() && (pane_mode() || crate::ribbon_layout::in_ribbon(ui)) {
+        // KhianKrub's box on the ribbon and in panes: a button tall, a fine outline, the text and
+        // the chevron on its middle line (owner, 2026-12-06).
+        let (rect, r) = ui.allocate_exact_size(vec2(size.x, SMALL_H), if enabled { Sense::click() } else { Sense::hover() });
+        let border = if r.hovered() && enabled { t.text_faint } else { t.border };
+        crate::ribbon_layout::control_surface(ui.painter(), rect, t.field_bg, border, t.text, false);
+        let col = if enabled { t.text } else { t.text_faint };
+        let clip = Rect::from_min_max(rect.min, pos2(rect.max.x - 16.0, rect.max.y));
+        ui.painter().with_clip_rect(clip).text(pos2(rect.min.x + 6.0, rect.center().y), Align2::LEFT_CENTER, label, theme::font(12.0), col);
+        chevron(ui.painter(), pos2(rect.max.x - 8.0, rect.center().y), 3.0, if enabled { t.text_dim } else { t.text_faint });
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
+        return r.on_hover_text(label);
+    }
     let r = ui
         .add_enabled(enabled, egui::Button::new(if label.is_empty() { String::new() } else { format!("{label}   ") }).min_size(size))
         .on_hover_text(if label.is_empty() { "Options" } else { label });

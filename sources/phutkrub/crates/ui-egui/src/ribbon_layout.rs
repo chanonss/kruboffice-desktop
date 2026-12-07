@@ -3,9 +3,16 @@
 
 use egui::{Ui, vec2};
 
-/// Two rows of small buttons, or one large button as tall as both (owner's two-size ribbon,
-/// 2026-11-13, as in KhianKrub).
-pub const CONTENT_H: f32 = krub_icons::chrome::CONTENT_H;
+/// The one-line ribbon (owner, 2026-12-06, as in KhianKrub and KhitKrub): one row of small
+/// buttons. Groups that had two rows draw them side by side ([`column`]), large buttons draw small.
+pub const CONTENT_H: f32 = 32.0;
+/// Space above and below the ribbon's line.
+pub const RIBBON_PAD: f32 = 5.0;
+/// The ribbon under the tab strip: one line and its padding.
+pub const RIBBON_H: f32 = CONTENT_H + 2.0 * RIBBON_PAD;
+/// A large button outside the ribbon line (two rows of small buttons, or one large button as tall
+/// as both: the former two-size ribbon of 2026-11-13).
+pub const BIG_H: f32 = krub_icons::chrome::CONTENT_H;
 pub const CONTENT_MARGIN: f32 = 8.0;
 pub const BIG_MIN_W: f32 = 44.0;
 /// Small buttons: icon only (the name is the tooltip), 28 × 28.
@@ -20,19 +27,34 @@ pub const LABEL_PITCH: f32 = 13.0;
 pub const LABEL_LINE_H: f32 = 14.0;
 pub const ROW_GAP: f32 = 4.0;
 
-const _: () = assert!(2.0 * SMALL_H + ROW_GAP <= CONTENT_H);
-const _: () = assert!(BIG_LABEL_Y + LABEL_PITCH + LABEL_LINE_H <= CONTENT_H);
+const _: () = assert!(SMALL_H <= CONTENT_H);
+const _: () = assert!(2.0 * SMALL_H + ROW_GAP <= BIG_H);
+const _: () = assert!(BIG_LABEL_Y + LABEL_PITCH + LABEL_LINE_H <= BIG_H);
 const _: () = assert!(BIG_ICON_Y + BIG_ICON / 2.0 <= BIG_LABEL_Y);
 
 /// Center a column inside the ribbon body, using its measured height from the
 /// preceding pass. Nested rows keep their ordinary layout. A changed measurement
 /// discards the pass so a stale offset is never presented as the final frame.
 pub fn column<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    if on_line(ui) {
+        // The one-line ribbon: the column's rows stand side by side.
+        return ui
+            .horizontal(|ui| {
+                ui.spacing_mut().item_spacing = vec2(2.0, 0.0);
+                add(ui)
+            })
+            .inner;
+    }
+    if crate::widgets::pane_mode() {
+        // In a side pane the column's buttons join the group's wrapping row, so every button
+        // falls into the pane's grid, two to a row (owner, 2026-12-06).
+        return add(ui);
+    }
     let id = ui.next_auto_id().with("ribbon_column_height");
     // Centred in the ribbon's row only; in a side pane the columns just wrap.
-    let center = !crate::widgets::pane_mode() && ui.layout().is_horizontal() && ui.available_height() >= CONTENT_H - 0.5;
+    let center = !crate::widgets::pane_mode() && ui.layout().is_horizontal() && ui.available_height() >= BIG_H - 0.5;
     let last: Option<f32> = ui.data(|data| data.get_temp(id));
-    let pad = if center { last.map_or(0.0, |height| ((CONTENT_H - height) / 2.0).max(0.0).floor()) } else { 0.0 };
+    let pad = if center { last.map_or(0.0, |height| ((BIG_H - height) / 2.0).max(0.0).floor()) } else { 0.0 };
     let inner = ui.vertical(|ui| {
         ui.spacing_mut().item_spacing = vec2(1.0, 0.0);
         ui.add_space(pad);
@@ -48,7 +70,7 @@ pub fn column<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
 
 /// Number badges take up the same horizontal space in each editor.
 pub const TAB_BADGE_SPACE: f32 = 21.0;
-const TAB_GAP: f32 = 2.0;
+const TAB_GAP: f32 = 4.0;
 const OVERFLOW_WIDTH: f32 = 24.0;
 
 /// Centre the visible tabs in the window (or start them at `left`), clamped between File and the action buttons.
@@ -72,7 +94,8 @@ pub fn tab_slots(strip: egui::Rect, left: f32, right: f32, tabs: &[(f32, u8)], c
             }
         }
     }
-    let occupied = width.max(0.0) + menu_width;
+    // Each tab counts the gap after it: the last one's only when the » menu follows.
+    let occupied = if menu_width > 0.0 { width.max(0.0) + menu_width } else { (width - TAB_GAP).max(0.0) };
     // Centred by default; off (Options › General) the tabs start at the left, right after File.
     let mut x = if centered { (strip.center().x - occupied / 2.0).clamp(left, (right - occupied).max(left)) } else { left };
     let slots = tabs
@@ -116,6 +139,20 @@ pub const RIBBON_COMMANDS: &str = "krub_ribbon_commands";
 
 pub fn in_ribbon(ui: &Ui) -> bool {
     ui.stack().iter().any(|node| node.tags().contains(RIBBON_COMMANDS))
+}
+
+/// The gap between a column's rows (none in a side pane, where they flow in the pane's grid,
+/// and no zero-width space that would still take the row's spacing).
+pub fn row_gap(ui: &mut Ui) {
+    let gap = ROW_GAP - ui.spacing().item_spacing.y;
+    if gap > 0.0 && !crate::widgets::pane_mode() {
+        ui.add_space(gap);
+    }
+}
+
+/// Whether `ui` draws on the ribbon's one line (not in a side pane, where the same controls wrap).
+pub fn on_line(ui: &Ui) -> bool {
+    !crate::widgets::pane_mode() && in_ribbon(ui)
 }
 
 pub fn control_surface(p: &egui::Painter, rect: egui::Rect, fill: egui::Color32, border: egui::Color32, ink: egui::Color32, pressed: bool) {
@@ -176,8 +213,8 @@ mod tests {
         // The two-size ribbon has two rows at most (owner, 2026-11-13).
         for count in [2] {
             let ctx = Context::default();
-            let _ = measure(&ctx, count, CONTENT_H);
-            let (large, rows) = measure(&ctx, count, CONTENT_H);
+            let _ = measure(&ctx, count, BIG_H);
+            let (large, rows) = measure(&ctx, count, BIG_H);
             let bounds = rows.iter().copied().fold(Rect::NOTHING, Rect::union);
             assert!((bounds.center().y - large.center().y).abs() <= 0.5);
             assert!(bounds.top() >= large.top() && bounds.bottom() <= large.bottom());
@@ -191,9 +228,9 @@ mod tests {
     #[test]
     fn a_changed_column_height_is_recentered() {
         let ctx = Context::default();
-        let _ = measure(&ctx, 3, CONTENT_H);
-        let _ = measure(&ctx, 2, CONTENT_H);
-        let (large, rows) = measure(&ctx, 2, CONTENT_H);
+        let _ = measure(&ctx, 3, BIG_H);
+        let _ = measure(&ctx, 2, BIG_H);
+        let (large, rows) = measure(&ctx, 2, BIG_H);
         let bounds = rows.iter().copied().fold(Rect::NOTHING, Rect::union);
         assert!((bounds.center().y - large.center().y).abs() <= 0.5);
     }

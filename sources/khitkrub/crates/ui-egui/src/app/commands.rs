@@ -7,6 +7,14 @@ impl SheetApp {
     /// Runs an engine command (or a UI command) and handles UI requests it makes.
     pub fn run(&mut self, id: &str, params: Json) -> Result<Json, String> {
         let r = self.run_command(id, params);
+        // Page setup, preview and printing turn on Normal view's page breaks for the workbook.
+        let page_setup = id.starts_with("pageLayout.") && !id.starts_with("pageLayout.theme") && id != "pageLayout.background";
+        if r.is_ok()
+            && (page_setup || matches!(id, "file.print" | "file.printPreview" | "file.exportPdf"))
+            && let Some(d) = self.session.active()
+        {
+            self.grid.page_breaks_on.insert(d.uid);
+        }
         // This copy leaves the system clipboard alone: note what it holds, so Paste can tell
         // that GridCraft's copy is newer while that text is still there.
         if matches!(id, "edit.copy" | "edit.cut") && r.is_ok() {
@@ -41,6 +49,8 @@ impl SheetApp {
         // The desktop finds the Thai faces a PDF embeds the first time one is made.
         if matches!(id, "file.exportPdf" | "file.print" | "file.printPreview") {
             crate::theme::prepare_pdf_faces();
+            // And the installed fonts the workbooks use, so a cell in Tahoma prints in Tahoma.
+            crate::theme::register_pdf_families(&self.used_fonts());
         }
         if matches!(id, "file.save" | "file.saveAs" | "file.saveBytes") {
             self.store_view_state();
@@ -278,6 +288,19 @@ impl SheetApp {
                 self.ui.autocomplete = p.get("on").and_then(Json::as_bool).unwrap_or(!self.ui.autocomplete);
                 Ok(json!({"on": self.ui.autocomplete}))
             }
+            "options.saveFolder" => {
+                // `{"folder": "/path"}` or `{"folder": "auto"}` (the folder last used).
+                let folder = match p.get("folder").and_then(Json::as_str).map(str::trim) {
+                    None => return Some(Err("missing `folder` (a folder path, or \"auto\")".into())),
+                    Some(f) if f.is_empty() || f.eq_ignore_ascii_case("auto") => None,
+                    Some(f) => match check_folder(f) {
+                        Ok(f) => Some(f),
+                        Err(e) => return Some(Err(e)),
+                    },
+                };
+                self.ui.save_folder = folder;
+                Ok(json!({"folder": self.ui.save_folder}))
+            }
             "options.highlightActiveRow" => {
                 self.ui.highlight_active_row = p.get("on").and_then(Json::as_bool).unwrap_or(!self.ui.highlight_active_row);
                 Ok(json!({"on": self.ui.highlight_active_row}))
@@ -463,7 +486,7 @@ impl SheetApp {
             "saveAs" => {
                 let suggested = self.session.active().map(|d| d.display_title()).unwrap_or_else(|| "Book1".into());
                 if let Some(pick) = &self.services.pick_save {
-                    if let Some(path) = pick(&suggested) {
+                    if let Some(path) = pick(&self.save_suggestion(&suggested)) {
                         let path = if std::path::Path::new(&path).extension().is_none() { format!("{path}.xlsx") } else { path };
                         self.run_or_alert("file.save", json!({"path": path}));
                     }
@@ -532,4 +555,23 @@ fn draft_color(params: &Json) -> Option<gridcraft_engine::model::Color> {
         }
         _ => None,
     }
+}
+
+/// A folder setting's path: an existing folder, given in full or starting with `~/` (SAVEDIR.2).
+fn check_folder(f: &str) -> Result<String, String> {
+    if f.chars().count() > 4096 || f.chars().any(char::is_control) {
+        return Err("`folder` isn't a folder path".into());
+    }
+    let home = std::env::var_os("HOME").filter(|h| !h.is_empty()).map(std::path::PathBuf::from);
+    let path = match (f.strip_prefix("~/"), home) {
+        (Some(rest), Some(h)) => h.join(rest),
+        _ => std::path::PathBuf::from(f),
+    };
+    if !path.is_absolute() {
+        return Err(format!("{f:?} isn't a full path"));
+    }
+    if !path.is_dir() {
+        return Err(format!("no folder at {}", path.display()));
+    }
+    Ok(path.to_string_lossy().into_owned())
 }

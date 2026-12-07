@@ -68,7 +68,9 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("edit.paste", "Paste", "Home › Clipboard", paste).key("Mod+V / Shift+Insert").params(r#"{"text"?: string, "html"?: string, "rtf"?: string}"#),
         CommandSpec::new("edit.pasteText", "Paste: Keep Text Only", "Home › Clipboard › Paste", paste_text)
             .params(r#"{"text"?: string}"#)
-            .key("Mod+Shift+Alt+V"),
+            // Ctrl+Shift+V keeps text only, as in Google Docs (owner, 2026-12-04, after a user asked
+            // for it); Paste Formatting moved to Ctrl+Alt+Shift+V.
+            .key("Mod+Shift+V"),
         CommandSpec::new("edit.pasteMerge", "Paste: Merge Formatting", "Home › Clipboard › Paste", paste_merge)
             .params(r#"{"text"?: string, "html"?: string, "rtf"?: string}"#),
         CommandSpec::new("edit.clipboardPane", "Clipboard Pane", "Home › Clipboard", |s, v| {
@@ -154,7 +156,7 @@ pub fn specs() -> Vec<CommandSpec> {
         })
         .key("Mod+Shift+C")
         .pure(),
-        CommandSpec::new("edit.pasteFormat", "Paste Formatting", "Home › Clipboard", paste_format).key("Mod+Shift+V"),
+        CommandSpec::new("edit.pasteFormat", "Paste Formatting", "Home › Clipboard", paste_format).key("Mod+Shift+Alt+V"),
     ]
 }
 
@@ -306,7 +308,7 @@ fn paste(s: &mut Session, v: &Value) -> CmdResult {
     let frag = super::paste::paste_fragment(s, v)?;
     if !super::table::paste_cells(s, &frag)? {
         super::column::clear_block(s)?;
-        super::paste::insert(s, frag)?;
+        super::paste::insert_pasted(s, frag)?;
     }
     sel_result(s)
 }
@@ -317,7 +319,7 @@ fn paste_merge(s: &mut Session, v: &Value) -> CmdResult {
     super::paste::merge_formatting(s, &mut frag);
     if !super::table::paste_cells(s, &frag)? {
         super::column::clear_block(s)?;
-        super::paste::insert(s, frag)?;
+        super::paste::insert_pasted(s, frag)?;
     }
     sel_result(s)
 }

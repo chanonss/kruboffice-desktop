@@ -99,6 +99,10 @@ fn main() {
     // Catalog the installed fonts first (the app scans in the background from its first frame), so
     // the workbook's fonts are drawn in their own faces, not a substitute.
     let _ = gridcraft_ui_egui::fonts::catalog();
+    // The web's interface faces, for a Thai snapshot: `SNAPSHOT_SARABUN=<Sarabun-Regular.ttf>`.
+    if let Some(bytes) = std::env::var_os("SNAPSHOT_SARABUN").and_then(|p| std::fs::read(p).ok()) {
+        gridcraft_ui_egui::theme::set_host_faces(vec![(gridcraft_ui_egui::theme::HostFace::Sarabun, bytes)]);
+    }
     let mut session = Session::new();
     if let Some(p) = &input {
         session.execute("file.open", json!({"path": p})).expect("open");
@@ -113,6 +117,7 @@ fn main() {
             eprintln!("{id}: {e}");
         }
     }
+    let pane_page = pane.clone();
     let mut harness =
         egui_kittest::Harness::builder().with_size(egui::vec2(size.0, size.1)).with_pixels_per_point(scale).with_max_steps(12).wgpu().build_ui_state(
             move |ui, app: &mut SheetApp| {
@@ -131,7 +136,7 @@ fn main() {
                 if let Some(t) = tab {
                     app.ui.ribbon_tab = t;
                 }
-                app.grid.pane = pane;
+                app.grid.pane = pane.as_deref().map(|p| p.split_once('/').map_or(p, |(id, _)| id).to_string());
                 app.select_object_id(chart);
                 if let Some(d) = &dialog {
                     let (name, p) =
@@ -154,6 +159,10 @@ fn main() {
         if let Err(e) = harness.state_mut().run(&id, p) {
             eprintln!("{id}: {e}");
         }
+    }
+    // `--pane fmtCells/Border`: the Format Cells pane at that page.
+    if let Some((_, page)) = pane_page.as_deref().and_then(|p| p.split_once('/')) {
+        harness.ctx.data_mut(|d| d.insert_temp(egui::Id::unique("format_cells_pane_page"), page.to_string()));
     }
     harness.run_steps(14);
     if let Some((key, range)) = refedit.as_deref().and_then(|r| r.split_once('=')) {

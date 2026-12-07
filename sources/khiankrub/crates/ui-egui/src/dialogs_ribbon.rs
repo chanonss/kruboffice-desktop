@@ -403,7 +403,7 @@ mod tests {
         let mine = tabs.iter().find(|t| t.name == "Mine").unwrap();
         assert_eq!(mine.groups[0].commands, ["format.italic"]);
         assert!(tabs.iter().any(|t| t.name == "Draw" && t.hidden));
-        assert_eq!(b.session.ribbon.qat(), ["file.save", "edit.undo", "edit.redo", "format.bold"]);
+        assert_eq!(b.session.ribbon.qat(), ["edit.undo", "edit.redo", "format.bold"]);
 
         let mut c = app();
         c.apply_prefs(serde_json::from_str(r#"{"ribbon": {"tabs": 3, "qat": ["gone.command", "edit.undo"]}}"#).unwrap());
@@ -481,6 +481,31 @@ mod tests {
         a.run("tools.customizeRibbon", json!({"qatAdd": "file.new"})).unwrap();
         assert!(a.session.ribbon.qat().contains(&"file.new"));
         a.run("tools.customizeRibbon", json!({"qatRemove": "file.new"})).unwrap();
-        assert_eq!(a.session.ribbon.qat(), ["file.save", "edit.undo", "edit.redo"]);
+        assert_eq!(a.session.ribbon.qat(), ["edit.undo", "edit.redo"], "Undo and Redo only by default (RIBBON.2)");
+    }
+
+    /// Owner, 2026-12-06: the dialog had once been too tall for the window (it scrolls from then
+    /// on) and kept the whole window's height, a large empty space under its buttons. A scrolling
+    /// dialog is no taller than its content, and it stops scrolling once its content fits.
+    #[test]
+    fn a_dialog_that_scrolled_leaves_no_empty_space_under_it() {
+        use egui_kittest::kittest::Queryable;
+        let mut a = app();
+        crate::dialogs_ribbon::open(&mut a, crate::dialogs_ribbon::Page::QuickAccess);
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1200.0, 820.0)).build_ui_state(
+            |ui, app: &mut WordApp| {
+                let ctx = ui.ctx().clone();
+                app.logic(&ctx);
+                app.ui(ui);
+            },
+            a,
+        );
+        let id = egui::Id::new(("dialog", "Customize Ribbon"));
+        h.ctx.data_mut(|d| d.insert_temp(id.with("too tall"), true));
+        h.run_steps(10);
+        let close = h.get_all_by_label("Close").map(|n| n.rect()).max_by(|a, b| a.min.y.total_cmp(&b.min.y)).expect("Close");
+        let window = h.ctx.memory(|m| m.area_rect(id)).expect("the dialog's window");
+        assert!(window.max.y - close.max.y < 60.0, "no empty space under the buttons: window {window:?}, Close {close:?}");
+        assert_eq!(h.ctx.data(|d| d.get_temp::<bool>(id.with("too tall"))), Some(false), "it fits now: no scrolling");
     }
 }

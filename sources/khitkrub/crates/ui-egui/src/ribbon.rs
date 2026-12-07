@@ -23,6 +23,7 @@ mod insert;
 mod page_layout;
 mod review;
 mod shortcuts;
+mod side_panels;
 mod title_bar;
 mod view;
 
@@ -39,6 +40,7 @@ use insert::{draw, insert};
 use page_layout::page_layout;
 use review::review;
 pub use shortcuts::shortcut;
+pub use side_panels::{FORMAT_PANE, SIDE_PANES, pane_icon, pane_title, show_pane};
 pub use title_bar::{MAC_CONTENT_LEFT, MAC_TITLE_BAR, TITLE_LEFT_PAD, title_bar, window_frame};
 /// Where the apps put the macOS traffic lights' centres (`krub_icons::chrome::MAC_LIGHTS_CENTRE_Y`).
 pub const MAC_LIGHTS_CENTRE_Y: f32 = krub_icons::chrome::MAC_LIGHTS_CENTRE_Y;
@@ -52,21 +54,8 @@ const _: () = assert!(TITLE_CONTROL_H < TITLE_BAR_H, "title-bar controls keep a 
 /// ribbon at its bottom edge.
 const TAB_STRIP_H: f32 = krub_icons::chrome::TAB_STRIP_H;
 
-/// The active tab: a tab with rounded top corners whose bottom corners curve outward into the ribbon
-/// below, so the tab and the ribbon read as one shape. `bottom` is the band's lower edge.
-fn active_tab_shape(painter: &egui::Painter, tab: Rect, bottom: f32, fill: Color32, band: Color32) {
-    const R: f32 = 8.0;
-    let body = Rect::from_min_max(tab.min, pos2(tab.max.x, bottom));
-    painter.rect_filled(body, CornerRadius { nw: R as u8, ne: R as u8, sw: 0, se: 0 }, fill);
-    for left in [true, false] {
-        let x = if left { tab.min.x - R } else { tab.max.x };
-        let flare = Rect::from_min_size(pos2(x, bottom - R), vec2(R, R));
-        let clipped = painter.with_clip_rect(flare);
-        clipped.rect_filled(flare, CornerRadius::ZERO, fill);
-        let centre = pos2(if left { flare.min.x } else { flare.max.x }, flare.min.y);
-        clipped.circle_filled(centre, R, band);
-    }
-}
+/// Height of a tab's pill on the strip (RIBBON.2, as in KhianKrub).
+const TAB_PILL_H: f32 = 24.0;
 
 /// Draws the ribbon tabs and the active tab's horizontally scrollable card, resetting an unavailable contextual tab to Home.
 pub fn show(app: &mut SheetApp, ui: &mut Ui) {
@@ -83,7 +72,7 @@ pub fn show(app: &mut SheetApp, ui: &mut Ui) {
     // As much room under the tabs' row as above it, so the row sits in the bar's middle; the
     // active tab reaches down through it into the ribbon.
     let foot = if window_bar { krub_icons::chrome::ONE_BAR_FOOT } else { 0.0 };
-    let h = if collapsed { bar_h } else { bar_h + krub_icons::chrome::RIBBON_H };
+    let h = if collapsed { bar_h } else { bar_h + crate::ribbon_layout::RIBBON_H };
     // A contextual tab exists only while its object is selected (Excel hides Table Design once the
     // cell leaves the table); a remembered one that is gone would draw an empty ribbon.
     if CONTEXTUAL_TABS.contains(&app.ui.ribbon_tab.as_str()) && !contextual_tabs(app).contains(&app.ui.ribbon_tab.as_str()) {
@@ -146,13 +135,17 @@ pub fn show(app: &mut SheetApp, ui: &mut Ui) {
             } else {
                 tabs_rect.left()
             };
-            // Save, Undo and Redo follow File (owner, 2026-11-18).
+            // The Quick Access Toolbar follows File (owner, 2026-11-18): Undo and Redo by default.
             let file_end = if window_bar {
-                let qat = Rect::from_min_size(pos2(file_end, tabs_rect.top()), vec2(title_bar::QUICK_ACCESS_W + 8.0, tabs_rect.height()));
-                ui.scope_builder(egui::UiBuilder::new().max_rect(qat).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
-                    title_bar::bar_quick_access(app, ui)
-                });
-                qat.right() + 4.0
+                let qat = Rect::from_min_size(pos2(file_end, tabs_rect.top()), vec2(title_bar::quick_access_width(app) + 8.0, tabs_rect.height()));
+                let drawn = ui
+                    .scope_builder(egui::UiBuilder::new().max_rect(qat).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
+                        title_bar::bar_quick_access(app, ui)
+                    })
+                    .response
+                    .rect;
+                // The tabs start after what the toolbar really drew, so they never overlap it.
+                qat.right().max(drawn.right()) + 4.0
             } else {
                 file_end
             };
@@ -172,7 +165,7 @@ pub fn show(app: &mut SheetApp, ui: &mut Ui) {
             let metrics: Vec<_> = tabs
                 .iter()
                 .map(|tab| {
-                    let width = ui.painter().layout_no_wrap(lang.tr(tab).to_string(), theme::ui_bold(13.5), b.text).size().x + 20.0;
+                    let width = ui.painter().layout_no_wrap(lang.tr(tab).to_string(), theme::ui_bold(13.5), b.text).size().x + 24.0;
                     let priority = if app.ui.ribbon_tab == *tab { 2 } else { u8::from(ctx_tabs.contains(tab)) };
                     (width + if show_numbers { crate::ribbon_layout::TAB_BADGE_SPACE } else { 0.0 }, priority)
                 })
@@ -184,16 +177,18 @@ pub fn show(app: &mut SheetApp, ui: &mut Ui) {
             for (index, (&tab, slot)) in tabs.iter().zip(&slots).enumerate() {
                 let Some(r) = *slot else { continue };
                 let active = app.ui.ribbon_tab == tab;
-                let joined = active && !collapsed;
                 let label = lang.tr(tab);
                 let resp = ui.interact(r, ui.scope_id().with(("pilot_tab", tab)), Sense::click());
                 resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, label));
-                if joined {
-                    active_tab_shape(ui.painter(), r, band_rect.bottom(), t.ribbon, t.band);
+                // Each tab is its own pill (RIBBON.2, owner 2026-12-06, as in KhianKrub): the
+                // active one filled in the ribbon's colour, the others clear until hovered.
+                let pill = Rect::from_center_size(r.center(), vec2(r.width(), TAB_PILL_H));
+                if active {
+                    ui.painter().rect_filled(pill, TAB_PILL_H / 2.0, t.ribbon);
                 } else if resp.hovered() {
-                    ui.painter().rect_filled(r.shrink2(vec2(2.0, 4.0)), 5.0, b.hover);
+                    ui.painter().rect_filled(pill, TAB_PILL_H / 2.0, b.hover);
                 }
-                let color = if joined {
+                let color = if active {
                     if t.dark { t.text } else { t.band_ink }
                 } else if ctx_tabs.contains(&tab) {
                     b.accent
@@ -209,9 +204,6 @@ pub fn show(app: &mut SheetApp, ui: &mut Ui) {
                     show_numbers.then_some((index + 1, t.band_ink)),
                     choosing.then_some(b.accent),
                 );
-                if active && !joined {
-                    ui.painter().rect_filled(Rect::from_center_size(pos2(r.center().x, r.bottom() - 3.0), vec2(24.0, 3.0)), 1.5, b.accent);
-                }
                 if resp.clicked() {
                     app.ui.ribbon_tab = tab.to_string();
                     app.ui.ribbon_collapsed = active && !collapsed;
@@ -260,9 +252,9 @@ pub fn show(app: &mut SheetApp, ui: &mut Ui) {
             let margin = crate::ribbon_layout::CONTENT_MARGIN;
             let card = Rect::from_min_size(
                 pos2(screen.left() + margin, band_rect.bottom()),
-                vec2((screen.width() - 2.0 * margin).max(0.0), krub_icons::chrome::RIBBON_H),
+                vec2((screen.width() - 2.0 * margin).max(0.0), crate::ribbon_layout::RIBBON_H),
             );
-            let inner = card.shrink2(vec2(0.0, krub_icons::chrome::RIBBON_PAD));
+            let inner = card.shrink2(vec2(0.0, crate::ribbon_layout::RIBBON_PAD));
             ui.scope_builder(
                 egui::UiBuilder::new().max_rect(inner).ui_stack_info(egui::UiStackInfo::default().with_tag(crate::ribbon_layout::RIBBON_COMMANDS)),
                 |ui| {
@@ -281,7 +273,17 @@ pub fn show(app: &mut SheetApp, ui: &mut Ui) {
                         area = area.horizontal_scroll_offset(x);
                     }
                     let scroll = area.show(ui, |ui| {
-                        let _row = ui.horizontal_top(|ui| {
+                        // One line, every control on its middle (owner, 2026-12-06: labels, boxes and
+                        // nested rows sat higher or lower than the buttons when the row was top-aligned).
+                        // One middle line for every control (owner, 2026-12-06: labels, boxes and some
+                        // buttons sat a few pixels higher or lower). egui centres a row's controls in
+                        // a row as tall as `interact_size.y` when it starts, and a taller control makes
+                        // the rest of that row taller (lower). So the line starts at its full height,
+                        // and every row inside it at a button's height, which nothing exceeds.
+                        let interact = ui.spacing().interact_size.y;
+                        ui.spacing_mut().interact_size.y = crate::widgets::CONTENT_H;
+                        let _row = ui.horizontal(|ui| {
+                            ui.spacing_mut().interact_size.y = crate::widgets::SMALL_H;
                             ui.set_min_height(crate::widgets::CONTENT_H);
                             ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
                             // Accent colours on the ribbon's icons (style A, owner 2026-11-25), as in
@@ -302,6 +304,7 @@ pub fn show(app: &mut SheetApp, ui: &mut Ui) {
                                 _ => home(app, ui),
                             });
                         });
+                        ui.spacing_mut().interact_size.y = interact;
                         // A group taller than the two rows makes the whole row taller.
                         #[cfg(test)]
                         if _row.response.rect.height() > crate::widgets::CONTENT_H + 0.5 {

@@ -114,12 +114,12 @@ fn options_cancel_undoes_every_editing_setting() {
 fn options_cancel_puts_the_appearance_and_scale_back() {
     let mut h = harness();
     let (dark_before, scale_before) = (dark(h.state()), h.state().ui.ui_scale);
-    open_options(&mut h, "general");
+    open_options(&mut h, "display");
 
-    pick(&mut h, "Interface theme:", "Dark");
+    pick(&mut h, "Interface theme", "Dark");
     assert!(dark(h.state()), "the appearance applies as it is chosen");
 
-    pick(&mut h, "Interface size:", "125%");
+    pick(&mut h, "Interface size", "125%");
     let scale_in_dialog = h.state().ui.ui_scale;
     assert!((scale_in_dialog - 1.25).abs() < 1e-3, "the size applies as it is chosen: {scale_in_dialog}");
 
@@ -158,10 +158,13 @@ fn the_save_category_embeds_fonts_in_the_presentation() {
         (d.embed_fonts, d.embed_all_characters)
     };
     assert_eq!(doc(&h), (false, false));
-    h.query_by_label("Embed fonts in the file").expect("the checkbox is there").click();
+    h.get_by_role_and_label(egui::accesskit::Role::CheckBox, "Embed fonts in the file").click();
     h.run_steps(2);
     assert_eq!(doc(&h), (true, false), "only the characters used, by default");
-    h.query_by_label("Embed all characters (best for editing by other people)").expect("the choice is there").click();
+    // The choice of characters folds under the row.
+    h.query_by_label("Embed fonts in the file: more settings").expect("the row folds open").click();
+    h.run_steps(2);
+    h.query_by_label("Embed only the characters used in the presentation").expect("the choice is there").click();
     h.run_steps(2);
     assert_eq!(doc(&h), (true, true));
     h.state_mut().run("edit.undo", json!({})).expect("undo");

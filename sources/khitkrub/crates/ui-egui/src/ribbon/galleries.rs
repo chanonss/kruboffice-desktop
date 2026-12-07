@@ -3,7 +3,11 @@ use super::{Align2, Cat, Rect, Sense, SheetApp, Stroke, StrokeKind, Tokens, Ui, 
 
 /// A gallery of table styles drawn as mini tables.
 pub(super) fn table_gallery(app: &mut SheetApp, ui: &mut Ui, cmd: &str) {
-    ui.set_width(430.0);
+    // In a side pane the gallery fits the pane's width; in its menu, seven to a row.
+    let per_row = if crate::widgets::pane_mode() { pane_columns(ui, 54.0) } else { 7 };
+    if !crate::widgets::pane_mode() {
+        ui.set_width(430.0);
+    }
     let Some(wb) = app.session.active().map(|d| d.wb.clone()) else { return };
     for (fam, n) in [("Light", 21u32), ("Medium", 28), ("Dark", 11)] {
         ui.label(egui::RichText::new(fam).strong());
@@ -19,7 +23,7 @@ pub(super) fn table_gallery(app: &mut SheetApp, ui: &mut Ui, cmd: &str) {
                     act(app, cmd, json!({"style": name}));
                     ui.close();
                 }
-                if i % 7 == 0 {
+                if (i as usize).is_multiple_of(per_row) {
                     ui.end_row();
                 }
             }
@@ -61,7 +65,10 @@ pub(super) fn paint_table_swatch(ui: &Ui, r: Rect, wb: &gridcraft_engine::model:
 
 pub(super) fn cell_style_gallery(app: &mut SheetApp, ui: &mut Ui) {
     let t = Tokens::get(ui.ctx());
-    ui.set_width(520.0);
+    let per_row = if crate::widgets::pane_mode() { pane_columns(ui, 82.0) } else { 6 };
+    if !crate::widgets::pane_mode() {
+        ui.set_width(520.0);
+    }
     let Some(wb) = app.session.active().map(|d| d.wb.clone()) else { return };
     let groups: &[(&str, &[&str])] = &[
         ("Good, Bad and Neutral", &["Normal", "Bad", "Good", "Neutral"]),
@@ -136,10 +143,15 @@ pub(super) fn cell_style_gallery(app: &mut SheetApp, ui: &mut Ui) {
                     act(app, "home.cellStyle", json!({"name": n}));
                     ui.close();
                 }
-                if (i + 1) % 6 == 0 {
+                if (i + 1).is_multiple_of(per_row) {
                     ui.end_row();
                 }
             }
         });
     }
+}
+
+/// How many swatches `width` wide fit across a side pane.
+fn pane_columns(ui: &Ui, width: f32) -> usize {
+    (((ui.available_width() + 4.0) / (width + 4.0)).floor() as usize).max(1)
 }

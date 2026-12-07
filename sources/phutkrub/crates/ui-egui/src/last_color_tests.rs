@@ -38,6 +38,9 @@ fn harness(tab: &str) -> (Harness<'static, SlideApp>, [ShapeId; 2]) {
     );
     if !in_pane {
         crate::panes::close_object_pane(&h.ctx, "shape");
+        // Home's Shape Fill and Shape Outline are in the Drawing side panel (owner, 2026-12-06).
+        let ctx = h.ctx.clone();
+        crate::ribbon::open_side_pane(h.state_mut(), &ctx, crate::ribbon::DRAWING_PANE, 0);
     }
     h.run_steps(3);
     (h, ids)

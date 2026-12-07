@@ -363,6 +363,24 @@ const FAMILY_CACHE_MAX: usize = 4096;
 /// Family names longer than this (bytes) are resolved but never remembered.
 const FAMILY_KEY_MAX: usize = 256;
 
+/// The face to draw `text` in as a single run (a watermark): `family`'s face when it has a glyph
+/// for every visible character, otherwise one face that covers them all (Thai "ลับ" in a Latin
+/// font is drawn in a Thai font, not as boxes), otherwise `family`'s face. At most 200 characters
+/// are looked at.
+pub fn face_for_text(family: &str, text: &str) -> FaceRef {
+    face_for_text_styled(family, text, false)
+}
+
+/// [`face_for_text`] in bold when `bold` (a bold face of the family or of the fallback).
+pub fn face_for_text_styled(family: &str, text: &str, bold: bool) -> FaceRef {
+    let face = resolve(family, bold, false).face;
+    let chars: Vec<char> = text.chars().filter(|c| !c.is_whitespace() && !c.is_control()).take(200).collect();
+    if chars.iter().all(|c| face.covers(*c)) {
+        return face;
+    }
+    FontDb::global().fallback_for_run(&chars, face.id(), bold, false).map(|f| FaceRef::of(&f)).unwrap_or(face)
+}
+
 /// Resolve `family` with bold/italic to a face (memoised until user fonts are added or removed,
 /// [`FontDb::generation`]).
 pub fn resolve(family: &str, bold: bool, italic: bool) -> Resolved {

@@ -3,9 +3,11 @@ use serde_json::json;
 
 use super::*;
 
+/// A session with a blank workbook at the base font size (11 pt, 20 px rows), which these page
+/// counts and positions were measured with; new workbooks start at 16 pt.
 fn s() -> Session {
     let mut s = Session::new();
-    s.new_workbook();
+    s.add_document(crate::DocState::new(gridcraft_model::Workbook::new(), None, "Book1".into(), crate::Trust::Local));
     s
 }
 fn pdf_of(s: &mut Session, p: Json) -> (Vec<u8>, u64) {

@@ -557,3 +557,154 @@ fn a_rule_with_an_unknown_type_operator_or_error_style_is_refused() {
     assert_eq!(sh.validations.len(), 3);
     assert!(check_validation(&s.doc().unwrap().wb, 0, CellRef::parse("A2").unwrap(), "0").is_some());
 }
+
+fn dropdown_items(s: &Session, cell: &str) -> Vec<String> {
+    let wb = &s.doc().unwrap().wb;
+    let at = CellRef::parse(cell).unwrap();
+    let dv = wb.active().unwrap().validations.iter().find(|d| d.ranges.iter().any(|r| r.contains(at))).unwrap().clone();
+    list_items(wb, 0, at, &dv)
+}
+
+#[test]
+fn dropdown_with_typed_entries_or_a_range() {
+    let mut s = Session::new();
+    s.new_workbook();
+    s.execute("data.dropdown", json!({"range": "A1:A3", "items": ["แดง", " เขียว ", "", "ฟ้า"]})).unwrap();
+    assert_eq!(dropdown_items(&s, "A2"), ["แดง", "เขียว", "ฟ้า"]);
+    assert!(check_validation(&s.doc().unwrap().wb, 0, CellRef::parse("A1").unwrap(), "ม่วง").is_some());
+    // Typed entries can't hold a comma, nor be empty.
+    assert!(s.execute("data.dropdown", json!({"range": "B1", "items": ["a,b"]})).is_err());
+    assert!(s.execute("data.dropdown", json!({"range": "B1", "items": []})).is_err());
+
+    s.execute("range.setValues", json!({"range": "D1:D3", "values": [["x"], ["y"], ["x"]]})).unwrap();
+    s.execute("data.dropdown", json!({"range": "B1:B2", "source": "D1:D3", "unique": true})).unwrap();
+    assert_eq!(dropdown_items(&s, "B2"), ["x", "y"]);
+    let settings = dropdown_settings(&s.doc().unwrap().wb, 0, CellRef::parse("B1").unwrap());
+    assert_eq!(settings["source"], json!("$D$1:$D$3"));
+    assert_eq!(settings["unique"], json!(true));
+    // Not strict: other values pass after a note.
+    s.execute("data.dropdown", json!({"range": "C1", "items": ["a"], "strict": false})).unwrap();
+    let dv = s.doc().unwrap().wb.active().unwrap().validations.iter().find(|d| d.ranges[0].a1() == "C1").unwrap().clone();
+    assert_eq!(dv.error_style, gridcraft_model::ErrorStyle::Information);
+    // Clear removes the list rules only.
+    s.execute("data.dropdown", json!({"range": "A1:C3", "clear": true})).unwrap();
+    assert!(s.doc().unwrap().wb.active().unwrap().validations.is_empty());
+}
+
+#[test]
+fn dropdown_without_a_source_opens_the_dialog_and_bad_params_are_errors() {
+    let mut s = Session::new();
+    s.new_workbook();
+    s.execute("data.dropdown", json!({"range": "A1"})).unwrap();
+    assert!(s.doc().unwrap().wb.active().unwrap().validations.is_empty());
+    for bad in [
+        json!({"range": "A1", "source": "not a range"}),
+        json!({"range": "A1", "depends": {"table": "D1:E5"}}),
+        json!({"range": "A1", "depends": {"parent": "B1:B2", "table": "D1:E5"}}),
+        json!({"range": "A1", "depends": {"parent": "B1", "table": "D1:D5"}}),
+        json!({"range": "A1", "depends": {"parent": "B1", "table": "D1:E5", "showColumn": 5}}),
+    ] {
+        assert!(s.execute("data.dropdown", bad.clone()).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn no_repeat_dropdown_leaves_out_entries_chosen_in_other_cells() {
+    let mut s = Session::new();
+    s.new_workbook();
+    s.execute("data.dropdown", json!({"range": "A1:A4", "items": ["ก", "ข", "ค"], "noRepeat": true})).unwrap();
+    s.execute("cell.set", json!({"cell": "A1", "input": "ก"})).unwrap();
+    s.execute("cell.set", json!({"cell": "A3", "input": "ค"})).unwrap();
+    assert_eq!(dropdown_items(&s, "A2"), ["ข"]);
+    // The cell's own value stays in its list.
+    assert_eq!(dropdown_items(&s, "A1"), ["ก", "ข"]);
+    let wb = &s.doc().unwrap().wb;
+    let dv = wb.active().unwrap().validations[0].clone();
+    assert_eq!(list_info(wb, 0, CellRef::parse("A4").unwrap(), &dv), ListInfo { items: vec!["ข".into()], total: 3, used: 2 });
+    let (_, msg) = check_validation(wb, 0, CellRef::parse("A2").unwrap(), "ก").unwrap();
+    assert!(msg.contains("already chosen"), "{msg}");
+    assert!(check_validation(wb, 0, CellRef::parse("A2").unwrap(), "ข").is_none());
+}
+
+fn province_book() -> Session {
+    let mut s = Session::new();
+    s.new_workbook();
+    // An unsorted table with a header row: province, district.
+    s.execute(
+        "range.setValues",
+        json!({"range": "F1:G6", "values": [["จังหวัด", "อำเภอ"], ["เชียงใหม่", "แม่ริม"], ["ลำปาง", "เกาะคา"], ["เชียงใหม่", "สันทราย"], ["ลำปาง", "เถิน"], ["เชียงใหม่", "แม่ริม"]]}),
+    )
+    .unwrap();
+    s.execute("data.dropdown", json!({"range": "A2:A5", "source": "F2:F6", "unique": true})).unwrap();
+    s.execute(
+        "data.dropdown",
+        json!({"range": "B2:B5", "depends": {"parent": "A2", "table": "F1:G6", "matchColumn": 0, "showColumn": 1, "header": true}}),
+    )
+    .unwrap();
+    s
+}
+
+#[test]
+fn dependent_dropdown_lists_the_rows_of_the_chosen_province() {
+    let mut s = province_book();
+    assert_eq!(dropdown_items(&s, "A2"), ["เชียงใหม่", "ลำปาง"]);
+    assert!(dropdown_items(&s, "B2").is_empty(), "nothing chosen yet");
+    s.execute("cell.set", json!({"cell": "A2", "input": "เชียงใหม่"})).unwrap();
+    s.execute("cell.set", json!({"cell": "A3", "input": "ลำปาง"})).unwrap();
+    assert_eq!(dropdown_items(&s, "B2"), ["แม่ริม", "สันทราย"]);
+    assert_eq!(dropdown_items(&s, "B3"), ["เกาะคา", "เถิน"]);
+    let wb = &s.doc().unwrap().wb;
+    assert!(check_validation(wb, 0, CellRef::parse("B3").unwrap(), "แม่ริม").is_some());
+    assert!(check_validation(wb, 0, CellRef::parse("B3").unwrap(), "เถิน").is_none());
+    // The file keeps a formula Excel can show.
+    let dv = wb.active().unwrap().validations.iter().find(|d| d.list.depends.is_some()).unwrap();
+    assert!(dv.f1.starts_with("=OFFSET(INDEX($G$2:$G$6,MATCH(A2,$F$2:$F$6,0))"), "{}", dv.f1);
+    let settings = dropdown_settings(wb, 0, CellRef::parse("B4").unwrap());
+    assert_eq!(settings["depends"]["parent"], json!("A2"));
+    assert_eq!(settings["depends"]["header"], json!(true));
+    assert_eq!(table_columns(wb, 0, "$F$1:$G$6", true), ["F · จังหวัด", "G · อำเภอ"]);
+}
+
+#[test]
+fn changing_the_province_clears_a_district_that_no_longer_fits() {
+    let mut s = province_book();
+    s.execute("cell.set", json!({"cell": "A2", "input": "เชียงใหม่"})).unwrap();
+    s.execute("cell.set", json!({"cell": "B2", "input": "สันทราย"})).unwrap();
+    s.execute("cell.set", json!({"cell": "A3", "input": "ลำปาง"})).unwrap();
+    s.execute("cell.set", json!({"cell": "B3", "input": "เถิน"})).unwrap();
+    let value = |s: &Session, c: &str| s.doc().unwrap().wb.active().unwrap().value(CellRef::parse(c).unwrap()).display();
+    s.execute("cell.set", json!({"cell": "A2", "input": "ลำปาง"})).unwrap();
+    assert_eq!(value(&s, "B2"), "", "สันทราย is not in ลำปาง");
+    assert_eq!(value(&s, "B3"), "เถิน", "the other row is left alone");
+    s.execute("edit.undo", json!({})).unwrap();
+    assert_eq!(value(&s, "B2"), "สันทราย", "one undo brings both back");
+    assert_eq!(value(&s, "A2"), "เชียงใหม่");
+}
+
+#[test]
+fn dropdown_options_survive_a_save_and_reopen() {
+    let s = province_book();
+    let mut s = s;
+    s.execute("data.dropdown", json!({"range": "C2:C5", "items": ["1", "2"], "noRepeat": true})).unwrap();
+    let wb = s.doc().unwrap().wb.clone();
+    let (reopened, _) = gridcraft_xlsx::read_xlsx(&gridcraft_xlsx::write_xlsx(&wb).unwrap()).unwrap();
+    let opts = |wb: &Workbook| {
+        let mut v: Vec<(String, gridcraft_model::ListOptions)> =
+            wb.active().unwrap().validations.iter().map(|d| (d.ranges[0].a1(), d.list.clone())).collect();
+        v.sort_by(|a, b| a.0.cmp(&b.0));
+        v
+    };
+    assert_eq!(opts(&reopened), opts(&wb));
+    assert!(opts(&wb).iter().any(|(_, o)| o.depends.is_some()));
+}
+
+#[test]
+fn copying_a_dependent_dropdown_moves_the_cell_it_follows() {
+    let mut s = province_book();
+    s.execute("selection.set", json!({"range": "A2:B2"})).unwrap();
+    s.execute("edit.copy", json!({})).unwrap();
+    s.execute("selection.set", json!({"range": "A10"})).unwrap();
+    s.execute("edit.paste", json!({})).unwrap();
+    s.execute("cell.set", json!({"cell": "A10", "input": "ลำปาง"})).unwrap();
+    assert_eq!(dropdown_items(&s, "B10"), ["เกาะคา", "เถิน"]);
+}

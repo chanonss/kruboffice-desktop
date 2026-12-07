@@ -395,6 +395,12 @@ impl Workbook {
     pub fn active(&self) -> Option<&Sheet> {
         self.sheet(self.active_sheet())
     }
+    /// A new empty sheet whose rows fit the Normal style's font, as Excel sizes a new sheet's rows.
+    pub fn new_sheet(&self, name: impl Into<String>) -> crate::Sheet {
+        let mut sh = crate::Sheet::new(name);
+        sh.default_row_height = crate::row_height_for_font_size(self.styles.get(crate::StyleId::DEFAULT).font.size);
+        sh
+    }
     /// A fresh sheet name `SheetN` not in use.
     pub fn next_sheet_name(&self) -> String {
         (1..).map(|n| format!("Sheet{n}")).find(|n| self.sheet_index(n).is_none()).unwrap_or_else(|| "Sheet".into())

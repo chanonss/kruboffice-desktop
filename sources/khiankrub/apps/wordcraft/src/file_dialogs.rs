@@ -56,9 +56,15 @@ impl Launcher {
             // Built here, on the UI thread: macOS shows the panel as a sheet on the window now.
             let dialog = rfd::AsyncFileDialog::new().set_parent(parent);
             let picking: Picking = match req {
+                FileDialogRequest::Open { purpose } if purpose == "folder" => Box::pin(dialog.pick_folder()),
                 FileDialogRequest::Open { purpose } => Box::pin(open_filters(dialog, &purpose).pick_file()),
-                FileDialogRequest::Save { name } => {
+                FileDialogRequest::Save { name, dir } => {
                     let mut dialog = dialog.set_file_name(name.clone());
+                    // Open in the document's folder (or the last one used) rather than wherever
+                    // the system last saved for the app.
+                    if let Some(dir) = dir {
+                        dialog = dialog.set_directory(dir);
+                    }
                     for (label, exts) in save_filters(&name) {
                         dialog = dialog.add_filter(label, &exts);
                     }

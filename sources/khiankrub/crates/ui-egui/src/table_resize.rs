@@ -302,6 +302,8 @@ pub(crate) mod tests {
     /// The same, each step `dt` seconds apart (short enough for a double-click: 1/60).
     pub(crate) fn table_window_stepping(dt: f32) -> H {
         let mut a = WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::new()), Default::default());
+        // Rulers start hidden (RULER.1); these tests use their table markers.
+        a.run("view.ruler", json!({"value": true})).unwrap();
         a.run("insert.table", json!({"rows": 2, "cols": 3})).unwrap();
         a.run("text.insert", json!({"text": "Product"})).unwrap();
         a.run("select.text", json!({"text": "Product"})).unwrap();

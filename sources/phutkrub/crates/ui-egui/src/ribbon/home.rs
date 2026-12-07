@@ -1,5 +1,4 @@
-use super::arrange::arrange_menu;
-use super::galleries::{cref_param, effects_menu, outline_menu, quick_styles, shapes_gallery, smartart_gallery};
+use super::galleries::{cref_param, shapes_gallery};
 use super::{
     Color32, CornerRadius, Icon, Rect, Sense, SlideApp, Stroke, Tokens, Ui, Value, big, big_button, big_button_ex, color_split, dropdown, enabled,
     fmt_state, group, icon_toggle, json, pos2, rows, run, scheme, small, small_button, small_button_ex, small_button_named, toggle, vec2, widgets,
@@ -34,7 +33,7 @@ fn clipboard_group(app: &mut SlideApp, ui: &mut Ui) {
                 small(app, ui, Icon::Cut, tl!("Cut"), "edit.cut", json!({}));
                 small(app, ui, Icon::Copy, tl!("Copy"), "edit.copy", json!({}));
             });
-            ui.add_space((crate::ribbon_layout::ROW_GAP - ui.spacing().item_spacing.y).max(0.0));
+            crate::ribbon_layout::row_gap(ui);
             ui.horizontal(|ui| {
                 let on = app.session.painter.is_some();
                 let en = enabled(app, "format.painter");
@@ -60,11 +59,16 @@ pub(super) fn layout_menu(app: &mut SlideApp, ui: &mut Ui, cmd: &str) {
         .active()
         .and_then(|d| d.doc.masters.first().map(|m| m.layouts.iter().map(|l| (l.name.clone(), l.id)).collect()))
         .unwrap_or_default();
+    // Four to a row in the menu; in a side pane, two across its width.
+    let pane = widgets::pane_mode();
+    let per_row = if pane { 2 } else { 4 };
+    let tw = if pane { ((ui.available_width() - 6.0) / 2.0).floor().max(60.0) } else { 96.0 };
+    let th = (tw * 54.0 / 96.0).round();
     egui::Grid::new(("layouts", cmd)).spacing(vec2(6.0, 6.0)).show(ui, |ui| {
         for (k, (name, id)) in layouts.iter().enumerate() {
             let idx = app.session.active().and_then(|d| d.doc.masters.first().and_then(|m| m.layouts.iter().position(|l| l.id == *id)));
             let resp = ui.vertical(|ui| {
-                let (rect, resp) = ui.allocate_exact_size(vec2(96.0, 54.0), Sense::click());
+                let (rect, resp) = ui.allocate_exact_size(vec2(tw, th), Sense::click());
                 if let (Some(d), Some(li)) = (app.session.active(), idx) {
                     let img = deckcraft_render::render_layout(
                         &d.doc,
@@ -88,14 +92,14 @@ pub(super) fn layout_menu(app: &mut SlideApp, ui: &mut Ui, cmd: &str) {
                     Stroke::new(if resp.hovered() { 2.0 } else { 1.0 }, if resp.hovered() { t.accent } else { t.border }),
                     egui::StrokeKind::Outside,
                 );
-                ui.add_sized(vec2(96.0, 14.0), egui::Label::new(egui::RichText::new(name).size(10.5)).truncate());
+                ui.add_sized(vec2(tw, 14.0), egui::Label::new(egui::RichText::new(name).size(10.5)).truncate());
                 resp
             });
             if resp.inner.clicked() {
                 run(app, cmd, json!({"layout": id.0}));
                 ui.close();
             }
-            if k % 4 == 3 {
+            if k % per_row == per_row - 1 {
                 ui.end_row();
             }
         }
@@ -112,27 +116,16 @@ fn slides_group(app: &mut SlideApp, ui: &mut Ui) {
         if let Some(a) = arrow {
             egui::Popup::menu(&a).width(420.0).show(|ui| new_slide_menu(app, ui));
         }
-        rows(ui, |ui| {
-            ui.horizontal(|ui| {
-                let (main, arrow) = small_button_ex(ui, Icon::Layout, tl!("Layout"), enabled(app, "slide.layout"), false, true);
-                if let Some(arrow) = arrow {
-                    widgets::split_menu(&main, &arrow, |ui| layout_menu(app, ui, "slide.layout"));
-                }
-                small(app, ui, Icon::ResetSlide, tl!("Reset"), "slide.reset", json!({}));
-            });
-            ui.add_space((crate::ribbon_layout::ROW_GAP - ui.spacing().item_spacing.y).max(0.0));
-            ui.horizontal(|ui| {
-                let (main, arrow) = small_button_ex(ui, Icon::Section, tl!("Section"), enabled(app, "section.add"), false, true);
-                if let Some(arrow) = arrow {
-                    widgets::split_menu(&main, &arrow, |ui| section_menu(app, ui));
-                }
-            });
-        });
+        // Reset and Section are in the Slides side pane (owner, 2026-12-06: one-line ribbon).
+        let (main, arrow) = small_button_ex(ui, Icon::Layout, tl!("Layout"), enabled(app, "slide.layout"), false, true);
+        if let Some(arrow) = arrow {
+            widgets::split_menu(&main, &arrow, |ui| layout_menu(app, ui, "slide.layout"));
+        }
     });
 }
 
 /// The New Slide button's menu: layouts, duplication, outline import and slide reuse.
-fn new_slide_menu(app: &mut SlideApp, ui: &mut Ui) {
+pub(super) fn new_slide_menu(app: &mut SlideApp, ui: &mut Ui) {
     layout_menu(app, ui, "slide.new");
     ui.separator();
     if ui.button(tl!("Duplicate Selected Slides")).clicked() {
@@ -152,7 +145,7 @@ fn new_slide_menu(app: &mut SlideApp, ui: &mut Ui) {
 }
 
 /// The Section split button's menu.
-fn section_menu(app: &mut SlideApp, ui: &mut Ui) {
+pub(super) fn section_menu(app: &mut SlideApp, ui: &mut Ui) {
     if widgets::icon_menu_item(ui, Icon::Section, tl!("Add Section"), true).clicked() {
         run(app, "section.add", json!({}));
     }
@@ -178,69 +171,13 @@ fn font_group(app: &mut SlideApp, ui: &mut Ui, st: &Value) {
         rows(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 3.0;
-                let font = st.get("font").and_then(Value::as_str).unwrap_or("").to_string();
-                let size = st.get("size").and_then(Value::as_f64);
-                let fams = font_families(app);
-                let theme_fonts: Vec<String> = fams.iter().take(2).cloned().collect();
-                // Theme fonts, then the pinned fonts and every font ([`krub_icons::fonts`]); the list
-                // stays open while fonts are pinned in it.
-                widgets::dropdown_closing(ui, "Font", &font, 150.0, en, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
-                    let themed = if theme_fonts.len() == 2 { 2 } else { 0 };
-                    let style = widgets::pin_style(ui);
-                    let pins = krub_icons::fonts::pinned(ui.ctx());
-                    let list_id = ui.scope_id().with("font_pins");
-                    let mut pick = |ui: &mut Ui, label: String, f: &str, k: usize, pinned: bool| {
-                        let b = ui.button(egui::RichText::new(label));
-                        let pin = krub_icons::fonts::pin_button(ui, list_id.with(k), b.rect, f, pinned, &style);
-                        if b.clicked() && !pin {
-                            run(app, "format.font", json!({"family": f}));
-                            ui.close();
-                        }
-                    };
-                    for (k, f) in fams.iter().take(themed).enumerate() {
-                        let label = if k == 0 { format!("{f} (Headings)") } else { format!("{f} (Body)") };
-                        pick(ui, label, f, k, krub_icons::fonts::is_pinned(&pins, f));
-                    }
-                    if themed > 0 {
-                        ui.separator();
-                    }
-                    let all = fams.get(themed..).unwrap_or_default();
-                    for (k, row) in krub_icons::fonts::rows(all, &pins).into_iter().enumerate() {
-                        match row {
-                            krub_icons::fonts::Row::Heading(h) => {
-                                if h == krub_icons::fonts::ALL_FONTS {
-                                    ui.separator();
-                                }
-                                widgets::font_heading(ui, h);
-                            }
-                            krub_icons::fonts::Row::Font { index, pinned } => {
-                                if let Some(f) = all.get(index) {
-                                    pick(ui, f.clone(), f, themed + k, pinned);
-                                }
-                            }
-                        }
-                    }
-                    ui.separator();
-                    // Fonts installed while DeckCraft runs (e.g. into ~/.local/share/fonts).
-                    if ui.button(tl!("Rescan Installed Fonts")).clicked() {
-                        run(app, "font.rescan", json!({}));
-                        ui.close();
-                    }
-                });
-                let size_text = size.map(|s| widgets::fmt_num(s, "")).unwrap_or_default();
-                dropdown(ui, "Font size", &size_text, 52.0, en, |ui| {
-                    for s in deckcraft_engine::cmd::format::SIZES.iter() {
-                        if ui.button(widgets::fmt_num(*s, "")).clicked() {
-                            run(app, "format.size", json!({"size": s}));
-                            ui.close();
-                        }
-                    }
-                });
+                font_box(app, ui, st, 150.0);
+                size_box(app, ui, st, 52.0);
                 toggle(app, ui, Icon::FontGrow, tl!("Increase Font Size"), "format.grow", false);
                 toggle(app, ui, Icon::FontShrink, tl!("Decrease Font Size"), "format.shrink", false);
                 toggle(app, ui, Icon::ClearFormatting, tl!("Clear All Formatting"), "format.clear", false);
             });
-            ui.add_space((crate::ribbon_layout::ROW_GAP - ui.spacing().item_spacing.y).max(0.0));
+            crate::ribbon_layout::row_gap(ui);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 1.0;
                 let b = |k: &str| st.get(k).and_then(Value::as_bool).unwrap_or(false);
@@ -248,30 +185,8 @@ fn font_group(app: &mut SlideApp, ui: &mut Ui, st: &Value) {
                 toggle(app, ui, Icon::Italic, tl!("Italic"), "format.italic", b("italic"));
                 toggle(app, ui, Icon::Underline, tl!("Underline"), "format.underline", b("underline"));
                 toggle(app, ui, Icon::Strikethrough, tl!("Strikethrough"), "format.strikethrough", b("strike"));
-                toggle(app, ui, Icon::Superscript, tl!("Superscript"), "format.superscript", b("superscript"));
-                toggle(app, ui, Icon::Subscript, tl!("Subscript"), "format.subscript", b("subscript"));
-                let r = icon_toggle(ui, Icon::CharSpacing, tl!("Character Spacing"), en, false);
-                egui::Popup::menu(&r).show(|ui| {
-                    for (label, pt) in [("Very Tight", -3.0), ("Tight", -1.5), ("Normal", 0.0), ("Loose", 3.0), ("Very Loose", 6.0)] {
-                        if ui.button(label).clicked() {
-                            run(app, "format.spacing", json!({"pt": pt}));
-                        }
-                    }
-                });
-                let r = icon_toggle(ui, Icon::ChangeCase, tl!("Change Case"), en, false);
-                egui::Popup::menu(&r).show(|ui| {
-                    for (label, mode) in [
-                        ("Sentence case.", "sentence"),
-                        ("lowercase", "lower"),
-                        ("UPPERCASE", "upper"),
-                        ("Capitalize Each Word", "title"),
-                        ("tOGGLE cASE", "toggle"),
-                    ] {
-                        if ui.button(label).clicked() {
-                            run(app, "format.case", json!({"mode": mode}));
-                        }
-                    }
-                });
+                // Superscript, Subscript, Character Spacing and Change Case are in the Text side
+                // pane (owner, 2026-12-06: one-line ribbon).
                 let sc = scheme(app);
                 let (m, a) = color_split(ui, Icon::Highlight, tl!("Text Highlight Color"), Color32::from_rgb(255, 230, 0), en);
                 if m.clicked() {
@@ -293,6 +208,82 @@ fn font_group(app: &mut SlideApp, ui: &mut Ui, st: &Value) {
                 });
             });
         });
+    });
+}
+
+/// The font name box `width` wide (the ribbon's and the Text side pane's).
+pub(super) fn font_box(app: &mut SlideApp, ui: &mut Ui, st: &Value, width: f32) {
+    let en = enabled(app, "format.bold");
+    let font = st.get("font").and_then(Value::as_str).unwrap_or("").to_string();
+    let fams = font_families(app);
+    let theme_fonts: Vec<String> = fams.iter().take(2).cloned().collect();
+    // Theme fonts, then the pinned fonts and every font ([`krub_icons::fonts`]); the list
+    // stays open while fonts are pinned in it.
+    // On the web the list stays open with nothing selected, so Add Font… is always there.
+    let list_en = en || app.services.store_font.is_some();
+    widgets::dropdown_closing(ui, "Font", &font, width, list_en, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
+        let themed = if theme_fonts.len() == 2 { 2 } else { 0 };
+        let style = widgets::pin_style(ui);
+        let pins = krub_icons::fonts::pinned(ui.ctx());
+        let list_id = ui.scope_id().with("font_pins");
+        let mut pick = |ui: &mut Ui, label: String, f: &str, k: usize, pinned: bool| {
+            let b = ui.button(egui::RichText::new(label));
+            let pin = krub_icons::fonts::pin_button(ui, list_id.with(k), b.rect, f, pinned, &style);
+            if b.clicked() && !pin && en {
+                run(app, "format.font", json!({"family": f}));
+                ui.close();
+            }
+        };
+        for (k, f) in fams.iter().take(themed).enumerate() {
+            let label = if k == 0 { format!("{f} (Headings)") } else { format!("{f} (Body)") };
+            pick(ui, label, f, k, krub_icons::fonts::is_pinned(&pins, f));
+        }
+        if themed > 0 {
+            ui.separator();
+        }
+        let all = fams.get(themed..).unwrap_or_default();
+        for (k, row) in krub_icons::fonts::rows(all, &pins).into_iter().enumerate() {
+            match row {
+                krub_icons::fonts::Row::Heading(h) => {
+                    if h == krub_icons::fonts::ALL_FONTS {
+                        ui.separator();
+                    }
+                    widgets::font_heading(ui, h);
+                }
+                krub_icons::fonts::Row::Font { index, pinned } => {
+                    if let Some(f) = all.get(index) {
+                        pick(ui, f.clone(), f, themed + k, pinned);
+                    }
+                }
+            }
+        }
+        ui.separator();
+        if app.services.store_font.is_some() {
+            // The web can't read the computer's fonts: the person adds a font file.
+            if ui.button(tl!("Add Font…")).clicked() {
+                app.pick_font();
+                ui.close();
+            }
+        } else if ui.button(tl!("Rescan Installed Fonts")).clicked() {
+            // Fonts installed while DeckCraft runs (e.g. into ~/.local/share/fonts).
+            run(app, "font.rescan", json!({}));
+            ui.close();
+        }
+    });
+}
+
+/// The font size box `width` wide.
+pub(super) fn size_box(app: &mut SlideApp, ui: &mut Ui, st: &Value, width: f32) {
+    let en = enabled(app, "format.bold");
+    let size = st.get("size").and_then(Value::as_f64);
+    let size_text = size.map(|s| widgets::fmt_num(s, "")).unwrap_or_default();
+    dropdown(ui, "Font size", &size_text, width, en, |ui| {
+        for s in deckcraft_engine::cmd::format::SIZES.iter() {
+            if ui.button(widgets::fmt_num(*s, "")).clicked() {
+                run(app, "format.size", json!({"size": s}));
+                ui.close();
+            }
+        }
     });
 }
 
@@ -356,8 +347,16 @@ fn paragraph_group(app: &mut SlideApp, ui: &mut Ui, st: &Value) {
                         }
                     });
                 }
-                toggle(app, ui, Icon::DecreaseIndent, tl!("Decrease List Level"), "format.outdent", false);
-                toggle(app, ui, Icon::IncreaseIndent, tl!("Increase List Level"), "format.indent", false);
+            });
+            crate::ribbon_layout::row_gap(ui);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 1.0;
+                let al = st.get("align").and_then(Value::as_str).unwrap_or("");
+                toggle(app, ui, Icon::AlignLeft, tl!("Align Left"), "format.alignLeft", al == "l");
+                toggle(app, ui, Icon::AlignCenter, tl!("Center"), "format.alignCenter", al == "ctr");
+                toggle(app, ui, Icon::AlignRight, tl!("Align Right"), "format.alignRight", al == "r");
+                toggle(app, ui, Icon::Justify, tl!("Justify"), "format.justify", al == "just");
+                toggle(app, ui, Icon::ThaiDistribute, tl!("Thai Distribution"), "format.thaiDistribute", al == "thaiDist");
                 let r = icon_toggle(ui, Icon::LineSpacing, tl!("Line Spacing"), en, false);
                 egui::Popup::menu(&r).show(|ui| {
                     for v in [1.0, 1.5, 2.0, 2.5, 3.0] {
@@ -372,60 +371,16 @@ fn paragraph_group(app: &mut SlideApp, ui: &mut Ui, st: &Value) {
                         app.dialog = Some(crate::dialogs::Dialog::new("tabs"));
                     }
                 });
-                let r = icon_toggle(ui, Icon::Columns, tl!("Columns"), en, false);
-                egui::Popup::menu(&r).show(|ui| {
-                    for n in 1..=3 {
-                        if ui.button(format!("{n} Column{}", if n > 1 { "s" } else { "" })).clicked() {
-                            run(app, "format.columns", json!({"count": n, "spacing": 18}));
-                        }
-                    }
-                    if ui.button(tl!("More Columns…")).clicked() {
-                        run(app, "format.columns", json!({}));
-                    }
-                });
-            });
-            ui.add_space((crate::ribbon_layout::ROW_GAP - ui.spacing().item_spacing.y).max(0.0));
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 1.0;
-                let al = st.get("align").and_then(Value::as_str).unwrap_or("");
-                toggle(app, ui, Icon::AlignLeft, tl!("Align Left"), "format.alignLeft", al == "l");
-                toggle(app, ui, Icon::AlignCenter, tl!("Center"), "format.alignCenter", al == "ctr");
-                toggle(app, ui, Icon::AlignRight, tl!("Align Right"), "format.alignRight", al == "r");
-                toggle(app, ui, Icon::Justify, tl!("Justify"), "format.justify", al == "just");
-                toggle(app, ui, Icon::ThaiDistribute, tl!("Thai Distribution"), "format.thaiDistribute", al == "thaiDist");
-                let r = icon_toggle(ui, Icon::TextDirection, tl!("Text Direction"), en, false);
-                egui::Popup::menu(&r).show(|ui| {
-                    for (l, d) in [
-                        ("Horizontal", "horizontal"),
-                        ("Rotate all text 90°", "rotate90"),
-                        ("Rotate all text 270°", "rotate270"),
-                        ("Stacked", "stacked"),
-                    ] {
-                        if ui.button(l).clicked() {
-                            run(app, "format.direction", json!({"dir": d}));
-                        }
-                    }
-                });
-                let r = icon_toggle(ui, Icon::AlignText, tl!("Align Text"), en, false);
-                egui::Popup::menu(&r).show(|ui| {
-                    for (l, a, icon) in
-                        [("Top", "top", Icon::AlignObjTop), ("Middle", "middle", Icon::AlignObjMiddle), ("Bottom", "bottom", Icon::AlignObjBottom)]
-                    {
-                        if widgets::icon_menu_item(ui, icon, l, true).clicked() {
-                            run(app, "format.anchor", json!({"anchor": a}));
-                        }
-                    }
-                });
-                let r = icon_toggle(ui, Icon::SmartArt, tl!("Convert to Diagram"), enabled(app, "smartArt.fromText"), false);
-                egui::Popup::menu(&r).show(|ui| smartart_gallery(app, ui, "smartArt.fromText", json!({}), "", ("", ""), None));
             });
         });
     });
 }
 
-/// Render drawing controls for shapes, text, arrange, quick styles, fill, and outline.
+/// Shapes and Text Box. Arrange, Quick Styles, fill, outline and effects are in the Drawing side
+/// pane (owner, 2026-12-06: one-line ribbon).
 fn drawing_group(app: &mut SlideApp, ui: &mut Ui) {
     group(ui, |ui| {
+        big(app, ui, Icon::Picture, tl!("Picture"), "app.insertPictureDialog", json!({}));
         let en = enabled(app, "shape.insert");
         let r = big_button(ui, Icon::Shapes, tl!("Shapes"), en).on_hover_text(tl!("Shapes"));
         egui::Popup::menu(&r).show(|ui| {
@@ -434,49 +389,6 @@ fn drawing_group(app: &mut SlideApp, ui: &mut Ui) {
             }
         });
         big(app, ui, Icon::TextBox, tl!("Text Box"), "insert.textBox", json!({}));
-        let sel = enabled(app, "shape.fill");
-        let r = big_button(ui, Icon::Arrange, tl!("Arrange"), sel);
-        egui::Popup::menu(&r).show(|ui| arrange_menu(app, ui));
-        let r = big_button(ui, Icon::QuickStyles, tl!("Quick\nStyles"), sel);
-        egui::Popup::menu(&r).width(330.0).show(|ui| quick_styles(app, ui));
-        rows(ui, |ui| {
-            let sc = scheme(app);
-            ui.horizontal(|ui| {
-                let (m, a) = small_button_ex(ui, Icon::ShapeFill, tl!("Shape Fill"), sel, false, true);
-                if m.clicked() {
-                    let c = app.last_fill.clone();
-                    run(app, "shape.fill", json!({"color": c}));
-                }
-                if let Some(a) = a {
-                    widgets::color_popup(&a).show(|ui| {
-                        if let Some(c) = widgets::color_grid(ui, &sc, Some("No Fill")) {
-                            match c {
-                                Some(c) => {
-                                    app.last_fill = cref_param(&c);
-                                    run(app, "shape.fill", json!({"color": cref_param(&c)}));
-                                }
-                                None => run(app, "shape.fill", json!({"none": true})),
-                            }
-                        }
-                    });
-                }
-                let (m, a) = small_button_ex(ui, Icon::ShapeOutline, tl!("Shape Outline"), sel, false, true);
-                if m.clicked() {
-                    let c = app.last_outline.clone();
-                    run(app, "shape.line", json!({"color": c}));
-                }
-                if let Some(a) = a {
-                    widgets::color_popup(&a).show(|ui| outline_menu(app, ui, &sc));
-                }
-            });
-            ui.add_space((crate::ribbon_layout::ROW_GAP - ui.spacing().item_spacing.y).max(0.0));
-            ui.horizontal(|ui| {
-                let (main, arrow) = small_button_ex(ui, Icon::ShapeEffects, tl!("Shape Effects"), sel, false, true);
-                if let Some(arrow) = arrow {
-                    widgets::split_menu(&main, &arrow, |ui| effects_menu(app, ui));
-                }
-            });
-        });
     });
 }
 
@@ -486,28 +398,11 @@ pub(super) fn home(app: &mut SlideApp, ui: &mut Ui) {
     slides_group(app, ui);
     font_group(app, ui, &st);
     paragraph_group(app, ui, &st);
-    group(ui, |ui| {
-        big(app, ui, Icon::Picture, tl!("Picture"), "app.insertPictureDialog", json!({}));
-    });
     drawing_group(app, ui);
-    // Editing, as in PowerPoint: Find, Replace and Replace Fonts, then the Selection Pane.
+    // Find and Replace. Replace Fonts, the Selection Pane and Design Ideas are in the side panel
+    // (owner, 2026-12-06: one-line ribbon).
     group(ui, |ui| {
-        ui.vertical(|ui| {
-            ui.horizontal(|ui| {
-                small(app, ui, Icon::Search, tl!("Find"), "app.find", json!({}));
-                small(app, ui, Icon::Spelling, tl!("Replace"), "app.replace", json!({}));
-            });
-            ui.add_space((crate::ribbon_layout::ROW_GAP - ui.spacing().item_spacing.y).max(0.0));
-            ui.horizontal(|ui| {
-                if small_button(ui, Icon::Fonts, tl!("Replace Fonts…"), enabled(app, "font.replace"), false).clicked() {
-                    app.dialog = Some(crate::dialogs::Dialog::new("replaceFonts"));
-                }
-            });
-        });
-        // Also under Arrange, but that is disabled until something is selected (#132).
-        big(app, ui, Icon::SelectionPane, tl!("Selection\nPane"), "view.pane", json!({"pane": "selection"}));
-    });
-    group(ui, |ui| {
-        big(app, ui, Icon::DesignIdeas, tl!("Design\nIdeas"), "view.pane", json!({"pane": "designer"}));
+        small(app, ui, Icon::Search, tl!("Find"), "app.find", json!({}));
+        small(app, ui, Icon::Spelling, tl!("Replace"), "app.replace", json!({}));
     });
 }

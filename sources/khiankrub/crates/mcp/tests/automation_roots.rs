@@ -100,7 +100,6 @@ fn commands_that_read_a_path_are_held_to_the_read_root() {
         ("insert.textFromFile", json!({"path": outside})),
         ("insert.object", json!({"path": outside})),
         ("insert.picture", json!({"path": s(&base.join("outside/pic.png"))})),
-        ("mailings.recipients", json!({"path": outside})),
         ("file.newFromTemplate", json!({"path": outside})),
         ("review.compare", json!({"path": outside})),
         ("review.compare", json!({"text": "x", "original": outside})),
@@ -119,8 +118,6 @@ fn commands_that_read_a_path_are_held_to_the_read_root() {
     assert!(!error, "{text}");
     assert!(ok(&mut server, "get_text", json!({})).contains("Inside text"));
     let (error, text) = run(&mut server, "insert.picture", json!({"path": s(&base.join("in/pic.png"))}));
-    assert!(!error, "{text}");
-    let (error, text) = run(&mut server, "mailings.recipients", json!({"path": s(&base.join("in/people.csv"))}));
     assert!(!error, "{text}");
 }
 
@@ -151,8 +148,6 @@ fn saves_and_exports_go_only_into_the_write_root() {
         json!({"path": format!("{}{sep}..{sep}outside{sep}up.docx", s(&base.join("out")))}),
         "outside the write root",
     );
-    let (error, text) = run(&mut server, "mailings.recipients", json!({"csv": "Name\nAda\n"}));
-    assert!(!error, "{text}");
     for (command, params) in [
         ("file.saveAs", json!({"path": s(&base.join("outside/x.docx"))})),
         ("file.exportPdf", json!({"path": s(&base.join("outside/x.pdf"))})),
@@ -160,7 +155,6 @@ fn saves_and_exports_go_only_into_the_write_root() {
         ("file.printPdf", json!({"path": format!("{}{sep}..{sep}outside{sep}up", s(&base.join("out")))})),
         ("file.exportPng", json!({"path": s(&base.join("outside/x.png"))})),
         ("file.saveTemplate", json!({"path": s(&base.join("outside/x.dotx"))})),
-        ("mailings.finish", json!({"path": s(&base.join("outside/merged.docx"))})),
     ] {
         let (error, text) = run(&mut server, command, params);
         assert!(error && text.contains("outside the write root"), "{command}: {text}");

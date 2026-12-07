@@ -175,7 +175,7 @@ fn every_page_renders() {
         (Page::Open, "Browse…"),
         (Page::Info, "Hidden slides"),
         (Page::Recover, "Local recovery is unavailable"),
-        (Page::Options, "Interface theme:"),
+        (Page::Options, "User name"),
         (Page::SaveAs, "Not saved yet"),
         (Page::Print, "Print Hidden Slides"),
         (Page::Export, "Create PDF Document"),
@@ -320,7 +320,9 @@ fn save_as_and_export_run_the_file_commands() {
     h.run_steps(3);
     assert!(dir.join(format!("{title}.txt")).is_file());
     assert_eq!(h.state().session.active().unwrap().path.as_deref(), Some(pptx.as_str()), "exports are copies");
-    assert_eq!(*asked.borrow(), vec![format!("{title}.pptx"), format!("{title}.pdf"), format!("{title}.txt")]);
+    // Once saved, the picker is offered paths in the presentation's folder (a user's report).
+    let in_dir = |ext: &str| dir.join(format!("{title}.{ext}")).to_string_lossy().into_owned();
+    assert_eq!(*asked.borrow(), vec![format!("{title}.pptx"), in_dir("pdf"), in_dir("txt")]);
 
     // Save with a file saves in place and goes back.
     h.state_mut().run("slide.new", json!({})).unwrap();
@@ -846,7 +848,9 @@ fn options_in_backstage_shows_inline_settings() {
     h.run_steps(3);
     assert_eq!(page(&h), Some(Page::Options));
     assert!(h.state().dialog.is_none());
-    crate::dialogs::preferences_tests::pick(&mut h, "Interface theme:", "Dark");
+    h.get_by_role_and_label(egui::accesskit::Role::Tab, "Display").click();
+    h.run_steps(2);
+    crate::dialogs::preferences_tests::pick(&mut h, "Interface theme", "Dark");
     h.run_steps(3);
     assert_eq!(h.state().ui.brightness, crate::theme::Brightness::Dark);
     assert!(h.state().backstage_open());

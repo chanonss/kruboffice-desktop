@@ -1,5 +1,5 @@
-//! Task panes on the right: Format Shape, Format Background, Animation, Selection, Comments and
-//! Design Ideas.
+//! The side panel on the right: the side panes (Text, Slides, Drawing), the selection's panes and
+//! the task panes (Format Shape, Format Background, Animation, Selection, Comments, Design Ideas).
 
 use deckcraft_model::{AnimClass, AnimStart, Fill, ShapeKind};
 use egui::{Align2, Color32, CornerRadius, Rect, Sense, Stroke, Ui, pos2, vec2};
@@ -41,6 +41,9 @@ use thesaurus::thesaurus;
 /// A pane the right-hand dock can show: a task pane (Format Shape, Comments…) or an object pane
 /// that follows the selection (Table, Picture, SmartArt, Chart, Shape).
 fn title(id: &str) -> &'static str {
+    if let Some(title) = crate::ribbon::pane_title(id) {
+        return title;
+    }
     match id {
         "format" => "Format Shape",
         "background" => "Format Background",
@@ -56,19 +59,21 @@ fn title(id: &str) -> &'static str {
         "obj:smartart" => "Diagram",
         "obj:chart" => "Chart",
         "obj:shape" => "Shape",
-        "obj:idle" => "Format",
         _ => "Pane",
     }
 }
 
 /// The strip button's icon for a pane.
 fn strip_icon(id: &str) -> Icon {
+    if let Some(icon) = crate::ribbon::pane_icon(id) {
+        return icon;
+    }
     match id {
         "obj:table" => Icon::Table,
         "obj:picture" => Icon::Picture,
         "obj:smartart" | "smartart" => Icon::SmartArt,
         "obj:chart" => Icon::Chart,
-        "obj:shape" | "obj:idle" => Icon::Shapes,
+        "obj:shape" => Icon::Shapes,
         "comments" | "revisions" => Icon::Comment,
         "animation" => Icon::AnimationPane,
         "selection" => Icon::SelectionPane,
@@ -79,8 +84,12 @@ fn strip_icon(id: &str) -> Icon {
     }
 }
 
-/// The width of the strip of pane buttons on the dock's outer edge.
-pub const STRIP_W: f32 = 36.0;
+/// Every pane's width (owner, 2026-12-06, as KhianKrub's and KhitKrub's side panel): one width for
+/// all of them, so switching panes never moves the slide; no drag handle.
+pub const PANE_W: f32 = 280.0;
+
+/// The task panes (tools): they open from their command or the panel's title menu, with ×.
+const TOOLS: [&str; 9] = ["format", "background", "animation", "selection", "comments", "designer", "smartart", "thesaurus", "revisions"];
 
 /// Whether an object pane shows: while the selection asks for it, unless its × closed it (until
 /// the selection no longer asks). While a mouse button is held, and on the frame it is released,
@@ -102,15 +111,17 @@ fn follow(ctx: &egui::Context, id: &'static str, active: bool) -> bool {
 }
 
 /// Hide the object pane `id` (`"table"`, `"shape"`…) until the selection no longer asks for it.
-/// The dock doesn't stay open for it either ([`open_panes`]'s placeholder).
 pub fn close_object_pane(ctx: &egui::Context, id: &str) {
-    ctx.data_mut(|d| {
-        d.insert_temp(egui::Id::unique(("pane_closed", id)), true);
-        d.insert_temp(egui::Id::unique("dock_sticky"), false);
-    });
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique(("pane_closed", id)), true));
 }
 
-/// The panes open now: the object panes the selection asks for, then the task pane.
+/// The side pane (Text, Slides, Drawing) last shown: the panel shows it when nothing else is open.
+fn last_side(ctx: &egui::Context) -> &'static str {
+    ctx.data(|d| d.get_temp::<&'static str>(egui::Id::unique("dock_last_side"))).unwrap_or(crate::ribbon::TEXT_PANE)
+}
+
+/// The panes open now: the object panes the selection asks for, then the task or side pane
+/// (the side pane last used when none is chosen: the panel is never empty).
 pub fn open_panes(app: &SlideApp, ctx: &egui::Context) -> Vec<&'static str> {
     let wanted = crate::ribbon::object_panes(app);
     let mut v: Vec<&'static str> = ["table", "picture", "smartart", "chart", "shape"]
@@ -124,36 +135,90 @@ pub fn open_panes(app: &SlideApp, ctx: &egui::Context) -> Vec<&'static str> {
             _ => "obj:shape",
         })
         .collect();
-    // Once an object pane has been open, the dock stays open (owner, 2026-11-16): with nothing
-    // selected it shows a placeholder at the same width, so the slide doesn't move each time the
-    // selection comes and goes. Its × closes the dock until an object is chosen again.
-    let sticky = egui::Id::unique("dock_sticky");
-    if !v.is_empty() {
-        ctx.data_mut(|d| d.insert_temp(sticky, true));
-    } else if app.ui.pane.is_none() && ctx.data(|d| d.get_temp::<bool>(sticky).unwrap_or(false)) {
-        v.push("obj:idle");
+    let chosen = app.ui.pane.as_deref().and_then(|p| TOOLS.into_iter().chain(crate::ribbon::SIDE_PANES).find(|k| *k == p));
+    if chosen.is_some_and(|p| crate::ribbon::SIDE_PANES.contains(&p)) {
+        set_side_on(ctx);
     }
-    if let Some(p) = app.ui.pane.as_deref() {
-        let id = ["format", "background", "animation", "selection", "comments", "designer", "smartart", "thesaurus", "revisions"]
-            .into_iter()
-            .find(|k| *k == p);
-        v.extend(id);
+    match chosen {
+        Some(p) => v.push(p),
+        None if side_on(ctx) => v.push(last_side(ctx)),
+        None => {}
     }
     v
 }
 
-/// The pane the dock shows now (`"obj:table"`, `"comments"`…), if any.
+/// The pane the dock shows now (`"obj:table"`, `"comments"`, `"text"`…), if any.
 pub fn active_pane(ctx: &egui::Context) -> Option<&'static str> {
     ctx.data(|d| d.get_temp::<Option<&'static str>>(egui::Id::unique("dock_active"))).flatten()
 }
 
-/// The right-hand dock (owner, 2026-11-16): one pane at a time at one width, with a strip of
-/// buttons on its outer edge for every pane that is open. A pane that opens (an object selected,
-/// a task pane turned on) comes to the front, but an object pane never covers a task pane; a
-/// strip button brings its pane back; closing the front pane shows the one used before it.
+/// Whether the side panel is hidden (the bar's panel button), as last chosen.
+pub fn panel_hidden(ctx: &egui::Context) -> bool {
+    ctx.data_mut(|d| d.get_persisted::<bool>(egui::Id::unique("krub_side_panel_hidden"))).unwrap_or(false)
+}
+
+/// Hide (`true`) or show the side panel.
+pub fn set_panel_hidden(ctx: &egui::Context, hidden: bool) {
+    ctx.data_mut(|d| d.insert_persisted(egui::Id::unique("krub_side_panel_hidden"), hidden));
+}
+
+/// Whether the side panes (Text, Slides, Drawing) are in the panel: from the start in the apps
+/// ([`crate::SlideApp::open_default_pane`], owner 2026-12-06: the main panel is open by default),
+/// or once one is picked. Until then (the test harness) the panel holds only the selection's panes
+/// and the tools.
+fn side_on(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(egui::Id::unique("krub_side_panes_on"))).unwrap_or(false)
+}
+
+fn set_side_on(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("krub_side_panes_on"), true));
+}
+
+/// Show or hide the side panel, as the bar's panel button does: hiding hides every pane;
+/// showing brings back the pane last shown (the side pane last used when there was none).
+pub fn toggle_panel(ctx: &egui::Context) {
+    if active_pane(ctx).is_some() {
+        set_panel_hidden(ctx, true);
+    } else {
+        set_panel_hidden(ctx, false);
+        set_side_on(ctx);
+    }
+}
+
+/// The bar's button that shows or hides the side panel (KhianKrub's, original artwork): a window
+/// with its right side marked off, filled while the panel shows. Returns whether it was clicked.
+pub fn panel_toggle(ui: &mut Ui, ink: Color32, hover: Color32) -> bool {
+    let shown = active_pane(ui.ctx()).is_some();
+    let (r, resp) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::click());
+    if resp.hovered() {
+        ui.painter().rect_filled(r, 5.0, hover);
+    }
+    let s = 20.0 / 24.0;
+    let o = r.center() - vec2(10.0, 10.0);
+    let at = |x: f32, y: f32| o + vec2(x * s, y * s);
+    let stroke = Stroke::new(1.5, ink);
+    if shown {
+        ui.painter().rect_filled(Rect::from_min_max(at(15.0, 5.0), at(21.0, 19.0)), 1.5, ink.gamma_multiply(0.55));
+    }
+    ui.painter().rect_stroke(Rect::from_min_max(at(3.0, 5.0), at(21.0, 19.0)), 2.0, stroke, egui::StrokeKind::Middle);
+    ui.painter().line_segment([at(15.0, 5.0), at(15.0, 19.0)], stroke);
+    let label = if shown { tl!("Hide Side Panel") } else { tl!("Show Side Panel") };
+    let resp = resp.on_hover_text(label);
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, shown, label));
+    resp.clicked()
+}
+
+/// The right-hand side panel (owner, 2026-12-06, as KhianKrub's): one pane at a time at one
+/// width, the full height beside the slide. The side pane last used (Text at first) is always
+/// there; the selection's pane comes to the front when an object is chosen, but never covers a
+/// tool (the Selection pane, Format Shape…); a tool that is turned on comes to the front. The
+/// title is a menu of the panes there are to show; × closes a tool or the selection's pane.
 pub fn show(app: &mut SlideApp, ui: &mut Ui) {
     let t = Tokens::get(ui.ctx());
     let ctx = ui.ctx().clone();
+    if std::mem::take(&mut app.open_side_panel) {
+        set_side_on(&ctx);
+    }
     let (order_id, prev_id) = (egui::Id::unique("dock_order"), egui::Id::unique("dock_prev"));
     let open = open_panes(app, &ctx);
     let prev: Vec<&'static str> = ctx.data(|d| d.get_temp(prev_id)).unwrap_or_default();
@@ -162,13 +227,15 @@ pub fn show(app: &mut SlideApp, ui: &mut Ui) {
         order.retain(|o| *o != id);
         order.insert(0, id);
     };
-    // A pane that opens comes to the front, except that an object pane never covers an open task
-    // pane (the Selection pane, Format Shape…, where choosing a shape is part of the work): it
-    // waits in the strip. Of object panes that open together, the most particular (Table,
-    // Picture, SmartArt, Chart) ends in front of the general Shape pane.
-    let task_open = open.iter().any(|id| !id.starts_with("obj:"));
+    // A tool turned on shows the panel if it was hidden.
+    let tool_open = open.iter().any(|id| TOOLS.contains(id));
+    if open.iter().any(|id| TOOLS.contains(id) && !prev.contains(id)) && !prev.is_empty() {
+        set_panel_hidden(&ctx, false);
+    }
+    // Of object panes that open together, the most particular (Table, Picture, SmartArt, Chart)
+    // ends in front of the general Shape pane; behind a tool they wait.
     for id in open.iter().rev().filter(|id| id.starts_with("obj:") && !prev.contains(id)) {
-        if task_open {
+        if tool_open {
             order.retain(|o| o != id);
             order.push(id);
         } else {
@@ -178,103 +245,139 @@ pub fn show(app: &mut SlideApp, ui: &mut Ui) {
     for id in open.iter().filter(|id| !id.starts_with("obj:") && !prev.contains(id)) {
         front(&mut order, id);
     }
-    ctx.data_mut(|d| d.insert_temp(prev_id, open.clone()));
-    let mut active = order.iter().copied().find(|id| open.contains(id)).or_else(|| open.first().copied());
-    if open.is_empty() {
-        ctx.data_mut(|d| {
-            d.insert_temp(order_id, order);
-            d.insert_temp::<Option<&'static str>>(egui::Id::unique("dock_active"), None);
-        });
-        return;
+    // A pane picked in the title's menu.
+    let pick_id = egui::Id::unique("dock_pick");
+    if let Some(pick) = ctx.data_mut(|d| d.remove_temp::<Option<&'static str>>(pick_id)).flatten() {
+        front(&mut order, pick);
     }
-    egui::Panel::right("task_pane_strip")
-        .exact_size(STRIP_W)
-        .resizable(false)
-        .frame(egui::Frame::NONE.fill(t.card).inner_margin(egui::Margin::symmetric(3, 8)).stroke(Stroke::new(1.0, t.separator)))
-        .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 4.0;
-            for id in &open {
-                let on = active == Some(*id);
-                let (r, resp) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::click());
-                let fill = if on {
-                    t.selected
-                } else if resp.hovered() {
-                    t.hover
-                } else {
-                    Color32::TRANSPARENT
-                };
-                ui.painter().rect_filled(r, CornerRadius::same(5), fill);
-                if on {
-                    ui.painter().rect_stroke(r, CornerRadius::same(5), Stroke::new(1.0, t.accent), egui::StrokeKind::Inside);
-                }
-                icons::paint(ui.painter(), Rect::from_center_size(r.center(), vec2(20.0, 20.0)), strip_icon(id), t.text, false);
-                // Named apart from the pane's own heading: "Pane: Comments".
-                let label = crate::i18n::fmtp(tl!("Pane: {}"), &[&tl!(title(id))]);
-                let resp = resp.on_hover_text(tl!(title(id)));
-                resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, &label));
-                if resp.clicked() {
-                    active = Some(*id);
-                }
-            }
-        });
+    ctx.data_mut(|d| d.insert_temp(prev_id, open.clone()));
+    let active = order.iter().copied().find(|id| open.contains(id)).or_else(|| open.first().copied());
     if let Some(id) = active {
         front(&mut order, id);
+        if crate::ribbon::SIDE_PANES.contains(&id) {
+            ctx.data_mut(|d| d.insert_temp(egui::Id::unique("dock_last_side"), id));
+        }
     }
+    let hidden = panel_hidden(&ctx);
     ctx.data_mut(|d| {
         d.insert_temp(order_id, order);
-        d.insert_temp(egui::Id::unique("dock_active"), active);
+        d.insert_temp(egui::Id::unique("dock_active"), if hidden { None } else { active });
     });
     let Some(pane) = active else { return };
+    if hidden {
+        return;
+    }
     egui::Panel::right("task_pane")
-        .resizable(true)
-        .default_size(app.ui.pane_width)
-        .size_range(240.0..=520.0)
-        .frame(egui::Frame::NONE.fill(t.card).inner_margin(egui::Margin::same(10)))
+        .exact_size(PANE_W)
+        .resizable(false)
+        .frame(egui::Frame::NONE.fill(t.card).inner_margin(egui::Margin::same(10)).stroke(Stroke::new(1.0, t.separator)))
         .show(ui, |ui| {
-            app.ui.pane_width = ui.available_width() + 20.0;
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new(tl!(title(pane))).font(theme::bold(16.0)));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let (r, resp) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::click());
-                    if resp.hovered() {
-                        ui.painter().rect_filled(r, CornerRadius::same(4), t.hover);
-                    }
-                    icons::paint(ui.painter(), r.shrink(3.0), Icon::Close, t.text_dim, false);
-                    let resp = resp.on_hover_text(tl!("Close"));
-                    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tl!("Close")));
-                    if resp.clicked() {
-                        match pane.strip_prefix("obj:") {
-                            Some(obj) => close_object_pane(ui.ctx(), obj),
-                            None => app.ui.pane = None,
-                        }
-                    }
-                });
-            });
+            title_row(app, ui, pane, &open);
             ui.add_space(6.0);
-            egui::ScrollArea::vertical().auto_shrink([false, false]).id_salt(("task_pane_scroll", pane)).show(ui, |ui| match pane {
-                "format" => format_shape(app, ui),
-                "background" => background(app, ui),
-                "animation" => animation(app, ui),
-                "selection" => crate::selpane::show(app, ui),
-                "comments" => comments(app, ui),
-                "designer" => designer(app, ui),
-                "smartart" => smartart(app, ui),
-                "thesaurus" => thesaurus(app, ui),
-                "revisions" => revisions(app, ui),
-                "obj:idle" => {
-                    ui.add_space(8.0);
-                    ui.label(
-                        egui::RichText::new(tl!("Choose a shape, picture, table, chart or Diagram graphic on the slide to see its commands here."))
-                            .color(t.text_dim),
-                    );
-                }
-                obj => {
-                    if let Some(obj) = obj.strip_prefix("obj:") {
-                        crate::ribbon::object_pane(app, ui, obj);
+            let inner_w = ui.available_width();
+            egui::ScrollArea::vertical().auto_shrink([false, false]).id_salt(("task_pane_scroll", pane)).show(ui, |ui| {
+                // The panel has one width (owner, 2026-12-06): its content wraps to it, never widens it.
+                ui.set_max_width(inner_w);
+                match pane {
+                    "format" => format_shape(app, ui),
+                    "background" => background(app, ui),
+                    "animation" => animation(app, ui),
+                    "selection" => crate::selpane::show(app, ui),
+                    "comments" => comments(app, ui),
+                    "designer" => designer(app, ui),
+                    "smartart" => smartart(app, ui),
+                    "thesaurus" => thesaurus(app, ui),
+                    "revisions" => revisions(app, ui),
+                    side if crate::ribbon::SIDE_PANES.contains(&side) => crate::ribbon::show_pane(app, ui, side),
+                    obj => {
+                        if let Some(obj) = obj.strip_prefix("obj:") {
+                            crate::ribbon::object_pane(app, ui, obj);
+                        }
                     }
                 }
             });
         });
+}
+
+/// The panel's title row (KhianKrub's): the pane's icon and name as a menu of the panes there
+/// are to show (the side panes, the selection's panes, then the tools), and × for a tool or the
+/// selection's pane.
+fn title_row(app: &mut SlideApp, ui: &mut Ui, pane: &'static str, open: &[&'static str]) {
+    let t = Tokens::get(ui.ctx());
+    let mut pick: Option<&'static str> = None;
+    ui.horizontal(|ui| {
+        let label = tl!(title(pane)).to_string();
+        let galley = ui.painter().layout_no_wrap(label.clone(), theme::bold(15.0), t.text);
+        let w = (galley.size().x + 26.0 + 22.0).min(ui.available_width() - 30.0);
+        let (r, resp) = ui.allocate_exact_size(vec2(w, 28.0), Sense::click());
+        if resp.hovered() || egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp)) {
+            ui.painter().rect_filled(r, CornerRadius::same(5), t.hover);
+        }
+        icons::paint_ex(
+            ui.painter(),
+            Rect::from_center_size(pos2(r.min.x + 13.0, r.center().y), vec2(18.0, 18.0)),
+            strip_icon(pane),
+            t.text,
+            false,
+            t.flat_icons,
+        );
+        let gs = galley.size();
+        ui.painter().galley(pos2(r.min.x + 26.0, r.center().y - gs.y / 2.0), galley, t.text);
+        widgets::chevron(ui.painter(), pos2(r.max.x - 10.0, r.center().y), 3.5, t.text_dim);
+        let resp = resp.on_hover_text(tl!("Choose what this panel shows"));
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
+        egui::Popup::menu(&resp).show(|ui| {
+            ui.set_min_width(230.0);
+            let mut item = |ui: &mut Ui, id: &'static str| {
+                if widgets::icon_menu_item(ui, strip_icon(id), tl!(title(id)), true).clicked() {
+                    pick = Some(id);
+                    ui.close();
+                }
+            };
+            for id in crate::ribbon::SIDE_PANES {
+                item(ui, id);
+            }
+            let objects: Vec<&'static str> = open.iter().copied().filter(|id| id.starts_with("obj:")).collect();
+            if !objects.is_empty() {
+                ui.separator();
+                ui.label(egui::RichText::new(tl!("This selection")).small().color(t.text_dim));
+                for id in objects {
+                    item(ui, id);
+                }
+            }
+            ui.separator();
+            ui.label(egui::RichText::new(tl!("Tools")).small().color(t.text_dim));
+            for id in ["selection", "animation", "comments", "designer", "background", "thesaurus"] {
+                item(ui, id);
+            }
+        });
+        if !crate::ribbon::SIDE_PANES.contains(&pane) {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let (r, resp) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::click());
+                if resp.hovered() {
+                    ui.painter().rect_filled(r, CornerRadius::same(4), t.hover);
+                }
+                icons::paint(ui.painter(), r.shrink(4.0), Icon::Close, t.text_dim, false);
+                let resp = resp.on_hover_text(tl!("Close"));
+                resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tl!("Close")));
+                if resp.clicked() {
+                    // The panel stays, with the side pane last used.
+                    match pane.strip_prefix("obj:") {
+                        Some(obj) => close_object_pane(ui.ctx(), obj),
+                        None => app.ui.pane = None,
+                    }
+                }
+            });
+        }
+    });
+    if let Some(id) = pick {
+        if id.starts_with("obj:") {
+            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("dock_pick"), Some(id)));
+        } else {
+            app.ui.pane = Some(id.to_string());
+            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("dock_pick"), Some(id)));
+        }
+    }
 }
 
 fn run(app: &mut SlideApp, id: &str, p: Value) {

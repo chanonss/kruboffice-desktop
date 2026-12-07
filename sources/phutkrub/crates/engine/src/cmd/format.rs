@@ -29,6 +29,7 @@ use font::{
 };
 pub use painter::Painted;
 pub(crate) use painter::apply_painted;
+pub use painter::{MAX_FONT_FILE_BYTES, is_font_file_name};
 use painter::{font_add, font_rescan, painter_apply, painter_pick, state};
 use paragraph::{
     align, align_to, anchor, autofit, bullets, columns, direction, level, line_spacing, margins, numbering, paragraph, paragraph_dialog, rtl, wrap,
@@ -38,7 +39,7 @@ use text_effects::{case, text_outline, text_shadow, text_warp};
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        cmd!(noundo "font.add", "Add Font", [], None, "{data: base64 TTF/OTF/TTC} → {faces} added for this session", always, font_add),
+        cmd!(noundo "font.add", "Add Font", [], None, "{data: base64 TTF/OTF/TTC, name?: file name} → {families} added for this session (the web keeps them in the browser)", always, font_add),
         cmd!(noundo "font.rescan", "Rescan Installed Fonts", ["Home", "Font"], None, "{} → {faces, families} (fonts installed since start-up)", always, font_rescan),
         cmd!("format.bold", "Bold", ["Home", "Font"], Some("Cmd+B"), "{on?: bool}", has_text_or_shapes, bold),
         cmd!("format.italic", "Italic", ["Home", "Font"], Some("Cmd+I"), "{on?: bool}", has_text_or_shapes, italic),

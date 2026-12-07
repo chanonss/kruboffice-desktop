@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 use wordcraft_doc::props::{Border, BorderStyle, Borders, LineSpacing, Rgb, TextColor};
-use wordcraft_doc::{Watermark, styles};
+use wordcraft_doc::{Watermark, WatermarkPicture, styles};
 
 use super::sel_result;
 use crate::{CmdError, CmdResult, CommandSpec, Session, p};
@@ -68,7 +68,12 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("design.paragraphSpacing", "Paragraph Spacing", "Design › Document Formatting", para_spacing)
             .params(r#"{"value": "default|none|compact|tight|open|relaxed|double"}"#),
         CommandSpec::new("design.watermark", "Watermark", "Design › Page Background", watermark)
-            .params(r#"{"text"?: string, "remove"?: bool, "diagonal"?: bool, "color"?: "RRGGBB"}"#),
+            .params(
+                r#"{"text"?: string (a text watermark), "remove"?: bool, "diagonal"?: bool, "color"?: "RRGGBB", "font"?: string, "size"?: number | "auto", "semitransparent"?: bool, "picture"?: {"path"?: string, "data"?: base64} (a picture watermark), "scale"?: number (1 = 100%) | "auto", "washout"?: bool}"#,
+            ),
+        CommandSpec::new("design.officialMarks", "Secrecy and Urgency", "Design › Page Background", official_marks).params(
+            r#"{"secrecy"?: "ลับ"|"ลับมาก"|"ลับที่สุด"|""|null, "urgency"?: "ด่วน"|"ด่วนมาก"|"ด่วนที่สุด"|""|null} — the red classes stamped on every page (secrecy centred top and bottom, urgency top left); "" or null clears one; no params reads them"#,
+        ),
         CommandSpec::new("design.pageColor", "Page Color", "Design › Page Background", |s, v| {
             s.doc.settings.page_color = p::str(v, "color").and_then(Rgb::parse);
             s.doc.settings.page_picture = None;
@@ -235,6 +240,35 @@ fn para_spacing(s: &mut Session, v: &Value) -> CmdResult {
     sel_result(s)
 }
 
+/// The Thai watermark texts offered first in Design › Watermark: the urgency classes and secrecy
+/// classes of Thai official correspondence, and the usual copy and draft marks.
+pub const THAI_WATERMARKS: [&str; 9] = ["ลับ", "ลับมาก", "ลับที่สุด", "ด่วน", "ด่วนมาก", "ด่วนที่สุด", "สำเนา", "ห้ามคัดลอก", "ร่าง"];
+
+/// The English watermark texts offered after the Thai ones.
+pub const ENGLISH_WATERMARKS: [&str; 6] = ["DRAFT", "CONFIDENTIAL", "DO NOT COPY", "SAMPLE", "ASAP", "URGENT"];
+
+/// Does `text` have Thai letters?
+fn has_thai(text: &str) -> bool {
+    text.chars().any(|c| ('\u{0E00}'..='\u{0E7F}').contains(&c))
+}
+
+/// Design › ชั้นความลับ/ความเร็ว: set or clear the secrecy and urgency classes; returns them.
+fn official_marks(s: &mut Session, v: &Value) -> CmdResult {
+    use wordcraft_doc::OfficialMarks;
+    let mut m = s.doc.settings.official_marks.clone().unwrap_or_default();
+    for (key, allowed, slot) in [("secrecy", &OfficialMarks::SECRECY, &mut m.secrecy), ("urgency", &OfficialMarks::URGENCY, &mut m.urgency)] {
+        match v.get(key) {
+            None => {}
+            Some(Value::Null) => slot.clear(),
+            Some(Value::String(t)) if t.trim().is_empty() => slot.clear(),
+            Some(Value::String(t)) if allowed.contains(&t.trim()) => *slot = t.trim().to_string(),
+            Some(_) => return Err(CmdError::Params(format!("`{key}` is one of {}, \"\" or null", allowed.join(", ")))),
+        }
+    }
+    s.doc.settings.official_marks = (!m.is_empty()).then_some(m.clone());
+    Ok(json!({"secrecy": m.secrecy, "urgency": m.urgency}))
+}
+
 fn watermark(s: &mut Session, v: &Value) -> CmdResult {
     if p::bool(v, "remove").unwrap_or(false) {
         s.doc.settings.watermark = None;
@@ -243,6 +277,46 @@ fn watermark(s: &mut Session, v: &Value) -> CmdResult {
     let mut wm = s.doc.settings.watermark.clone().unwrap_or_default();
     if let Some(t) = p::str(v, "text") {
         wm.text = t.chars().take(200).collect();
+        // A text watermark replaces a picture one.
+        wm.picture = None;
+    }
+    if let Some(pic) = v.get("picture").filter(|p| p.is_object()) {
+        let bytes = if let Some(d) = p::str(pic, "data") {
+            super::insert::base64_decode(d).ok_or_else(|| CmdError::Params("bad base64 data".into()))?
+        } else if let Some(path) = p::str(pic, "path") {
+            crate::io::read_file(path).map_err(CmdError::Failed)?
+        } else {
+            return Err(CmdError::Params("`picture` needs `path` or `data`".into()));
+        };
+        if bytes.len() > 200 << 20 {
+            return Err(CmdError::Failed("image is larger than 200 MB".into()));
+        }
+        let (w, h, ext) = if let Some((pw, ph)) = wordcraft_render::image_size(&bytes) {
+            (pw as f32 * 0.75, ph as f32 * 0.75, super::insert::image_ext(&bytes))
+        } else if let Some(size) = wordcraft_render::metafile_size(&bytes) {
+            size
+        } else {
+            return Err(CmdError::Failed("not a picture this app can read".into()));
+        };
+        let old = wm.picture.take();
+        let media = s.doc.add_media(bytes, ext);
+        // Word's picture watermark starts washed out at Auto.
+        wm.picture =
+            Some(WatermarkPicture { media, w, h, scale: old.as_ref().and_then(|o| o.scale), washout: old.as_ref().is_none_or(|o| o.washout) });
+    }
+    if let Some(pic) = wm.picture.as_mut() {
+        match v.get("scale") {
+            Some(Value::String(a)) if a.eq_ignore_ascii_case("auto") => pic.scale = None,
+            Some(_) => {
+                if let Some(n) = p::f32(v, "scale").filter(|n| *n > 0.0) {
+                    pic.scale = Some(n.clamp(0.01, WatermarkPicture::MAX_SCALE));
+                }
+            }
+            None => {}
+        }
+        if let Some(b) = p::bool(v, "washout") {
+            pic.washout = b;
+        }
     }
     if let Some(d) = p::bool(v, "diagonal") {
         wm.diagonal = d;
@@ -250,7 +324,25 @@ fn watermark(s: &mut Session, v: &Value) -> CmdResult {
     if let Some(c) = p::str(v, "color").and_then(Rgb::parse) {
         wm.color = c;
     }
-    s.doc.settings.watermark = Some(Watermark { ..wm });
+    if let Some(t) = p::bool(v, "semitransparent") {
+        wm.semitransparent = t;
+    }
+    match v.get("size") {
+        Some(Value::String(a)) if a.eq_ignore_ascii_case("auto") => wm.size = None,
+        Some(_) => {
+            if let Some(n) = p::f32(v, "size").filter(|n| *n > 0.0) {
+                wm.size = Some(n.clamp(1.0, Watermark::MAX_SIZE));
+            }
+        }
+        None => {}
+    }
+    match p::str(v, "font").map(str::trim).filter(|f| !f.is_empty()) {
+        Some(f) => wm.font = f.chars().take(100).collect(),
+        // Thai text in the default Latin font: the standard Thai document font instead.
+        None if has_thai(&wm.text) && wm.font == styles::BODY_FONT => wm.font = styles::THAI_FONT.into(),
+        None => {}
+    }
+    s.doc.settings.watermark = Some(wm);
     sel_result(s)
 }
 

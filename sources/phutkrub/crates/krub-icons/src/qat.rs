@@ -17,8 +17,9 @@ pub const GAP: f32 = 2.0;
 /// Space after the AutoSave switch, before the first button.
 pub const AFTER_AUTOSAVE: f32 = 8.0;
 
-/// The commands every app's toolbar starts with, in order (the app adds its own after them).
-pub const DEFAULTS: [&str; 3] = ["file.save", "edit.undo", "edit.redo"];
+/// The commands every app's toolbar starts with, in order: only Undo and Redo (RIBBON.2, owner
+/// 2026-12-06); Save and the rest come from the Customize menu.
+pub const DEFAULTS: [&str; 2] = ["edit.undo", "edit.redo"];
 
 /// A small downward chevron centred in `r` (the undo-history arrow and the Customize button).
 pub fn chevron(p: &Painter, r: Rect, size: f32, ink: Color32) {

@@ -23,7 +23,13 @@ pub(super) fn qr_code(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let side = f64_param(p, "size").unwrap_or(f64::from(krub_qr::cm_to_pt(4.0))).clamp(18.0, 600.0);
     let caption = bool_param(p, "caption").unwrap_or(true);
-    let png = krub_qr::png(&text, rgb, krub_qr::PNG_TARGET).map_err(|e| bad("insert.qrCode", e.message()))?;
+    let logo = match str_param(p, "logo") {
+        Some(data) => Some(krub_qr::Logo::from_base64(data).map_err(|e| bad("insert.qrCode", e.message()))?),
+        None => None,
+    };
+    let logo_size = f64_param(p, "logoSize").map_or(krub_qr::DEFAULT_LOGO_SIZE, |n| n.clamp(0.0, (krub_qr::LOGO_SIZES.len() - 1) as f64) as usize);
+    let png =
+        krub_qr::png_with(&text, rgb, krub_qr::PNG_TARGET, logo.as_ref().map(|l| (l, logo_size))).map_err(|e| bad("insert.qrCode", e.message()))?;
     let size = s.active().map(|d| d.doc.slide_size).unwrap_or(deckcraft_model::defaults::WIDE);
     let total = side + if caption { CAPTION_H } else { 0.0 };
     let (x, y) = ((size.width - side) / 2.0, (size.height - total) / 2.0);
@@ -94,5 +100,10 @@ mod tests {
         assert_eq!(shapes(&s).len(), before);
         s.execute("insert.qrCode", &json!({"text": "hello", "caption": false})).unwrap();
         assert_eq!(shapes(&s).len(), before + 1);
+        // A logo in the middle (QRLOGO.1); a bad one is refused.
+        assert!(s.execute("insert.qrCode", &json!({"text": "hello", "logo": "%%"})).is_err());
+        let logo = krub_qr::encode_png(&image::RgbaImage::from_pixel(8, 8, image::Rgba([200, 20, 20, 255])));
+        s.execute("insert.qrCode", &json!({"text": "hello", "caption": false, "logo": krub_qr::base64_encode(&logo), "logoSize": 0})).unwrap();
+        assert_eq!(shapes(&s).len(), before + 2);
     }
 }

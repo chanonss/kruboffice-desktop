@@ -2,7 +2,8 @@
 //! PhutKrub. It opens prefilled with the web or mail link on the selected text or shape; Insert
 //! runs `insert.qrCode` (one undo step: the picture centred on the slide, the link in a centred
 //! text box under it), Save as File downloads (web) or asks where (desktop), Copy Picture puts
-//! the picture on the clipboard.
+//! the picture on the clipboard. Choose Picture… under Logo picks a picture with the app's
+//! picker and puts it in the middle (QRLOGO.1).
 
 use krub_icons::qr_dialog::{QrAction, QrForm, QrLook};
 use serde_json::{Value, json};
@@ -33,7 +34,12 @@ pub(crate) fn open(app: &SlideApp) -> Dialog {
 
 /// `insert.qrCode`'s params for what the form holds.
 pub(crate) fn insert_params(form: &QrForm) -> Value {
-    json!({"text": form.content(), "size": form.size_pt(), "color": form.hex(), "caption": form.caption})
+    let mut v = json!({"text": form.content(), "size": form.size_pt(), "color": form.hex(), "caption": form.caption});
+    if let Some(logo) = form.logo_base64() {
+        v["logo"] = json!(logo);
+        v["logoSize"] = json!(form.logo_size);
+    }
+    v
 }
 
 /// Draw the dialog's content and do what was asked; true closes it.
@@ -45,9 +51,19 @@ pub(super) fn qr_dialog(app: &mut SlideApp, ui: &mut Ui, d: &mut Dialog) -> bool
     let look = QrLook { tr: &tr, inches: app.session.prefs.units == deckcraft_geom::Unit::Inches, can_copy: true };
     let Some(form) = d.qr.as_mut() else { return true };
     let Some(action) = krub_icons::qr_dialog::body(ui, form, &look) else { return false };
+    if action == QrAction::PickLogo {
+        if let Some((name, bytes)) = app.pick_qr_logo()
+            && let Some(form) = d.qr.as_mut()
+        {
+            let _ = form.set_logo(&bytes, &name);
+        }
+        return false;
+    }
+    let Some(form) = d.qr.as_ref() else { return true };
     let form = form.clone();
     match action {
         QrAction::Cancel => true,
+        QrAction::PickLogo => false,
         QrAction::Insert => match app.run("insert.qrCode", insert_params(&form)) {
             Ok(_) => true,
             Err(e) => {
@@ -82,7 +98,8 @@ fn save(app: &mut SlideApp, name: &str, bytes: &[u8]) {
         download(name, bytes);
         return;
     }
-    let Some(path) = app.services.pick_save.as_mut().and_then(|pick| pick(name)) else { return };
+    let name = app.save_suggestion(name);
+    let Some(path) = app.services.pick_save.as_mut().and_then(|pick| pick(&name)) else { return };
     let r = match app.services.write.as_mut() {
         Some(write) => write(&path, bytes).map_err(|e| e.to_string()),
         None => Err("saving files needs the desktop app".to_string()),
@@ -106,6 +123,28 @@ mod tests {
         let before = app.session.active().unwrap().history.undo.len();
         app.run("insert.qrCode", insert_params(&QrForm::new("https://example.com"))).unwrap();
         assert_eq!(app.session.active().unwrap().history.undo.len(), before + 1);
+    }
+
+    #[test]
+    fn a_logo_picked_in_the_browser_goes_to_the_open_dialog() {
+        let inbox = crate::Inbox::default();
+        let services = crate::Services { open_async: Some(Box::new(|_: &str, _| {})), inbox: Some(inbox.clone()), ..Default::default() };
+        let mut app = SlideApp::new(deckcraft_engine::Session::with_new(), services);
+        app.run("app.dialog", json!({"id": "qrCode"})).unwrap();
+        assert!(app.pick_qr_logo().is_none());
+        let id = app.pending_files.last().unwrap().id;
+        let png = krub_qr::encode_png(&image::RgbaImage::from_pixel(12, 12, image::Rgba([10, 120, 10, 255])));
+        inbox.lock().unwrap().push(crate::InboxEvent::File(crate::InboxFile { id, name: "logo.png".into(), bytes: png }));
+        let media = app.session.active().unwrap().doc.media.len();
+        app.drain_inbox();
+        assert_eq!(app.session.active().unwrap().doc.media.len(), media, "the logo went onto the slide");
+        let form = app.dialog.as_ref().unwrap().qr.as_ref().unwrap();
+        assert_eq!(form.logo_name, "logo.png");
+        let mut params = insert_params(form);
+        params["text"] = json!("https://example.com");
+        assert_eq!(params["logoSize"], 1);
+        app.run("insert.qrCode", params).unwrap();
+        assert_eq!(app.session.active().unwrap().doc.media.len(), media + 1);
     }
 
     #[test]

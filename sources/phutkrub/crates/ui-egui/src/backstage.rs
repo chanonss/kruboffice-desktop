@@ -201,7 +201,7 @@ pub struct Backstage {
     pub focus: Option<usize>,
     /// Search text on Home, New and Open.
     pub query: String,
-    options: crate::dialogs::Dialog,
+    pub(crate) options: crate::dialogs::Dialog,
     recovery: Option<Value>,
     /// Info: property drafts while a field is being edited.
     props: Vec<String>,

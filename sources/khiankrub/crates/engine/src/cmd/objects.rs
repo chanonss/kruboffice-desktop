@@ -23,7 +23,7 @@ fn has_object(s: &Session) -> Option<&'static str> {
 }
 fn has_floating(s: &Session) -> Option<&'static str> {
     match selected(s) {
-        Some((_, InlineObject::Graphic { .. })) => Some(FROZEN),
+        Some((_, o @ InlineObject::Graphic { .. })) if !editable_graphic(&o) => Some(FROZEN),
         Some((_, o)) if o.is_floating() => None,
         _ => Some("select a floating picture or shape first"),
     }
@@ -38,21 +38,31 @@ fn movable_story(s: &Session, story: StoryRef) -> bool {
         }
     }
 }
-/// Charts and diagrams are not written back on save yet, so their size, position and wrapping stay
-/// as imported: they can be selected and deleted, not moved, resized or arranged.
+/// Charts and diagrams made in another program (no model WordCraft can lay out again) keep their
+/// size, position and wrapping as imported: they can be selected and deleted, not moved, resized
+/// or arranged.
 const FROZEN: &str = "charts and diagrams can't be moved or resized yet";
-/// `has_movable` for Size: charts and SmartArt WordCraft can edit are laid out again at their
-/// new size.
-fn has_sizable(s: &Session) -> Option<&'static str> {
+/// A chart or SmartArt graphic WordCraft can lay out again (it made it, or read it back whole):
+/// it moves, resizes and wraps like a picture (owner 2026-12-07), and saving writes its new frame.
+pub fn editable_graphic(o: &InlineObject) -> bool {
+    matches!(o, InlineObject::Graphic { graphic, .. } if graphic.chart.is_some() || graphic.smart_art.is_some())
+}
+/// `has_movable` for turning and flipping: never a chart or diagram (Word doesn't turn them).
+fn has_turnable(s: &Session) -> Option<&'static str> {
     match selected(s) {
-        Some((_, InlineObject::Graphic { graphic, .. })) if graphic.chart.is_some() || graphic.smart_art.is_some() => None,
+        Some((_, InlineObject::Graphic { .. })) => Some("charts and diagrams can't be rotated"),
         _ => has_movable(s),
     }
 }
-/// `has_object` for the geometry commands: a chart or diagram is frozen.
+/// `has_movable` for Size: charts and SmartArt WordCraft can edit are laid out again at their
+/// new size.
+fn has_sizable(s: &Session) -> Option<&'static str> {
+    has_movable(s)
+}
+/// `has_object` for the geometry commands: a chart or diagram from another program is frozen.
 fn has_movable(s: &Session) -> Option<&'static str> {
     match selected(s) {
-        Some((_, InlineObject::Graphic { .. })) => Some(FROZEN),
+        Some((_, o @ InlineObject::Graphic { .. })) if !editable_graphic(&o) => Some(FROZEN),
         _ => has_object(s),
     }
 }
@@ -271,7 +281,7 @@ pub fn specs() -> Vec<CommandSpec> {
             with_float(s, |f| f.set_spin(f.spin().within(by)))
         })
         .params(r#"{"direction": "right|left|flipVertical|flipHorizontal"}  (turns 90° or mirrors the selected picture, shape or text box; its pixels are kept)"#)
-        .when(has_movable),
+        .when(has_turnable),
         CommandSpec::new("arrange.rotation", "Rotation", "Layout › Arrange", |s, v| {
             let deg = p::req_f32(v, "degrees")?;
             let (fh, fv) = (p::bool(v, "flipH"), p::bool(v, "flipV"));
@@ -281,7 +291,7 @@ pub fn specs() -> Vec<CommandSpec> {
             })
         })
         .params(r#"{"degrees": number, "flipH"?: bool, "flipV"?: bool}  (the exact angle, clockwise, of the selected picture, shape or text box; normalised to 0–360)"#)
-        .when(has_movable),
+        .when(has_turnable),
         CommandSpec::new("arrange.wrap", "Wrap Text", "Layout › Arrange", |s, v| {
             let wrap: Wrap = serde_json::from_value(v.get("wrap").cloned().unwrap_or(json!("square"))).map_err(|e| CmdError::Params(e.to_string()))?;
             with_float(s, |f| f.wrap = wrap)
@@ -817,7 +827,13 @@ fn bounds(s: &mut Session, v: &Value) -> CmdResult {
     let w = p::f32(v, "width").unwrap_or(w0).clamp(min, MAX_OFFSET);
     let h = p::f32(v, "height").unwrap_or(h0).clamp(min, MAX_OFFSET);
     if (w, h) != (w0, h0) {
-        with_obj(s, |o| o.set_size(w, h))?;
+        // A chart or SmartArt graphic lays itself out again at the new size (not stretched).
+        let theme = s.doc.settings.theme_colors.clone();
+        with_obj(s, |o| {
+            o.set_size(w, h);
+            super::chart::redraw(o, &theme);
+            super::smart_art::redraw(o, &theme);
+        })?;
     }
     let pos = match to {
         Some((x, y)) => move_object(s, pos, p::u64(v, "page"), x, y, (w, h))?,
@@ -1157,7 +1173,7 @@ fn edit_float(s: &mut Session, pos: &Pos, f: impl Fn(&mut Float)) -> Result<Inli
 
 /// A move in the stacking order (Arrange).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Restack {
+pub(crate) enum Restack {
     Front,
     Forward,
     Backward,
@@ -1167,7 +1183,7 @@ enum Restack {
 /// Arrange › Bring to Front, Bring Forward, Send Backward, Send to Back: the selected floating
 /// object moves in the stacking order of its layer (the objects behind the text, or those over
 /// it), and the layer's objects are numbered again from 1 ([`Float::z`]) so the order is saved.
-fn restack(s: &mut Session, how: Restack) -> CmdResult {
+pub(crate) fn restack(s: &mut Session, how: Restack) -> CmdResult {
     let (pos, obj) = selected(s).ok_or_else(|| CmdError::Disabled("no picture or shape selected".into()))?;
     let behind = match obj.frame() {
         Some((_, _, f)) if f.wrap != Wrap::Inline => f.wrap == Wrap::BehindText,
@@ -1861,6 +1877,22 @@ mod tests {
     fn pictures_can_be_clicked_resized_and_dragged() {
         let data = super::super::insert::base64_encode(&png(20, 10));
         click_resize_and_drag("insert.picture", json!({"data": data, "width": 100}));
+    }
+
+    /// Owner 2026-12-07: charts and diagrams resize and move by dragging like pictures, and a
+    /// handle drag lays them out again at the new size (the drawing's size follows the frame,
+    /// so the text inside isn't stretched).
+    #[test]
+    fn charts_and_diagrams_can_be_clicked_resized_and_dragged() {
+        click_resize_and_drag("insert.chart", json!({"type": "column"}));
+        click_resize_and_drag("insert.smartArt", json!({"layout": "process"}));
+        for (insert, params) in [("insert.chart", json!({"type": "column"})), ("insert.smartArt", json!({"layout": "process"}))] {
+            let mut s = Session::new(wordcraft_doc::Document::new());
+            s.run(insert, &params).unwrap();
+            s.run("arrange.bounds", &json!({"width": 180, "height": 120})).unwrap();
+            let Some((_, InlineObject::Graphic { graphic, .. })) = selected(&s) else { panic!("{insert}: graphic selected") };
+            assert_eq!((graphic.w, graphic.h), (180.0, 120.0), "{insert}: laid out at the new size");
+        }
     }
 
     /// #965: a picture or icon inserted by a command leaves the caret after it, so a script's next

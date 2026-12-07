@@ -187,6 +187,10 @@ pub(super) fn cell_set(s: &mut Session, p: &Json) -> Result<Json> {
         }
         crate::cmd::data::grow_autofilter(sh, at);
         cx.touch(sheet, at);
+        // A district left behind when its province changes goes (Dropdown › dependent list).
+        for c in crate::cmd::data::clear_stale_dependents(&mut cx.wb, sheet, &[at]) {
+            cx.touch(sheet, c);
+        }
         Ok(Json::Null)
     })?;
     let v = s.doc()?.wb.sheet(sheet).map(|sh| sh.value(at)).unwrap_or_default();

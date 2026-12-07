@@ -1,12 +1,17 @@
 //! The QR code dialog (QR.1, approved by the owner 2026-12-01, draft
 //! `ui-experiments/qr-code-2026-12-01`): a link (or any text) in, a live preview, a size, a
 //! colour, the link as a caption or not, then Insert in the document, Save as File (PNG or SVG) or
-//! Copy Picture. The codes are made by `krub_qr` on the computer itself.
+//! Copy Picture. The codes are made by `krub_qr` on the computer itself. A logo picture can go in
+//! the middle, in three sizes (QRLOGO.1, owner 2026-12-06, draft `qr-logo/qr-logo-draft-v2.png`):
+//! the app picks the file when [`QrAction::PickLogo`] comes back and hands its bytes to
+//! [`QrForm::set_logo`].
 //!
 //! Shared by the three apps: each opens it with its own prefill, draws it inside its dialog
 //! window with [`body`], and does what the returned [`QrAction`] asks (KhianKrub inserts an inline
 //! picture with a caption line, KhitKrub a picture over the cells, PhutKrub a picture on the
 //! slide). Strings are English, translated by the app's `tr`.
+
+use std::sync::Arc;
 
 use egui::{Color32, CornerRadius, Rect, RichText, Sense, Stroke, StrokeKind, TextureHandle, Ui, pos2, vec2};
 
@@ -28,9 +33,23 @@ pub struct QrForm {
     pub colour: usize,
     /// The link as text under the code.
     pub caption: bool,
+    /// The logo in the middle, if any.
+    pub logo: Option<Arc<krub_qr::Logo>>,
+    /// The logo's file name, as shown.
+    pub logo_name: String,
+    /// Index into `krub_qr::LOGO_SIZES`.
+    pub logo_size: usize,
+    /// Why the last picked picture couldn't be the logo (English, translated where shown).
+    pub logo_error: Option<&'static str>,
+    /// Bumped whenever the logo changes, so the preview redraws.
+    logo_gen: u64,
     focus: bool,
-    preview: Option<(String, usize, TextureHandle)>,
+    preview: Option<(PreviewKey, TextureHandle)>,
+    logo_tex: Option<(u64, TextureHandle)>,
 }
+
+/// What the preview was drawn from: text, colour, logo generation, logo size.
+type PreviewKey = (String, usize, u64, usize);
 
 impl std::fmt::Debug for QrForm {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -39,6 +58,8 @@ impl std::fmt::Debug for QrForm {
             .field("size", &self.size)
             .field("colour", &self.colour)
             .field("caption", &self.caption)
+            .field("logo", &self.logo)
+            .field("logo_size", &self.logo_size)
             .finish()
     }
 }
@@ -46,7 +67,56 @@ impl std::fmt::Debug for QrForm {
 impl QrForm {
     /// A form holding `text` (the prefill), medium, black, with the caption.
     pub fn new(text: &str) -> Self {
-        QrForm { text: text.trim().to_string(), size: DEFAULT_SIZE, colour: 0, caption: true, focus: true, preview: None }
+        QrForm {
+            text: text.trim().to_string(),
+            size: DEFAULT_SIZE,
+            colour: 0,
+            caption: true,
+            logo: None,
+            logo_name: String::new(),
+            logo_size: krub_qr::DEFAULT_LOGO_SIZE,
+            logo_error: None,
+            logo_gen: 0,
+            focus: true,
+            preview: None,
+            logo_tex: None,
+        }
+    }
+
+    /// Make the picture in `bytes` (a PNG or JPG file called `name`) the logo. A picture that
+    /// can't be one leaves the logo as it was and says why in [`QrForm::logo_error`].
+    pub fn set_logo(&mut self, bytes: &[u8], name: &str) -> Result<(), krub_qr::LogoError> {
+        match krub_qr::Logo::from_bytes(bytes) {
+            Ok(logo) => {
+                self.logo = Some(Arc::new(logo));
+                self.logo_name = std::path::Path::new(name).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                self.logo_error = None;
+                self.logo_gen += 1;
+                Ok(())
+            }
+            Err(e) => {
+                self.logo_error = Some(e.message());
+                Err(e)
+            }
+        }
+    }
+
+    /// Take the logo out.
+    pub fn remove_logo(&mut self) {
+        self.logo = None;
+        self.logo_name.clear();
+        self.logo_error = None;
+        self.logo_gen += 1;
+    }
+
+    /// The logo and its size, as `krub_qr` takes them.
+    pub fn logo_arg(&self) -> Option<(&krub_qr::Logo, usize)> {
+        self.logo.as_deref().map(|l| (l, self.logo_size))
+    }
+
+    /// The logo as base64 PNG, for the insert command's `logo` param.
+    pub fn logo_base64(&self) -> Option<String> {
+        self.logo.as_ref().map(|l| l.to_base64())
     }
 
     /// The text the code holds.
@@ -56,7 +126,7 @@ impl QrForm {
 
     /// Whether a code can be made from the text.
     pub fn valid(&self) -> bool {
-        krub_qr::matrix(&self.text).is_ok()
+        krub_qr::matrix_for(&self.text, self.logo.is_some()).is_ok()
     }
 
     /// The chosen colour.
@@ -82,12 +152,12 @@ impl QrForm {
 
     /// The code as a PNG about 1000 pixels across.
     pub fn png(&self) -> Option<Vec<u8>> {
-        krub_qr::png(&self.text, self.rgb(), krub_qr::PNG_TARGET).ok()
+        krub_qr::png_with(&self.text, self.rgb(), krub_qr::PNG_TARGET, self.logo_arg()).ok()
     }
 
     /// The code as an SVG picture, with the caption when it is on.
     pub fn svg(&self) -> Option<String> {
-        krub_qr::svg(&self.text, self.rgb(), self.caption.then_some(self.content())).ok()
+        krub_qr::svg_with(&self.text, self.rgb(), self.caption.then_some(self.content()), self.logo_arg()).ok()
     }
 
     /// The file name to suggest: `qr-<host>.<ext>`.
@@ -98,9 +168,9 @@ impl QrForm {
     /// Put the code on the clipboard as a picture (egui hands it to the system clipboard on the
     /// desktop and to the browser's on the web). False when there is no code to copy.
     pub fn copy(&self, ctx: &egui::Context) -> bool {
-        let Ok(m) = krub_qr::matrix(&self.text) else { return false };
+        let Ok(m) = krub_qr::matrix_for(&self.text, self.logo.is_some()) else { return false };
         // About 600 pixels: sharp when pasted, small enough for any clipboard.
-        let img = krub_qr::rgba(&m, self.rgb(), krub_qr::scale_for(&m, 600));
+        let img = krub_qr::rgba_with(&m, self.rgb(), krub_qr::scale_for(&m, 600), self.logo_arg());
         let size = [img.width() as usize, img.height() as usize];
         ctx.copy_image(egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw()));
         true
@@ -115,6 +185,8 @@ pub enum QrAction {
     SaveSvg,
     Copy,
     Cancel,
+    /// Choose Picture… under Logo: the app asks for a picture and calls [`QrForm::set_logo`].
+    PickLogo,
 }
 
 /// The draft's gold: the primary button, the chosen size and colour (the same in the three apps).
@@ -160,6 +232,13 @@ pub const STRINGS: &[&str] = &[
     "Type or paste a link",
     "This text is too long for a QR code",
     "The link is very long: the QR code will be dense and hard to scan",
+    "Logo in the middle",
+    "Choose Picture…",
+    "Remove",
+    "Logo size",
+    "A PNG or JPG picture. It is kept small enough for the QR code to still scan",
+    "This picture can't be used as a logo: choose a PNG or JPG picture",
+    "This picture is too large for a logo",
 ];
 
 /// The size choices as shown: "Small 3 cm", or in inches.
@@ -265,16 +344,16 @@ fn swatches(ui: &mut Ui, form: &mut QrForm, look: &QrLook) {
 
 /// The preview: the code on white with a hairline, "Scan to go to" and the text under it.
 fn preview(ui: &mut Ui, form: &mut QrForm, look: &QrLook) {
-    let key = (form.content().to_string(), form.colour);
-    let stale = form.preview.as_ref().is_none_or(|(t, c, _)| (t.as_str(), *c) != (key.0.as_str(), key.1));
+    let key: PreviewKey = (form.content().to_string(), form.colour, form.logo_gen, form.logo_size);
+    let stale = form.preview.as_ref().is_none_or(|(k, _)| *k != key);
     if stale {
-        form.preview = krub_qr::matrix(&key.0).ok().map(|m| {
-            // Whole pixels per module, then drawn without smoothing.
-            let img = krub_qr::rgba(&m, form.rgb(), krub_qr::scale_for(&m, 400));
+        form.preview = krub_qr::matrix_for(&key.0, form.logo.is_some()).ok().map(|m| {
+            // Whole pixels per module, then drawn without smoothing (the logo is already smooth).
+            let img = krub_qr::rgba_with(&m, form.rgb(), krub_qr::scale_for(&m, 400), form.logo_arg());
             let size = [img.width() as usize, img.height() as usize];
-            let tex =
-                ui.ctx().load_texture("krub-qr-preview", egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw()), egui::TextureOptions::NEAREST);
-            (key.0.clone(), key.1, tex)
+            let options = if form.logo.is_some() { egui::TextureOptions::LINEAR } else { egui::TextureOptions::NEAREST };
+            let tex = ui.ctx().load_texture("krub-qr-preview", egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw()), options);
+            (key, tex)
         });
     }
     let v = ui.visuals().clone();
@@ -286,7 +365,7 @@ fn preview(ui: &mut Ui, form: &mut QrForm, look: &QrLook) {
         .show(ui, |ui| {
             let (r, _) = ui.allocate_exact_size(vec2(PREVIEW, PREVIEW), Sense::hover());
             match &form.preview {
-                Some((_, _, tex)) => {
+                Some((_, tex)) => {
                     ui.painter().image(tex.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
                 }
                 None => {
@@ -364,10 +443,62 @@ fn icon_button(ui: &mut Ui, icon: &str, text: &str, enabled: bool, fill: Option<
 
 /// Draw the dialog's content (fields left, preview right, then the button row). Returns what was
 /// asked for this frame. Enter inserts, Escape cancels.
+/// Logo in the middle: the picked picture's thumbnail and name, Choose Picture… and Remove, then
+/// the logo's size once there is one.
+fn logo_section(ui: &mut Ui, form: &mut QrForm, look: &QrLook) -> Option<QrAction> {
+    let tr = look.tr;
+    let mut action = None;
+    ui.label(RichText::new(tr("Logo in the middle")).size(12.5));
+    ui.horizontal(|ui| {
+        if let Some(logo) = form.logo.clone() {
+            if form.logo_tex.as_ref().is_none_or(|(g, _)| *g != form.logo_gen) {
+                let size = [logo.image.width() as usize, logo.image.height() as usize];
+                let tex = ui.ctx().load_texture(
+                    "krub-qr-logo",
+                    egui::ColorImage::from_rgba_unmultiplied(size, logo.image.as_raw()),
+                    egui::TextureOptions::LINEAR,
+                );
+                form.logo_tex = Some((form.logo_gen, tex));
+            }
+            let (r, resp) = ui.allocate_exact_size(vec2(crate::dialog::FIELD_H, crate::dialog::FIELD_H), Sense::hover());
+            let edge = if ui.visuals().dark_mode { Color32::from_gray(70) } else { Color32::from_rgb(0xCF, 0xD4, 0xDB) };
+            ui.painter().rect(r, CornerRadius::same(5), Color32::WHITE, Stroke::new(1.0, edge), StrokeKind::Inside);
+            if let Some((_, tex)) = &form.logo_tex {
+                let room = r.shrink(3.0);
+                let (w, h) = (logo.image.width().max(1) as f32, logo.image.height().max(1) as f32);
+                let k = room.width() / w.max(h);
+                let pic = Rect::from_center_size(room.center(), vec2(w * k, h * k));
+                ui.painter().image(tex.id(), pic, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+            }
+            if !form.logo_name.is_empty() {
+                resp.on_hover_text(form.logo_name.clone());
+            }
+        }
+        if icon_button(ui, "picture", &tr("Choose Picture…"), true, None, false).clicked() {
+            action = Some(QrAction::PickLogo);
+        }
+        if form.logo.is_some() && icon_button(ui, "", &tr("Remove"), true, None, false).clicked() {
+            form.remove_logo();
+        }
+    });
+    if form.logo.is_some() {
+        ui.add_space(6.0);
+        ui.label(RichText::new(tr("Logo size")).size(12.5));
+        let labels: Vec<String> = ["Small", "Medium", "Large"].iter().map(|l| tr(l)).collect();
+        segments(ui, &labels, &mut form.logo_size, GOLD);
+    }
+    let (hint, colour) = match form.logo_error {
+        Some(e) => (tr(e), error_red(ui)),
+        None => (tr("A PNG or JPG picture. It is kept small enough for the QR code to still scan"), dim(ui)),
+    };
+    ui.add(egui::Label::new(RichText::new(hint).size(11.5).color(colour)).wrap());
+    action
+}
+
 pub fn body(ui: &mut Ui, form: &mut QrForm, look: &QrLook) -> Option<QrAction> {
     let tr = look.tr;
     let mut action = None;
-    let check = krub_qr::check(&form.text);
+    let check = krub_qr::check_for(&form.text, form.logo.is_some());
     let valid = check.is_ok();
     ui.horizontal_top(|ui| {
         ui.vertical(|ui| {
@@ -393,6 +524,10 @@ pub fn body(ui: &mut Ui, form: &mut QrForm, look: &QrLook) -> Option<QrAction> {
             ui.add_space(10.0);
             ui.label(RichText::new(tr("Color")).size(12.5));
             swatches(ui, form, look);
+            ui.add_space(10.0);
+            if let Some(a) = logo_section(ui, form, look) {
+                action = Some(a);
+            }
             ui.add_space(10.0);
             ui.checkbox(&mut form.caption, tr("Show the link as text under the QR code"));
         });
@@ -448,6 +583,21 @@ mod tests {
         assert!(f.png().is_some_and(|p| p.starts_with(b"\x89PNG")));
         assert!(f.svg().is_some_and(|s| s.contains("<text")));
         assert!(!QrForm::new(" ").valid());
+    }
+
+    #[test]
+    fn a_logo_goes_in_and_out_of_the_form() {
+        let mut f = QrForm::new("https://example.com");
+        assert!(f.set_logo(b"nope", "x.txt").is_err());
+        assert!(f.logo.is_none() && f.logo_error.is_some());
+        let png = krub_qr::encode_png(&image::RgbaImage::from_pixel(20, 10, image::Rgba([200, 0, 0, 255])));
+        f.set_logo(&png, "/home/a/logo.png").unwrap();
+        assert_eq!(f.logo_name, "logo.png");
+        assert!(f.logo_error.is_none() && f.valid());
+        assert!(f.svg().is_some_and(|s| s.contains("<image ")));
+        assert!(f.logo_base64().is_some_and(|b| b.starts_with("iVBOR")));
+        f.remove_logo();
+        assert!(f.logo.is_none() && f.svg().is_some_and(|s| !s.contains("<image ")));
     }
 
     #[test]

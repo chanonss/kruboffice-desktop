@@ -507,3 +507,65 @@ fn word_count_splits_thai_into_words() {
     // English counting is unchanged.
     assert_eq!(count_words("don't e-mail 42"), 3);
 }
+
+/// A watermark's size: Auto fits the text to half the page across (or half its diagonal), a set
+/// size is used as it is (clamped), and junk widths or sizes give a finite size.
+#[test]
+fn watermark_font_size_auto_and_set() {
+    let mut wm = crate::Watermark { diagonal: false, ..Default::default() };
+    assert!((wm.font_size(3.0, 600.0, 800.0) - 100.0).abs() < 0.01);
+    wm.diagonal = true;
+    assert!((wm.font_size(5.0, 600.0, 800.0) - 100.0).abs() < 0.01);
+    wm.size = Some(72.0);
+    assert_eq!(wm.font_size(5.0, 600.0, 800.0), 72.0);
+    wm.size = Some(1e9);
+    assert_eq!(wm.font_size(5.0, 600.0, 800.0), crate::Watermark::MAX_SIZE);
+    for (size, em) in [(Some(f32::NAN), 1.0), (None, 0.0), (None, f32::INFINITY), (Some(-3.0), -1.0)] {
+        wm.size = size;
+        let v = wm.font_size(em, f32::NAN, 1e30);
+        assert!(v.is_finite() && v > 0.0, "{size:?} {em}: {v}");
+    }
+    assert_eq!(crate::Watermark { semitransparent: false, ..Default::default() }.alpha(), 1.0);
+}
+
+/// A picture watermark's size: Auto fits the text area keeping the picture's shape, a scale
+/// multiplies its own size, washout pales it, and junk sizes stay finite.
+#[test]
+fn watermark_picture_size_auto_and_scaled() {
+    let mut p = crate::WatermarkPicture { media: "m".into(), w: 200.0, h: 100.0, scale: None, washout: true };
+    assert_eq!(p.size_in(400.0, 600.0), (400.0, 200.0));
+    assert_eq!(p.size_in(400.0, 100.0), (200.0, 100.0));
+    p.scale = Some(0.5);
+    assert_eq!(p.size_in(400.0, 600.0), (100.0, 50.0));
+    assert_eq!(p.alpha(), crate::WatermarkPicture::WASHOUT_ALPHA);
+    for (w, h, scale) in [(f32::NAN, 0.0, None), (-1.0, f32::INFINITY, Some(f32::NAN)), (1e30, 1e-30, Some(1e9))] {
+        let q = crate::WatermarkPicture { w, h, scale, ..p.clone() };
+        let (a, b) = q.size_in(f32::NAN, -5.0);
+        assert!(a.is_finite() && b.is_finite() && a >= 1.0 && b >= 1.0 && a <= 4000.0 && b <= 4000.0, "{a} {b}");
+    }
+    let wm = crate::Watermark { text: " ".into(), picture: Some(p), ..Default::default() };
+    assert!(wm.is_visible());
+}
+
+/// Official marks: the urgency class top left, the secrecy class centred top and bottom, inside
+/// the page whatever the margins.
+#[test]
+fn official_marks_places() {
+    use crate::{MarkPlace, OfficialMarks};
+    let m = OfficialMarks { secrecy: "ลับ".into(), urgency: "ด่วนที่สุด".into() };
+    let places: Vec<MarkPlace> = m.marks().into_iter().map(|(_, p)| p).collect();
+    assert_eq!(places, [MarkPlace::TopLeft, MarkPlace::TopCentre, MarkPlace::BottomCentre]);
+    let body = (90.0, 72.0, 432.0, 648.0);
+    assert_eq!(OfficialMarks::origin(MarkPlace::TopLeft, 100.0, 792.0, body).0, 90.0);
+    let (x, top) = OfficialMarks::origin(MarkPlace::TopCentre, 100.0, 792.0, body);
+    assert_eq!(x, 256.0);
+    assert!(top > 20.0 && top < 72.0, "{top}");
+    let (_, bottom) = OfficialMarks::origin(MarkPlace::BottomCentre, 100.0, 792.0, body);
+    assert!(bottom > 720.0 && bottom < 792.0, "{bottom}");
+    // No margins: still on the page; junk: finite.
+    let (_, y) = OfficialMarks::origin(MarkPlace::TopCentre, 50.0, 792.0, (0.0, 0.0, 612.0, 792.0));
+    assert!(y >= OfficialMarks::SIZE * 0.8);
+    let (x, y) = OfficialMarks::origin(MarkPlace::BottomCentre, f32::NAN, f32::INFINITY, (f32::NAN, 1e30, -5.0, f32::NAN));
+    assert!(x.is_finite() && y.is_finite());
+    assert!(OfficialMarks::default().marks().is_empty());
+}

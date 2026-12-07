@@ -52,7 +52,7 @@ fn leaving_the_table_puts_its_pane_away() {
     assert_eq!(h.state().ui.ribbon_tab, "Home", "no Table Design tab");
     h.state_mut().session.execute("selection.set", json!({"range": "D10"})).unwrap();
     h.run_steps(2);
-    assert_eq!(gridcraft_ui_egui::panes::active_pane(&h.ctx), Some("obj:idle"), "outside it the dock keeps its place, empty");
+    assert_eq!(gridcraft_ui_egui::panes::active_pane(&h.ctx), Some("fmtCells"), "outside it the panel stays, with the side pane last used");
 }
 
 #[test]
@@ -96,9 +96,8 @@ fn each_window_keeps_its_own_table_pane() {
     assert_eq!(d.selection.active.a1(), "A2", "the first window still selects a cell in the table");
 }
 
-/// The tab strip and the ribbon are the KrubOffice height (`krub_icons::chrome`), the same in all
-/// three apps: collapsing the ribbon to its tab strip moves the sheet up by the ribbon's 70 points,
-/// and the strip and ribbon together are 100.
+/// The one-line ribbon (owner, 2026-12-06): collapsing the ribbon to its tab strip moves the sheet
+/// up by the ribbon's 42 points (one 32-point line and its padding).
 #[test]
 fn the_ribbon_is_the_krub_office_height() {
     let mut session = Session::new();
@@ -109,6 +108,6 @@ fn the_ribbon_is_the_krub_office_height() {
     h.state_mut().ui.ribbon_collapsed = true;
     h.run_steps(4);
     let collapsed = grid_top(&h);
-    assert_eq!(open - collapsed, krub_icons::chrome::RIBBON_H, "sheet at {open} with the ribbon, {collapsed} without");
-    assert_eq!(krub_icons::chrome::TAB_STRIP_H + krub_icons::chrome::RIBBON_H, 100.0);
+    // The one-line ribbon (owner, 2026-12-06): one line of buttons and its padding.
+    assert_eq!(open - collapsed, 42.0, "sheet at {open} with the ribbon, {collapsed} without");
 }

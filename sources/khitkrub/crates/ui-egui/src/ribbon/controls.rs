@@ -25,9 +25,7 @@ pub(super) fn pane_heading(ui: &mut Ui, title: &str) {
         return;
     }
     ui.end_row();
-    ui.add_space(4.0);
-    let text = crate::i18n::current(ui.ctx()).tr(title);
-    ui.label(egui::RichText::new(text).font(theme::ui_bold(12.5)));
+    crate::widgets::pane_section_title(ui, title);
     ui.end_row();
 }
 
@@ -429,7 +427,7 @@ pub(super) fn picture_menu_items(app: &mut SheetApp, ui: &mut Ui, items: &[(&str
 }
 
 /// The keytip badge of a menu item, and what a click on it does.
-fn run_menu_item(app: &mut SheetApp, ui: &mut Ui, response: &egui::Response, id: &str, p: &serde_json::Value) {
+pub(super) fn run_menu_item(app: &mut SheetApp, ui: &mut Ui, response: &egui::Response, id: &str, p: &serde_json::Value) {
     if let Some(sequence) = keytip_table::item_letter(app.keytips.prefix().unwrap_or_default(), id) {
         keytip(app, ui, sequence, pos2(response.rect.right() - 10.0, response.rect.center().y));
     }

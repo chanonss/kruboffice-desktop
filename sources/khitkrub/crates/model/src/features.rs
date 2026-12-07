@@ -317,6 +317,47 @@ pub struct Validation {
     pub error_message: String,
     pub error_style: ErrorStyle,
     pub show_error: bool,
+    /// KhitKrub's dropdown options for a list rule (DROP.2, DROP.3). Excel has no such settings:
+    /// files keep them in a worksheet `extLst` entry of their own, and `f1` still holds a list
+    /// Excel can show.
+    #[serde(default)]
+    pub list: ListOptions,
+}
+
+/// The options a list rule made with the Dropdown dialog can carry.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListOptions {
+    /// An entry already chosen in another cell of the rule's ranges is left out of the list
+    /// (a bingo card, a duty roster), and typing it again is refused.
+    #[serde(default)]
+    pub no_repeat: bool,
+    /// An entry the source holds more than once is listed once.
+    #[serde(default)]
+    pub unique: bool,
+    /// The list is the rows of a table whose match column equals another cell (a province picked
+    /// beside it lists that province's districts).
+    #[serde(default)]
+    pub depends: Option<ListDepends>,
+}
+
+/// A dependent list: the entries of `table`'s show column on the rows whose match column holds
+/// the value of `parent`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListDepends {
+    /// The cell the list follows, written for the rule's top-left cell (`B2`, or `$B$2` for one
+    /// fixed cell); a relative reference moves with each cell, as in a list source.
+    pub parent: String,
+    /// The table, as an absolute reference that may name a sheet (`ข้อมูล!$A$1:$C$7437`).
+    pub table: String,
+    /// Zero-based column offsets within `table`.
+    pub match_col: u32,
+    pub show_col: u32,
+    /// The table's first row is a header row, not data.
+    #[serde(default)]
+    pub header: bool,
+    /// When `parent` changes, the cells following it whose value no longer fits are cleared.
+    #[serde(default)]
+    pub clear_on_change: bool,
 }
 
 impl Default for Validation {
@@ -336,6 +377,7 @@ impl Default for Validation {
             error_message: String::new(),
             error_style: ErrorStyle::Stop,
             show_error: true,
+            list: ListOptions::default(),
         }
     }
 }

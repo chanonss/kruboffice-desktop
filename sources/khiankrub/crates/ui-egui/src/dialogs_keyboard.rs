@@ -2,6 +2,10 @@
 //! a category and a command, see its keys, press a new key combination, see which command uses
 //! it now, then Assign / Remove / Reset All. Every change runs `tools.customizeKeyboard`, so
 //! agents get the same result without the dialog; the keys persist with the preferences.
+//!
+//! A key another command has is shown as a warning before it is taken, the button says Move Here,
+//! and the status bar says where it came from (a user moved ⌘⌥V to Keep Text Only without seeing
+//! that Paste Special lost it, 2026-12-03).
 
 use crate::widgets::SteadyUi;
 use egui::{Sense, Ui, vec2};
@@ -127,14 +131,51 @@ pub(crate) fn list(ui: &mut Ui, id: &str, size: egui::Vec2, rows: &[(String, Str
 }
 
 /// Run `tools.customizeKeyboard` with these params; errors go to the status bar.
-fn change(app: &mut WordApp, params: serde_json::Value) -> bool {
+fn change(app: &mut WordApp, params: serde_json::Value) -> Option<serde_json::Value> {
     match app.run("tools.customizeKeyboard", params) {
-        Ok(_) => true,
+        Ok(r) => Some(r),
         Err(e) => {
             app.status(e);
-            false
+            None
         }
     }
+}
+
+/// Who has the key pressed in "New shortcut", for the line under it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Owner<'a> {
+    Free,
+    /// The command picked above already has it.
+    This,
+    /// Another command has it: assigning moves it from there.
+    Other(&'a str),
+}
+
+fn owner<'a>(reg: &'a wordcraft_engine::Registry, keymap: &wordcraft_engine::KeyMap, command: &str, key: &str) -> Owner<'a> {
+    match keymap.resolve(reg, key) {
+        None => Owner::Free,
+        Some(s) if s.id == command => Owner::This,
+        Some(s) => Owner::Other(s.label),
+    }
+}
+
+/// The warning box for a key another command has: what Move Here does to it.
+fn taken_warning(ui: &mut Ui, key: &str, other: &str, command: &str) {
+    let dark = Tokens::get(ui.ctx()).dark;
+    let (fill, stroke, strong) = if dark {
+        (egui::Color32::from_rgb(0x3a, 0x2c, 0x12), egui::Color32::from_rgb(0xb0, 0x7a, 0x1e), egui::Color32::from_rgb(0xf0, 0xb8, 0x60))
+    } else {
+        (egui::Color32::from_rgb(0xff, 0xf4, 0xe0), egui::Color32::from_rgb(0xe0, 0xa0, 0x30), egui::Color32::from_rgb(0xa3, 0x5a, 0x00))
+    };
+    let args = [("key", key), ("command", other), ("new", command)];
+    egui::Frame::new().fill(fill).stroke(egui::Stroke::new(1.0, stroke)).corner_radius(4.0).inner_margin(egui::Margin::symmetric(8, 6)).show(
+        ui,
+        |ui| {
+            ui.set_width(284.0);
+            ui.label(egui::RichText::new(format!("⚠ {}", crate::i18n::fmt(tl!("{key} is used by “{command}”"), &args))).color(strong).strong());
+            ui.label(crate::i18n::fmt(tl!("Move Here gives {key} to “{new}”; “{command}” won't have it any more."), &args));
+        },
+    );
 }
 
 /// The dialog body; true closes it.
@@ -187,11 +228,16 @@ pub fn customize_keyboard(app: &mut WordApp, ui: &mut Ui, f: &mut KeyboardForm) 
             close = capture(ui, f);
             ui.add_space(4.0);
             if !f.pressed.is_empty() {
-                let owner = match app.session.keymap.resolve(&reg, &f.pressed) {
-                    Some(s) => crate::i18n::fmt(tl!("Now used by {command}"), &[("command", tl!(s.label))]),
-                    None => tl!("Not used by any command").to_string(),
-                };
-                ui.label(owner);
+                let label = reg.get(&f.command).map(|s| tl!(s.label)).unwrap_or_default();
+                match owner(&reg, &app.session.keymap, &f.command, &f.pressed) {
+                    Owner::Free => {
+                        ui.label(egui::RichText::new(format!("✓ {}", tl!("Not used by any command"))).weak());
+                    }
+                    Owner::This => {
+                        ui.label(tl!("This command already has this key"));
+                    }
+                    Owner::Other(other) => taken_warning(ui, &key_text(&f.pressed), tl!(other), label),
+                }
             }
         });
     });
@@ -216,13 +262,23 @@ pub fn customize_keyboard(app: &mut WordApp, ui: &mut Ui, f: &mut KeyboardForm) 
     }
     ui.horizontal(|ui| {
         let can_assign = !f.command.is_empty() && !f.pressed.is_empty() && !keys.contains(&f.pressed);
-        if ui.add_enabled(can_assign, egui::Button::new(tl!("Assign"))).clicked()
-            && change(app, json!({"assign": {"command": f.command, "key": f.pressed}}))
+        let taken = can_assign && matches!(owner(&reg, &app.session.keymap, &f.command, &f.pressed), Owner::Other(_));
+        let assign = if taken { tl!("Move Here") } else { tl!("Assign") };
+        if ui.add_enabled(can_assign, egui::Button::new(assign)).clicked()
+            && let Some(r) = change(app, json!({"assign": {"command": f.command, "key": f.pressed}}))
         {
+            if let Some(from) = r.get("replaced").and_then(|v| v.as_str()).and_then(|id| reg.get(id)) {
+                let to = reg.get(&f.command).map(|s| tl!(s.label)).unwrap_or_default();
+                let key = key_text(&f.pressed);
+                app.status(crate::i18n::fmt(
+                    tl!("Moved {key} from “{command}” to “{new}”"),
+                    &[("key", &key), ("command", tl!(from.label)), ("new", to)],
+                ));
+            }
             f.current = std::mem::take(&mut f.pressed);
         }
         if ui.add_enabled(!f.current.is_empty(), egui::Button::new(tl!("Remove"))).clicked()
-            && change(app, json!({"remove": {"command": f.command, "key": f.current}}))
+            && change(app, json!({"remove": {"command": f.command, "key": f.current}})).is_some()
         {
             f.current.clear();
         }
@@ -294,5 +350,21 @@ mod tests {
         let mut c = app();
         c.apply_prefs(serde_json::from_str(r#"{"keyboard": {"assigned": {"Mod+Q": "gone.command", "Bad+": 1}, "removed": 7}}"#).unwrap());
         assert!(c.session.keymap.is_empty());
+    }
+
+    /// A key another command has is a warning (Move Here), not a quiet note: a user moved ⌘⌥V
+    /// to Keep Text Only without seeing that Paste Special had it (2026-12-03).
+    #[test]
+    fn a_key_another_command_has_is_flagged_before_it_moves() {
+        let a = WordApp::new(Session::new(wordcraft_doc::Document::new()), Services::default());
+        let (reg, keymap) = (&a.session.registry, &a.session.keymap);
+        assert_eq!(super::owner(reg, keymap, "edit.pasteText", "Mod+Alt+V"), super::Owner::Other("Paste Special"));
+        assert_eq!(super::owner(reg, keymap, "edit.pasteText", "Mod+Shift+V"), super::Owner::This);
+        assert_eq!(super::owner(reg, keymap, "edit.pasteText", "Mod+Alt+Shift+F11"), super::Owner::Free);
+        let th = crate::i18n::Lang::from_code("th").unwrap();
+        for s in ["{key} is used by “{command}”", "Move Here", "Moved {key} from “{command}” to “{new}”", "Paste: Keep Text Only", "New shortcut:"]
+        {
+            assert_ne!(crate::i18n::tr(th, s), s, "Thai for {s}");
+        }
     }
 }

@@ -32,6 +32,8 @@ const MAX_FIELD_DEPTH: usize = 32;
 const MAX_STORY_DEPTH: usize = 4;
 /// Longest field code we keep (Zotero's citation codes embed item data as JSON).
 const MAX_INSTR: usize = 2 * 1024 * 1024;
+/// Bytes of link target a `HYPERLINK` field's result runs may copy between them (one copy per run).
+const LINK_COPY_BUDGET: usize = 4 * 1024 * 1024;
 /// Longest legacy form field definition (`w:ffData`) we keep.
 const MAX_FORM: usize = 64 * 1024;
 
@@ -872,6 +874,24 @@ impl Reader<'_> {
             self.emit_obj(sc, pb, InlineObject::FieldEnd, &f.props);
             return;
         }
+        // A `HYPERLINK` field (Word writes some links this way, as `.doc` files do): its result
+        // becomes linked text, as a `w:hyperlink` does, so Ctrl/⌘+click follows it and its runs
+        // keep their own formatting. Each run holds a copy of the target, so a hostile file whose
+        // copies would add up past LINK_COPY_BUDGET keeps the field as it is.
+        if !nested_in_instr
+            && !f.buf.is_empty()
+            && let Some(target) = wordcraft_doc::link::hyperlink_field_target(&f.instr)
+            && target.len().saturating_mul(f.buf.len()) <= LINK_COPY_BUDGET
+        {
+            for (it, mut p) in f.buf {
+                p.link = Some(target.clone());
+                match it {
+                    Item::Text(t) => self.emit_text(sc, pb, &t, &p),
+                    Item::Obj(o) => self.emit_obj(sc, pb, *o, &p),
+                }
+            }
+            return;
+        }
         let mut result = String::new();
         for (it, _) in &f.buf {
             match it {
@@ -1402,6 +1422,22 @@ impl Reader<'_> {
     fn read_vml(&mut self, sc: &mut StoryCtx, pict: &El, rels: &Rels) -> Option<InlineObject> {
         let shape = pict.els().find(|e| e.name.starts_with("v:") && e.local() != "shapetype")?;
         if sc.in_hf
+            && let Some(id) = shape.attr("id").and_then(|id| id.strip_prefix(crate::write::OFFICIAL_MARK_ID))
+        {
+            // Our own secrecy or urgency stamp: the document's classes, not a shape.
+            let text: String = shape.child("v:textpath").and_then(|t| t.attr("string")).unwrap_or("").trim().chars().take(40).collect();
+            let m = self.doc.settings.official_marks.get_or_insert_with(Default::default);
+            if id.starts_with("Urgency") && wordcraft_doc::OfficialMarks::URGENCY.contains(&text.as_str()) {
+                m.urgency = text;
+            } else if id.starts_with("Secrecy") && wordcraft_doc::OfficialMarks::SECRECY.contains(&text.as_str()) {
+                m.secrecy = text;
+            }
+            if m.is_empty() {
+                self.doc.settings.official_marks = None;
+            }
+            return None;
+        }
+        if sc.in_hf
             && let Some(wm) = vml_watermark(shape)
         {
             // The document's watermark (the first one found); drawn on every page, not as a shape.
@@ -1411,6 +1447,19 @@ impl Reader<'_> {
         let style = shape.attr("style").unwrap_or("");
         let len = |k: &str| vml_style(style, k).and_then(|v| measure(v, 1.0)).unwrap_or(0.0).clamp(0.0, crate::units::MAX_LEN_PT);
         let (mut w, mut h) = (len("width"), len("height"));
+        if sc.in_hf
+            && let Some(img) = shape.find("v:imagedata")
+            && vml_picture_watermark(shape, img)
+            && let Some(media) = img.attr("r:id").or_else(|| img.attr("r:pict")).and_then(|id| self.media_for(rels, id))
+        {
+            // Word's picture watermark: the document's watermark, at the size the file gives it.
+            let washout = ["gain", "blacklevel"]
+                .iter()
+                .any(|k| img.attr(k).and_then(vml_fraction).is_some_and(|f| if *k == "gain" { f < 0.9 } else { f > 0.0 }));
+            let pic = wordcraft_doc::WatermarkPicture { media, w: w.max(1.0), h: h.max(1.0), scale: Some(1.0), washout };
+            self.doc.settings.watermark.get_or_insert(wordcraft_doc::Watermark { picture: Some(pic), ..Default::default() });
+            return None;
+        }
         let mut float = vml_float(shape, style);
         if let Some(img) = shape.find("v:imagedata") {
             let id = img.attr("r:id").or_else(|| img.attr("r:pict"))?;
@@ -1915,7 +1964,30 @@ fn vml_watermark(shape: &El) -> Option<wordcraft_doc::Watermark> {
         .unwrap_or(default.font);
     let color = shape.attr("fillcolor").and_then(vml_color).unwrap_or(default.color);
     let opacity = shape.child("v:fill").and_then(|f| f.attr("opacity")).and_then(vml_fraction).unwrap_or(1.0);
-    Some(wordcraft_doc::Watermark { text, font, color, diagonal: vml_spin(style).deg != 0.0, semitransparent: opacity < 1.0 })
+    // Word writes `font-size:1pt` for Auto and the chosen size otherwise.
+    let size = tp
+        .attr("style")
+        .and_then(|s| vml_style(s, "font-size"))
+        .and_then(|v| measure(v, 1.0))
+        .filter(|s| s.is_finite() && *s > 1.0)
+        .map(|s| s.min(wordcraft_doc::Watermark::MAX_SIZE));
+    Some(wordcraft_doc::Watermark { text, font, color, diagonal: vml_spin(style).deg != 0.0, semitransparent: opacity < 1.0, size, picture: None })
+}
+
+/// Word's picture watermark (Design › Watermark › Picture): a VML picture in a header with
+/// Word's id, or one placed absolutely, centred both ways and washed out (`gain`/`blacklevel`).
+/// A logo in the header is not one.
+fn vml_picture_watermark(shape: &El, img: &El) -> bool {
+    if shape.attr("id").is_some_and(|id| id.starts_with("WordPictureWatermark")) {
+        return true;
+    }
+    let style = shape.attr("style").unwrap_or("");
+    let centred = |k: &str| vml_style(style, k).is_some_and(|v| v.eq_ignore_ascii_case("center"));
+    vml_style(style, "position").is_some_and(|p| p.eq_ignore_ascii_case("absolute"))
+        && centred("mso-position-horizontal")
+        && centred("mso-position-vertical")
+        && img.attr("gain").is_some()
+        && img.attr("blacklevel").is_some()
 }
 
 /// A VML fraction (`opacity`): a number, a percentage, or 65536ths with an `f` suffix; 0..=1.

@@ -73,7 +73,11 @@ fn home_layout_opens_the_layout_menu_from_its_label_and_arrow() {
 #[test]
 fn home_section_menu_enters_wraps_and_closes_from_either_keyboard_trigger() {
     let (mut h, _) = harness("Home");
-    for trigger in ["Section", "Section options"] {
+    // Section is in the Slides side panel now (owner, 2026-12-06): one button opens its menu.
+    let ctx = h.ctx.clone();
+    crate::ribbon::open_side_pane(h.state_mut(), &ctx, crate::ribbon::SLIDES_PANE, 0);
+    h.run_steps(3);
+    for trigger in ["Section"] {
         for (entry, first, wrapped) in
             [(egui::Key::ArrowUp, "Remove All Sections", "Add Section"), (egui::Key::ArrowDown, "Add Section", "Remove All Sections")]
         {
@@ -102,11 +106,19 @@ fn home_section_menu_enters_wraps_and_closes_from_either_keyboard_trigger() {
     }
 }
 
-/// Main and chevron halves of Shape Effects open the same effects menu on Home (the Shape pane
-/// has its own Effect section).
+/// Shape Effects in the Drawing side panel opens the effects menu, and closes it again (the Shape
+/// pane has its own Effect section).
 #[test]
-fn shape_effects_opens_the_effects_menu_from_its_label_and_arrow_on_home() {
-    both_halves_open_same_menu("Home", "Shape Effects", "Format Shape…");
+fn shape_effects_opens_the_effects_menu_from_the_drawing_panel() {
+    let (mut h, _) = harness("Home");
+    let ctx = h.ctx.clone();
+    crate::ribbon::open_side_pane(h.state_mut(), &ctx, crate::ribbon::DRAWING_PANE, 0);
+    h.run_steps(3);
+    assert!(h.query_by_label("Shadow").is_none(), "the menu starts closed");
+    click(&mut h, "Shape Effects");
+    assert!(h.query_by_label("Shadow").is_some(), "clicking Shape Effects opens its menu");
+    click(&mut h, "Shape Effects");
+    assert!(h.query_by_label("Shadow").is_none(), "clicking it again closes the menu");
 }
 
 /// Text Fill's label and chevron both open its colour menu.

@@ -5,6 +5,11 @@
 //! sees it. So such an item hands the app the same key press instead of running its command
 //! itself: the app then does exactly what the key does now, whatever has the focus (a dialog's text
 //! box gets ⌘C, not the document). Items without a shortcut run their command, as the ribbon does.
+//!
+//! The shortcut an item shows is its command's key now, Customize Keyboard's changes included, and
+//! it follows them as they are made: a key given to another command leaves the item, or AppKit
+//! would still take it for the item's command (⌘⌥V moved to Keep Text Only pasted twice: user
+//! report, 2026-12-03).
 
 use std::collections::HashMap;
 use std::sync::mpsc;
@@ -12,6 +17,7 @@ use std::sync::mpsc;
 use muda::accelerator::{Accelerator, Code, Modifiers};
 use muda::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use serde_json::{Value, json};
+use wordcraft_engine::{KeyMap, Registry};
 use wordcraft_ui_egui::WordApp;
 
 /// What a menu item does when chosen.
@@ -19,6 +25,9 @@ use wordcraft_ui_egui::WordApp;
 pub enum Action {
     /// Press this key in the app (the item's shortcut).
     Key(egui::Key, egui::Modifiers),
+    /// Press the key this command has now (the item's shortcut, as customized); run the command
+    /// when it has none the menu can stand for.
+    Command(&'static str),
     /// The clipboard's Cut, Copy and Paste, as the keys give them.
     Cut,
     Copy,
@@ -35,6 +44,11 @@ pub enum Action {
 pub struct MacMenu {
     _menu: Menu,
     actions: HashMap<String, Action>,
+    /// The items whose shortcut is a command's key, with that command.
+    keyed: Vec<(MenuItem, &'static str)>,
+    /// The commands and keys, and the custom keys the shortcuts shown were last set from.
+    registry: Registry,
+    shown_keymap: Option<KeyMap>,
     chosen: mpsc::Receiver<String>,
     /// The key of the last shortcut the menu took, whose real release is still to come. AppKit
     /// gives the menu the key press only, but winit forwards the release of every ⌘ key to the
@@ -95,7 +109,7 @@ fn menus() -> Vec<(&'static str, Vec<Option<Entry>>)> {
                 with("Copy", "Mod+C", Action::Copy),
                 with("Paste", "Mod+V", Action::Paste),
                 key("Paste Special…", "Mod+Alt+V"),
-                key("Paste and Match Formatting", "Mod+Shift+Alt+V"),
+                key("Paste and Match Formatting", "Mod+Shift+V"),
                 key("Select All", "Mod+A"),
                 SEP,
                 key("Find…", "Mod+F"),
@@ -273,7 +287,9 @@ impl MacMenu {
             }
             wake();
         }));
+        let registry = wordcraft_engine::cmd::registry();
         let mut actions = HashMap::new();
+        let mut keyed = Vec::new();
         let mut n = 0usize;
         let mut fill = |menu: &Submenu, entries: Vec<Option<Entry>>| {
             for e in entries {
@@ -282,16 +298,25 @@ impl MacMenu {
                     continue;
                 };
                 let parsed = e.key.and_then(parse_key);
-                let action = match (e.action, &parsed) {
-                    (Some(a), _) => a,
-                    (None, Some((_, k, m))) => Action::Key(*k, *m),
-                    (None, None) => continue,
+                // The command whose key the shortcut is (Quit and Settings have their own).
+                let command = match &e.action {
+                    None | Some(Action::Cut | Action::Copy | Action::Paste) => e.key.and_then(|k| registry.by_shortcut(k)).map(|s| s.id),
+                    _ => None,
+                };
+                let action = match (e.action, &parsed, command) {
+                    (Some(a), _, _) => a,
+                    (None, _, Some(c)) => Action::Command(c),
+                    (None, Some((_, k, m)), None) => Action::Key(*k, *m),
+                    (None, None, None) => continue,
                 };
                 n += 1;
                 let id = format!("m{n}");
                 let item = MenuItem::with_id(id.clone(), e.label, true, parsed.map(|(a, _, _)| a));
                 if menu.append(&item).is_ok() {
                     actions.insert(id, action);
+                    if let Some(c) = command {
+                        keyed.push((item, c));
+                    }
                 }
             }
         };
@@ -328,16 +353,25 @@ impl MacMenu {
         menu.init_for_nsapp();
         window.set_as_windows_menu_for_nsapp();
         help.set_as_help_menu_for_nsapp();
-        Some(MacMenu { _menu: menu, actions, chosen, pending_release: None })
+        Some(MacMenu { _menu: menu, actions, keyed, registry, shown_keymap: None, chosen, pending_release: None })
     }
 
     /// Before a frame: what was chosen since the last one, as key presses for the frame to see.
     pub fn take_keys(&mut self, raw: &mut egui::RawInput, app: &mut WordApp, ctx: &egui::Context) {
+        self.show_keys(&app.session.keymap);
         // The menu's events go in after this frame's own, whose forwarded releases are dropped.
         let mut events = Vec::new();
         while let Ok(id) = self.chosen.try_recv() {
             let Some(action) = self.actions.get(&id).cloned() else { continue };
+            let action = match action {
+                Action::Command(id) => match shortcut(&self.registry, &app.session.keymap, id) {
+                    Some((_, key, modifiers)) => Action::Key(key, modifiers),
+                    None => Action::Run(id, json!({})),
+                },
+                a => a,
+            };
             match action {
+                Action::Command(_) => {}
                 Action::Key(key, modifiers) => {
                     self.pending_release = Some(key);
                     for pressed in [true, false] {
@@ -383,6 +417,24 @@ impl MacMenu {
     }
 }
 
+impl MacMenu {
+    /// Show each command's key now on its item, when the custom keys changed since last shown.
+    fn show_keys(&mut self, keymap: &KeyMap) {
+        if self.shown_keymap.as_ref() == Some(keymap) {
+            return;
+        }
+        for (item, id) in &self.keyed {
+            let _ = item.set_accelerator(shortcut(&self.registry, keymap, id).map(|(a, _, _)| a));
+        }
+        self.shown_keymap = Some(keymap.clone());
+    }
+}
+
+/// The shortcut a command's menu item shows: its first key now the menu can stand for.
+fn shortcut(registry: &Registry, keymap: &KeyMap, id: &str) -> Option<(Accelerator, egui::Key, egui::Modifiers)> {
+    keymap.keys_for(registry, id).iter().find_map(|k| parse_key(k))
+}
+
 /// Remove the first release of `key` with ⌘ held from `events`: the real release AppKit's menu
 /// would otherwise hand the app on top of the menu's own (see `MacMenu::pending_release`).
 /// Whether there was one.
@@ -419,6 +471,27 @@ mod tests {
         assert_eq!(key, egui::Key::S);
         assert!(m.command && m.shift && !m.alt);
         assert!(parse_key("Mod+F12").is_none(), "keys the menu can't show are left out");
+    }
+
+    /// User report (2026-12-03): Keep Text Only moved to ⌘⌥V in Customize Keyboard, and Paste
+    /// Special's item kept showing ⌘⌥V, so AppKit still took the key for it. Items show their
+    /// command's key now.
+    #[test]
+    fn shortcuts_follow_customize_keyboard() {
+        let registry = wordcraft_engine::cmd::registry();
+        let mut keymap = KeyMap::default();
+        let key = |keymap: &KeyMap, id| shortcut(&registry, keymap, id).map(|(_, k, m)| (k, m.command, m.alt, m.shift));
+        assert_eq!(key(&keymap, "edit.pasteSpecial"), Some((egui::Key::V, true, true, false)));
+        keymap.assign(&registry, "edit.pasteText", "Mod+Alt+V").unwrap();
+        assert_eq!(key(&keymap, "edit.pasteSpecial"), None, "Paste Special lost ⌘⌥V");
+        assert_eq!(key(&keymap, "edit.pasteText"), Some((egui::Key::V, true, false, true)), "its own key (⌘⇧V) still comes first");
+        keymap.remove(&registry, "edit.pasteText", "Mod+Shift+V").unwrap();
+        assert_eq!(key(&keymap, "edit.pasteText"), Some((egui::Key::V, true, true, false)), "then the new one");
+        keymap.assign(&registry, "format.bold", "Mod+Shift+B").unwrap();
+        keymap.remove(&registry, "format.bold", "Mod+B").unwrap();
+        assert_eq!(key(&keymap, "format.bold"), Some((egui::Key::B, true, false, true)));
+        keymap.reset();
+        assert_eq!(key(&keymap, "edit.pasteSpecial"), Some((egui::Key::V, true, true, false)), "Reset All brings it back");
     }
 
     /// ⌘V chosen through the menu: the window still gets the key's real release (winit forwards

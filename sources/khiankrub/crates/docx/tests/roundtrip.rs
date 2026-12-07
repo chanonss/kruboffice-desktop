@@ -1504,6 +1504,18 @@ fn watermark_roundtrips() {
             color: Rgb(0x80, 0x10, 0x20),
             diagonal: false,
             semitransparent: false,
+            size: None,
+            picture: None,
+        },
+        // A Thai watermark at a set size.
+        Watermark {
+            text: "ลับที่สุด".into(),
+            font: "TH Sarabun New".into(),
+            color: Rgb(0xC0, 0x00, 0x00),
+            diagonal: true,
+            semitransparent: true,
+            size: Some(72.0),
+            picture: None,
         },
     ] {
         let mut d = doc_with(vec![Paragraph::with_text("Body", CharProps::default())]);
@@ -1512,6 +1524,74 @@ fn watermark_roundtrips() {
         assert_eq!(r.settings.watermark, Some(wm));
         assert_eq!(paras(&r).len(), 1, "the body gains nothing");
     }
+}
+
+/// A watermark at a set size is written with that `font-size` on its textpath and a shape as tall
+/// as the text; Auto keeps Word's `font-size:1pt`.
+#[test]
+fn watermark_size_is_written_as_word_does() {
+    for (size, want) in [(None, "font-size:1pt"), (Some(54.0), "font-size:54pt")] {
+        let mut d = doc_with(vec![Paragraph::with_text("Body", CharProps::default())]);
+        d.settings.watermark = Some(Watermark { text: "สำเนา".into(), size, ..Watermark::default() });
+        let bytes = wordcraft_docx::write(&d).unwrap();
+        let hdr = part_xml(&bytes, "word/header1.xml");
+        assert!(hdr.contains(want), "{want}: {hdr}");
+        if size.is_some() {
+            assert!(hdr.contains("height:54.0pt"), "{hdr}");
+        }
+    }
+}
+
+/// A picture watermark is written as Word's picture watermark in every header (washed out with
+/// Word's gain and black level) and read back as the watermark, not as a header picture: the same
+/// picture, washout and drawn size; a plain one reads back plain.
+#[test]
+fn picture_watermark_roundtrips() {
+    use wordcraft_doc::WatermarkPicture;
+    for (washout, scale) in [(true, None), (false, Some(2.0))] {
+        let mut d = doc_with(vec![Paragraph::with_text("Body", CharProps::default())]);
+        let media = d.add_media(tiny_png(), "png");
+        let pic = WatermarkPicture { media, w: 120.0, h: 60.0, scale, washout };
+        d.settings.watermark = Some(Watermark { picture: Some(pic.clone()), ..Watermark::default() });
+        let bytes = wordcraft_docx::write(&d).unwrap();
+        let hdr = part_xml(&bytes, "word/header1.xml");
+        assert!(hdr.contains("WordPictureWatermark"), "{hdr}");
+        assert_eq!(hdr.contains(r#"gain="19661f""#), washout, "{hdr}");
+        let r = wordcraft_docx::read(&bytes).unwrap();
+        let got = r.settings.watermark.clone().and_then(|w| w.picture).expect("picture watermark");
+        assert_eq!(got.washout, washout);
+        assert!(r.media.contains_key(&got.media));
+        let section = &d.last_section;
+        let (bw, bh) = (section.page_w - section.margin_left - section.margin_right, section.page_h - section.margin_top - section.margin_bottom);
+        let (want, have) = (pic.size_in(bw, bh), got.size_in(bw, bh));
+        assert!((want.0 - have.0).abs() < 0.2 && (want.1 - have.1).abs() < 0.2, "{want:?} {have:?}");
+        assert_eq!(paras(&r).len(), 1, "the body gains nothing");
+        // Saved again: still one picture watermark per header, not a header picture as well.
+        let again = part_xml(&wordcraft_docx::write(&r).unwrap(), "word/header1.xml");
+        assert_eq!(again.matches("<v:shape ").count(), 1, "{again}");
+    }
+}
+
+/// Secrecy and urgency stamps are written as red text shapes in every header (top and bottom
+/// for the secrecy class) and read back as the document's marks, not as a watermark or shapes;
+/// with a watermark too, both come back.
+#[test]
+fn official_marks_roundtrip() {
+    let mut d = doc_with(vec![Paragraph::with_text("Body", CharProps::default())]);
+    let marks = wordcraft_doc::OfficialMarks { secrecy: "ลับที่สุด".into(), urgency: "ด่วนมาก".into() };
+    d.settings.official_marks = Some(marks.clone());
+    let bytes = wordcraft_docx::write(&d).unwrap();
+    let hdr = part_xml(&bytes, "word/header1.xml");
+    assert_eq!(hdr.matches("KrubOfficialMark").count(), 3, "{hdr}");
+    assert!(hdr.contains("bottom-margin-area") && hdr.contains(r##"fillcolor="#FF0000""##), "{hdr}");
+    let r = wordcraft_docx::read(&bytes).unwrap();
+    assert_eq!(r.settings.official_marks, Some(marks.clone()));
+    assert_eq!(r.settings.watermark, None);
+    assert_eq!(paras(&r).len(), 1);
+    d.settings.watermark = Some(Watermark { text: "สำเนา".into(), ..Watermark::default() });
+    let r = rt(&d);
+    assert_eq!(r.settings.official_marks, Some(marks));
+    assert_eq!(r.settings.watermark.map(|w| w.text).as_deref(), Some("สำเนา"));
 }
 
 /// #1290: a document without headers gains one default header holding only the watermark (an

@@ -193,6 +193,12 @@ pub fn paint_ex(p: &Painter, r: Rect, name: &str, ink: Color32, disabled: bool, 
             | "dirHorizontal"
             | "dirDown"
             | "dirUp"
+            | "textAngleUp"
+            | "textAngleDown"
+            | "textStacked"
+            | "textRotateUp"
+            | "textRotateDown"
+            | "textLevel"
             | "portrait"
             | "landscape"
             | "cols_one"
@@ -1086,6 +1092,38 @@ pub fn paint_ex(p: &Painter, r: Rect, name: &str, ink: Color32, disabled: bool, 
             pen.line(&[(8.0, 9.0), (16.0, 9.0)]);
             pen.line(&[(8.0, 12.0), (16.0, 12.0)]);
             pen.line(&[(8.0, 15.0), (14.0, 15.0)]);
+        }
+        // Text orientation in a cell (KhitKrub's Orientation menu): lines of text that run the
+        // way the text will, the reading direction's arrow on the first; letters stacked for
+        // Vertical Text. Original artwork.
+        "textAngleUp" | "textAngleDown" => {
+            let up = name == "textAngleUp";
+            let y = |v: f32| if up { 24.0 - v } else { v };
+            pen.line(&[(4.0, y(9.0)), (15.0, y(20.0))]);
+            pen.line(&[(13.0, y(20.0)), (15.0, y(20.0)), (15.0, y(18.0))]);
+            pen.line(&[(9.0, y(4.0)), (19.0, y(14.0))]);
+            pen.line(&[(3.0, y(21.0)), (21.0, y(21.0))]);
+        }
+        "textStacked" => {
+            pen.text(9.5, 7.0, 10.0, "A");
+            pen.text(9.5, 17.0, 10.0, "B");
+            pen.line(&[(18.0, 4.0), (18.0, 20.0)]);
+            pen.line(&[(16.0, 18.0), (18.0, 20.0), (20.0, 18.0)]);
+        }
+        "textRotateUp" | "textRotateDown" => {
+            let up = name == "textRotateUp";
+            let (a, b) = if up { (20.0, 4.0) } else { (4.0, 20.0) };
+            pen.line(&[(9.0, a), (9.0, b)]);
+            let d = (b - a).signum();
+            pen.line(&[(7.0, b - 2.0 * d), (9.0, b), (11.0, b - 2.0 * d)]);
+            pen.line(&[(13.5, 7.0), (13.5, 17.0)]);
+            pen.line(&[(18.0, 9.0), (18.0, 15.0)]);
+        }
+        "textLevel" => {
+            pen.line(&[(4.0, 9.0), (20.0, 9.0)]);
+            pen.line(&[(18.0, 7.0), (20.0, 9.0), (18.0, 11.0)]);
+            pen.line(&[(4.0, 13.5), (16.0, 13.5)]);
+            pen.line(&[(4.0, 18.0), (12.0, 18.0)]);
         }
         "textDirection" | "dirHorizontal" | "dirDown" | "dirUp" => {
             pen.rect(4.0, 3.0, 16.0, 18.0);

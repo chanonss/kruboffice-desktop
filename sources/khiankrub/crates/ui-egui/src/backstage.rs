@@ -141,16 +141,18 @@ pub fn show(app: &mut WordApp, ui: &mut Ui) {
                 app.ui.backstage = false;
                 app.canvas.want_focus = true;
             }
+            // KrubOffice has no Help tab (owner, 2026-12-03): its About, Check for Updates and
+            // Commands live here, at the bottom of the File menu (drawn bottom up).
             ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                let (r, resp) = ui.allocate_exact_size(vec2(200.0, 32.0), Sense::click());
-                resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), tl!("About")));
-                if resp.hovered() {
-                    ui.painter().rect_filled(r, 0.0, egui::Color32::from_white_alpha(26));
-                }
-                nav_icon(ui, r, "info", egui::Color32::WHITE);
-                ui.painter().text(pos2(r.min.x + NAV_TEXT_X, r.center().y), Align2::LEFT_CENTER, tl!("About"), regular(13.0), egui::Color32::WHITE);
-                if resp.clicked() {
+                if bottom_item(ui, "info", "About") {
                     app.dialog = crate::dialogs::Dialog::open("about", app);
+                }
+                if app.services.latest_release.is_some() && bottom_item(ui, "checkUpdates", "Check for Updates") {
+                    let _ = app.run("ui.checkForUpdates", json!({}));
+                }
+                if bottom_item(ui, "macros", "Commands") {
+                    app.ui.backstage = false;
+                    let _ = app.run("ui.dialog", json!({"name": "commands"}));
                 }
             });
         });
@@ -238,6 +240,18 @@ fn works_without_document(page: &str) -> bool {
 const NAV_TEXT_X: f32 = 50.0;
 
 /// The icon before a File menu entry's label, in the label's colour (one colour on the blue).
+/// A small item at the bottom of the File menu (About, Check for Updates, Commands). True when clicked.
+fn bottom_item(ui: &mut Ui, icon: &str, label: &str) -> bool {
+    let (r, resp) = ui.allocate_exact_size(vec2(200.0, 32.0), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), tl!(label)));
+    if resp.hovered() {
+        ui.painter().rect_filled(r, 0.0, egui::Color32::from_white_alpha(26));
+    }
+    nav_icon(ui, r, icon, egui::Color32::WHITE);
+    ui.painter().text(pos2(r.min.x + NAV_TEXT_X, r.center().y), Align2::LEFT_CENTER, tl!(label), regular(13.0), egui::Color32::WHITE);
+    resp.clicked()
+}
+
 fn nav_icon(ui: &Ui, row: Rect, icon: &str, ink: egui::Color32) {
     let r = Rect::from_center_size(pos2(row.min.x + 32.0, row.center().y), vec2(18.0, 18.0));
     crate::icons::paint(ui.painter(), r, icon, ink, ink);
@@ -348,7 +362,7 @@ fn template_tile(ui: &mut Ui, app: &mut WordApp, label: &str, template: &str, ne
 }
 
 /// The built-in templates in gallery order: display label and the `file.new` template id.
-const TEMPLATES: [(&str, &str); 9] = [
+const TEMPLATES: [(&str, &str); 10] = [
     ("Blank document", "blank"),
     ("Studio handbook (sample)", "sample"),
     ("Letter", "letter"),
@@ -356,6 +370,8 @@ const TEMPLATES: [(&str, &str); 9] = [
     ("Report", "report"),
     // The Thai official memo, บันทึกข้อความ (owner, 2026-11-28).
     ("Official memo", "memo"),
+    // The Thai external letter, หนังสือภายนอก (owner, 2026-11-30).
+    ("External letter", "external-letter"),
     // The temple account forms (owner, 2026-11-21).
     ("Temple accounts, form 1: cash", "temple-cash"),
     ("Temple accounts, form 2: bank account", "temple-bank"),
@@ -1305,11 +1321,12 @@ mod tests {
     fn template_search_matches_labels_case_insensitively() {
         let ids = |q: &str| matching_templates(q).into_iter().map(|(_, id)| id).collect::<Vec<_>>();
         assert_eq!(ids(""), wordcraft_engine::sample::TEMPLATE_IDS);
-        assert_eq!(ids("  LETTER "), ["letter"]);
+        assert_eq!(ids("  LETTER "), ["letter", "external-letter"]);
         assert_eq!(ids("re"), ["resume", "report", "temple-balance"]);
         assert_eq!(ids("temple"), ["temple-cash", "temple-bank", "temple-balance"]);
         assert_eq!(ids("memo"), ["memo"]);
         assert_eq!(ids("official"), ["memo"]);
+        assert_eq!(ids("external"), ["external-letter"]);
         assert_eq!(ids("résumé"), ["resume"]);
         assert!(ids("no such template").is_empty());
     }

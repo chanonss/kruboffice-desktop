@@ -2105,6 +2105,38 @@ fn cell_size_boxes_apply_to_the_whole_selection() {
     run(&mut s, "edit.undo", json!({}));
     assert_eq!((heights(&s), widths(&s)), mid);
 }
+/// Distribute Columns / Rows act on the selected columns or rows only, like Word: the others keep
+/// their sizes. With the caret alone (one column, one row) every column or row is distributed.
+#[test]
+fn distribute_acts_on_the_selected_columns_and_rows() {
+    use wordcraft_doc::{Path, StoryRef};
+    let mut s = s();
+    run(&mut s, "insert.table", json!({"rows": 3, "cols": 4}));
+    let ti = s.doc.body.iter().position(|b| b.as_table().is_some()).unwrap() as u32;
+    let table = |s: &Session| s.doc.body.iter().find_map(|b| b.as_table()).unwrap().clone();
+    let at = |r: u32, c: u32| Pos { story: StoryRef::Body, path: Path(vec![ti, r, c, 0]), off: 0 };
+    // Uneven widths and heights first.
+    s.doc.body.iter_mut().for_each(|b| {
+        if let wordcraft_doc::Block::Table(t) = std::sync::Arc::make_mut(b) {
+            t.grid = vec![100.0, 50.0, 150.0, 60.0];
+            t.rows[0].props.height = Some(20.0);
+            t.rows[1].props.height = Some(40.0);
+        }
+    });
+    // Columns 2 and 3 (index 1, 2) selected, top to bottom.
+    s.sel = crate::Selection { anchor: at(0, 1), focus: at(2, 2) };
+    run(&mut s, "table.distributeColumns", json!({}));
+    assert_eq!(table(&s).grid, vec![100.0, 100.0, 100.0, 60.0]);
+    // Rows 1 and 2 selected: row 3 keeps its height.
+    s.sel = crate::Selection { anchor: at(0, 0), focus: at(1, 0) };
+    run(&mut s, "table.distributeRows", json!({}));
+    assert_eq!(table(&s).rows.iter().map(|r| r.props.height).collect::<Vec<_>>(), vec![Some(40.0), Some(40.0), None]);
+    // The caret alone: every column.
+    s.sel = crate::Selection::caret(at(0, 0));
+    run(&mut s, "table.distributeColumns", json!({}));
+    assert_eq!(table(&s).grid, vec![90.0; 4]);
+}
+
 /// Table Properties (#44): table, row, column and cell settings land as one undo step, and
 /// without settings the command reports the current ones (the dialog's source).
 #[test]
@@ -3952,51 +3984,6 @@ fn document_id_changes_only_when_the_document_is_replaced() {
     assert_ne!(second, first);
     run(&mut s, "file.new", json!({}));
     assert_ne!(s.document_id(), second);
-}
-
-/// Envelopes, Labels and Finish & Merge make a new, untitled document, as Word does, and like New
-/// its undo history starts afresh. Undo/Redo across the swap put the wrong document under a file
-/// (Undo, Save As, Redo, Save wrote the envelope over the saved file), so it isn't offered; the UI
-/// asks to save the replaced document first.
-#[test]
-fn mailings_results_are_new_untitled_documents() {
-    let dir = std::env::temp_dir().join(format!("wordcraft-engine-mailings-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let original = dir.join("letter.docx");
-    let saved_as = dir.join("saved-as.docx");
-    let on_file = |p: &std::path::Path| crate::io::open_path(p).unwrap().plain_text(StoryRef::Body);
-    for id in ["mailings.envelopes", "mailings.labels", "mailings.finish"] {
-        let mut s = s();
-        run(&mut s, "mailings.recipients", json!({"csv": "First Name\nAda\nAlan"}));
-        run(&mut s, "text.insert", json!({"text": "Dear "}));
-        run(&mut s, "mailings.insertField", json!({"field": "First Name"}));
-        run(&mut s, "file.save", json!({"path": original.to_string_lossy()}));
-        let on_disk = std::fs::read(&original).unwrap();
-        run(&mut s, "text.insert", json!({"text": ", unsaved"}));
-        let before = text(&s);
-        let document = s.document_id();
-
-        run(&mut s, id, json!({}));
-        let result = text(&s);
-        assert_ne!(result, before, "{id}: the result replaced the document");
-        assert_ne!(s.document_id(), document, "{id}: a different document");
-        assert_eq!(s.path, None, "{id}: the result is untitled");
-        assert_eq!(run(&mut s, "file.save", json!({}))["saved"], false, "{id}: Save asks where (Save As)");
-        assert_eq!(std::fs::read(&original).unwrap(), on_disk, "{id}: the original file is untouched");
-
-        // Undo doesn't bring the old document back under the new one's identity; Redo can't
-        // put the result back under a file saved in between.
-        run(&mut s, "edit.undo", json!({}));
-        assert_eq!(text(&s), result, "{id}: history starts afresh, like New");
-        run(&mut s, "file.saveAs", json!({"path": saved_as.to_string_lossy()}));
-        let written = on_file(&saved_as);
-        run(&mut s, "edit.redo", json!({}));
-        assert_eq!(text(&s), result, "{id}: nothing to redo");
-        run(&mut s, "file.save", json!({}));
-        assert_eq!(on_file(&saved_as), written, "{id}: the saved file still holds what was saved");
-    }
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -6854,6 +6841,28 @@ fn hide_white_space_toggles_view_state_only() {
     assert_eq!(s.doc.body.len(), before, "a view option never edits the document");
 }
 
+/// RULER.1/.2: the rulers start hidden; the Ruler menu's check boxes pick which show, ticking
+/// one while hidden shows that one alone, unticking the last hides them, and the Ruler button
+/// shows both again when neither is chosen.
+#[test]
+fn rulers_start_hidden_and_each_can_be_shown_alone() {
+    let mut s = s();
+    assert!(!s.view.ruler, "rulers start hidden");
+    run(&mut s, "view.rulerVertical", json!({"value": true}));
+    assert!(s.view.ruler && s.view.ruler_vertical && !s.view.ruler_horizontal, "only the vertical ruler");
+    run(&mut s, "view.rulerHorizontal", json!({"value": true}));
+    assert!(s.view.ruler_horizontal && s.view.ruler_vertical, "both");
+    run(&mut s, "view.rulerHorizontal", json!({"value": false}));
+    run(&mut s, "view.rulerVertical", json!({"value": false}));
+    assert!(!s.view.ruler, "unticking the last ruler hides them");
+    run(&mut s, "view.ruler", json!({}));
+    assert!(s.view.ruler && s.view.ruler_horizontal && s.view.ruler_vertical, "the button shows both");
+    run(&mut s, "view.rulerVertical", json!({}));
+    run(&mut s, "view.ruler", json!({}));
+    run(&mut s, "view.ruler", json!({}));
+    assert!(s.view.ruler && s.view.ruler_horizontal && !s.view.ruler_vertical, "the button keeps the choice");
+}
+
 /// The first SmartArt (or other graphic) in the body, selected.
 fn select_graphic(s: &mut Session) {
     let (path, off) = (0..s.doc.body.len() as u32)
@@ -9044,6 +9053,23 @@ fn the_memo_template_opens_with_its_emblem() {
     assert!(crate::sample::TEMPLATE_IDS.contains(&"memo"));
 }
 
+/// The Thai external letter template (หนังสือภายนอก) opens with its Garuda emblem, its heading
+/// lines, the guidance text and the signature block, as a new untitled A4 document.
+#[test]
+fn the_external_letter_template_opens_with_its_emblem() {
+    let mut s = s();
+    run(&mut s, "file.new", json!({"template": "external-letter"}));
+    let body = text(&s);
+    for part in ["ที่ (รหัสหน่วยงาน)", "เรื่อง", "เรียน", "อ้างถึง", "สิ่งที่ส่งมาด้วย", "(ภาคเหตุ)", "(ภาคความประสงค์)", "(ภาคสรุป)", "ขอแสดงความนับถือ", "ตำแหน่งผู้จัดทำ"]
+    {
+        assert!(body.contains(part), "{part} in the external letter");
+    }
+    assert_eq!(s.doc.media.len(), 1, "the Garuda emblem");
+    assert!(s.path.is_none() && !s.dirty);
+    assert_eq!((s.doc.last_section.page_w.round(), s.doc.last_section.page_h.round()), (595.0, 842.0), "A4");
+    assert!(crate::sample::TEMPLATE_IDS.contains(&"external-letter"));
+}
+
 /// File › Options › General › When creating new documents: blank documents (and opened plain
 /// text) start in the chosen font and size; open documents and templates keep theirs.
 #[test]
@@ -9129,6 +9155,78 @@ fn set_as_default_saves_this_documents_font_for_new_documents() {
     assert_eq!(web.doc.styles.default_chr.font.as_deref(), Some("Sarabun"));
 }
 
+/// Design › Watermark: a Thai text in the default Latin font takes the standard Thai font; a font
+/// given is kept; the size is Auto or a number (clamped); semitransparency and colour are set;
+/// junk sizes change nothing and remove clears it.
+#[test]
+fn watermark_command_sets_thai_font_size_and_transparency() {
+    let mut s = Session::new(wordcraft_doc::Document::from_text("Body"));
+    run(&mut s, "design.watermark", json!({"text": "ลับ"}));
+    let wm = s.doc.settings.watermark.clone().expect("watermark");
+    assert_eq!((wm.text.as_str(), wm.font.as_str(), wm.size), ("ลับ", wordcraft_doc::styles::THAI_FONT, None));
+    run(&mut s, "design.watermark", json!({"text": "ด่วนที่สุด", "font": "Sarabun", "size": 72, "semitransparent": false, "color": "C00000"}));
+    let wm = s.doc.settings.watermark.clone().expect("watermark");
+    assert_eq!(wm.font, "Sarabun");
+    assert_eq!(wm.size, Some(72.0));
+    assert!(!wm.semitransparent);
+    assert_eq!(wm.color, wordcraft_doc::Rgb(0xC0, 0, 0));
+    run(&mut s, "design.watermark", json!({"size": 1e9}));
+    assert_eq!(s.doc.settings.watermark.as_ref().and_then(|w| w.size), Some(wordcraft_doc::Watermark::MAX_SIZE));
+    for junk in [json!(-5), json!(null), json!("big"), json!([1])] {
+        run(&mut s, "design.watermark", json!({"size": junk}));
+        assert_eq!(s.doc.settings.watermark.as_ref().and_then(|w| w.size), Some(wordcraft_doc::Watermark::MAX_SIZE));
+    }
+    run(&mut s, "design.watermark", json!({"size": "auto"}));
+    assert_eq!(s.doc.settings.watermark.as_ref().and_then(|w| w.size), None);
+    run(&mut s, "design.watermark", json!({"remove": true}));
+    assert!(s.doc.settings.watermark.is_none());
+}
+
+/// Design › Watermark with a picture: it becomes the watermark (washed out at Auto, as Word starts
+/// it), scale and washout change it, a text watermark replaces it, and data that isn't a picture
+/// is refused without changing anything.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn watermark_command_takes_a_picture() {
+    let mut s = Session::new(wordcraft_doc::Document::from_text("Body"));
+    let data = crate::cmd::insert::base64_encode(&tiny_png());
+    run(&mut s, "design.watermark", json!({"picture": {"data": data}}));
+    let pic = s.doc.settings.watermark.clone().and_then(|w| w.picture).expect("picture");
+    assert!(s.doc.media.contains_key(&pic.media));
+    assert_eq!((pic.w, pic.h, pic.scale, pic.washout), (1.5, 1.5, None, true));
+    run(&mut s, "design.watermark", json!({"scale": 2, "washout": false}));
+    let pic = s.doc.settings.watermark.clone().and_then(|w| w.picture).expect("picture");
+    assert_eq!((pic.scale, pic.washout), (Some(2.0), false));
+    run(&mut s, "design.watermark", json!({"scale": "auto"}));
+    assert_eq!(s.doc.settings.watermark.clone().and_then(|w| w.picture).and_then(|p| p.scale), None);
+    let before = s.doc.settings.watermark.clone();
+    for bad in [json!({"data": "bm90IGEgcGljdHVyZQ=="}), json!({"data": "%%%"}), json!({}), json!({"path": "/no/such/file.png"})] {
+        assert!(s.run("design.watermark", &json!({"picture": bad})).is_err());
+        assert_eq!(s.doc.settings.watermark, before);
+    }
+    run(&mut s, "design.watermark", json!({"text": "สำเนา"}));
+    let wm = s.doc.settings.watermark.clone().expect("watermark");
+    assert!(wm.picture.is_none());
+    assert_eq!(wm.text, "สำเนา");
+}
+
+/// Design › Secrecy and Urgency: each class is set from its list or cleared, other text is
+/// refused without a change, and clearing both removes the marks.
+#[test]
+fn official_marks_command() {
+    let mut s = Session::new(wordcraft_doc::Document::from_text("Body"));
+    let v = run(&mut s, "design.officialMarks", json!({"secrecy": "ลับมาก", "urgency": "ด่วนที่สุด"}));
+    assert_eq!(v, json!({"secrecy": "ลับมาก", "urgency": "ด่วนที่สุด"}));
+    for bad in [json!({"secrecy": "ด่วน"}), json!({"urgency": "lol"}), json!({"secrecy": 3})] {
+        assert!(s.run("design.officialMarks", &bad).is_err());
+    }
+    assert_eq!(s.doc.settings.official_marks.as_ref().map(|m| m.secrecy.as_str()), Some("ลับมาก"));
+    run(&mut s, "design.officialMarks", json!({"urgency": null}));
+    assert_eq!(s.doc.settings.official_marks.as_ref().map(|m| m.urgency.as_str()), Some(""));
+    run(&mut s, "design.officialMarks", json!({"secrecy": ""}));
+    assert!(s.doc.settings.official_marks.is_none());
+}
+
 /// Insert › QR Code (QR.1): one picture, square, in a centred paragraph, the link under it as a
 /// centred hyperlink, the text after the caret going on as before; one undo step takes it all out.
 #[test]
@@ -9170,6 +9268,13 @@ fn insert_qr_code_adds_one_centred_picture_and_caption_in_one_undo_step() {
     run(&mut u, "insert.qrCode", json!({"text": "https://example.com"}));
     let first = u.doc.para_paths(StoryRef::Body).first().and_then(|p| u.doc.para(StoryRef::Body, p)).map(|p| p.text.clone());
     assert_eq!(first.as_deref(), Some("example"));
+    // A logo in the middle (QRLOGO.1): the code's centre is the logo's colour; a bad logo is refused.
+    let logo = krub_qr::encode_png(&image::RgbaImage::from_pixel(16, 16, image::Rgba([200, 20, 20, 255])));
+    let mut l = Session::new(wordcraft_doc::Document::new());
+    assert!(l.run("insert.qrCode", &json!({"text": "https://example.com", "logo": "%%"})).is_err());
+    run(&mut l, "insert.qrCode", json!({"text": "https://example.com", "logo": krub_qr::base64_encode(&logo), "logoSize": 2}));
+    let png = image::load_from_memory(l.doc.media.values().next().unwrap()).unwrap().to_rgba8();
+    assert_eq!(png.get_pixel(png.width() / 2, png.height() / 2).0, [200, 20, 20, 255]);
 }
 
 /// The list labels of the body's paragraphs, in order ("" for a paragraph without one).
@@ -9227,6 +9332,35 @@ fn a_multilevel_list_pasted_into_another_window_keeps_its_numbers() {
 }
 
 #[test]
+fn a_picture_copied_alone_pastes_in_another_window() {
+    // Owner, 2026-12-04: a picture copied alone from one KhianKrub document didn't paste into
+    // another. Its copy has no text; the HTML carries it, marked as a KhianKrub copy even when it
+    // is too large to carry as itself (pasted from the HTML's picture then).
+    for side in [8u32, 1300] {
+        let mut x: u32 = 1;
+        let px = image::RgbaImage::from_fn(side, side, |_, _| {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            image::Rgba(x.to_le_bytes())
+        });
+        let mut png = Vec::new();
+        px.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        let mut s = s();
+        run(&mut s, "insert.picture", json!({"data": crate::cmd::insert::base64_encode(&png)}));
+        run(&mut s, "select.all", json!({}));
+        let r = run(&mut s, "edit.copy", json!({}));
+        assert_eq!(r["text"], "");
+        let html = r["html"].as_str().unwrap().to_string();
+        assert!(crate::cmd::paste::is_clip_html(&html), "{side}");
+        let mut t = Session::new(wordcraft_doc::Document::new());
+        run(&mut t, "edit.paste", json!({"html": html}));
+        assert_eq!(t.doc.media.len(), 1, "{side}: the picture pasted");
+        assert_eq!(t.doc.media.values().next().map(|d| d.len()), Some(png.len()), "{side}: as it was");
+    }
+}
+
+#[test]
 fn paragraphs_pasted_into_an_empty_formatted_paragraph_keep_their_list() {
     // Owner, 2026-12-02: pasted into a new KhianKrub document (its empty paragraph has the Thai
     // defaults), the first list item came without its number: it took the empty paragraph's
@@ -9250,4 +9384,24 @@ fn paragraphs_pasted_into_an_empty_formatted_paragraph_keep_their_list() {
     run(&mut u, "text.insert", json!({"text": "Lead "}));
     run(&mut u, "edit.paste", json!({"text": clip, "html": html}));
     assert_eq!(list_labels(&u).first().map(String::as_str), Some(""), "{:?}", list_labels(&u));
+}
+
+/// SAVEDIR.2: File › Options › Save's folder for new documents is checked, saved, reported and
+/// forgotten with `auto`.
+#[test]
+fn save_folder_option_is_checked_saved_and_reported() {
+    let dir = std::env::temp_dir().join(format!("wc-engine-save-folder-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut s = s();
+    assert!(s.run("file.options", &json!({"saveFolder": dir.join("missing").to_string_lossy()})).is_err());
+    assert!(s.run("file.options", &json!({"saveFolder": "relative/folder"})).is_err());
+    assert!(s.run("file.options", &json!({"saveFolder": 3})).is_err());
+    assert_eq!(s.prefs.save_folder, None, "a refused folder changes nothing");
+    let r = run(&mut s, "file.options", json!({"saveFolder": dir.to_string_lossy()}));
+    assert_eq!(s.prefs.save_folder.as_deref(), Some(dir.to_string_lossy().as_ref()));
+    assert_eq!(r["saveFolder"], json!(dir.to_string_lossy()));
+    let r = run(&mut s, "file.options", json!({"saveFolder": "auto"}));
+    assert_eq!(s.prefs.save_folder, None);
+    assert!(r["saveFolder"].is_null());
+    let _ = std::fs::remove_dir_all(&dir);
 }

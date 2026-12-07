@@ -17,6 +17,7 @@ fn harness(setup: impl FnOnce(&mut Session)) -> Harness {
 
 fn harness_with_size(size: egui::Vec2, setup: impl FnOnce(&mut Session)) -> Harness {
     let mut s = Session::new();
+    crate::support::base_font(&mut s);
     s.new_workbook();
     setup(&mut s);
     s.execute("selection.set", json!({"range": "A20"})).unwrap();

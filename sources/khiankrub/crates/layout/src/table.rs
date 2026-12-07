@@ -624,7 +624,15 @@ pub fn layout_table(ctx: &mut Ctx, story: StoryRef, t: &Table, path: &[u32], ava
             _ => rh,
         };
         bottoms.push(row_below);
-        heights.push(if collapsed && !cells.is_empty() { rh.max(0.0) } else { rh.max(4.0) });
+        // An exact height below 4 pt stays as set (upstream WordCraft 0081098): a run of thin rows
+        // (a ruled form, a line of colour) otherwise grows by 4 pt a row.
+        heights.push(
+            if (collapsed && !cells.is_empty()) || matches!((row.props.height, row.props.height_rule), (Some(h), HeightRule::Exact) if h > 0.0) {
+                rh.max(0.0)
+            } else {
+                rh.max(4.0)
+            },
+        );
         rows.push(cells);
     }
     // Vertically merged cells: grow the last row of the merge if the content is taller.

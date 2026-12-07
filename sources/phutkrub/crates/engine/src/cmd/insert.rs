@@ -58,7 +58,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "QR Code",
             ["Insert", "Links"],
             None,
-            "{text: a link or any text, size?: pt (default 4 cm), color?: RRGGBB (default black), caption?: bool (default true: the text in a box under the code)}",
+            "{text: a link or any text, size?: pt (default 4 cm), color?: RRGGBB (default black), caption?: bool (default true: the text in a box under the code), logo?: base64 PNG/JPG (a logo in the middle; the code is then made at level H), logoSize?: 0|1|2 (small, medium (default), large)}",
             has_slide,
             qr::qr_code
         ),

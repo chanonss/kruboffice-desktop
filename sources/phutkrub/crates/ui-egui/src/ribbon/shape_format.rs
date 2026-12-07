@@ -153,7 +153,7 @@ pub(super) fn shape_format(app: &mut SlideApp, ui: &mut Ui) {
             return;
         }
         rows(ui, |ui| {
-            ui.horizontal(|ui| {
+            widgets::line(ui, |ui| {
                 let (m, a) = small_button_ex(ui, Icon::ShapeFill, tl!("Shape Fill"), sel, false, true);
                 if m.clicked() {
                     let c = app.last_fill.clone();
@@ -185,8 +185,8 @@ pub(super) fn shape_format(app: &mut SlideApp, ui: &mut Ui) {
                     widgets::color_popup(&a).show(|ui| outline_menu(app, ui, &sc));
                 }
             });
-            ui.add_space((crate::ribbon_layout::ROW_GAP - ui.spacing().item_spacing.y).max(0.0));
-            ui.horizontal(|ui| {
+            crate::ribbon_layout::row_gap(ui);
+            widgets::line(ui, |ui| {
                 let (main, arrow) = small_button_ex(ui, Icon::ShapeEffects, tl!("Shape Effects"), sel, false, true);
                 if let Some(arrow) = arrow {
                     widgets::split_menu(&main, &arrow, |ui| effects_menu(app, ui));
@@ -196,7 +196,7 @@ pub(super) fn shape_format(app: &mut SlideApp, ui: &mut Ui) {
     });
     crate::widgets::group_named(ui, "Decorative Text Styles", |ui| {
         rows(ui, |ui| {
-            ui.horizontal(|ui| {
+            widgets::line(ui, |ui| {
                 let (main, arrow) = small_button_ex(ui, Icon::TextFill, tl!("Text Fill"), sel, false, true);
                 if let Some(arrow) = arrow {
                     widgets::split_color_popup(&main, &arrow).show(|ui| {
@@ -218,8 +218,8 @@ pub(super) fn shape_format(app: &mut SlideApp, ui: &mut Ui) {
                     });
                 }
             });
-            ui.add_space((crate::ribbon_layout::ROW_GAP - ui.spacing().item_spacing.y).max(0.0));
-            ui.horizontal(|ui| {
+            crate::ribbon_layout::row_gap(ui);
+            widgets::line(ui, |ui| {
                 let r = small_button(ui, Icon::TextEffects, tl!("Text Effects"), sel, false);
                 egui::Popup::menu(&r).width(312.0).show(|ui| {
                     if ui.button(tl!("Shadow")).clicked() {

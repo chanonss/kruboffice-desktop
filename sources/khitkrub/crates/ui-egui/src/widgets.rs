@@ -7,7 +7,7 @@ use crate::SheetApp;
 pub use crate::code_editor::{Lang, code_editor};
 use crate::i18n;
 use crate::icons::{self, Icon};
-pub use crate::ribbon_layout::{BIG_ICON, BIG_ICON_Y, BIG_LABEL_Y, CONTENT_H, LABEL_PITCH, ROW_GAP, SMALL_H, SMALL_ICON, SMALL_W};
+pub use crate::ribbon_layout::{BIG_H, BIG_ICON, BIG_ICON_Y, BIG_LABEL_Y, CONTENT_H, LABEL_PITCH, ROW_GAP, SMALL_H, SMALL_ICON, SMALL_W};
 use crate::theme::{self, Cat, Tokens};
 
 /// Translates a label or tooltip for the language of the frame being drawn (English if untranslated).
@@ -105,7 +105,10 @@ pub fn named_icon_menu_item(ui: &mut Ui, pic: &str, label: &str, min_width: f32)
         egui::Button::new((egui::Atom::custom(atom, vec2(20.0, 18.0)), label)).frame_when_inactive(false).min_size(vec2(min_width, 22.0)).atom_ui(ui);
     if let Some(rect) = result.rect(atom) {
         let t = Tokens::of(ui);
-        krub_icons::paint_named(ui.painter(), rect.shrink(1.0), pic, t.text, false, false);
+        let r = rect.shrink(1.0);
+        if !krub_icons::paint_named(ui.painter(), r, pic, t.text, false, false) {
+            krub_icons::line::paint(ui.painter(), r, pic, t.text, false);
+        }
     }
     result.response
 }
@@ -171,6 +174,168 @@ pub fn in_pane<R>(add: impl FnOnce() -> R) -> R {
     r
 }
 
+/// A section title in a side pane (owner, 2026-12-06, as KhianKrub's panes): a short gold bar
+/// before the bold title in the band's colour, across the pane's width, with room above.
+pub fn pane_section_title(ui: &mut Ui, title: &str) {
+    section_head(ui, title, None);
+}
+
+/// A side pane section that folds (owner, 2026-12-06): the heading of [`pane_section_title`] with a
+/// chevron at the right; a click on it folds or opens `add`'s controls. Open at first.
+pub fn pane_section(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui)) {
+    let id = egui::Id::unique(("pane_section_open", title));
+    let open: bool = ui.data(|d| d.get_temp(id)).unwrap_or(true);
+    if section_head(ui, title, Some(open)).is_some_and(|r| r.clicked()) {
+        ui.data_mut(|d| d.insert_temp(id, !open));
+    }
+    if open {
+        add(ui);
+    }
+}
+
+/// The heading: a hairline above, the gold bar, the bold title, and with `fold` a chevron (down
+/// while open). Returns the heading's response when it folds.
+fn section_head(ui: &mut Ui, title: &str, fold: Option<bool>) -> Option<Response> {
+    let t = Tokens::get(ui.ctx());
+    let text = tr(ui, title).to_string();
+    // One full-width allocation (the gap above is inside it), so it works the same in a vertical
+    // and a wrapped row and never pushes the pane wider.
+    let width = ui.available_width().max(1.0);
+    let sense = if fold.is_some() { Sense::click() } else { Sense::hover() };
+    let (full, resp) = ui.allocate_exact_size(vec2(width, 34.0), sense);
+    // A hairline between sections (Numbers' and LibreOffice's inspectors).
+    ui.painter().hline(full.x_range(), full.top() + 4.5, Stroke::new(1.0, t.separator.gamma_multiply(0.6)));
+    let rect = Rect::from_min_max(pos2(full.left(), full.bottom() - 22.0), full.max);
+    let bar = Rect::from_min_size(pos2(rect.left(), rect.center().y - 8.0), vec2(3.0, 16.0));
+    ui.painter().rect_filled(bar, 1.0, Color32::from_rgb(0xF2, 0xB7, 0x05));
+    let ink = if ui.visuals().dark_mode { ui.visuals().strong_text_color() } else { t.band };
+    ui.painter().text(pos2(rect.left() + 10.0, rect.center().y), Align2::LEFT_CENTER, text.clone(), theme::ui_bold(13.0), ink);
+    let open = fold?;
+    let chevron = Rect::from_center_size(pos2(rect.right() - 8.0, rect.center().y), vec2(10.0, 10.0));
+    paint_icon(ui, chevron, if open { Icon::Chevron } else { Icon::Right }, t.text_dim);
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, open, &text));
+    Some(resp)
+}
+
+/// The gap between a side pane's buttons.
+pub const PANE_GAP: f32 = 6.0;
+
+/// The size a side pane button's name is drawn at to fit `room`: 11.5 pt, shrunk down to 9.5 pt.
+pub fn pane_name_size(ui: &Ui, label: &str, room: f32) -> f32 {
+    let wide = ui.painter().layout_no_wrap(label.to_string(), theme::ui_font(11.5), Color32::WHITE).size().x;
+    if wide > room && wide > 0.0 { (11.5 * room / wide).max(9.5) } else { 11.5 }
+}
+
+/// Whether `label` fits a side pane button `width` wide at 10.5 pt or more (two to a row).
+pub fn pane_name_fits(ui: &Ui, label: &str, width: f32) -> bool {
+    let room = width - SMALL_W - 6.0;
+    let wide = ui.painter().layout_no_wrap(label.to_string(), theme::ui_font(11.5), Color32::WHITE).size().x;
+    wide * 10.5 / 11.5 <= room
+}
+
+/// A side pane button exactly `width` wide (KhianKrub's): the ribbon's face, a picture that `draw`
+/// paints in the square at the left (none when `label` is centred alone), then the name, shrunk to
+/// fit and cut short only below 9.5 pt. Gold while `selected`.
+pub fn pane_face_button(ui: &mut Ui, width: f32, label: &str, selected: bool, draw: impl FnOnce(&Ui, Rect, Color32)) -> Response {
+    pane_face_button_sized(ui, width, label, selected, None, draw)
+}
+
+/// The room a [`pane_face_button`] `width` wide leaves its name.
+pub fn pane_button_room(width: f32) -> f32 {
+    (width.max(SMALL_W) - SMALL_W - 6.0).max(1.0)
+}
+
+/// [`pane_face_button`] with its name at `size` points (one size for a whole grid), else fitted.
+pub fn pane_face_button_sized(
+    ui: &mut Ui,
+    width: f32,
+    label: &str,
+    selected: bool,
+    size: Option<f32>,
+    draw: impl FnOnce(&Ui, Rect, Color32),
+) -> Response {
+    let t = Tokens::get(ui.ctx());
+    let enabled = ui.is_enabled();
+    let ink = if enabled { t.text } else { t.text_disabled };
+    let (r, resp) = ui.allocate_exact_size(vec2(width.max(SMALL_W), SMALL_H), Sense::click());
+    let pressed = resp.is_pointer_button_down_on();
+    let fill = if pressed {
+        t.pressed
+    } else if selected {
+        t.selected
+    } else if resp.hovered() && enabled {
+        t.hover
+    } else {
+        t.ribbon
+    };
+    let border = if selected || pressed { t.selected_border } else { t.separator.gamma_multiply(0.72) };
+    crate::ribbon_layout::control_surface(ui.painter(), r, fill, border, t.text, selected || pressed);
+    draw(ui, Rect::from_center_size(pos2(r.left() + SMALL_W / 2.0, r.center().y), vec2(SMALL_ICON, SMALL_ICON)), ink);
+    if !label.is_empty() {
+        let room = pane_button_room(r.width());
+        let size = size.unwrap_or_else(|| pane_name_size(ui, label, room));
+        let job = egui::text::LayoutJob {
+            wrap: egui::text::TextWrapping::truncate_at_width(room),
+            ..egui::text::LayoutJob::simple_singleline(label.to_string(), theme::ui_font(size), ink)
+        };
+        let galley = ui.painter().layout_job(job);
+        ui.painter().galley(pos2(r.left() + SMALL_W, r.center().y - galley.size().y / 2.0), galley, ink);
+    }
+    let name = label.to_string();
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, &name));
+    resp
+}
+
+/// The room a [`pane_tile`] `width` wide leaves its name.
+pub fn pane_tile_room(width: f32) -> f32 {
+    (width.max(SMALL_W) - 8.0).max(1.0)
+}
+
+/// A side pane tile exactly `width` wide (KhianKrub's pane tiles): the ribbon's face, a picture that
+/// `draw` paints at the top, the name under it (shrunk to fit), and a small chevron when it opens a
+/// menu.
+pub fn pane_tile(ui: &mut Ui, width: f32, label: &str, dropdown: bool, size: Option<f32>, draw: impl FnOnce(&Ui, Rect, Color32)) -> Response {
+    let t = Tokens::get(ui.ctx());
+    let enabled = ui.is_enabled();
+    let ink = if enabled { t.text } else { t.text_disabled };
+    let (r, resp) = ui.allocate_exact_size(vec2(width.max(SMALL_W), 52.0), Sense::click());
+    let pressed = resp.is_pointer_button_down_on() || (dropdown && egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp)));
+    let fill = if pressed {
+        t.pressed
+    } else if resp.hovered() && enabled {
+        t.hover
+    } else {
+        t.ribbon
+    };
+    let border = if pressed { t.selected_border } else { t.separator.gamma_multiply(0.72) };
+    crate::ribbon_layout::control_surface(ui.painter(), r, fill, border, t.text, pressed);
+    draw(ui, Rect::from_center_size(pos2(r.center().x, r.top() + 17.0), vec2(22.0, 22.0)), ink);
+    let room = pane_tile_room(r.width());
+    let size = size.unwrap_or_else(|| pane_name_size(ui, label, room));
+    let job = egui::text::LayoutJob {
+        wrap: egui::text::TextWrapping::truncate_at_width(room),
+        ..egui::text::LayoutJob::simple_singleline(label.to_string(), theme::ui_font(size), ink)
+    };
+    let galley = ui.painter().layout_job(job);
+    let gs = galley.size();
+    ui.painter().galley(pos2(r.center().x - gs.x / 2.0, r.top() + 31.0), galley, ink);
+    if dropdown {
+        // In the top right corner, so the name has the tile's whole width.
+        paint_icon(ui, Rect::from_center_size(pos2(r.right() - 9.0, r.top() + 9.0), vec2(8.0, 8.0)), Icon::Chevron, t.text_dim);
+    }
+    let name = label.to_string();
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, &name));
+    resp
+}
+
+/// [`pane_face_button`] with an icon from the set.
+pub fn pane_icon_button(ui: &mut Ui, icon: Icon, label: &str, width: f32, selected: bool) -> Response {
+    pane_face_button(ui, width, label, selected, |ui, r, ink| paint_icon(ui, r, icon, ink))
+}
+
 /// Whether controls are being drawn in a side pane.
 pub fn pane_mode() -> bool {
     PANE_MODE.with(std::cell::Cell::get)
@@ -205,10 +370,15 @@ pub fn big_button(ui: &mut Ui, icon: Icon, label: &str, tip: &str, dropdown: boo
     if pane_mode() {
         return pane_button(ui, icon, label, tip, dropdown);
     }
+    if crate::ribbon_layout::in_ribbon(ui) {
+        // The one-line ribbon (owner, 2026-12-06): icon only, the name is the tooltip.
+        let name = tr(ui, label).replace('\n', " ");
+        return small_button(ui, icon, &name, tip, dropdown);
+    }
     let t = Tokens::of(ui);
     let label = tr(ui, label);
     let (lines, w) = big_label(ui, label, dropdown);
-    let (rect, resp) = ui.allocate_exact_size(vec2(w, CONTENT_H), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, BIG_H), Sense::click());
     if small_surface(ui, rect, &resp, false, &t) {
         // The ribbon surface also draws the pressed edge.
     } else if resp.is_pointer_button_down_on() {
@@ -233,12 +403,15 @@ pub const SPLIT_ARROW_W: f32 = 18.0;
 /// default action; only the chevron strip at the end of the label row opens the menu. Returns the
 /// (main, arrow) responses; their accessible names are the label and "<label> options".
 pub fn big_split_button(ui: &mut Ui, icon: Icon, label: &str, tip: &str) -> (Response, Response) {
+    if crate::ribbon_layout::in_ribbon(ui) {
+        return small_split_button(ui, icon, label, tip);
+    }
     let t = Tokens::of(ui);
     let label = tr(ui, label);
     let (lines, _) = big_label(ui, label, false);
     let text_w = lines.iter().map(|l| l.size().x).fold(0.0, f32::max);
     let w = (text_w + 12.0 + SPLIT_ARROW_W).max(crate::ribbon_layout::BIG_MIN_W);
-    let (rect, main) = ui.allocate_exact_size(vec2(w, CONTENT_H), Sense::click());
+    let (rect, main) = ui.allocate_exact_size(vec2(w, BIG_H), Sense::click());
     let arrow_rect = Rect::from_min_max(pos2(rect.right() - SPLIT_ARROW_W, rect.top() + BIG_LABEL_Y - 2.0), rect.max);
     let label_rect = Rect::from_min_max(rect.min, pos2(arrow_rect.left(), rect.bottom()));
     // Added after the main part, so it wins the pointer inside its strip.
@@ -653,7 +826,10 @@ fn palette(ui: &mut Ui, theme_colors: &[u32; 12], none_label: &str, more_colors:
     ui.label(egui::RichText::new("Theme Colors").small());
     let order = [0usize, 1, 2, 3, 4, 5, 6, 7, 8, 9];
     let tints = [0.0f64, 0.8, 0.6, 0.4, -0.25, -0.5];
-    egui::Grid::new(ui.scope_id().with("theme_grid")).spacing(vec2(2.0, 2.0)).show(ui, |ui| {
+    // Columns as wide as egui's default (a menu), or narrower where the width is less (a side pane
+    // of fixed width, which a 418-pixel grid would push wider).
+    let col_w = ((ui.available_width() - 18.0) / 10.0).clamp(16.0, ui.spacing().interact_size.x.max(16.0));
+    egui::Grid::new(ui.scope_id().with("theme_grid")).spacing(vec2(2.0, 2.0)).min_col_width(col_w).show(ui, |ui| {
         for (row, tint) in tints.iter().enumerate() {
             for (col, &i) in order.iter().enumerate() {
                 let base = theme_colors.get(i).copied().unwrap_or(0);
@@ -675,7 +851,8 @@ fn palette(ui: &mut Ui, theme_colors: &[u32; 12], none_label: &str, more_colors:
     });
     ui.label(egui::RichText::new("Standard Colors").small());
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 2.0;
+        // Lined up with the grid's columns above.
+        ui.spacing_mut().item_spacing.x = col_w - 16.0 + 2.0;
         for (col, hex) in std_hex.iter().enumerate() {
             let c = gridcraft_engine::model::Color::from_hex(hex)
                 .and_then(|c| c.resolve(&Default::default()))
@@ -696,7 +873,8 @@ fn palette(ui: &mut Ui, theme_colors: &[u32; 12], none_label: &str, more_colors:
     if !recent.is_empty() {
         ui.label(egui::RichText::new("Recent Colors").small());
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
+            // Lined up with the grid's columns above.
+            ui.spacing_mut().item_spacing.x = col_w - 16.0 + 2.0;
             for hex in &recent {
                 let c = parse_hex(hex).map_or(Color32::BLACK, |c| Color32::from_rgb(c[0], c[1], c[2]));
                 let (r, resp) = ui.allocate_exact_size(vec2(16.0, 14.0), Sense::click());

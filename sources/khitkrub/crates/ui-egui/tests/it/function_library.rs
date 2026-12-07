@@ -50,34 +50,22 @@ fn close_menus(h: &mut Harness) {
 }
 
 #[test]
-fn autosum_is_a_big_split_button_then_the_categories_in_columns_of_two() {
+fn autosum_is_a_split_button_then_the_categories_on_one_line() {
     let h = formulas_tab(1440.0);
-    // Two per column: the two-size ribbon's two rows.
-    let columns: [&[&str]; 4] =
-        [&["Recently Used", "Financial"], &["Logical", "Text"], &["Date & Time", "Lookup & Reference"], &["Math & Trig", "More Functions"]];
+    // The one-line ribbon (owner, 2026-12-06): the categories stand side by side, in order.
+    let order = ["Recently Used", "Financial", "Logical", "Text", "Date & Time", "Lookup & Reference", "Math & Trig", "More Functions"];
     let rect = |l: &str| h.get_by_role_and_label(egui::accesskit::Role::Button, l).rect();
-    for column in columns {
-        for pair in column.windows(2) {
-            let (a, b) = (rect(pair[0]), rect(pair[1]));
-            assert!((a.left() - b.left()).abs() < 0.5, "{pair:?} share a left edge");
-            assert!(a.bottom() <= b.top() + 0.5, "{pair:?} stack in order");
-        }
+    let line = rect("Recently Used").center().y;
+    for pair in order.windows(2) {
+        let (a, b) = (rect(pair[0]), rect(pair[1]));
+        assert!(a.right() <= b.left() + 0.5, "{pair:?} run left to right");
+        assert!((b.center().y - line).abs() < 0.5, "{} is on the line", pair[1]);
     }
-    for pair in columns.windows(2) {
-        assert!(rect(pair[0][0]).right() <= rect(pair[1][0]).left(), "columns run left to right");
-    }
-    // Insert Function and AutoSum are big buttons, to the left of the columns.
+    // Insert Function and AutoSum come first, on the same line; AutoSum's arrow opens its menu.
     let (insert, sum) = (rect("Insert Function"), rect("AutoSum"));
     assert!(insert.right() <= sum.left() && sum.right() <= rect("Recently Used").left());
-    assert!(sum.top() <= rect("Recently Used").top() + 0.5, "AutoSum starts at the top of the group");
-    assert!(h.get_by_label("AutoSum options").rect().bottom() >= rect("Financial").bottom() - 0.5, "its arrow part reaches the second row");
-    // A column stands where the tab's other two-row columns do (Formula Auditing's), so it fits
-    // the ribbon in any font.
-    let (top, bottom) = (rect("Trace Precedents").top(), rect("Evaluate Formula").bottom());
-    for column in &columns {
-        let (t, b) = (rect(column[0]).top(), rect(column[1]).bottom());
-        assert!((t - top).abs() < 0.5 && (b - bottom).abs() < 0.5, "{column:?} spans {t}..{b}, Formula Auditing {top}..{bottom}");
-    }
+    assert!((sum.center().y - line).abs() < 0.5 && (insert.center().y - line).abs() < 0.5);
+    assert!(h.get_by_label("AutoSum options").rect().left() >= sum.right() - 0.5, "its arrow part is beside it");
 }
 
 #[test]

@@ -193,14 +193,11 @@ fn portrait_swaps_the_exact_slide_size() {
 fn preferences_choose_the_units_and_cancel_puts_them_back() {
     let mut app = app_with_shape(Unit::Inches);
     let mut prefs = crate::dialogs::Dialog::new("preferences");
-    prefs.fields.insert("pane".into(), "advanced".into());
+    prefs.fields.insert("pane".into(), "language".into());
     app.dialog = Some(prefs);
     let mut h = harness(app);
     h.run_steps(3);
-    h.get_by_label("Inches").click();
-    h.run_steps(2);
-    h.get_by_label("Centimeters").click();
-    h.run_steps(2);
+    crate::dialogs::preferences_tests::pick(&mut h, "Measurement units", "Centimeters");
     assert_eq!(h.state().session.prefs.units, Unit::Centimeters);
     h.query_all_by_role_and_label(Role::Button, "Cancel").next().unwrap().click_accesskit();
     h.run_steps(2);

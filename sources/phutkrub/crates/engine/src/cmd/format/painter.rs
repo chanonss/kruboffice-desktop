@@ -124,17 +124,29 @@ pub(super) fn state(s: &mut Session, _p: &Value) -> Result<Value> {
     }))
 }
 
-/// Add a font from its bytes for this session (it then shows in the font menu and draws).
+/// Largest font file `font.add` takes.
+pub const MAX_FONT_FILE_BYTES: usize = 64 << 20;
+
+/// Is `name` (a file name) named like a font file `font.add` reads?
+pub fn is_font_file_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    [".ttf", ".otf", ".ttc", ".otc"].iter().any(|e| lower.ends_with(e))
+}
+
+/// Add a font from its bytes for this session (it then shows in the font menu, draws, and is
+/// embedded when the presentation is saved with its fonts). `name` (the file name) only words the
+/// error. The web shell keeps the file in the browser so it is there on the next visit.
 pub(super) fn font_add(_s: &mut Session, p: &Value) -> Result<Value> {
     let data = str_param(p, "data").and_then(base64_decode).ok_or_else(|| bad("font.add", "missing or invalid base64 `data`"))?;
-    if data.len() > 64 << 20 {
-        return Err(bad("font.add", "font file larger than 64 MB"));
+    let name = str_param(p, "name").unwrap_or("the file");
+    if data.len() > MAX_FONT_FILE_BYTES {
+        return Err(bad("font.add", format!("{name} is larger than 64 MB")));
     }
-    let faces = deckcraft_fonts::FontDb::global().add_font(data);
-    if faces == 0 {
-        return Err(bad("font.add", "not a font DeckCraft can read (or already added)"));
+    let families = deckcraft_fonts::FontDb::global().add_user_font(data);
+    if families.is_empty() {
+        return Err(bad("font.add", format!("{name} isn't a font DeckCraft can read, or its fonts are already available")));
     }
-    Ok(json!({"faces": faces}))
+    Ok(json!({"families": families}))
 }
 
 /// Catalog the installed fonts again, so fonts installed while DeckCraft runs appear.

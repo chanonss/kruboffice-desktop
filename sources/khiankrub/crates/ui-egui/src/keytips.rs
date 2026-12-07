@@ -70,7 +70,7 @@ impl Target {
 
 /// Word's tab letters, as Word for Windows shows them after Alt (File F, Design G, References S,
 /// Review R, View W, Help Y). File opens the Backstage.
-const TAB_LETTERS: [(&str, &str); 11] = [
+const TAB_LETTERS: [(&str, &str); 9] = [
     ("File", "F"),
     ("Home", "H"),
     ("Insert", "N"),
@@ -78,10 +78,8 @@ const TAB_LETTERS: [(&str, &str); 11] = [
     ("Design", "G"),
     ("Layout", "P"),
     ("References", "S"),
-    ("Mailings", "M"),
     ("Review", "R"),
     ("View", "W"),
-    ("Help", "Y"),
 ];
 
 /// Word's contextual table tabs take two letters (Alt, J, T and Alt, J, L), shown in a table.
@@ -147,7 +145,6 @@ fn controls(tab: &str) -> Vec<Control> {
     let c = |tip: &'static str, id: &'static str| Control { tip, target: Target::Cmd { id, params: serde_json::json!({}) } };
     let m = c;
     let d = |tip: &'static str, name: &'static str| Control { tip, target: Target::Dialog { name } };
-    let p = |tip: &'static str, id: &'static str, params: serde_json::Value| Control { tip, target: Target::Cmd { id, params } };
     match tab {
         "Home" => vec![
             m("Paste", "edit.paste"),
@@ -202,6 +199,7 @@ fn controls(tab: &str) -> Vec<Control> {
             m("Footer", "insert.footer"),
             m("Page Number", "insert.pageNumber"),
             c("Text Box", "insert.textBox"),
+            c("Stamp", "ui.stampPane"),
             c("Quick Parts", "insert.quickParts"),
             m("WordArt", "insert.wordArt"),
             c("Drop Cap", "insert.dropCap"),
@@ -274,25 +272,6 @@ fn controls(tab: &str) -> Vec<Control> {
             c("Mark Citation", "references.markCitation"),
             c("Insert Table of Authorities", "references.tableOfAuthorities"),
         ],
-        "Mailings" => vec![
-            c("Envelopes", "mailings.envelopes"),
-            c("Labels", "mailings.labels"),
-            c("Start Mail Merge", "mailings.start"),
-            c("Select Recipients", "mailings.recipients"),
-            c("Edit Recipient List", "mailings.editRecipients"),
-            c("Highlight Merge Fields", "mailings.highlightFields"),
-            c("Address Block", "mailings.addressBlock"),
-            c("Greeting Line", "mailings.greetingLine"),
-            c("Insert Merge Field", "mailings.insertField"),
-            c("Rules", "mailings.rules"),
-            c("Match Fields", "mailings.matchFields"),
-            c("Preview Results", "mailings.preview"),
-            p("Previous Record", "mailings.previous", serde_json::json!({})),
-            p("Next Record", "mailings.next", serde_json::json!({})),
-            c("Find Recipient", "mailings.findRecipient"),
-            c("Check for Errors", "mailings.checkErrors"),
-            c("Finish & Merge", "mailings.finish"),
-        ],
         "Review" => vec![
             c("Spelling & Grammar", "review.spelling"),
             c("Thesaurus", "review.thesaurus"),
@@ -337,7 +316,6 @@ fn controls(tab: &str) -> Vec<Control> {
             c("Split", "view.split"),
             c("Full Screen", "view.fullScreen"),
         ],
-        "Help" => vec![d("Help", "about"), d("Commands", "commands")],
         "Table Design" => {
             vec![m("Shading", "table.shading"), m("Borders", "table.borders"), c("Border Painter", "table.borderPainter")]
         }
@@ -906,10 +884,8 @@ mod tests {
         assert_eq!(tab_letter("Design"), "G");
         assert_eq!(tab_letter("Layout"), "P");
         assert_eq!(tab_letter("References"), "S");
-        assert_eq!(tab_letter("Mailings"), "M");
         assert_eq!(tab_letter("Review"), "R");
         assert_eq!(tab_letter("View"), "W");
-        assert_eq!(tab_letter("Help"), "Y");
         assert_eq!(tab_letter("Table Design"), "JT");
         assert_eq!(tab_letter("Table Layout"), "JL");
     }

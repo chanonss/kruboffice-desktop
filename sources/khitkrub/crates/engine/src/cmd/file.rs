@@ -349,6 +349,13 @@ fn default_font(s: &mut Session, p: &Json) -> Result<Json> {
         }
         None => None,
     };
+    if name.is_some() || size.is_some() {
+        // A size alone keeps the name in use now (an old saved default reads as today's).
+        let (now_name, now_size) = s.prefs.new_workbook_font();
+        s.prefs.default_font = now_name;
+        s.prefs.default_font_size = now_size;
+        s.prefs.default_font_chosen = true;
+    }
     if let Some(name) = name {
         s.prefs.default_font = name;
     }

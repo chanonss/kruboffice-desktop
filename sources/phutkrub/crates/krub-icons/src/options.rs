@@ -67,28 +67,74 @@ pub fn resolve<'a>(shown: &[&'a str], current: &str) -> &'a str {
 /// order: the list keeps [`CATEGORIES`] order); `label` translates a category's English name;
 /// `current` is the chosen one and changes on a click; `body` draws the chosen category.
 pub fn page(ui: &mut Ui, style: &Style, shown: &[&str], label: impl Fn(&str) -> String, current: &mut String, body: impl FnOnce(&mut Ui, &str)) {
+    layout(ui, style, shown, label, current, None, |ui, id, _| body(ui, id));
+}
+
+/// [`page`] with a search box above the list (KhianKrub OPTS.1, after Chrome's settings).
+/// While `search` holds text no category is chosen in the list and `body` is called with
+/// `"search"` and the query, to show the matching settings of every category; clicking a
+/// category clears it.
+#[allow(clippy::too_many_arguments)] // the page, its parts and the search, as `page` plus two
+pub fn page_with_search(
+    ui: &mut Ui,
+    style: &Style,
+    shown: &[&str],
+    label: impl Fn(&str) -> String,
+    current: &mut String,
+    search: &mut String,
+    hint: &str,
+    body: impl FnOnce(&mut Ui, &str, &str),
+) {
+    layout(ui, style, shown, label, current, Some((search, hint)), body);
+}
+
+fn layout(
+    ui: &mut Ui,
+    style: &Style,
+    shown: &[&str],
+    label: impl Fn(&str) -> String,
+    current: &mut String,
+    mut search: Option<(&mut String, &str)>,
+    body: impl FnOnce(&mut Ui, &str, &str),
+) {
     let shown: Vec<&str> = CATEGORIES.into_iter().filter(|id| shown.contains(id)).collect();
     let chosen = resolve(&shown, current);
     if *current != chosen {
         *current = chosen.to_string();
     }
+    let searching = search.as_ref().is_some_and(|(q, _)| !q.trim().is_empty());
     ui.horizontal_top(|ui| {
         let top = ui.cursor().min.y;
-        ui.vertical(|ui| {
-            ui.set_width(LIST_WIDTH);
-            for id in &shown {
-                if row(ui, style, id, &label(name(id)), *id == chosen) {
-                    *current = (*id).to_string();
+        let list_bottom = ui
+            .vertical(|ui| {
+                ui.set_width(LIST_WIDTH);
+                if let Some((query, hint)) = search.as_mut() {
+                    search_box(ui, style, query, hint);
+                    ui.add_space(8.0);
                 }
-            }
-        });
+                for id in &shown {
+                    if row(ui, style, id, &label(name(id)), *id == chosen && !searching) {
+                        *current = (*id).to_string();
+                        if let Some((query, _)) = search.as_mut() {
+                            query.clear();
+                        }
+                    }
+                }
+            })
+            .response
+            .rect
+            .bottom();
         ui.add_space(12.0);
-        let (line, _) = ui.allocate_exact_size(vec2(1.0, ROW_HEIGHT * shown.len() as f32), Sense::hover());
+        let (line, _) = ui.allocate_exact_size(vec2(1.0, (list_bottom - top).max(ROW_HEIGHT)), Sense::hover());
         ui.add_space(20.0);
         let bottom = ui
             .vertical(|ui| {
-                ui.set_max_width(BODY_WIDTH);
-                body(ui, chosen);
+                // As wide as BODY_WIDTH (which also widens a dialog that sizes to its content),
+                // but never past the window's right edge in a narrow window.
+                let room = ui.ctx().content_rect().right() - ui.cursor().left() - 24.0;
+                ui.set_max_width(room.clamp(200.0, BODY_WIDTH));
+                let query = search.as_ref().map_or("", |(q, _)| q.as_str());
+                body(ui, if searching { "search" } else { chosen }, query);
             })
             .response
             .rect
@@ -97,6 +143,32 @@ pub fn page(ui: &mut Ui, style: &Style, shown: &[&str], label: impl Fn(&str) -> 
         let line = Rect::from_min_max(pos2(line.min.x, top), pos2(line.max.x, bottom.max(line.bottom())));
         ui.painter().rect_filled(line, 0.0, style.border);
     });
+}
+
+/// The rounded search box: a magnifier, the text, and a clear button while it holds text.
+fn search_box(ui: &mut Ui, style: &Style, query: &mut String, hint: &str) {
+    let (r, _) = ui.allocate_exact_size(vec2(LIST_WIDTH, 32.0), Sense::hover());
+    ui.painter().rect_stroke(r, 16.0, egui::Stroke::new(1.0, style.icon.gamma_multiply(0.6)), egui::StrokeKind::Inside);
+    let glass = Rect::from_center_size(pos2(r.left() + 17.0, r.center().y), vec2(15.0, 15.0));
+    crate::paint_named(ui.painter(), glass, "search", style.icon, false, false);
+    let clear_w = if query.is_empty() { 0.0 } else { 24.0 };
+    let field = Rect::from_min_max(pos2(r.left() + 30.0, r.top() + 4.0), pos2(r.right() - 10.0 - clear_w, r.bottom() - 4.0));
+    let edit =
+        egui::TextEdit::singleline(query).frame(egui::Frame::NONE).hint_text(hint).font(style.regular.clone()).align(egui::Align2::LEFT_CENTER);
+    let resp = ui.put(field, edit);
+    resp.widget_info(|| egui::WidgetInfo::text_edit(true, "", query.as_str(), hint));
+    if !query.is_empty() {
+        let x = Rect::from_center_size(pos2(r.right() - 18.0, r.center().y), vec2(20.0, 20.0));
+        let clear = ui.interact(x, ui.scope_id().with("options_search_clear"), Sense::click());
+        if clear.hovered() {
+            ui.painter().rect_filled(x, 10.0, style.hover);
+        }
+        crate::paint_named(ui.painter(), x.shrink(4.0), "close", style.icon, false, false);
+        clear.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "×"));
+        if clear.clicked() {
+            query.clear();
+        }
+    }
 }
 
 /// One category row; `true` when clicked.

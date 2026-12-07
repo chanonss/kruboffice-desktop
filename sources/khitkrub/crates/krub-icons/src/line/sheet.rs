@@ -127,6 +127,7 @@ pub(crate) const OWN: &[&str] = &[
     "duplicates",
     "text-columns",
     "validation",
+    "dropdown",
     "group",
     "ungroup",
     "subtotal",
@@ -565,6 +566,14 @@ fn draw(pen: &Pen<'_>, icon: Icon) -> bool {
             pen.fill(15.0, 4.0, 3.0, 16.0);
             pen.rect(15.0, 4.0, 6.5, 16.0);
             pen.line(&[(18.2, 4.0), (18.2, 20.0)]);
+        }
+        // Dropdown (DROP.1): a closed list box with its arrow, two entries under it.
+        Icon::Dropdown => {
+            pen.fill(3.0, 4.0, 18.0, 7.0);
+            pen.rect(3.0, 4.0, 18.0, 7.0);
+            pen.line(&[(14.5, 6.5), (16.25, 8.25), (18.0, 6.5)]);
+            pen.line(&[(5.0, 15.0), (16.0, 15.0)]);
+            pen.line(&[(5.0, 19.0), (12.0, 19.0)]);
         }
         Icon::Validation => {
             pen.fill(3.0, 4.0, 18.0, 7.0);

@@ -130,7 +130,7 @@ pub(super) fn insert(app: &mut SlideApp, ui: &mut Ui) {
         // Two commands with plain icons: small, one above the other, beside the three large ones.
         rows(ui, |ui| {
             small(app, ui, Icon::DateTime, "Date & Time", "insert.dateTime", json!({}));
-            ui.add_space((crate::ribbon_layout::ROW_GAP - ui.spacing().item_spacing.y).max(0.0));
+            crate::ribbon_layout::row_gap(ui);
             small(app, ui, Icon::SlideNumber, "Slide Number", "insert.slideNumber", json!({}));
         });
     });

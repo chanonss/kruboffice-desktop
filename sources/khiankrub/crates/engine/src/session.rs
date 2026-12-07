@@ -122,6 +122,11 @@ pub struct ViewState {
     pub focus_mode: bool,
     pub marks: bool,
     pub ruler: bool,
+    /// Which rulers View › Ruler shows (its menu, RULER.2): the horizontal one and the vertical one.
+    #[serde(default = "on")]
+    pub ruler_horizontal: bool,
+    #[serde(default = "on")]
+    pub ruler_vertical: bool,
     /// View › Show › Gridlines: the drawing grid over the page's text area (on screen only).
     pub gridlines: bool,
     /// Table Layout › View Gridlines: outlines of table cells (on screen only); on by default, as in Word.
@@ -231,7 +236,10 @@ impl Default for ViewState {
             read_mode: false,
             focus_mode: false,
             marks: false,
-            ruler: true,
+            // Rulers start hidden in KhianKrub (owner, 2026-12-07); View › Ruler shows them.
+            ruler: false,
+            ruler_horizontal: true,
+            ruler_vertical: true,
             gridlines: false,
             table_gridlines: true,
             text_boundaries: true,
@@ -545,6 +553,25 @@ pub struct Prefs {
     /// Proofing, #1063): an app started from Finder or the Dock doesn't see
     /// `WORDCRAFT_DICTIONARIES`. `None` searches the system locations only.
     pub dictionaries_folder: Option<String>,
+    /// The folder a new document's Save As (and Export) opens in (File › Options › Save, SAVEDIR.2).
+    /// `None`: the folder last used. A saved document always opens in its own folder.
+    pub save_folder: Option<String>,
+    /// The unit name Insert › Stamp writes into its stamps (File › Options › General, STAMP.1),
+    /// e.g. โรงเรียนบ้านลิมุด; `None` leaves "(ชื่อหน่วยงาน)" to type over.
+    pub stamp_unit: Option<String>,
+    /// Where Insert › Stamp puts the built-in stamps (the Stamp pane's Place at): `topRight`,
+    /// `bottomRight` or `bottomLeft`; `None`: each stamp's own place.
+    pub stamp_place: Option<String>,
+    /// The ink of the built-in stamps (the Stamp pane): `blue`, `red` or `black`; `None`: blue.
+    pub stamp_ink: Option<String>,
+    /// The person's own stamps (Insert › Stamp › Save Selection as Stamp, STAMP.2), kept with
+    /// the settings (`ui.json`, the browser's `localStorage`). A damaged saved list reads as empty.
+    #[serde(deserialize_with = "crate::cmd::stamps::lenient_stamps")]
+    pub user_stamps: Vec<crate::cmd::stamps::UserStamp>,
+    /// Quick Parts kept between runs (STAMP.2: they used to last until the app closed), by name:
+    /// the copy as [`crate::cmd::paste::keep_payload`] keeps it.
+    #[serde(deserialize_with = "crate::cmd::stamps::lenient_parts")]
+    pub quick_parts: std::collections::BTreeMap<String, String>,
     /// Formatting marks shown even while Show/Hide ¶ is off.
     pub marks: wordcraft_layout::display::FormattingMarks,
     /// Mark grammar errors as you type (with Check spelling as you type on).
@@ -597,6 +624,12 @@ impl Default for Prefs {
             units: Default::default(),
             region: None,
             dictionaries_folder: None,
+            save_folder: None,
+            stamp_unit: None,
+            stamp_place: None,
+            stamp_ink: None,
+            user_stamps: Vec::new(),
+            quick_parts: Default::default(),
             marks: Default::default(),
             mark_grammar: true,
             ignore_uppercase: true,

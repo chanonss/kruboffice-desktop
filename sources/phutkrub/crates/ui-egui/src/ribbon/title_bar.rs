@@ -33,7 +33,8 @@ pub(super) fn title_geometry(integrated: bool) -> (f32, f32, f32) {
 pub(super) fn quick_access_width(app: &SlideApp) -> f32 {
     let items = &app.ui.qat;
     let undo = if items.iter().any(|q| q.id == "edit.undo") { krub_icons::qat::ARROW.x + 2.0 } else { 0.0 };
-    items.len() as f32 * (crate::ribbon_layout::SMALL_W + 2.0) + undo + krub_icons::qat::ARROW.x
+    // ⌄ (the Customize button) is a full button wide.
+    items.len() as f32 * (crate::ribbon_layout::SMALL_W + 2.0) + undo + krub_icons::qat::BUTTON.x
 }
 
 /// The user's initials for the user icon: the first letters of the first two words of the name
@@ -62,6 +63,11 @@ pub(super) fn bar_right(app: &mut SlideApp, ui: &mut Ui) -> f32 {
         ui.set_min_width(240.0);
         user_menu(app, ui);
     });
+    // The side panel's show/hide button, left of the user icon (owner, 2026-12-06, as KhianKrub).
+    ui.add_space(6.0);
+    if crate::panes::panel_toggle(ui, t.text, t.hover) {
+        crate::panes::toggle_panel(&ui.ctx().clone());
+    }
     ui.min_rect().left()
 }
 

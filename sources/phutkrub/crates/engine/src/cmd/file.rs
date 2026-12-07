@@ -32,6 +32,15 @@ pub fn specs() -> Vec<CommandSpec> {
             always,
             default_font
         ),
+        cmd!(
+            noundo "options.saveFolder",
+            "Folder for New Files",
+            ["File", "Options"],
+            None,
+            "{folder?: path | auto} → {folder} (the folder a new presentation's Save As opens in; auto: the folder last used)",
+            always,
+            save_folder
+        ),
         cmd!(query "file.templates", "Starter Templates", [], None, "{} → [{name, summary, theme, slides}]", always, templates),
         cmd!(noundo "file.open", "Open…", ["File"], Some("Cmd+O"), "{path}", always, open),
         cmd!(
@@ -143,6 +152,35 @@ fn default_font(s: &mut Session, p: &Value) -> Result<Value> {
         Some(_) => return Err(bad("options.defaultFont", "`name` must be a font name, or auto")),
     }
     Ok(json!({"name": s.prefs.default_font}))
+}
+
+fn save_folder(s: &mut Session, p: &Value) -> Result<Value> {
+    let refuse = |msg: String| bad("options.saveFolder", msg);
+    match p.get("folder") {
+        None => {}
+        Some(Value::Null) => s.prefs.save_folder = None,
+        Some(Value::String(f)) if f.trim().is_empty() || f.trim().eq_ignore_ascii_case("auto") => s.prefs.save_folder = None,
+        Some(Value::String(f)) => {
+            let f = f.trim();
+            if f.chars().count() > 4096 || f.chars().any(char::is_control) {
+                return Err(refuse("`folder` isn't a folder path".into()));
+            }
+            let home = std::env::var_os("HOME").filter(|h| !h.is_empty()).map(std::path::PathBuf::from);
+            let path = match (f.strip_prefix("~/"), home) {
+                (Some(rest), Some(h)) => h.join(rest),
+                _ => std::path::PathBuf::from(f),
+            };
+            if !path.is_absolute() {
+                return Err(refuse(format!("{f:?} isn't a full path")));
+            }
+            if !path.is_dir() {
+                return Err(refuse(format!("no folder at {}", path.display())));
+            }
+            s.prefs.save_folder = Some(path.to_string_lossy().into_owned());
+        }
+        Some(_) => return Err(refuse("`folder` must be a folder path, or auto".into())),
+    }
+    Ok(json!({"folder": s.prefs.save_folder}))
 }
 
 fn new(s: &mut Session, p: &Value) -> Result<Value> {

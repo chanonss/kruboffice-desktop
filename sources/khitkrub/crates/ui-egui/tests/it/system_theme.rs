@@ -44,8 +44,8 @@ fn set_mode(h: &mut egui_kittest::Harness<'static, SheetApp>, mode: &str) {
 }
 
 fn select_ribbon_theme(h: &mut egui_kittest::Harness<'static, SheetApp>, label: &str) {
-    // The View tab's first combo box is the display theme (the interface language follows it).
-    h.get_all_by_role(egui::accesskit::Role::ComboBox).next().expect("display theme combo").click();
+    // Options › Display›s Interface theme box (the View tab had one until 2026-12-06).
+    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Interface theme").click();
     h.run_steps(2);
     h.get_by_role_and_label(egui::accesskit::Role::Button, label).click();
     h.run_steps(2);
@@ -108,7 +108,7 @@ fn ribbon_selects_system_and_fixed_modes_ignore_subsequent_os_changes() {
     let mut h = harness(UiState::default());
     system_theme(&mut h, Some(Theme::Dark));
     assert_appearance(&h, false);
-    h.state_mut().run("ui.ribbonTab", json!({"tab": "View"})).unwrap();
+    h.state_mut().run("ui.backstage", json!({"page": "options", "pane": "display"})).unwrap();
     h.run_steps(2);
     select_ribbon_theme(&mut h, "System");
     assert_eq!(preferences(&h)["systemTheme"], true);
@@ -188,7 +188,9 @@ fn title_bar_switch_and_file_menu_choose_the_theme() {
     h.run_steps(3);
     h.get_by_role_and_label(egui::accesskit::Role::Button, "Options").click();
     h.run_steps(3);
-    // The first combo box on the page is Display theme.
+    // Interface theme is the first list of the Display category.
+    h.get_by_role_and_label(egui::accesskit::Role::Tab, "Display").click();
+    h.run_steps(3);
     h.get_all_by_role(egui::accesskit::Role::ComboBox).next().expect("theme combo").click();
     h.run_steps(3);
     h.get_by_label("System").click();

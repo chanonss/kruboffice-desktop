@@ -126,7 +126,7 @@ fn main() {
     }
     out["zoom"] = json!(zoom);
     let mut tabs = Vec::new();
-    for t in ["Insert", "Draw", "Design", "Layout", "References", "Mailings", "Review", "View", "Home"] {
+    for t in ["Insert", "Draw", "Design", "Layout", "References", "Review", "View", "Home"] {
         h.state_mut().execute("ui.tab", json!({"tab": t})).ok();
         tabs.push(step(&mut h));
     }

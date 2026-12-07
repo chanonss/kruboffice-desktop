@@ -45,6 +45,7 @@ use font_setup::{candidates, craft_font_faces, font_definitions_impl, try_load};
 #[cfg(test)]
 pub(crate) use font_setup::{drop_unparseable_fonts, font_parses};
 pub use pdf_faces::prepare as prepare_pdf_faces;
+pub use pdf_faces::register_used as register_pdf_families;
 
 /// KhitKrub's teal, the app icon's background (as KhianKrub's band is its icon's navy): the title bar
 /// and tab strip in the light theme.

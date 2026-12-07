@@ -576,8 +576,14 @@ pub fn render_region(doc: &Document, page: &Page, w: u32, h: u32, view: Affine, 
     draw_page_picture(&mut ctx, doc, page, view);
     let items = page_display(doc, page, &opts.display);
     let visible = view.inverse().transform_rect_bbox(kurbo::Rect::new(0.0, 0.0, w16 as f64, h16 as f64)).inflate(40.0, 40.0);
+    if let Some(marks) = &doc.settings.official_marks {
+        draw_official_marks(&mut ctx, view, page, marks, opts);
+    }
     if let Some(wm) = &doc.settings.watermark {
-        draw_watermark(&mut ctx, view, page, wm, opts);
+        match &wm.picture {
+            Some(pic) => draw_watermark_picture(&mut ctx, doc, view, page, pic, &visible, opts),
+            None => draw_watermark(&mut ctx, view, page, wm, opts),
+        }
     }
     for it in &items {
         draw(&mut ctx, doc, it, view, &visible, opts);
@@ -686,25 +692,84 @@ pub fn render_text_line(face: &wordcraft_fonts::FontFace, text: &str, size: f32,
     Rendered { width: w16 as u32, height: h16 as u32, pixels }
 }
 
+/// A picture watermark: centred in the page's text area at [`WatermarkPicture::size_in`], pale
+/// when washed out. Drawn like a picture in the text, so the same decoding limits apply.
+fn draw_watermark_picture(
+    ctx: &mut RenderContext,
+    doc: &Document,
+    view: Affine,
+    page: &Page,
+    pic: &wordcraft_doc::WatermarkPicture,
+    visible: &kurbo::Rect,
+    opts: &RenderOptions,
+) {
+    if !doc.media.contains_key(&pic.media) {
+        return;
+    }
+    let b = page.body;
+    let (w, h) = pic.size_in(b.w, b.h);
+    let (cx, cy) = (b.x + b.w / 2.0, b.y + b.h / 2.0);
+    if !(cx.is_finite() && cy.is_finite()) {
+        return;
+    }
+    let rect = wordcraft_geom::Rect::new(cx - w / 2.0, cy - h / 2.0, w, h);
+    let it = Draw::Image { rect, media: pic.media.clone(), crop: [0.0; 4], alpha: pic.alpha(), alt: String::new() };
+    draw(ctx, doc, &it, view, visible, opts);
+}
+
+/// The secrecy and urgency stamps ([`wordcraft_doc::OfficialMarks`]): bold red type in the
+/// page's top and bottom margins, emboldened when the font has no bold face.
+fn draw_official_marks(ctx: &mut RenderContext, view: Affine, page: &Page, marks: &wordcraft_doc::OfficialMarks, opts: &RenderOptions) {
+    use wordcraft_doc::OfficialMarks;
+    let b = page.body;
+    for (text, place) in marks.marks() {
+        let text: String = text.chars().take(40).collect();
+        let face = wordcraft_fonts::word::face_for_text_styled(OfficialMarks::FONT, &text, true);
+        let glyphs = wordcraft_fonts::shape(&face, &text, &[], |c| c);
+        let upem = face.upem.max(1.0);
+        let size = OfficialMarks::SIZE as f64;
+        let k = size / upem;
+        let width: f64 = glyphs.iter().map(|g| g.x_advance as f64).sum::<f64>() * k;
+        if !width.is_finite() || width <= 0.0 {
+            continue;
+        }
+        let (x0, y) = OfficialMarks::origin(place, width as f32, page.h.min(2000.0), (b.x, b.y, b.w, b.h));
+        ctx.set_paint(color(opts.ink(OfficialMarks::COLOR), 1.0));
+        let db = FontDb::global();
+        let embolden = face.weight < 600.0;
+        let mut x = x0 as f64;
+        for g in &glyphs {
+            let o = db.outline(&face, g.gid);
+            let at = view * Affine::translate((x + g.x_offset as f64 * k, y as f64 - g.y_offset as f64 * k)) * Affine::scale(k);
+            ctx.set_transform(at);
+            ctx.fill_path(&o);
+            if embolden {
+                ctx.set_stroke(kurbo::Stroke::new(upem * 0.03));
+                ctx.stroke_path(&o);
+            }
+            x += g.x_advance as f64 * k;
+        }
+    }
+}
+
 fn draw_watermark(ctx: &mut RenderContext, view: Affine, page: &Page, wm: &wordcraft_doc::Watermark, opts: &RenderOptions) {
-    let r = wordcraft_fonts::word::resolve(&wm.font, false, false);
-    let face = r.face;
-    let glyphs = wordcraft_fonts::shape(&face, &wm.text, &[], |c| c);
+    let text: String = wm.text.chars().take(200).collect();
+    let face = wordcraft_fonts::word::face_for_text(&wm.font, &text);
+    let glyphs = wordcraft_fonts::shape(&face, &text, &[], |c| c);
     let upem = face.upem.max(1.0);
     let raw_w: f64 = glyphs.iter().map(|g| g.x_advance as f64).sum::<f64>() / upem;
-    if raw_w <= 0.0 {
+    if raw_w <= 0.0 || !raw_w.is_finite() {
         return;
     }
     // The document page, not a Print Markup area beside it.
     let pw = (page.w - page.markup.max(0.0)).max(1.0) as f64;
-    let diag = if wm.diagonal { (pw.powi(2) + (page.h.min(2000.0) as f64).powi(2)).sqrt() } else { pw };
-    let size = (diag * 0.5 / raw_w).min(200.0);
+    let size = wm.font_size(raw_w as f32, pw as f32, page.h) as f64;
     let k = size / upem;
     let angle = if wm.diagonal { -((page.h.min(2000.0) as f64) / pw).atan() } else { 0.0 };
     let base = Affine::translate((pw / 2.0, page.h.min(2000.0) as f64 / 2.0))
         * Affine::rotate(angle)
         * Affine::translate((-raw_w * size / 2.0, size * 0.35));
-    ctx.set_paint(color(opts.ink(wm.color), if wm.semitransparent { 0.35 } else { 0.8 }));
+    ctx.set_paint(color(opts.ink(wm.color), wm.alpha()));
     let db = FontDb::global();
     let mut x = 0.0;
     for g in &glyphs {

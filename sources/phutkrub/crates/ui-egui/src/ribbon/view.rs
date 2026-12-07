@@ -42,7 +42,7 @@ pub(super) fn view(app: &mut SlideApp, ui: &mut Ui) {
                     app.ui.gridlines = !app.ui.gridlines;
                 }
             });
-            ui.add_space((crate::ribbon_layout::ROW_GAP - ui.spacing().item_spacing.y).max(0.0));
+            crate::ribbon_layout::row_gap(ui);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 1.0;
                 if super::small_button(ui, Icon::Guides, "Guides", true, app.ui.guides).clicked() {

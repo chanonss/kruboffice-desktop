@@ -43,14 +43,6 @@ pub(super) fn data(app: &mut SheetApp, ui: &mut Ui) {
                 act(app, "data.reapply", json!({}));
             }
         });
-        ui.add_space((crate::ribbon_layout::ROW_GAP - ui.spacing().item_spacing.y).max(0.0));
-        ui.horizontal(|ui| {
-            let __k = small_button(ui, Icon::Filter, "Advanced", "Advanced Filter", false);
-            control_keytip(app, ui, &__k, "dialog:advancedFilter");
-            if __k.clicked() {
-                app.open_dialog("advancedFilter", json!({}));
-            }
-        });
     });
     sep(ui);
     let __k = big_button(ui, Icon::TextColumns, "Text to\nColumns", "Text to Columns", false);
@@ -58,16 +50,25 @@ pub(super) fn data(app: &mut SheetApp, ui: &mut Ui) {
     if __k.clicked() {
         app.open_dialog("textToColumns", json!({}));
     }
-    let __k = big_button(ui, Icon::FillDown, "Flash\nFill", "Flash Fill", false);
-    control_keytip(app, ui, &__k, "edit.flashFill");
-    if __k.clicked() {
-        act(app, "edit.flashFill", json!({}));
-    }
     let __k = big_button(ui, Icon::Duplicates, "Remove\nDuplicates", "Remove Duplicates", false);
     control_keytip(app, ui, &__k, "dialog:removeDuplicates");
     if __k.clicked() {
         app.open_dialog("removeDuplicates", json!({}));
     }
+    // Dropdown (DROP.1): a list without formulas, beside Data Validation rather than inside it.
+    let dd = big_button(ui, Icon::Dropdown, "Drop-\ndown", "Dropdown", true);
+    control_keytip(app, ui, &dd, "data.dropdown");
+    egui::Popup::menu(&dd).show(|ui| {
+        menu_items(
+            app,
+            ui,
+            &[
+                ("Insert Dropdown…", "dialog:dropdown", json!({})),
+                ("Edit Dropdown…", "dialog:dropdown", json!({})),
+                ("Remove Dropdowns", "data.dropdown", json!({"clear": true})),
+            ],
+        );
+    });
     let dv = big_button(ui, Icon::Validation, "Data\nValidation", "Data Validation", true);
     for sequence in keytip_table::group_extension(app.keytips.prefix().unwrap_or_default(), &["data.validation", "data.circleInvalid"]) {
         keytip(app, ui, sequence, dv.rect.center_bottom());
@@ -84,27 +85,6 @@ pub(super) fn data(app: &mut SheetApp, ui: &mut Ui) {
         );
     });
     sep(ui);
-    let wi = big_button(ui, Icon::Calc, "What-If\nAnalysis", "What-If Analysis", true);
-    for sequence in
-        keytip_table::group_extension(app.keytips.prefix().unwrap_or_default(), &["dialog:goalSeek", "data.scenarioManager", "data.dataTable"])
-    {
-        keytip(app, ui, sequence, wi.rect.center_bottom());
-    }
-    egui::Popup::menu(&wi).show(|ui| {
-        menu_items(
-            app,
-            ui,
-            &[
-                ("Goal Seek…", "dialog:goalSeek", json!({})),
-                ("Scenario Manager…", "data.scenarioManager", json!({})),
-                ("Data Table…", "data.dataTable", json!({})),
-            ],
-        );
-    });
-    if big_button(ui, Icon::ChartLine, "Forecast\nSheet", "Forecast Sheet", false).clicked() {
-        app.open_dialog("forecastSheet", json!({}));
-    }
-    sep(ui);
     crate::ribbon_layout::column(ui, |ui| {
         ui.horizontal(|ui| {
             let __k = small_button(ui, Icon::Group, "Group", "Group", false);
@@ -118,37 +98,71 @@ pub(super) fn data(app: &mut SheetApp, ui: &mut Ui) {
                 act(app, "data.ungroup", json!({}));
             }
         });
-        ui.add_space((crate::ribbon_layout::ROW_GAP - ui.spacing().item_spacing.y).max(0.0));
-        ui.horizontal(|ui| {
-            let __k = small_button(ui, Icon::Subtotal, "Subtotal", "Subtotal", false);
-            control_keytip(app, ui, &__k, "dialog:subtotal");
-            if __k.clicked() {
-                app.open_dialog("subtotal", json!({}));
+    });
+}
+
+/// The Data Tools pane (owner, 2026-12-06): what the one-line Data tab leaves out.
+pub(super) fn data_tools_pane(app: &mut SheetApp, ui: &mut Ui) {
+    let rows = |ui: &mut Ui, add: &mut dyn FnMut(&mut Ui)| {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
+            add(ui);
+        });
+    };
+    crate::widgets::in_pane(|| {
+        crate::widgets::pane_section_title(ui, "Sort & Filter");
+        rows(ui, &mut |ui| {
+            if small_button(ui, Icon::Filter, "Advanced Filter", "Advanced Filter", false).clicked() {
+                app.open_dialog("advancedFilter", json!({}));
             }
         });
-    });
-    crate::ribbon_layout::column(ui, |ui| {
-        ui.horizontal(|ui| {
+        crate::widgets::pane_section_title(ui, "Data Tools");
+        rows(ui, &mut |ui| {
+            if big_button(ui, Icon::FillDown, "Flash\nFill", "Flash Fill", false).clicked() {
+                act(app, "edit.flashFill", json!({}));
+            }
+        });
+        crate::widgets::pane_section_title(ui, "Forecast");
+        rows(ui, &mut |ui| {
+            let wi = big_button(ui, Icon::Calc, "What-If\nAnalysis", "What-If Analysis", true);
+            egui::Popup::menu(&wi).show(|ui| {
+                menu_items(
+                    app,
+                    ui,
+                    &[
+                        ("Goal Seek…", "dialog:goalSeek", json!({})),
+                        ("Scenario Manager…", "data.scenarioManager", json!({})),
+                        ("Data Table…", "data.dataTable", json!({})),
+                    ],
+                );
+            });
+            if big_button(ui, Icon::ChartLine, "Forecast\nSheet", "Forecast Sheet", false).clicked() {
+                app.open_dialog("forecastSheet", json!({}));
+            }
+        });
+        crate::widgets::pane_section_title(ui, "Outline");
+        rows(ui, &mut |ui| {
+            if small_button(ui, Icon::Subtotal, "Subtotal", "Subtotal", false).clicked() {
+                app.open_dialog("subtotal", json!({}));
+            }
             if small_button(ui, Icon::Plus, "Show Detail", "Show Detail", false).clicked() {
                 act(app, "data.showDetail", json!({}));
             }
             if small_button(ui, Icon::Minus, "Hide Detail", "Hide Detail", false).clicked() {
                 act(app, "data.hideDetail", json!({}));
             }
-        });
-        ui.add_space((crate::ribbon_layout::ROW_GAP - ui.spacing().item_spacing.y).max(0.0));
-        ui.horizontal(|ui| {
-            if small_button(ui, Icon::Settings, "Settings", "Outline Settings", false).clicked() {
+            if small_button(ui, Icon::Settings, "Outline Settings", "Outline Settings", false).clicked() {
                 app.open_dialog("outlineSettings", json!({}));
             }
         });
+        crate::widgets::pane_section_title(ui, "Analysis");
+        rows(ui, &mut |ui| {
+            if big_button(ui, Icon::ChartBar, "Data\nAnalysis", "Data Analysis", false).clicked() {
+                app.open_dialog("analysisToolPak", json!({}));
+            }
+            if big_button(ui, Icon::Function, "Solver", "Solver", false).clicked() {
+                app.open_dialog("solver", json!({}));
+            }
+        });
     });
-    sep(ui);
-    if big_button(ui, Icon::ChartBar, "Data\nAnalysis", "Data Analysis", false).clicked() {
-        app.open_dialog("analysisToolPak", json!({}));
-    }
-    sep(ui);
-    if big_button(ui, Icon::Function, "Solver", "Solver", false).clicked() {
-        app.open_dialog("solver", json!({}));
-    }
 }

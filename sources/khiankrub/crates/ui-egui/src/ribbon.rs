@@ -150,6 +150,9 @@ pub fn fit_tabs(tabs: &[(f32, bool)], avail: f32, more: f32) -> Vec<bool> {
 
 const TAB_NUMBER_SPACE: f32 = 21.0;
 
+/// Height of a tab's pill on the strip (RIBBON.2).
+const TAB_PILL_H: f32 = 24.0;
+
 /// Whether the caret is inside a table (so the contextual tabs and their badges are shown).
 pub fn in_table_public(app: &WordApp) -> bool {
     app.session.sel.focus.path.cell().is_some()
@@ -224,7 +227,6 @@ pub fn show_tabs(app: &mut WordApp, ui: &mut Ui) {
     let left = if mac { app.mac_titlebar.content_left as i8 } else { 8 };
     egui::Panel::top("tabs")
         .exact_size(krub_icons::chrome::ONE_BAR_H)
-        // No line under the strip: the active tab runs on into the ribbon.
         .show_separator_line(false)
         .frame(egui::Frame::NONE.fill(t.tab_strip).inner_margin(egui::Margin {
             left,
@@ -233,8 +235,8 @@ pub fn show_tabs(app: &mut WordApp, ui: &mut Ui) {
             bottom: krub_icons::chrome::ONE_BAR_FOOT as i8,
         }))
         .show(ui, |ui| {
-            // The navy band: white tab names; the active tab is a white tab joined to the ribbon
-            // below it, its name in navy.
+            // The navy band: white tab names; the active tab is a pill of the ribbon's colour, its
+            // name in navy.
             crate::theme::band_ui(ui);
             let band = t.band();
             let (_, motif) = crate::theme::band(ui.ctx());
@@ -244,7 +246,8 @@ pub fn show_tabs(app: &mut WordApp, ui: &mut Ui) {
             crate::chrome::window_drag(ui, strip);
             let row = ui.max_rect();
             ui.horizontal_centered(|ui| {
-                ui.spacing_mut().item_spacing = vec2(2.0, 0.0);
+                // Room between the pills (RIBBON.2).
+                ui.spacing_mut().item_spacing = vec2(4.0, 0.0);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     // The user icon (its menu has Search, Comments and the editing mode) and the
                     // Quick Access Toolbar, drawn first so the tabs get only the room left of them
@@ -270,7 +273,7 @@ pub fn show_tabs(app: &mut WordApp, ui: &mut Ui) {
                                 let label_width = ui.ctx().fonts_mut(|f| f.layout_no_wrap(shown.to_string(), font, t.text).size().x);
                                 let number_width = if show_numbers && tab != "File" { TAB_NUMBER_SPACE } else { 0.0 };
                                 let contextual = !custom && wordcraft_engine::ribbon::CONTEXTUAL_TABS.contains(&tab.as_str());
-                                (label_width + 18.0 + number_width + gap, tab == "File" || *tab == app.ui.tab || contextual)
+                                (label_width + 24.0 + number_width + gap, tab == "File" || *tab == app.ui.tab || contextual)
                             })
                             .collect();
                         // Save, Undo and Redo follow File (owner, 2026-11-18); the file pill keeps at
@@ -318,40 +321,13 @@ pub fn show_tabs(app: &mut WordApp, ui: &mut Ui) {
                             }
                             let active = app.ui.tab == tab && !app.ui.backstage;
                             resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, active, shown));
+                            // Each tab is its own pill (RIBBON.2, owner 2026-12-06): the active one
+                            // filled in the ribbon's colour, the others clear until hovered.
+                            let pill = Rect::from_center_size(r.center(), vec2(r.width(), TAB_PILL_H));
                             if active {
-                                // A tab of the ribbon's colour, from just below the strip's top
-                                // down into the ribbon, so the two read as one.
-                                // The row stops short of the bar's foot: reach through it.
-                                let foot = krub_icons::chrome::ONE_BAR_FOOT;
-                                let tab_r = Rect::from_min_max(pos2(r.min.x, r.min.y + 3.0), pos2(r.max.x, r.max.y + foot + 1.0));
-                                // Rounded top corners, and bottom corners that curve out into the
-                                // ribbon with the same radius: a ribbon-coloured square beside each,
-                                // with a band-coloured circle cut out of its upper outer corner.
-                                const R: f32 = 8.0;
-                                ui.painter().rect_filled(tab_r, egui::CornerRadius { nw: R as u8, ne: R as u8, sw: 0, se: 0 }, t.ribbon);
-                                // The strip is cut off where the ribbon starts: curve up from there,
-                                // or the ribbon hides the curve's lower part and it looks tighter.
-                                let bottom = tab_r.max.y.min(ui.clip_rect().max.y);
-                                // Each is a fan of triangles from the tab's foot to the quarter
-                                // circle, so the band (and its motif) shows above the curve.
-                                for (x, outer) in [(tab_r.min.x, tab_r.min.x - R), (tab_r.max.x, tab_r.max.x + R)] {
-                                    let centre = pos2(outer, bottom - R);
-                                    let mut mesh = egui::epaint::Mesh::default();
-                                    mesh.colored_vertex(pos2(x, bottom), t.ribbon);
-                                    const STEPS: u32 = 8;
-                                    for i in 0..=STEPS {
-                                        let a = std::f32::consts::FRAC_PI_2 * i as f32 / STEPS as f32;
-                                        // From straight below the centre round to level with it, on the tab's side.
-                                        let p = centre + vec2((x - outer).signum() * R * a.sin(), R * a.cos());
-                                        mesh.colored_vertex(p, t.ribbon);
-                                        if i > 0 {
-                                            mesh.add_triangle(0, i, i + 1);
-                                        }
-                                    }
-                                    ui.painter().add(mesh);
-                                }
+                                ui.painter().rect_filled(pill, TAB_PILL_H / 2.0, t.ribbon);
                             } else if resp.hovered() {
-                                ui.painter().rect_filled(r.shrink2(vec2(0.0, 4.0)), 4.0, band.hover);
+                                ui.painter().rect_filled(pill, TAB_PILL_H / 2.0, band.hover);
                             }
                             // The active tab's name in the app's navy (light blue in the dark theme); the
                             // others white; contextual tabs (Table Design…) in the icon's gold.
@@ -364,7 +340,7 @@ pub fn show_tabs(app: &mut WordApp, ui: &mut Ui) {
                             };
                             let mut label_center = r.center();
                             if show_numbers && index > 0 {
-                                let badge = pos2(r.left() + 17.0, r.center().y);
+                                let badge = pos2(r.left() + 16.0, r.center().y);
                                 // Gold while choosing a tab: its number is the key (owner, 2026-11-19).
                                 let lit = app.ui.keytips == crate::keytips::Phase::Tabs && app.ui.keytip_prefix.is_empty();
                                 ui.painter().circle_filled(badge, 8.0, if lit { band.accent } else { egui::Color32::WHITE });
@@ -419,39 +395,45 @@ pub fn show_tabs(app: &mut WordApp, ui: &mut Ui) {
         });
 }
 
-/// What the one-line ribbon keeps of each tab (UI experiment, branch `ui-pages-layout`,
-/// 2026-11-23): command ids or icon names; the rest of the tab is in the line's More menu and,
-/// for settings, in the side panel. `*` keeps a tab whole (drawn small, on one line).
+/// The buttons each tab's line starts with, the most used first (RIBBON.2, owner 2026-12-06):
+/// command ids or icon names; the rest of the tab follows them on the line. `*` keeps a tab
+/// whole, in its own order.
 pub(crate) fn line_keys(tab: &str) -> &'static [&'static str] {
     match tab {
+        // RIBBON.2 (owner, 2026-12-06): the most used first, a group at a time; the rest of the
+        // tab follows on the line.
+        // HOMEDEFAULT (owner, 2026-12-07, from his own arranged line): Home's line is exactly
+        // this list; the tab's other buttons start in More's tray ([`line_only`]).
         "Home" => &[
             "edit.paste",
+            "edit.cut",
+            "edit.copy",
             "edit.formatPainter",
             "font",
             "size",
+            "format.growFont",
+            "format.shrinkFont",
             "format.bold",
             "format.italic",
             "format.underline",
+            "format.superscript",
             "format.highlight",
             "format.color",
             "para.bullets",
             "para.numbering",
+            "para.outdent",
+            "para.indent",
             "para.alignLeft",
             "para.alignCenter",
             "para.alignRight",
             "para.thaiDistribute",
-            "edit.copy",
-            "view.marks",
-            "format.growFont",
-            "format.superscript",
-            "format.border",
-            // With the ribbon full width (owner, 2026-11-24) these come back when there is room.
-            "para.justify",
-            "format.strikethrough",
             "para.lineSpacing",
-            "format.clear",
-            "para.outdent",
-            "para.indent",
+            "view.marks",
+            "effects",
+            "para.multilevel",
+            "para.shading",
+            "edit.find",
+            "replace",
             "para_style_box",
         ],
         "Insert" => &[
@@ -471,6 +453,7 @@ pub(crate) fn line_keys(tab: &str) -> &'static [&'static str] {
             "insert.footer",
             "insert.pageNumber",
             "insert.textBox",
+            "ui.stampPane",
             "wordArt",
             "insert.dropCap",
             "insert.dateTime",
@@ -562,7 +545,6 @@ pub(crate) fn line_keys(tab: &str) -> &'static [&'static str] {
             "outline.firstLineOnly",
             "outline.close",
         ],
-        "Mailings" => &["mailings.start", "mailings.recipients", "mailings.insertField", "mailings.preview", "mailings.finish"],
         "Review" => &[
             "review.spelling",
             "review.thesaurus",
@@ -594,6 +576,8 @@ pub(crate) fn line_keys(tab: &str) -> &'static [&'static str] {
             "view.gridlines",
             "view.textBoundaries",
             "zoom",
+            // 100% right after Zoom (owner, 2026-12-07), then Zoom Out and Zoom In.
+            "view.zoom100",
             "view.zoomOut",
             "view.zoomIn",
             "view.onePage",
@@ -603,6 +587,12 @@ pub(crate) fn line_keys(tab: &str) -> &'static [&'static str] {
         ],
         _ => &["*"],
     }
+}
+
+/// Whether a tab's line starts with only its [`line_keys`] (HOMEDEFAULT, owner 2026-12-07): the
+/// tab's other buttons wait in More's tray until the user adds them; Reset hides them again.
+pub(crate) fn line_only(tab: &str) -> bool {
+    tab == "Home"
 }
 
 /// Draw the current tab's groups (and the custom groups the user added to it).
@@ -631,12 +621,10 @@ fn draw_tab_body(app: &mut WordApp, ui: &mut Ui) {
         "Design" => design(app, ui),
         "Layout" => layout(app, ui),
         "References" => references(app, ui),
-        "Mailings" => mailings(app, ui),
         "Review" => review(app, ui),
         "View" => view(app, ui),
         "Developer" => developer(app, ui),
         "Zotero" => zotero(app, ui),
-        "Help" => help(app, ui),
         "Equation" if app.session.math.is_some() => crate::equation_tab::show(app, ui),
         "Outlining" => outlining(app, ui),
         _ => home(app, ui),
@@ -664,97 +652,87 @@ pub fn show_body(app: &mut WordApp, ui: &mut Ui) {
         .show(ui, |ui| {
             // Right-click on the ribbon (outside a button): Customize Ribbon. Registered first, so
             // the buttons drawn over it keep their own clicks.
-            // No document open (#1129): every command is greyed out but Help's.
-            if !app.has_document() && app.ui.tab != "Help" {
+            // No document open (#1129): every command is greyed out.
+            if !app.has_document() {
                 ui.disable();
             }
             let bg = ui.interact(ui.max_rect(), ui.id().with("ribbon_background"), Sense::click());
             bg.context_menu(|ui| crate::widgets::customize_menu_items(ui, app));
             let entry = user_tabs.iter().find(|e| e.name == app.ui.tab);
-            let view_w = ui.available_width();
-            let scroll = egui::ScrollArea::horizontal().scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
-                let ribbon_row = egui::UiBuilder::new()
-                    .layout(egui::Layout::left_to_right(egui::Align::Center).with_cross_align(egui::Align::Min))
-                    .ui_stack_info(egui::UiStackInfo::default().with_tag(crate::widgets::RIBBON_CONTROL_TAG));
-                ui.scope_builder(ribbon_row, |ui| {
-                    ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
-                    // Centred: the line's width from the last frame sets the space before it.
-                    let wid = egui::Id::new("ribbon_line_width");
-                    let last: Option<f32> = ui.data(|d| d.get_temp(wid));
-                    if app.ui.ribbon_tabs_centered {
-                        ui.add_space(((view_w - last.unwrap_or(view_w)) / 2.0).max(0.0).floor());
-                    }
-                    let start = ui.cursor().min.x;
-                    let ctx = ui.ctx().clone();
-                    crate::widgets::set_compact(&ctx, true);
-                    // Every control the tab has on the line, then the order to draw them in:
-                    // the user's (owner, 2026-11-24: drag them in More), else the tab's own.
-                    let items = line_census(app, ui, entry);
-                    let (order, priority) = line_order(app, &app.ui.tab, &items);
-                    let customizable = !items.is_empty();
-                    // More's footprint (with the space before it) as drawn on the last frame.
-                    let more_id = egui::Id::new("ribbon_line_more_w");
-                    let more_room = if customizable { ui.data(|d| d.get_temp::<f32>(more_id)).unwrap_or(110.0) + 10.0 } else { 0.0 };
-                    // Measured from where the line starts, so the centring gap never changes what fits.
-                    crate::widgets::set_line_limit(&ctx, Some(start + view_w - more_room));
-                    // What fits, most important first: the tab's own order of importance, or the
-                    // user's order (the last ones go to More first), from each button's width as
-                    // drawn on earlier frames.
-                    let widths_id = egui::Id::new(("ribbon_line_widths", app.ui.tab.clone()));
-                    let mut widths: std::collections::HashMap<String, f32> = ui.data(|d| d.get_temp(widths_id)).unwrap_or_default();
-                    let budget = view_w - more_room + 4.0;
-                    let mut used = 0.0;
-                    let mut included: Vec<&str> = Vec::new();
-                    for key in &priority {
-                        let est = items.iter().find(|i| &i.key == key).map_or(48.0, |i| i.est);
-                        let w = widths.get(key).copied().unwrap_or(est);
-                        if used + w <= budget {
-                            used += w;
-                            included.push(key);
+            // The customize button sits outside the scrolling line, at the ribbon's right end, so
+            // it is always in reach however long the line is (RIBBON.2).
+            let side = crate::widgets::line_button().0;
+            let view_w = (ui.available_width() - side - 8.0).max(0.0);
+            let tray_id = egui::Id::new("ribbon_line_tray");
+            let last_tray: Tray = ui.data(|d| d.get_temp(tray_id)).unwrap_or_default();
+            let scroll = egui::ScrollArea::horizontal()
+                .max_width(view_w)
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                .show(ui, |ui| {
+                    let ribbon_row = egui::UiBuilder::new()
+                        .layout(egui::Layout::left_to_right(egui::Align::Center).with_cross_align(egui::Align::Min))
+                        .ui_stack_info(egui::UiStackInfo::default().with_tag(crate::widgets::RIBBON_CONTROL_TAG));
+                    ui.scope_builder(ribbon_row, |ui| {
+                        ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
+                        // Centred: the line's width from the last frame sets the space before it.
+                        let wid = egui::Id::new("ribbon_line_width");
+                        let last: Option<f32> = ui.data(|d| d.get_temp(wid));
+                        if app.ui.ribbon_tabs_centered {
+                            ui.add_space(((view_w - last.unwrap_or(view_w)) / 2.0).max(0.0).floor());
                         }
-                    }
-                    // One button at a time, in order, with a divider where the group changes.
-                    crate::widgets::set_no_group_dividers(&ctx, true);
-                    let top = ui.cursor().min.y;
-                    let h = crate::widgets::line_button().0;
-                    let mut drawn: Vec<(String, Rect)> = Vec::new();
-                    let mut last_group: Option<&str> = None;
-                    for key in order.iter().filter(|k| included.contains(&k.as_str())) {
-                        let group = items.iter().find(|i| &i.key == key).map_or("", |i| i.group.as_str());
-                        let x0 = ui.cursor().min.x;
-                        if last_group.is_some_and(|g| g != group) {
-                            ui.add_space(2.0);
-                            let x = ui.cursor().min.x;
-                            ui.painter().line_segment([pos2(x, top + 5.0), pos2(x, top + h - 5.0)], egui::Stroke::new(1.0, t.border));
-                            ui.add_space(3.0);
+                        let start = ui.cursor().min.x;
+                        let ctx = ui.ctx().clone();
+                        crate::widgets::set_compact(&ctx, true);
+                        // Every control the tab has on the line, then the order to draw them in:
+                        // the user's (owner, 2026-11-24: drag them in More), else the tab's own.
+                        let items = line_census(app, ui, entry);
+                        let (order, priority) = line_order(app, &app.ui.tab, &items);
+                        let customizable = !items.is_empty();
+                        // Every button of the line is drawn (RIBBON.2, owner 2026-12-06: nothing is
+                        // hidden behind More); a line wider than the window scrolls, with edge cues.
+                        crate::widgets::set_line_limit(&ctx, None);
+                        let widths_id = egui::Id::new(("ribbon_line_widths", app.ui.tab.clone()));
+                        let mut widths: std::collections::HashMap<String, f32> = ui.data(|d| d.get_temp(widths_id)).unwrap_or_default();
+                        let included: Vec<&str> = priority.iter().map(String::as_str).collect();
+                        // One button at a time, in order, with a divider where the group changes.
+                        crate::widgets::set_no_group_dividers(&ctx, true);
+                        let top = ui.cursor().min.y;
+                        let h = crate::widgets::line_button().0;
+                        let mut drawn: Vec<(String, Rect)> = Vec::new();
+                        let mut last_group: Option<&str> = None;
+                        for key in order.iter().filter(|k| included.contains(&k.as_str())) {
+                            let group = items.iter().find(|i| &i.key == key).map_or("", |i| i.group.as_str());
+                            let x0 = ui.cursor().min.x;
+                            if last_group.is_some_and(|g| g != group) {
+                                ui.add_space(2.0);
+                                let x = ui.cursor().min.x;
+                                ui.painter().line_segment([pos2(x, top + 5.0), pos2(x, top + h - 5.0)], egui::Stroke::new(1.0, t.border));
+                                ui.add_space(3.0);
+                            }
+                            if let Some(r) = draw_one(app, ui, entry, key, top, h) {
+                                widths.insert(key.clone(), r.max.x - x0 + 2.0);
+                                drawn.push((key.clone(), r));
+                                last_group = Some(group);
+                            }
                         }
-                        if let Some(r) = draw_one(app, ui, entry, key, top, h) {
-                            widths.insert(key.clone(), r.max.x - x0 + 2.0);
-                            drawn.push((key.clone(), r));
-                            last_group = Some(group);
+                        ui.data_mut(|d| d.insert_temp(widths_id, widths));
+                        crate::widgets::set_no_group_dividers(&ctx, false);
+                        crate::widgets::set_line_limit(&ctx, None);
+                        crate::widgets::set_line(&ctx, None);
+                        crate::widgets::set_compact(&ctx, false);
+                        // The tray as the customize button drew it on the last frame (it is drawn
+                        // after the line, outside the scroll area).
+                        let line_rect = Rect::from_min_max(pos2(ui.max_rect().min.x, top - 5.0), pos2(ui.max_rect().max.x, top + h + 5.0));
+                        line_drag(app, ui, line_rect, &drawn, &items, &order, last_tray.clone());
+                        let w = ui.cursor().min.x - start;
+                        if last.is_none_or(|l| (l - w).abs() > 0.5) {
+                            ui.data_mut(|d| d.insert_temp(wid, w));
+                            ui.ctx().request_discard("ribbon line width");
                         }
-                    }
-                    ui.data_mut(|d| d.insert_temp(widths_id, widths));
-                    crate::widgets::set_no_group_dividers(&ctx, false);
-                    crate::widgets::set_line_limit(&ctx, None);
-                    crate::widgets::set_line(&ctx, None);
-                    crate::widgets::set_compact(&ctx, false);
-                    let mut tray = None;
-                    if customizable {
-                        let before = ui.cursor().min.x;
-                        tray = Some(more_button(app, ui, entry, &items, &order));
-                        let more_w = ui.cursor().min.x - before;
-                        ui.data_mut(|d| d.insert_temp(more_id, more_w));
-                    }
-                    let line_rect = Rect::from_min_max(pos2(ui.max_rect().min.x, top - 5.0), pos2(ui.max_rect().max.x, top + h + 5.0));
-                    line_drag(app, ui, line_rect, &drawn, &items, &order, tray.unwrap_or_default());
-                    let w = ui.cursor().min.x - start;
-                    if last.is_none_or(|l| (l - w).abs() > 0.5) {
-                        ui.data_mut(|d| d.insert_temp(wid, w));
-                        ui.ctx().request_discard("ribbon line width");
-                    }
+                        (customizable, items, order)
+                    })
+                    .inner
                 });
-            });
             // The bar is hidden, so a row wider than the window would be clipped with no sign. Edge chevrons show
             // where more is and scroll it on click. Every command also stays reachable through Search Commands.
             let r = scroll.inner_rect;
@@ -779,6 +757,18 @@ pub fn show_body(app: &mut WordApp, ui: &mut Ui) {
                 state.offset.x = x.clamp(0.0, overflow.max(0.0));
                 state.store(ui.ctx(), scroll.id);
             }
+            let (customizable, items, order) = scroll.inner;
+            let tray = if customizable {
+                let at = Rect::from_min_size(pos2(r.right() + 6.0, r.top()), vec2(side, side));
+                let row = egui::UiBuilder::new()
+                    .max_rect(at)
+                    .layout(egui::Layout::left_to_right(egui::Align::Center))
+                    .ui_stack_info(egui::UiStackInfo::default().with_tag(crate::widgets::RIBBON_CONTROL_TAG));
+                ui.scope_builder(row, |ui| more_button(app, ui, entry, &items, &order)).inner
+            } else {
+                Tray::default()
+            };
+            ui.data_mut(|d| d.insert_temp(tray_id, tray));
         });
 }
 
@@ -810,9 +800,9 @@ fn line_census(app: &mut WordApp, ui: &mut Ui, entry: Option<&wordcraft_engine::
     crate::widgets::census(&ctx)
 }
 
-/// The order the line draws `items` in and the order they get room in: the user's arrangement of
-/// `tab` (both the same: the last go to More first), else the tab's own list (drawn in the tab's
-/// order, room by its importance), else, for a tab without a list, everything.
+/// The order the line draws `items` in (twice, the same: every button is drawn since RIBBON.2):
+/// the user's arrangement of `tab`, else the tab's list of most-used buttons and then the rest of
+/// the tab, else, for a tab without a list, everything.
 pub(crate) fn line_order(app: &WordApp, tab: &str, items: &[crate::widgets::LineItem]) -> (Vec<String>, Vec<String>) {
     let key_of = |k: &str| items.iter().find(|i| i.is(k)).map(|i| i.key.clone());
     let dedup = |v: Vec<String>| {
@@ -833,9 +823,16 @@ pub(crate) fn line_order(app: &WordApp, tab: &str, items: &[crate::widgets::Line
         let all: Vec<String> = items.iter().map(|i| i.key.clone()).collect();
         return (all.clone(), all);
     }
-    let order = items.iter().filter(|i| defaults.iter().any(|k| i.is(k))).map(|i| i.key.clone()).collect();
-    let priority = dedup(defaults.iter().filter_map(|k| key_of(k)).collect());
-    (order, priority)
+    // RIBBON.2 (owner, 2026-12-06): every button on the line, the most used first, in the list's
+    // order, then the rest of the tab in its own order.
+    let mut order = dedup(defaults.iter().filter_map(|k| key_of(k)).collect());
+    // HOMEDEFAULT (owner, 2026-12-07): Home's other buttons start in More's tray, where their +
+    // puts them on the line.
+    if !line_only(tab) {
+        order.extend(items.iter().map(|i| i.key.clone()));
+    }
+    let order = dedup(order);
+    (order.clone(), order)
 }
 
 /// Draw only the control keyed `key` of the tab at the cursor, `h` high from `top`, and take its
@@ -887,29 +884,17 @@ fn more_button(
     order: &[String],
 ) -> Tray {
     let t = Tokens::get(ui.ctx());
-    ui.add_space(6.0);
-    let label = tl!("More");
-    let galley = ui.painter().layout_no_wrap(label.to_string(), crate::theme::regular(12.0), t.text);
-    let w = galley.size().x + crate::widgets::DROPDOWN + 18.0;
-    // The line's buttons' height and face, so More reads as one of them (owner, 2026-11-23). A
-    // fixed id: its tray stays open while the buttons before it change.
-    let (r, _) = ui.allocate_exact_size(vec2(w, crate::widgets::line_button().0), Sense::hover());
+    // Since RIBBON.2 every button is on the line, so this only arranges it: an icon button the
+    // line's height, at the line's end.
+    let label = tl!("Customize the line");
+    let side = crate::widgets::line_button().0;
+    // A fixed id: its tray stays open while the buttons before it change.
+    let (r, _) = ui.allocate_exact_size(vec2(side, side), Sense::hover());
     let resp = ui.interact(r, egui::Id::new("krub_ribbon_line_more"), Sense::click());
     crate::widgets::ribbon_control_bg(ui, r, &resp, false, &t);
-    let gs = galley.size();
-    ui.painter().galley(pos2(r.min.x + 8.0, r.center().y - gs.y / 2.0), galley, t.text);
-    crate::icons::paint(
-        ui.painter(),
-        Rect::from_center_size(
-            pos2(r.max.x - 6.0 - crate::widgets::DROPDOWN / 2.0, r.center().y),
-            vec2(crate::widgets::DROPDOWN, crate::widgets::DROPDOWN),
-        ),
-        "dropdown",
-        t.icon,
-        t.icon,
-    );
-    let resp = resp.on_hover_text(tl!("Every button on this tab; drag them to arrange the line"));
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tl!("More")));
+    crate::icons::paint(ui.painter(), Rect::from_center_size(r.center(), vec2(16.0, 16.0)), "optionsAdvanced", t.icon, t.icon);
+    let resp = resp.on_hover_text(tl!("Arrange this tab's buttons: drag to move them, drag off the line to hide them"));
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
     // A drag from the tray keeps it open until the drop (the pointer leaves it on the way).
     let dragging = ui.ctx().data(|d| d.get_temp::<LineDrag>(egui::Id::new(DRAG_ID))).is_some();
     // So does a press on the line itself (it may start dragging one of its buttons).
@@ -926,7 +911,7 @@ fn more_button(
         ui.set_min_width(max_w);
         ui.set_max_width(max_w);
         // What the tray is for, first (as a toolbar's customize sheet says it).
-        ui.label(egui::RichText::new(tl!("Drag the buttons you use onto the line…")).size(13.0).color(t.text));
+        ui.label(egui::RichText::new(tl!("Every button of this tab: − hides it from the line, + shows it again")).size(13.0).color(t.text));
         ui.add_space(4.0);
         // As tall as the window allows under the line (it was a fixed 560 pt, so Review's Protect
         // and Ink groups sat out of sight), with a scroll bar that shows whenever it scrolls.
@@ -1564,6 +1549,41 @@ pub(crate) fn bullet_list_items(ui: &mut Ui, app: &mut WordApp) {
     mi(ui, app, "Define New Bullet…", "ui.dialog", json!({"name": "defineBullet"}));
 }
 
+/// Design › Secrecy and Urgency's menu (the ribbon and the Design pane): the secrecy class and
+/// the urgency class stamped in red on every page, each None or one of the three classes.
+pub(crate) fn official_marks_menu(ui: &mut Ui, app: &mut WordApp) {
+    let now = app.session.doc.settings.official_marks.clone().unwrap_or_default();
+    for (heading, key, classes, current) in [
+        ("Secrecy", "secrecy", wordcraft_doc::OfficialMarks::SECRECY, now.secrecy.as_str()),
+        ("Urgency", "urgency", wordcraft_doc::OfficialMarks::URGENCY, now.urgency.as_str()),
+    ] {
+        ui.label(egui::RichText::new(tl!(heading)).strong());
+        mi_check(ui, app, "None", current.is_empty(), "design.officialMarks", json!({ key: "" }));
+        for c in classes {
+            mi_check(ui, app, c, current == c, "design.officialMarks", json!({ key: c }));
+        }
+        if key == "secrecy" {
+            ui.separator();
+        }
+    }
+}
+
+/// Design › Watermark's menu (the ribbon and the Design pane): the Thai texts first (the secrecy
+/// and urgency classes of official letters), then the English ones, Custom Watermark… and Remove
+/// Watermark. A watermark text is the text itself, never translated.
+pub(crate) fn watermark_menu(ui: &mut Ui, app: &mut WordApp) {
+    for w in wordcraft_engine::cmd::design::THAI_WATERMARKS {
+        mi_text(ui, app, w, "design.watermark", json!({"text": w}));
+    }
+    ui.separator();
+    for w in wordcraft_engine::cmd::design::ENGLISH_WATERMARKS {
+        mi_text(ui, app, w, "design.watermark", json!({"text": w}));
+    }
+    ui.separator();
+    mi(ui, app, "Custom Watermark…", "ui.dialog", json!({"name": "watermark"}));
+    mi(ui, app, "Remove Watermark", "design.watermark", json!({"remove": true}));
+}
+
 /// A menu item whose text is already in the interface language.
 pub(crate) fn mi_text(ui: &mut Ui, app: &mut WordApp, text: &str, id: &str, params: Value) {
     let sc = crate::widgets::shortcut_text(app, id);
@@ -1887,18 +1907,10 @@ fn home(app: &mut WordApp, ui: &mut Ui) {
                     let _ = app.run("format.size", json!({"size": x}));
                 }
                 ui.add_space(3.0);
-                // One-line ribbon (owner, 2026-11-23): the pair in one split button, the other in
-                // its small menu.
-                if crate::widgets::line(ui).is_some() {
-                    split(ui, app, "grow", "Increase Font Size", "format.growFont", json!({}), false, None, |ui, app| {
-                        mi_icon(ui, app, "Increase Font Size", "grow", "format.growFont", json!({}));
-                        mi_icon(ui, app, "Decrease Font Size", "shrink", "format.shrinkFont", json!({}));
-                    });
-                }
-                if crate::widgets::line(ui).is_none() {
-                    small(ui, app, "grow", None, "Increase Font Size", "format.growFont", json!({}), false);
-                    small(ui, app, "shrink", None, "Decrease Font Size", "format.shrinkFont", json!({}), false);
-                }
+                // Two separate buttons on every ribbon (owner, 2026-12-03): the one-line ribbon no
+                // longer folds Decrease into a split button under Increase.
+                small(ui, app, "grow", None, "Increase Font Size", "format.growFont", json!({}), false);
+                small(ui, app, "shrink", None, "Decrease Font Size", "format.shrinkFont", json!({}), false);
                 menu_button(ui, app, "case", None, "Change Case", false, "format.changeCase", |ui, app| {
                     mi(ui, app, "Sentence case.", "format.changeCase", json!({"mode": "sentence"}));
                     mi(ui, app, "lowercase", "format.changeCase", json!({"mode": "lower"}));
@@ -2094,6 +2106,8 @@ fn home(app: &mut WordApp, ui: &mut Ui) {
                 small(ui, app, "justify", None, "Justify", "para.justify", json!({}), align == A::Justify);
                 small(ui, app, "thaiDistribute", None, "Thai Distribution", "para.thaiDistribute", json!({}), align == A::ThaiDistribute);
                 small(ui, app, "thaiDigits", None, "Thai Digits", "format.thaiDigits", json!({}), false);
+                let typing = app.session.prefs.autocorrect.thai_digits;
+                small(ui, app, "typeThaiDigits", None, "Type Thai Digits", "format.typeThaiDigits", json!({}), typing);
                 paragraph_separator(ui);
                 menu_button(ui, app, "lineSpacing", None, "Line and Paragraph Spacing", false, "para.lineSpacing", |ui, app| {
                     for v in [1.0, 1.15, 1.5, 2.0, 2.5, 3.0] {
@@ -2272,10 +2286,13 @@ fn insert(app: &mut WordApp, ui: &mut Ui) {
     group(ui, "Header & Footer", app, hf_menus);
     group(ui, "Text", app, |ui, app| {
         big(ui, app, "textBox", "Text\nBox", "insert.textBox", json!({}), false);
+        // Thai official-document stamps (STAMP.1): the Stamp pane (STAMP.3).
+        let open = app.stamp_pane;
+        crate::widgets::big_toggle(ui, app, "stamp", "Stamp", "ui.stampPane", open);
         stack(ui, |ui| {
             crate::widgets::row(ui, |ui| {
                 menu_button(ui, app, "quickParts", Some("Quick Parts"), "Quick Parts", false, "insert.quickParts", |ui, app| {
-                    let parts: Vec<String> = app.session.building_blocks.keys().cloned().collect();
+                    let parts = wordcraft_engine::cmd::tools::quick_part_names(&app.session);
                     for name in parts {
                         if ui.button(&name).clicked() {
                             let _ = app.run("insert.quickParts", json!({"insert": name}));
@@ -2531,12 +2548,10 @@ pub(crate) fn design(app: &mut WordApp, ui: &mut Ui) {
     });
     group(ui, "Page Background", app, |ui, app| {
         menu_button(ui, app, "watermark", Some("Watermark"), "Watermark", true, "design.watermark", |ui, app| {
-            for w in ["DRAFT", "CONFIDENTIAL", "DO NOT COPY", "SAMPLE", "ASAP", "URGENT"] {
-                mi(ui, app, w, "design.watermark", json!({"text": w}));
-            }
-            ui.separator();
-            mi(ui, app, "Custom Watermark…", "ui.dialog", json!({"name": "watermark"}));
-            mi(ui, app, "Remove Watermark", "design.watermark", json!({"remove": true}));
+            watermark_menu(ui, app);
+        });
+        menu_button(ui, app, "protect", Some("Secrecy and\nUrgency"), "Secrecy and Urgency", true, "design.officialMarks", |ui, app| {
+            official_marks_menu(ui, app);
         });
         menu_button(ui, app, "pageColor", Some("Page\nColor"), "Page Color", true, "design.pageColor", |ui, app| {
             mi(ui, app, "No Color", "design.pageColor", json!({"color": null}));
@@ -2885,66 +2900,6 @@ fn references(app: &mut WordApp, ui: &mut Ui) {
     });
 }
 
-fn mailings(app: &mut WordApp, ui: &mut Ui) {
-    group(ui, "Create", app, |ui, app| {
-        big(ui, app, "envelope", "Envelopes", "mailings.envelopes", json!({}), false);
-        big(ui, app, "labels", "Labels", "mailings.labels", json!({}), false);
-    });
-    group(ui, "Start Mail Merge", app, |ui, app| {
-        // The kinds of merge document the engine makes, the current one checked.
-        menu_button(ui, app, "mailMerge", Some("Start Mail\nMerge"), "Start Mail Merge", true, "mailings.start", |ui, app| {
-            let kind = app.session.merge.kind.clone();
-            for (label, k) in [
-                ("Letters", "letters"),
-                ("E-mail Messages", "emails"),
-                ("Envelopes", "envelopes"),
-                ("Labels", "labels"),
-                ("Directory", "directory"),
-                ("Normal Word Document", "normal"),
-            ] {
-                let current = kind == k || (k == "normal" && kind.is_empty());
-                mi_check(ui, app, label, current, "mailings.start", json!({"kind": k}));
-            }
-        });
-        // The command needs data, so the button offers the two ways to give it (#240).
-        menu_button(ui, app, "recipients", Some("Select\nRecipients"), "Select Recipients", true, "mailings.recipients", |ui, app| {
-            mi(ui, app, "Type a New List…", "ui.dialog", json!({"name": "newRecipientList"}));
-            mi(ui, app, "Use an Existing List…", "ui.openRecipientList", json!({}));
-        });
-        big(ui, app, "editRecipients", "Edit\nRecipient List", "mailings.editRecipients", json!({}), false);
-    });
-    group(ui, "Write & Insert Fields", app, |ui, app| {
-        big(ui, app, "highlightFields", "Highlight\nMerge Fields", "mailings.highlightFields", json!({}), false);
-        big(ui, app, "addressBlock", "Address\nBlock", "mailings.addressBlock", json!({}), false);
-        big(ui, app, "greetingLine", "Greeting\nLine", "mailings.greetingLine", json!({}), false);
-        big(ui, app, "mergeField", "Insert Merge\nField", "mailings.insertField", json!({}), false);
-        stack(ui, |ui| {
-            // The merge rules the engine knows; If and Skip Record If ask for their condition.
-            menu_button(ui, app, "rules", Some("Rules"), "Rules", false, "mailings.rules", |ui, app| {
-                mi(ui, app, "If…Then…Else…", "mailings.rules", json!({"rule": "IF"}));
-                mi(ui, app, "Merge Record #", "mailings.rules", json!({"rule": "MERGEREC"}));
-                mi(ui, app, "Next Record", "mailings.rules", json!({"rule": "NEXT"}));
-                mi(ui, app, "Skip Record If…", "mailings.rules", json!({"rule": "SKIPIF"}));
-            });
-            small(ui, app, "matchFields", Some("Match Fields"), "Match Fields", "mailings.matchFields", json!({}), false);
-        });
-    });
-    group(ui, "Preview Results", app, |ui, app| {
-        big(ui, app, "preview", "Preview\nResults", "mailings.preview", json!({}), false);
-        stack(ui, |ui| {
-            crate::widgets::row(ui, |ui| {
-                small(ui, app, "previous", None, "Previous Record", "mailings.previous", json!({}), false);
-                small(ui, app, "next", None, "Next Record", "mailings.next", json!({}), false);
-            });
-            small(ui, app, "find", Some("Find Recipient"), "Find Recipient", "mailings.findRecipient", json!({}), false);
-            small(ui, app, "checkErrors", Some("Check for Errors"), "Check for Errors", "mailings.checkErrors", json!({}), false);
-        });
-    });
-    group(ui, "Finish", app, |ui, app| {
-        big(ui, app, "finish", "Finish &\nMerge", "mailings.finish", json!({}), false);
-    });
-}
-
 /// Zotero (`docs/zotero.md`): the Zotero desktop app does the work in its own window.
 fn zotero(app: &mut WordApp, ui: &mut Ui) {
     group(ui, "Citations", app, |ui, app| {
@@ -3084,6 +3039,18 @@ fn developer(app: &mut WordApp, ui: &mut Ui) {
     });
 }
 
+/// The Ruler button's menu (RULER.2): a check box for each ruler; both ticked shows both.
+pub(crate) fn ruler_menu(ui: &mut Ui, app: &mut WordApp) {
+    let v = &app.session.view;
+    let (h, vert) = (v.ruler && v.ruler_horizontal, v.ruler && v.ruler_vertical);
+    for (label, id, on) in [("Horizontal Ruler", "view.rulerHorizontal", h), ("Vertical Ruler", "view.rulerVertical", vert)] {
+        let mut checked = on;
+        if ui.checkbox(&mut checked, tl!(label)).changed() {
+            let _ = app.run(id, json!({"value": checked}));
+        }
+    }
+}
+
 fn view(app: &mut WordApp, ui: &mut Ui) {
     let v = app.session.view.clone();
     group(ui, "Views", app, |ui, app| {
@@ -3107,7 +3074,10 @@ fn view(app: &mut WordApp, ui: &mut Ui) {
     group(ui, "Show", app, |ui, app| {
         stack(ui, |ui| {
             crate::widgets::hrow(ui, |ui| {
-                small(ui, app, "ruler", Some("Ruler"), "Ruler", "view.ruler", json!({}), v.ruler);
+                // RULER.2: the button shows or hides the rulers, its arrow picks which.
+                split(ui, app, "ruler", "Ruler", "view.ruler", json!({}), v.ruler, None, |ui, app| {
+                    ruler_menu(ui, app);
+                });
                 small(ui, app, "gridlines", Some("Gridlines"), "Gridlines", "view.gridlines", json!({}), v.gridlines);
             });
             ui.add_space(crate::widgets::ROW_GAP);
@@ -3237,18 +3207,6 @@ fn outlining(app: &mut WordApp, ui: &mut Ui) {
     });
     group(ui, "Close", app, |ui, app| {
         big(ui, app, "closeOutline", "Close Outline\nView", "outline.close", json!({}), false);
-    });
-}
-
-fn help(app: &mut WordApp, ui: &mut Ui) {
-    group(ui, "Help", app, |ui, app| {
-        big(ui, app, "help", "Help", "ui.dialog", json!({"name": "about"}), false);
-        if app.services.latest_release.is_some() {
-            big(ui, app, "checkUpdates", "Check for\nUpdates", "ui.checkForUpdates", json!({}), false);
-        }
-    });
-    group(ui, "Agents", app, |ui, app| {
-        big(ui, app, "macros", "Commands", "ui.dialog", json!({"name": "commands"}), false);
     });
 }
 
@@ -3550,9 +3508,6 @@ mod tests {
         assert!(h.query_by_label("Comments").is_some(), "the file name's menu has Comments");
         h.key_press(egui::Key::Escape);
         h.run_steps(2);
-        h.state_mut().ui.tab = "Help".into();
-        h.run_steps(4);
-        assert!(h.query_by_label_contains("Discord").is_none(), "the Help tab has no Discord button");
         h.state_mut().ui.backstage = true;
         h.run_steps(4);
         assert!(h.query_by_label_contains("Discord").is_none(), "File has no Discord item");
@@ -3574,7 +3529,7 @@ mod tests {
             app,
         );
         h.run_steps(6);
-        open_more(&mut h, "More");
+        open_more(&mut h, "Customize the line");
         let tile = |label: &str| lowest(&h, label);
         let (ruler, gridlines, boundaries) = (tile("Ruler"), tile("Gridlines"), tile("Text Boundaries"));
         assert!(ruler.min.y > 100.0, "in the tray, under the line: {ruler:?}");
@@ -3655,7 +3610,7 @@ mod tests {
             app,
         );
         h.run_steps(6);
-        open_more(&mut h, "เพิ่มเติม");
+        open_more(&mut h, "ปรับแต่งแถบคำสั่ง");
         let rect = |label: &str| lowest(&h, label);
         let (ruler, grid, boundaries, white) = (rect("ไม้บรรทัด"), rect("เส้นตาราง"), rect("ขอบเขตข้อความ"), rect("ซ่อนพื้นที่ว่าง"));
         for r in [grid, boundaries, white] {
@@ -3678,9 +3633,11 @@ mod tests {
             app,
         );
         h.run_steps(6);
-        let justify = highest(&h, "Justify");
+        // HOMEDEFAULT (owner, 2026-12-07): Justify starts in the tray, so Thai Distribution
+        // follows Align Right on the line.
+        let right = highest(&h, "Align Right");
         let thai = highest(&h, "Thai Distribution");
-        assert!(thai.min.x > justify.max.x - 1.0 && (thai.center().y - justify.center().y).abs() < 1.0, "{justify:?} {thai:?}");
+        assert!(thai.min.x > right.max.x - 1.0 && (thai.center().y - right.center().y).abs() < 1.0, "{right:?} {thai:?}");
         click_at(&mut h, thai.center());
         h.run_steps(4);
         let align = h.state().session.doc.para_at(&wordcraft_doc::Pos::body(0, 0)).and_then(|p| p.props.align);
@@ -3722,7 +3679,7 @@ mod tests {
     fn a_tile_dragged_onto_the_line_goes_where_it_is_dropped() {
         let mut h = line_window();
         assert!(h.state().ui.ribbon_line.is_empty(), "the tab's own line to start with");
-        open_more(&mut h, "More");
+        open_more(&mut h, "Customize the line");
         let cut = lowest(&h, "Cut");
         assert!(cut.min.y > 100.0, "Cut is in the tray: {cut:?}");
         let (bold, italic) = (highest(&h, "Bold"), highest(&h, "Italic"));
@@ -3745,7 +3702,7 @@ mod tests {
         let bold = highest(&h, "Bold");
         drag(&mut h, bold.center(), bold.center() + vec2(0.0, 400.0));
         assert!(h.state().ui.ribbon_line.is_empty(), "the tray is closed: the line stays as it is");
-        open_more(&mut h, "More");
+        open_more(&mut h, "Customize the line");
         let bold = highest(&h, "Bold");
         drag(&mut h, bold.center(), bold.center() + vec2(0.0, 400.0));
         let order = h.state().ui.ribbon_line.get("Home").cloned().unwrap_or_default();
@@ -3757,19 +3714,27 @@ mod tests {
         assert!(highest(&h, "Bold").min.y < 100.0, "back on the line");
     }
 
-    /// A tile's + adds its button at the line's end and − takes it off (also from the keyboard), and
-    /// the arrangement is kept with the other settings.
+    /// A tile's − takes its button off the line and + puts it back at the line's end (also from
+    /// the keyboard), and the arrangement is kept with the other settings.
     #[test]
     fn the_tile_menu_arranges_the_line_and_it_is_kept() {
         use egui_kittest::kittest::Queryable;
         let mut h = line_window();
-        open_more(&mut h, "More");
-        let cut = lowest(&h, "Cut");
-        assert!(cut.min.y > 100.0);
-        // The tile's + adds it at the line's end.
-        let add =
-            h.get_all_by_label("Add to the line").map(|n| n.rect()).find(|r| (r.center().y - cut.center().y).abs() < 12.0 && r.min.x > cut.min.x);
-        click_at(&mut h, add.expect("Cut's tile has +").center());
+        open_more(&mut h, "Customize the line");
+        let tile_button = |h: &egui_kittest::Harness<WordApp>, label: &str| {
+            let cut = lowest(h, "Cut");
+            assert!(cut.min.y > 100.0, "Cut's tile is in the tray: {cut:?}");
+            h.get_all_by_label(label).map(|n| n.rect()).find(|r| (r.center().y - cut.center().y).abs() < 12.0 && r.min.x > cut.min.x)
+        };
+        // Cut is on the line to start with: its tile has −, which hides it.
+        let remove = tile_button(&h, "Remove from the line").expect("Cut's tile has −");
+        click_at(&mut h, remove.center());
+        h.run_steps(3);
+        let order = h.state().ui.ribbon_line.get("Home").cloned().unwrap();
+        assert!(!order.iter().any(|k| k == "edit.cut"), "Cut is hidden: {order:?}");
+        // + puts it back, at the line's end.
+        let add = tile_button(&h, "Add to the line").expect("Cut's tile has + now");
+        click_at(&mut h, add.center());
         h.run_steps(3);
         let order = h.state().ui.ribbon_line.get("Home").cloned().unwrap();
         assert_eq!(order.last().map(String::as_str), Some("edit.cut"), "added at the end: {order:?}");
@@ -3777,6 +3742,24 @@ mod tests {
         let mut b = WordApp::new(Session::new(wordcraft_doc::Document::new()), crate::Services::default());
         b.apply_prefs(serde_json::from_str(&saved).unwrap());
         assert_eq!(b.ui.ribbon_line.get("Home"), Some(&order), "kept between runs");
+    }
+
+    /// RIBBON.2 (owner, 2026-12-06): the most used buttons first, Paste starting Home's line.
+    /// HOMEDEFAULT (owner, 2026-12-07): Home's line is the owner's list; the tab's other buttons
+    /// (Strikethrough, Justify, Sort…) start in More's tray.
+    #[test]
+    fn every_button_is_on_the_line_most_used_first() {
+        use egui_kittest::kittest::Queryable;
+        let h = line_window();
+        let paste = highest(&h, "Paste");
+        for gone in ["Strikethrough", "Justify", "Sort", "Change Case", "Editor"] {
+            assert!(h.query_all_by_label(gone).all(|n| n.rect().min.y > 100.0), "{gone} is off the line");
+        }
+        for kept in ["Cut", "Find", "Replace", "Multilevel List", "Shading", "Text Effects and Typography", "Show/Hide ¶"] {
+            assert!(highest(&h, kept).min.y < 100.0, "{kept} is on the line");
+        }
+        assert!(paste.min.x < highest(&h, "Bold").min.x, "Paste before Bold");
+        assert!(!h.state().ui.ribbon_tabs_centered, "the tabs and the line start at the left");
     }
 
     /// The Outlining tab fits the one-line ribbon: each control is drawn once on the line (the
@@ -3793,7 +3776,7 @@ mod tests {
         for label in ["Show Text Formatting", "Show First Line Only", "Promote", "Move Up"] {
             assert_eq!(on_line(&h, label), 1, "{label} once on the line");
         }
-        open_more(&mut h, "More");
+        open_more(&mut h, "Customize the line");
         let tray = |h: &egui_kittest::Harness<WordApp>, label: &str| h.get_all_by_label(label).filter(|n| n.rect().min.y > 100.0).count();
         assert_eq!(tray(&h, "Show First Line Only"), 1, "its tile shows the check box's own name only");
         assert_eq!(tray(&h, "Promote"), 2, "a button's tile: the button, then its name");
@@ -3808,7 +3791,7 @@ mod tests {
         let mut h = line_window();
         h.state_mut().ui.tab = "Review".into();
         h.run_steps(6);
-        open_more(&mut h, "More");
+        open_more(&mut h, "Customize the line");
         h.run_steps(8);
         let reset = h.get_by_label("Reset").rect();
         let ink = lowest(&h, "Hide Ink");

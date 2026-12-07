@@ -69,6 +69,7 @@ fn purpose_of(purpose: &str) -> FilePurpose {
         "picture" => FilePurpose::Picture,
         "audio" => FilePurpose::Audio,
         "video" => FilePurpose::Video,
+        "font" => FilePurpose::Font,
         _ => FilePurpose::Infer,
     }
 }
@@ -103,6 +104,9 @@ fn infer_command(name: &str, bytes: &[u8]) -> Option<&'static str> {
     if is_presentation_name(&lower) {
         return Some("file.openBytes");
     }
+    if deckcraft_engine::cmd::format::is_font_file_name(&lower) {
+        return Some("font.add");
+    }
     let ct = deckcraft_engine::cmd::insert::content_type(name, bytes);
     if ct.starts_with("image/") {
         Some("insert.picture")
@@ -126,6 +130,8 @@ fn command_for(purpose: FilePurpose, name: &str, bytes: &[u8]) -> Result<&'stati
             deckcraft_engine::cmd::insert::content_type(name, bytes).starts_with("image/").then_some("design.background")
         }
         FilePurpose::ChangePicture => deckcraft_engine::cmd::insert::content_type(name, bytes).starts_with("image/").then_some("picture.change"),
+        FilePurpose::Font => deckcraft_engine::cmd::format::is_font_file_name(name).then_some("font.add"),
+        FilePurpose::QrLogo => None,
         FilePurpose::Open => open_command(name),
         FilePurpose::Infer => infer_command(name, bytes),
     };
@@ -210,7 +216,7 @@ impl SlideApp {
                 return false;
             }
         };
-        let suggested = self.suggested_name(ext);
+        let suggested = self.save_suggestion(&self.suggested_name(ext));
         if let Some(pick) = self.services.pick_save.as_mut() {
             let Some(path) = pick(&suggested) else { return false };
             let mut params = json!({"path": path, "format": format, "all": all});
@@ -446,6 +452,7 @@ impl SlideApp {
             download(&name, &bytes);
             return Ok(json!({"downloaded": name, "bytes": bytes.len()}));
         }
+        let name = self.save_suggestion(&name);
         let Some(path) = self.services.pick_save.as_mut().and_then(|pick| pick(&name)) else { return Ok(json!({"cancelled": true})) };
         let Some(write) = self.services.write.as_mut() else { return Err("saving files needs the desktop app".into()) };
         write(&path, &bytes)?;
@@ -497,10 +504,37 @@ impl SlideApp {
         }
     }
 
+    /// The name to offer the save picker: inside the presentation's own folder once it has been
+    /// saved, so the system dialog opens there instead of wherever it last saved (a user's report
+    /// on macOS), or in the folder chosen for new files. A bare name otherwise; the desktop host
+    /// then opens the folder last used.
+    pub(crate) fn save_suggestion(&self, name: &str) -> String {
+        let own = self
+            .session
+            .active()
+            .and_then(|d| d.path.as_deref())
+            .and_then(|p| std::path::Path::new(p).parent())
+            .filter(|d| !d.as_os_str().is_empty());
+        // Else the folder chosen for new files in File › Options › Save (SAVEDIR.2).
+        let chosen = self.session.prefs.save_folder.as_deref().map(std::path::Path::new).filter(|d| d.is_dir());
+        match own.or(chosen) {
+            Some(dir) if std::path::Path::new(name).is_relative() => dir.join(name).to_string_lossy().into_owned(),
+            _ => name.to_string(),
+        }
+    }
+
+    /// File › Options › Save › Choose Folder…: pick the folder new presentations are saved to.
+    pub(crate) fn pick_save_folder(&mut self) {
+        let Some(folder) = self.services.pick_open.as_mut().and_then(|pick| pick("folder")) else { return };
+        if let Err(e) = self.session.execute("options.saveFolder", &json!({"folder": folder})) {
+            self.set_status(e.to_string());
+        }
+    }
+
     pub fn save_as_dialog(&mut self, format: &str) {
         let name = self.session.active().map(|d| d.title()).unwrap_or_else(|| "Presentation".into());
         let ext = if format == "pptx" { "pptx" } else { "deckcraft" };
-        let suggested = format!("{name}.{ext}");
+        let suggested = self.save_suggestion(&format!("{name}.{ext}"));
         if let Some(pick) = self.services.pick_save.as_mut() {
             if let Some(path) = pick(&suggested) {
                 match self.session.execute("file.saveAs", &json!({"path": path})) {
@@ -669,6 +703,59 @@ impl SlideApp {
         }
     }
 
+    /// Add Font… (or a font file dropped on the window): the font joins the font lists for this
+    /// session, and the web keeps it in the browser for the next visit (`Services::store_font`).
+    pub(crate) fn add_font_file(&mut self, name: &str, bytes: &[u8]) {
+        let params = json!({"name": name, "data": deckcraft_engine::cmd::base64_encode(bytes)});
+        match self.session.execute("font.add", &params) {
+            Ok(r) => {
+                if let Some(store) = &self.services.store_font {
+                    store(name, bytes);
+                }
+                let families: Vec<&str> = r["families"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+                self.set_status(crate::i18n::fmt(tl!("Added {font}"), &[("font", &families.join(", "))]));
+            }
+            Err(e) => {
+                log::warn!("font.add {name}: {e}");
+                self.set_status(crate::i18n::fmt(
+                    tl!("Couldn't add {name}: it isn't a font file PhutKrub can read, or its fonts are already in the font list."),
+                    &[("name", name)],
+                ));
+            }
+        }
+    }
+
+    /// Choose Picture… under the QR code dialog's Logo (QRLOGO.1): the desktop picker's file is
+    /// read and returned (path, bytes); the web's arrives later through the inbox and goes
+    /// straight to the open dialog.
+    pub(crate) fn pick_qr_logo(&mut self) -> Option<(String, Vec<u8>)> {
+        if let Some(pick) = self.services.pick_open.as_mut() {
+            let path = pick("picture")?;
+            let bytes = self.services.read.as_ref().and_then(|r| r(&path).ok())?;
+            return Some((path, bytes));
+        }
+        if self.services.open_async.is_some() {
+            let id = self.begin_external_file("picture");
+            if let Some(r) = self.pending_files.iter_mut().find(|r| r.id == id) {
+                r.purpose = FilePurpose::QrLogo;
+            }
+            if let Some(f) = self.services.open_async.as_mut() {
+                f("picture", id);
+            }
+        }
+        None
+    }
+
+    /// Add Font…: pick a font file (the web's picker; the file arrives through the inbox).
+    pub(crate) fn pick_font(&mut self) {
+        if self.services.open_async.is_some() {
+            let id = self.begin_external_file("font");
+            if let Some(f) = self.services.open_async.as_mut() {
+                f("font", id);
+            }
+        }
+    }
+
     pub(crate) fn drain_inbox(&mut self) {
         let Some(inbox) = self.services.inbox.clone() else { return };
         let events = match inbox.lock() {
@@ -748,6 +835,13 @@ impl SlideApp {
     fn apply_external_file(&mut self, id: u64, name: &str, bytes: &[u8]) {
         let Some(pos) = self.pending_files.iter().position(|r| r.id == id) else { return };
         let req = self.pending_files.remove(pos);
+        if req.purpose == FilePurpose::QrLogo {
+            // Only to the QR dialog it was picked for; with the dialog closed it is dropped.
+            if let Some(form) = self.dialog.as_mut().and_then(|d| d.qr.as_mut()) {
+                let _ = form.set_logo(bytes, name);
+            }
+            return;
+        }
         let cmd = match command_for(req.purpose, name, bytes) {
             Ok(cmd) => cmd,
             Err(e) => {
@@ -755,6 +849,10 @@ impl SlideApp {
                 return;
             }
         };
+        if cmd == "font.add" {
+            self.add_font_file(name, bytes);
+            return;
+        }
         let params = if cmd == "slide.fromOutline" {
             json!({"text": deckcraft_engine::cmd::file::outline_text(bytes), "markdown": name.to_ascii_lowercase().ends_with(".md")})
         } else if cmd == "design.background" {

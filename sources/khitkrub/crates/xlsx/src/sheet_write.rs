@@ -233,9 +233,46 @@ struct CellWriteInput<'a> {
     styles: &'a gridcraft_model::StyleTable,
 }
 
+/// The `extLst` entry that keeps KhitKrub's dropdown options (no repeat, one of each, dependent
+/// lists). Excel skips an `ext` whose `uri` it doesn't know, and the rule's own `formula1` still
+/// gives it a list to show.
+pub(crate) const EXT_KHIT_DROPDOWNS: &str = "{6F1C2A57-3B0E-4D2B-9A8E-4B5A2C0D7E11}";
+pub(crate) const NS_KHIT: &str = "https://kruboffice.app/ns/khitkrub/2026";
+
+fn dropdowns_ext(sheet: &Sheet) -> String {
+    let mut x = String::new();
+    for v in sheet.validations.iter().filter(|v| v.list != gridcraft_model::ListOptions::default()) {
+        let _ = write!(x, "<kk:dropdown sqref=\"{}\"", sqref(&v.ranges));
+        if v.list.no_repeat {
+            x.push_str(" noRepeat=\"1\"");
+        }
+        if v.list.unique {
+            x.push_str(" unique=\"1\"");
+        }
+        if let Some(d) = &v.list.depends {
+            let _ = write!(
+                x,
+                " parent=\"{}\" table=\"{}\" matchCol=\"{}\" showCol=\"{}\" header=\"{}\" clearOnChange=\"{}\"",
+                esc_attr(&d.parent),
+                esc_attr(&d.table),
+                d.match_col,
+                d.show_col,
+                u8::from(d.header),
+                u8::from(d.clear_on_change)
+            );
+        }
+        x.push_str("/>");
+    }
+    if x.is_empty() {
+        return x;
+    }
+    format!("<ext uri=\"{EXT_KHIT_DROPDOWNS}\" xmlns:kk=\"{NS_KHIT}\"><kk:dropdowns>{x}</kk:dropdowns></ext>")
+}
+
 fn write_sheet_extensions(s: &mut String, sheet: &Sheet, x14_cf: &str) {
-    // Excel 2010 extensions: conditional formats, then sparklines.
-    if !x14_cf.is_empty() || !sheet.sparklines.is_empty() {
+    // Excel 2010 extensions: conditional formats, then sparklines; KhitKrub's dropdowns last.
+    let dropdowns = dropdowns_ext(sheet);
+    if !x14_cf.is_empty() || !sheet.sparklines.is_empty() || !dropdowns.is_empty() {
         s.push_str("<extLst>");
     }
     if !x14_cf.is_empty() {
@@ -262,7 +299,8 @@ fn write_sheet_extensions(s: &mut String, sheet: &Sheet, x14_cf: &str) {
         }
         s.push_str("</x14:sparklineGroups></ext>");
     }
-    if !x14_cf.is_empty() || !sheet.sparklines.is_empty() {
+    s.push_str(&dropdowns);
+    if !x14_cf.is_empty() || !sheet.sparklines.is_empty() || !dropdowns.is_empty() {
         s.push_str("</extLst>");
     }
 }

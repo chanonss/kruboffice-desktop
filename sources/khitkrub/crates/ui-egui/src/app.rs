@@ -28,6 +28,12 @@ pub(crate) mod recovery;
 mod view;
 
 impl SheetApp {
+    /// Opens the Format Cells side pane, as the app starts (owner, 2026-12-06: open by default).
+    /// The hosts call it; the test harness starts without it.
+    pub fn open_default_pane(&mut self) {
+        self.grid.pane = Some(crate::ribbon::FORMAT_PANE.into());
+    }
+
     /// Constructs a `SheetApp` with default UI, grid, printing, control and screenshot state and the caller's session and services.
     pub fn new(session: Session, services: Services) -> SheetApp {
         SheetApp {

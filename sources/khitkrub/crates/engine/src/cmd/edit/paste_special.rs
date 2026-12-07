@@ -547,6 +547,9 @@ fn paste_validations(
         // rule's first cell.
         rule.f1 = super::super::data::move_rule_formula(&dv.f1, first, anchor);
         rule.f2 = dv.f2.as_ref().map(|f| super::super::data::move_rule_formula(f, first, anchor));
+        if let Some(dep) = rule.list.depends.as_mut() {
+            dep.parent = super::super::data::move_rule_formula(&dep.parent, first, anchor);
+        }
         rule.ranges = ranges;
         rules.push(rule);
     }

@@ -14,18 +14,18 @@ use serde_json::Value;
 use crate::Registry;
 
 /// The ribbon's tabs in their default order. `File` opens Backstage: it is always first and
-/// isn't part of the customizable list.
+/// isn't part of the customizable list. KrubOffice has no Mailings or Help tab (owner, 2026-12-03):
+/// About, Check for Updates and Commands are on the File page; a saved layout naming them drops them.
 #[cfg(not(target_arch = "wasm32"))]
-pub const TABS: [&str; 13] =
-    ["File", "Home", "Insert", "Draw", "Design", "Layout", "References", "Mailings", "Review", "View", "Developer", "Zotero", "Help"];
+pub const TABS: [&str; 11] = ["File", "Home", "Insert", "Draw", "Design", "Layout", "References", "Review", "View", "Developer", "Zotero"];
 // Zotero requires its native desktop bridge.
 #[cfg(target_arch = "wasm32")]
-pub const TABS: [&str; 12] = ["File", "Home", "Insert", "Draw", "Design", "Layout", "References", "Mailings", "Review", "View", "Developer", "Help"];
+pub const TABS: [&str; 10] = ["File", "Home", "Insert", "Draw", "Design", "Layout", "References", "Review", "View", "Developer"];
 /// Tabs that come up with the selection; custom tabs can't take their names.
 pub const CONTEXTUAL_TABS: [&str; 8] =
     ["Table Design", "Table Layout", "Picture Format", "Shape Format", "Equation", "Chart Design", "SmartArt Design", "Header & Footer"];
 /// The Quick Access Toolbar's commands until the user changes them.
-pub const DEFAULT_QAT: [&str; 3] = ["file.save", "edit.undo", "edit.redo"];
+pub const DEFAULT_QAT: [&str; 2] = ["edit.undo", "edit.redo"];
 
 /// Limits on what a (possibly hand-edited) saved layout can hold.
 const MAX_TABS: usize = 64;
@@ -95,7 +95,7 @@ fn default_tabs() -> Vec<TabEntry> {
 }
 
 fn hidden_by_default(name: &str) -> bool {
-    matches!(name, "Draw" | "Mailings" | "Developer" | "Zotero" | "Help")
+    matches!(name, "Draw" | "Developer" | "Zotero")
 }
 
 /// `base`, or `base 2`, `base 3`… whichever `taken` doesn't have yet.
@@ -449,7 +449,7 @@ mod tests {
     #[test]
     fn optional_tabs_are_hidden_by_default_but_can_be_shown() {
         let mut layout = RibbonLayout::default();
-        for name in ["Draw", "Mailings", "Developer", "Zotero", "Help"] {
+        for name in ["Draw", "Developer", "Zotero"] {
             if TABS.contains(&name) {
                 assert!(layout.tabs().iter().any(|tab| tab.name == name && tab.hidden));
                 layout.set_hidden(name, false).unwrap();
@@ -496,7 +496,7 @@ mod tests {
         let mut l = RibbonLayout::default();
         l.new_tab(None, None).unwrap();
         l.add(&reg, "New Tab", "New Group", "format.italic", None).unwrap();
-        l.set_hidden("Mailings", true).unwrap();
+        l.set_hidden("Developer", true).unwrap();
         l.qat_add(&reg, "edit.repeat", None).unwrap();
         let back: RibbonLayout = serde_json::from_str(&serde_json::to_string(&l).unwrap()).unwrap();
         assert_eq!(back, l);

@@ -97,6 +97,9 @@ fn field(h: &Harness<'_, SlideApp>, key: &str) -> Option<String> {
 fn more_columns_sets_the_number_and_spacing_in_one_undo() {
     let mut h = harness();
     h.state_mut().session.execute("format.columns", &json!({"count": 3, "spacing": 9.0})).unwrap();
+    // Columns is on the Text panel's Paragraph page (owner, 2026-12-06).
+    let ctx = h.ctx.clone();
+    crate::ribbon::open_side_pane(h.state_mut(), &ctx, crate::ribbon::TEXT_PANE, 1);
     h.run_steps(2);
     h.get_by_label("Columns").click();
     h.run_steps(2);

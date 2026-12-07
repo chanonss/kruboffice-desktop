@@ -12,6 +12,10 @@ pub(crate) enum FilePurpose {
     ChangePicture,
     /// A picture chosen for the slide background.
     BackgroundPicture,
+    /// A font file to add (Add Font…, web).
+    Font,
+    /// A picture for the QR code dialog's logo (QRLOGO.1): it goes to the open dialog.
+    QrLogo,
     /// A drop, or any other purpose: decide from the name and bytes.
     Infer,
 }
@@ -56,7 +60,10 @@ pub struct UiState {
     pub tab: String,
     pub ribbon_collapsed: bool,
     pub show_ribbon_tab_numbers: bool,
-    /// The ribbon tabs sit in the middle of the strip (the default) or start at the left after File.
+    /// The ribbon tabs sit in the middle of the strip, or start at the left after File (the
+    /// default since RIBBON.2, owner 2026-12-06). A new key, so settings saved while centring was
+    /// the default start at the left too.
+    #[serde(rename = "ribbonTabsCentred2")]
     pub ribbon_tabs_centered: bool,
     /// The Draw tab is hidden until turned on (File › Options › General), as in KhianKrub.
     pub show_draw_tab: bool,
@@ -117,7 +124,7 @@ impl Default for UiState {
             tab: "Home".into(),
             ribbon_collapsed: false,
             show_ribbon_tab_numbers: true,
-            ribbon_tabs_centered: true,
+            ribbon_tabs_centered: false,
             show_draw_tab: false,
             view: ViewMode::Normal,
             notes: true,
@@ -182,7 +189,8 @@ impl UiState {
         self.pane_width = within(self.pane_width, 240.0, 520.0, d.pane_width);
         // A toolbar nobody customized still holds the old default buttons: move it to the
         // KrubOffice layout. A customized one stays as it is.
-        if self.qat.iter().map(|q| q.id.as_str()).eq(qat::OLD_DEFAULTS) {
+        let ids = || self.qat.iter().map(|q| q.id.as_str());
+        if ids().eq(qat::OLD_DEFAULTS) || ids().eq(qat::SHARED_DEFAULTS_2025) {
             self.qat = qat::defaults();
         }
         let short = |s: &String| s.len() <= 64;

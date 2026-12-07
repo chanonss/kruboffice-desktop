@@ -131,6 +131,8 @@ pub fn text(app: &mut WordApp, ui: &mut Ui) {
             buttons(ui, |ui| {
                 small(ui, app, "charborder", None, "Character Border", "format.border", json!({}), flag("border"));
                 small(ui, app, "thaiDigits", None, "Thai Digits", "format.thaiDigits", json!({}), false);
+                let typing = app.session.prefs.autocorrect.thai_digits;
+                small(ui, app, "typeThaiDigits", None, "Type Thai Digits", "format.typeThaiDigits", json!({}), typing);
                 menu_button(ui, app, "char-spacing", None, "Character Spacing", false, "", |ui, app| {
                     for (label, points) in [("Very Tight", -1.5), ("Tight", -0.5), ("Normal", 0.0), ("Loose", 1.0), ("Very Loose", 3.0)] {
                         mi(ui, app, label, "format.spacing", json!({"points": points}));
@@ -404,12 +406,10 @@ pub fn design(app: &mut WordApp, ui: &mut Ui) {
         section(ui, "background", "Page Background", |ui| {
             buttons(ui, |ui| {
                 menu_button(ui, app, "watermark", Some("Watermark"), "Watermark", true, "design.watermark", |ui, app| {
-                    for w in ["DRAFT", "CONFIDENTIAL", "DO NOT COPY", "SAMPLE", "ASAP", "URGENT"] {
-                        mi(ui, app, w, "design.watermark", json!({"text": w}));
-                    }
-                    ui.separator();
-                    mi(ui, app, "Custom Watermark…", "ui.dialog", json!({"name": "watermark"}));
-                    mi(ui, app, "Remove Watermark", "design.watermark", json!({"remove": true}));
+                    crate::ribbon::watermark_menu(ui, app);
+                });
+                menu_button(ui, app, "protect", Some("Secrecy and Urgency"), "Secrecy and Urgency", true, "design.officialMarks", |ui, app| {
+                    crate::ribbon::official_marks_menu(ui, app);
                 });
                 menu_button(ui, app, "pageColor", Some("Page Color"), "Page Color", true, "design.pageColor", |ui, app| {
                     mi(ui, app, "No Color", "design.pageColor", json!({"color": null}));

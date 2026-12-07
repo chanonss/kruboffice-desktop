@@ -20,7 +20,7 @@ macro_rules! tl {
 /// PhutKrub's own version number, shown in File › About and read by `packaging/web/publish.sh`.
 /// The DeckCraft version this fork is based on is in the crates' own `Cargo.toml` and in
 /// `FORK-CHANGES.md`; change this one for each release.
-pub const APP_VERSION: &str = "0.12.0";
+pub const APP_VERSION: &str = "0.13.0";
 
 /// DeckCraft as craft-update knows it, with its 128 px icon and accent colour: the update
 /// prompt shows both, and an AppImage's menu entry gets the icon.
@@ -47,6 +47,7 @@ pub mod pointer;
 pub mod presenter;
 pub mod ribbon;
 pub mod settings;
+pub(crate) mod settings_rows;
 pub mod show;
 pub mod sorter;
 pub mod status;
@@ -244,6 +245,9 @@ struct InputTarget {
 }
 
 pub struct SlideApp {
+    /// Set by the apps at start: the side panel shows its side panes (Text first) from the first
+    /// frame (owner, 2026-12-06: the main panel open by default). Taken by [`panes::show`].
+    pub open_side_panel: bool,
     /// Shape Fill's last colour (a command colour parameter): the button applies it again. Accent 1 until one is picked.
     pub last_fill: serde_json::Value,
     /// Shape Outline's last colour, likewise. Text 1 until one is picked.
@@ -258,6 +262,8 @@ pub struct SlideApp {
     /// Spelling squiggles, checked on a worker thread.
     pub squiggles: squiggles::Squiggles,
     pub dialog: Option<dialogs::Dialog>,
+    /// The matches shaded on the slide while Find and Replace is open.
+    pub find_hits: dialogs::find::FindHits,
     /// The word looked up in the Thesaurus pane.
     pub thesaurus_query: String,
     pub show: Option<show::Show>,
@@ -371,6 +377,9 @@ pub struct SlideApp {
     twisting: bool,
     /// Next cancellation identity for a browser pick or a dropped file.
     next_file_id: u64,
+    /// [`deckcraft_fonts::FontDb::generation`] when the slides were last drawn: fonts added since
+    /// (Add Font…, the browser's stored fonts, fonts embedded in a file) draw the text again.
+    font_generation: u64,
     /// Picks and drops whose bytes have not arrived yet.
     pending_files: Vec<PendingFile>,
     /// The empty presentation host mode starts with ([`SlideApp::start_for_host`]), until the
@@ -512,6 +521,8 @@ mod reflection_pane_tests;
 mod replacefonts_tests;
 #[cfg(test)]
 mod reuse_picker_tests;
+#[cfg(test)]
+mod side_panel_shots;
 #[cfg(test)]
 mod slide_size_tests;
 #[cfg(test)]

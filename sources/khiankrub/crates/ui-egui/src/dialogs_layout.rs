@@ -1185,29 +1185,6 @@ mod tests {
         assert_eq!(language_name("xx-YY"), "xx-YY", "an unknown tag shows as itself");
     }
 
-    /// #407: Envelopes starts from the selected address; Add to Document puts an envelope
-    /// section before the letter without asking to save (nothing is replaced).
-    #[test]
-    fn envelope_dialog_adds_an_envelope_section() {
-        let mut a = app();
-        a.run("select.paragraph", json!({})).unwrap();
-        a.session.dirty = true;
-        assert_eq!(a.run("mailings.envelopes", json!({})).unwrap(), json!({"pending": "envelopes"}));
-        let LayoutDialog::Envelopes(mut f) = form(&mut a) else { panic!("envelopes") };
-        assert_eq!(f.delivery, "Dear Jo,");
-        f.delivery = "Jo Doe\n1 Main St".into();
-        f.ret = "Me".into();
-        f.size = ENVELOPE_SIZES.iter().position(|s| s.0 == "Envelope DL").unwrap();
-        let document = a.session.document_id();
-        a.run("mailings.envelopes", f.params(true)).unwrap();
-        assert!(a.dialog.is_none(), "no save prompt");
-        assert_eq!(a.session.document_id(), document);
-        let secs = a.session.doc.sections();
-        assert_eq!(secs.len(), 2);
-        assert!((secs[0].1.page_w - 623.6).abs() < 0.1);
-        assert!(a.session.doc.plain_text(wordcraft_doc::StoryRef::Body).contains("Thanks."));
-    }
-
     /// A table `cols` wide, typed cell by cell (empty cells are skipped over); the caret ends in
     /// the last cell.
     fn table_app(cols: usize, cells: &[&str]) -> WordApp {
@@ -1284,22 +1261,5 @@ mod tests {
         a.run("table.sort", f.params()).unwrap();
         assert_eq!(first_column(&a), ["Name", "Al", "Cy", "Bea"]);
         assert!(a.dialog.is_none());
-    }
-
-    /// #407: Labels builds a new document of the chosen sheet, or a single label.
-    #[test]
-    fn labels_dialog_builds_a_sheet() {
-        let mut a = app();
-        assert_eq!(a.run("mailings.labels", json!({})).unwrap(), json!({"pending": "labels"}));
-        let LayoutDialog::Labels(mut f) = form(&mut a) else { panic!("labels") };
-        f.text = "Ada Lovelace\nLondon".into();
-        f.product = LABEL_PRODUCTS.iter().position(|p| p.id == "a4-3x8").unwrap();
-        let r = a.session.run("mailings.labels", &f.params()).unwrap();
-        assert_eq!(r["labels"], 24);
-        assert_eq!(a.session.doc.plain_text(wordcraft_doc::StoryRef::Body).matches("Ada Lovelace").count(), 24);
-        f.single = true;
-        (f.row, f.col) = (3, 2);
-        assert_eq!(a.session.run("mailings.labels", &f.params()).unwrap()["filled"], 1);
-        assert!(product_label(f.product).contains("63.5 × 33.9 mm (A4)"));
     }
 }

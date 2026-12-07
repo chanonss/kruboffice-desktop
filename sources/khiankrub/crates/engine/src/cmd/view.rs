@@ -13,6 +13,19 @@ fn toggle(s: &mut Session, v: &Value, f: fn(&mut crate::ViewState) -> &mut bool)
     Ok(json!({"value": *f(&mut s.view)}))
 }
 
+/// Show or hide the horizontal (`horizontal`) or the vertical ruler; the rulers show while
+/// either is chosen. While the rulers are hidden neither counts as shown, so ticking one shows
+/// that one alone.
+fn one_ruler(s: &mut Session, v: &Value, horizontal: bool) -> CmdResult {
+    if !s.view.ruler {
+        s.view.ruler_horizontal = false;
+        s.view.ruler_vertical = false;
+    }
+    let r = if horizontal { toggle(s, v, |x| &mut x.ruler_horizontal) } else { toggle(s, v, |x| &mut x.ruler_vertical) };
+    s.view.ruler = s.view.ruler_horizontal || s.view.ruler_vertical;
+    r
+}
+
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("view.marks", "Show/Hide ¶", "Home › Paragraph", |s, v| {
@@ -42,7 +55,23 @@ pub fn specs() -> Vec<CommandSpec> {
             .params(r#"{"value"?: bool}"#)
             .pure(),
         CommandSpec::new("view.focus", "Focus", "View › Immersive", |s, v| toggle(s, v, |x| &mut x.focus_mode)).pure(),
-        CommandSpec::new("view.ruler", "Ruler", "View › Show", |s, v| toggle(s, v, |x| &mut x.ruler)).pure(),
+        // Shows or hides the rulers; turned on with neither ruler chosen, it shows both.
+        CommandSpec::new("view.ruler", "Ruler", "View › Show", |s, v| {
+            let r = toggle(s, v, |x| &mut x.ruler);
+            if s.view.ruler && !s.view.ruler_horizontal && !s.view.ruler_vertical {
+                s.view.ruler_horizontal = true;
+                s.view.ruler_vertical = true;
+            }
+            r
+        })
+        .params(r#"{"value"?: bool}"#)
+        .pure(),
+        // The Ruler menu's check boxes (RULER.2): which rulers show. Ticking one shows the
+        // rulers; unticking the last hides them.
+        CommandSpec::new("view.rulerHorizontal", "Horizontal Ruler", "View › Show", |s, v| one_ruler(s, v, true))
+            .params(r#"{"value"?: bool}"#)
+            .pure(),
+        CommandSpec::new("view.rulerVertical", "Vertical Ruler", "View › Show", |s, v| one_ruler(s, v, false)).params(r#"{"value"?: bool}"#).pure(),
         // The drawing grid over the page (screen only; never printed or exported).
         CommandSpec::new("view.gridlines", "Gridlines", "View › Show", |s, v| toggle(s, v, |x| &mut x.gridlines))
             .params(r#"{"value"?: bool}"#)

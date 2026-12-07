@@ -125,12 +125,26 @@ fn active_story(app: &WordApp, layout: &DocLayout) -> StoryRef {
     }
 }
 
-/// Whether the object under `hit` keeps its place and size: charts and diagrams can be selected
-/// and deleted, not moved or resized (they aren't written back on save yet), so they get no
-/// handles, no move cursor and no drag.
+/// Whether the object under `hit` keeps its place and size: a locked object, or a chart or
+/// diagram made in another program (KhianKrub can't lay it out again), gets no handles, no move
+/// cursor and no drag. Charts and diagrams made here move and resize like pictures (owner
+/// 2026-12-07).
 fn fixed(app: &WordApp, hit: &ObjectHit) -> bool {
     let pos = hit.pos();
-    matches!(app.session.doc.para_at(&pos).and_then(|p| p.object_at(pos.off)), Some(InlineObject::Graphic { .. })) || locked(app, hit)
+    let frozen = app
+        .session
+        .doc
+        .para_at(&pos)
+        .and_then(|p| p.object_at(pos.off))
+        .is_some_and(|o| matches!(o, InlineObject::Graphic { .. }) && !wordcraft_engine::cmd::objects::editable_graphic(o));
+    frozen || locked(app, hit)
+}
+
+/// Whether the object under `hit` can be turned: not a chart or diagram (Word doesn't turn them,
+/// and their frame is written upright).
+fn turnable(app: &WordApp, hit: &ObjectHit) -> bool {
+    let pos = hit.pos();
+    !matches!(app.session.doc.para_at(&pos).and_then(|p| p.object_at(pos.off)), Some(InlineObject::Graphic { .. }))
 }
 
 /// A locked object (owner, 2026-11-23): no handles, no drag; it shows the shared locked look.
@@ -309,7 +323,9 @@ pub fn pointer(app: &mut WordApp, ui: &Ui, resp: &egui::Response, pages: &[Rect]
     if multi && !pressed && grab == Grab::Move && again && enter_text_box(app) {
         return true;
     }
-    if pressed && grab == Grab::Move && object.behind() && behind_draggable(app, &object) {
+    // Only where text lies over it does a plain click go to that text (Word's way); on the
+    // picture's own uncovered part a click selects it like any other picture.
+    if pressed && grab == Grab::Move && object.behind() && behind_draggable(app, &object) && text_over(app, layout, pages, scale, at, &object) {
         let (min, picture) = match app.session.doc.para_at(&object.pos()).and_then(|p| p.object_at(object.pos().off)) {
             Some(o) => (wordcraft_engine::cmd::objects::min_size(o), matches!(o, InlineObject::Image { .. })),
             None => return false,
@@ -338,7 +354,7 @@ pub fn pointer(app: &mut WordApp, ui: &Ui, resp: &egui::Response, pages: &[Rect]
         if locked(app, &object) {
             ui.ctx().data_mut(|d| d.insert_temp(locked_press_id(), at));
         }
-        // Objects in table cells can be selected and resized, not moved; charts neither.
+        // Objects in table cells can be selected and resized, not moved.
         if !fixed(app, &object) && (grab != Grab::Move || movable(app, &object)) {
             let copy = grab == Grab::Move && ui.input(|i| i.modifiers.command);
             app.canvas.obj_drag = Some(ObjectDrag {
@@ -526,7 +542,7 @@ fn grab_at(app: &WordApp, layout: &DocLayout, pages: &[Rect], scale: f32, at: Po
     let ends = connector_ends(app, layout).is_some();
     let handle = active(app, layout).filter(|(o, _)| o.story == story && !fixed(app, o) && !ends).and_then(|(o, _)| {
         let f = screen(pages, scale, o.page, o.rect)?;
-        if frame::rotate_handle_at(f, o.spin.deg, at) {
+        if turnable(app, &o) && frame::rotate_handle_at(f, o.spin.deg, at) {
             return Some((o, Grab::Rotate));
         }
         if let Some(r) = corner_of(app, &o).filter(|_| !locked(app, &o))
@@ -607,6 +623,15 @@ fn behind_drag_at(app: &WordApp, layout: &DocLayout, pages: &[Rect], scale: f32,
                 && o.rect.expand(edge).contains(o.unspin(x, y))
         })
         .map(|o| (o, Grab::Move))
+}
+
+/// Whether body (or header/footer) text lies over the Behind Text object `o` at `at`, so a plain
+/// click there edits that text instead of selecting `o`. Where the press would pick `o` with no
+/// text in the way it is a normal object press (a click selects it).
+fn text_over(app: &WordApp, layout: &DocLayout, pages: &[Rect], scale: f32, at: Pos2, o: &ObjectHit) -> bool {
+    let Some((page, x, y)) = crate::canvas::page_at(pages, layout, scale, at) else { return false };
+    let hit = layout.object_at_in(page, x, y, EDGE / scale.max(0.01), active_story(app, layout));
+    !hit.is_some_and(|h| h.page == o.page && h.story == o.story && h.path == o.path && h.off == o.off)
 }
 
 /// Whether a drag shows the object's pixels (moved, or scaled for an unturned picture) rather
@@ -790,10 +815,10 @@ pub fn paint(app: &WordApp, painter: &Painter, t: &Tokens, layout: &DocLayout, p
             }
             krub_icons::object_lock::paint_selected(painter.ctx(), painter, corners);
         } else {
-            // Handles where it can be resized and turned (body and header/footer objects,
-            // not charts): else a plain frame.
+            // Handles where it can be resized and turned (body and header/footer objects; charts
+            // and diagrams resize but don't turn): else a plain frame.
             let handles = selectable_story(app, o.story) && !fixed(app, &o);
-            frame::paint(painter, t, f, o.spin.deg, editing, handles, handles);
+            frame::paint(painter, t, f, o.spin.deg, editing, handles, handles && turnable(app, &o));
             if handles && let Some(r) = corner_of(app, &o) {
                 frame::paint_corner_handle(painter, t, frame::corner_handle(f, o.spin.deg, r * scale));
             }
@@ -973,11 +998,19 @@ mod tests {
     }
 
     #[test]
-    fn charts_get_no_handles_or_drag_but_shapes_do() {
+    fn charts_resize_and_move_but_dont_turn() {
+        // One made in another program stays put.
         let chart =
             InlineObject::Graphic { w: 200.0, h: 100.0, alt: String::new(), float: Default::default(), graphic: Arc::new(Default::default()) };
         let (app, hit) = app_with(chart);
-        assert!(fixed(&app, &hit));
+        assert!(fixed(&app, &hit), "a foreign chart stays put");
+        // One made here gets handles and drags, but no turn handle.
+        let spec = wordcraft_doc::chart::ChartSpec::sample(wordcraft_doc::chart::ChartType::Column);
+        let graphic = Arc::new(wordcraft_engine::cmd::chart::chart_graphic(spec, &[], 200.0, 100.0));
+        let chart = InlineObject::Graphic { w: 200.0, h: 100.0, alt: String::new(), float: Default::default(), graphic };
+        let (app, hit) = app_with(chart);
+        assert!(!fixed(&app, &hit), "a chart made here gets handles and drags");
+        assert!(!turnable(&app, &hit), "but no turn handle");
         let shape = InlineObject::Shape {
             kind: ShapeKind::Rectangle,
             w: 50.0,
@@ -993,6 +1026,7 @@ mod tests {
         };
         let (app, hit) = app_with(shape);
         assert!(!fixed(&app, &hit));
+        assert!(turnable(&app, &hit));
     }
     /// Alignment guides: dragging a floating shape to within a few points of the page's centre
     /// snaps its centre exactly onto it and shows the guide while dragging; the drop lands there,

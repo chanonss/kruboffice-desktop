@@ -12,9 +12,9 @@ fn whole_row_font_format_grows_row_height_and_undoes() {
     s.new_workbook();
     s.execute("range.setValues", json!({"range": "A5", "values": [["plain big bold"]]})).unwrap();
     let before = s.doc().unwrap().wb.active().unwrap().row_height(4);
-    s.execute("home.fontSize", json!({"range": "5:5", "size": 20})).unwrap();
+    s.execute("home.fontSize", json!({"range": "5:5", "size": 28})).unwrap();
     let after = s.doc().unwrap().wb.active().unwrap().row_height(4);
-    assert!(after > before + 10.0, "20pt whole-row format should grow the row: before={before}, after={after}");
+    assert!(after > before + 10.0, "28pt whole-row format should grow the row: before={before}, after={after}");
     s.execute("edit.undo", json!({})).unwrap();
     assert_eq!(s.doc().unwrap().wb.active().unwrap().row_height(4), before, "undo must restore the height");
 }
@@ -42,7 +42,7 @@ fn whole_row_format_does_not_resize_custom_height_rows() {
         e.custom = true;
         e.size = Some(25.0);
     }
-    s.execute("home.fontSize", json!({"range": "5:5", "size": 20})).unwrap();
+    s.execute("home.fontSize", json!({"range": "5:5", "size": 28})).unwrap();
     assert_eq!(s.doc().unwrap().wb.active().unwrap().row_height(4), 25.0, "custom-height rows keep their height");
 }
 
@@ -53,7 +53,7 @@ fn whole_row_format_keeps_hidden_rows_hidden() {
     s.execute("range.setValues", json!({"range": "A5", "values": [["plain big bold"]]})).unwrap();
     let before = s.doc().unwrap().wb.active().unwrap().row_height(4);
     sheet_mut(&mut s).rows.entry(4).or_default().hidden = true;
-    s.execute("home.fontSize", json!({"range": "5:5", "size": 20})).unwrap();
+    s.execute("home.fontSize", json!({"range": "5:5", "size": 28})).unwrap();
     let sh = s.doc().unwrap().wb.active().unwrap();
     let info = sh.rows.get(&4).unwrap();
     assert!(info.size.unwrap_or(before) > before + 10.0, "hidden row still grows to its font: before={before}, size={:?}", info.size);

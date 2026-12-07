@@ -320,6 +320,7 @@ fn validation_of(v: &x::DataValidation) -> Option<Validation> {
             _ => ErrorStyle::Stop,
         },
         show_error: v.show_error,
+        list: Default::default(),
     })
 }
 

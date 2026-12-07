@@ -41,6 +41,7 @@ pub mod references;
 pub mod review;
 pub mod smart_art;
 pub mod speech;
+pub mod stamps;
 pub mod table;
 pub mod table_draw;
 pub mod table_formula;
@@ -91,7 +92,8 @@ pub fn registry() -> Registry {
     v.extend(design::specs());
     v.extend(references::specs());
     v.extend(fields::specs());
-    v.extend(mailings::specs());
+    // KrubOffice: Mailings (mail merge, envelopes, labels) is removed from the app (owner, 2026-12-03).
+    // The module stays so documents with merge fields still open and upstream syncs stay simple.
     v.extend(citations::specs());
     v.extend(ref_lists::specs());
     v.extend(index::specs());
@@ -107,6 +109,7 @@ pub fn registry() -> Registry {
     v.extend(protect::specs());
     v.extend(speech::specs());
     v.extend(controls::specs());
+    v.extend(stamps::specs());
     Registry::new(v)
 }
 

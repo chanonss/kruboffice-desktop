@@ -11,7 +11,7 @@ mod ribbon_layout;
 /// KhitKrub's own version number, shown on the Account page and in the About dialog and read by
 /// `packaging/web/publish.sh`. The GridCraft version this fork is based on is in the crates' own
 /// `Cargo.toml` (0.14.2 at the fork) and in `FORK-CHANGES.md`; change this one for each release.
-pub const APP_VERSION: &str = "0.10.0";
+pub const APP_VERSION: &str = "0.11.0";
 
 /// GridCraft as craft-update knows it, with its 128 px icon and accent colour: the update
 /// prompt shows both, and an AppImage's menu entry gets the icon.
@@ -63,6 +63,7 @@ pub mod printing;
 pub mod qr;
 pub mod ribbon;
 pub mod selection_glide;
+pub(crate) mod settings_rows;
 pub mod sheet_group;
 pub mod tabs;
 pub mod text_box;
@@ -119,10 +120,16 @@ pub struct UiState {
     pub ribbon_tab: String,
     pub ribbon_collapsed: bool,
     pub show_ribbon_tab_numbers: bool,
-    /// The ribbon tabs sit in the middle of the strip (the default) or start at the left after File.
+    /// The ribbon tabs sit in the middle of the strip, or start at the left after File (the
+    /// default since RIBBON.2, owner 2026-12-06). A new key, so settings saved while centring was
+    /// the default start at the left too.
+    #[serde(rename = "ribbonTabsCentred2")]
     pub ribbon_tabs_centered: bool,
     /// Whether the Draw tab shows (off by default; its pen tools are rarely used on a sheet).
     pub show_draw_tab: bool,
+    /// Save on the Quick Access Toolbar (off by default since RIBBON.2, owner 2026-12-06: only
+    /// Undo and Redo show; the toolbar's ⌄ menu turns it on).
+    pub qat_save: bool,
     /// Whether the Automate tab shows (off by default, owner 2026-11-14: macros and agent tools
     /// are for few users; File › Options › General turns it on).
     pub show_automate_tab: bool,
@@ -133,12 +140,17 @@ pub struct UiState {
     pub status_bar: bool,
     /// Motion in the UI: the selection outline glides to a new selection (View ▸ Animations).
     pub animations: bool,
+    /// Show page breaks in Normal view once a workbook's page setup was used (File ▸ Options).
+    pub show_page_breaks: bool,
     /// Enable AutoComplete for cell values (File ▸ Options ▸ Editing): typed text is completed
     /// from the one matching entry in the same column.
     pub autocomplete: bool,
     /// Tint the active cell's whole row (File ▸ Options ▸ General), on every sheet and workbook, so
     /// the eye keeps its place across a wide table. A preference: nothing goes into the file.
     pub highlight_active_row: bool,
+    /// The folder a new workbook's Save As (and Export) opens in (File ▸ Options ▸ Save,
+    /// SAVEDIR.2). `None`: the folder last used. A saved workbook always opens in its own folder.
+    pub save_folder: Option<String>,
     /// AutoSave (the title-bar switch): save saved-to-file .xlsx workbooks shortly after every
     /// change. A preference like the rest of this struct — it stays on across restarts (#1901).
     pub autosave: bool,
@@ -191,15 +203,18 @@ impl Default for UiState {
             ribbon_tab: "Home".into(),
             ribbon_collapsed: false,
             show_ribbon_tab_numbers: true,
-            ribbon_tabs_centered: true,
+            ribbon_tabs_centered: false,
             show_draw_tab: false,
+            qat_save: false,
             show_automate_tab: false,
             formula_bar_expanded: false,
             formula_bar_lines: formula_bar::MAX_LINES,
             status_bar: true,
             animations: true,
+            show_page_breaks: true,
             autocomplete: true,
             highlight_active_row: false,
+            save_folder: None,
             autosave: false,
             recent: vec![],
             pinned_fonts: Vec::new(),

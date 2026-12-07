@@ -24,8 +24,10 @@ fn qat_button(ui: &mut Ui, app: &mut WordApp, icon: &str, tip: &str, id: &str, e
 }
 
 /// Commands the Quick Access Toolbar's menu offers to show or hide with one click (#376).
-const QAT_MENU: [&str; 10] =
-    ["file.new", "file.open", "file.save", "file.print", "edit.undo", "edit.redo", "edit.repeat", "review.spelling", "view.readMode", "insert.table"];
+/// Repeat is left out (RIBBON.2, owner 2026-12-06): beside Redo (ทำซ้ำ) it read as a duplicate; it
+/// is still in More Commands….
+const QAT_MENU: [&str; 9] =
+    ["file.new", "file.open", "file.save", "file.print", "edit.undo", "edit.redo", "review.spelling", "view.readMode", "insert.table"];
 
 /// Match the toolbar's enabled state for keyboard activation too.
 pub(crate) fn qat_enabled(app: &WordApp, id: &str) -> bool {
@@ -67,7 +69,7 @@ fn quick_access(ui: &mut Ui, app: &mut WordApp) {
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tl!("Customize Quick Access Toolbar")));
     let resp = resp.on_hover_text(tl!("Customize Quick Access Toolbar"));
     egui::Popup::menu(&resp).show(|ui| {
-        ui.set_min_width(220.0);
+        ui.set_width(220.0);
         qat_menu(ui, app);
     });
 }
@@ -159,7 +161,16 @@ pub(crate) fn qat_menu(ui: &mut Ui, app: &mut WordApp) {
         let on = app.session.ribbon.qat().contains(&id);
         let mark = egui::RichText::new("✓");
         let mark = if on { mark } else { mark.color(egui::Color32::TRANSPARENT) };
-        if ui.add(egui::Button::new((mark, label)).selected(on)).clicked() {
+        // Each command with its toolbar icon (RIBBON.2, owner 2026-12-06).
+        let atom = ui.id().with(("qat menu icon", id));
+        let result = egui::Button::new((mark, egui::Atom::custom(atom, vec2(20.0, 18.0)), label.as_str())).selected(on).atom_ui(ui);
+        if let Some(rect) = result.rect(atom) {
+            let t = Tokens::of(ui);
+            icons::paint(ui.painter(), rect.shrink(1.0), crate::widgets::command_icon(id), t.icon, t.accent);
+        }
+        let resp = result.response;
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, on, &label));
+        if resp.clicked() {
             let key = if on { "qatRemove" } else { "qatAdd" };
             let _ = app.run("tools.customizeRibbon", json!({ key: id }));
         }
@@ -537,6 +548,11 @@ fn status_bar_body(app: &mut WordApp, ui: &mut Ui) {
                 });
                 if app.session.doc.settings.track_changes {
                     st(ui, tl!("Track Changes: On"));
+                }
+                // Type Thai Digits is a mode that outlives the document: say when it's on, and a
+                // click turns it off.
+                if app.session.prefs.autocorrect.thai_digits && st(ui, tl!("Thai Digits: On")).on_hover_text(tl!("Click to type 0–9 again")).clicked() {
+                    let _ = app.run("format.typeThaiDigits", json!({"value": false}));
                 }
                 // Fonts the document uses that aren't installed: they're drawn in other fonts, so
                 // the text can wrap and paginate unlike where the document was made (#4770).

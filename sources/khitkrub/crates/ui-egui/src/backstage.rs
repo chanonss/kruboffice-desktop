@@ -16,7 +16,7 @@ use egui::{Align2, Color32, Key, Modifiers, Rect, RichText, Sense, Stroke, Strok
 use serde_json::{Value as Json, json};
 
 use crate::SheetApp;
-use crate::i18n::{self, Language};
+use crate::i18n::Language;
 use crate::icons::{self, Icon};
 use crate::theme::{self, Tokens};
 
@@ -34,6 +34,8 @@ use print::print;
 const NAV_W: f32 = 200.0;
 /// Width of the content column (pages are left-aligned like a document, not stretched).
 const CONTENT_W: f32 = 760.0;
+/// Width of the Options page: the category list (170), its divider and gaps, and 640 of settings.
+const OPTIONS_W: f32 = 850.0;
 
 /// A Backstage page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -280,7 +282,9 @@ pub fn show(app: &mut SheetApp, ui: &mut Ui) {
     egui::CentralPanel::default().frame(egui::Frame::NONE.fill(t.ribbon)).show(ui, |ui| {
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             egui::Frame::NONE.inner_margin(egui::Margin { left: 40, right: 30, top: 30, bottom: 32 }).show(ui, |ui| {
-                ui.set_max_width(ui.available_width().min(CONTENT_W));
+                // Options is wider: its category list sits beside settings as wide as KhianKrub's.
+                let content_w = if bs.page == Page::Options { OPTIONS_W } else { CONTENT_W };
+                ui.set_max_width(ui.available_width().min(content_w));
                 let heading = if web && bs.page == Page::SaveAs { "Save" } else { bs.page.label() };
                 ui.label(RichText::new(lang.tr(heading)).font(theme::ui_bold(26.0)).color(t.text));
                 ui.add_space(18.0);
@@ -954,7 +958,7 @@ pub fn export_as(app: &mut SheetApp, fmt: &str) -> bool {
     let title = app.session.active().map(|d| d.display_title()).unwrap_or_else(|| "Book1".into());
     let stem = std::path::Path::new(&title).file_stem().and_then(std::ffi::OsStr::to_str).unwrap_or("Book1").to_string();
     if let Some(pick) = &app.services.pick_save {
-        let Some(path) = pick(&format!("{stem}.{fmt}")) else { return false };
+        let Some(path) = pick(&app.save_suggestion(&format!("{stem}.{fmt}"))) else { return false };
         // The picker may suggest a workbook extension; the export writes the chosen format.
         let path = std::path::Path::new(&path).with_extension(fmt).to_string_lossy().into_owned();
         return match app.run(id, json!({"path": path})) {

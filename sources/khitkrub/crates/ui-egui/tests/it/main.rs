@@ -88,6 +88,7 @@ mod object_size_boxes;
 mod objects;
 mod open_encrypted;
 mod outline;
+mod page_break_lines;
 mod page_layout_view;
 mod page_setup_dialog;
 mod page_setup_margins;

@@ -59,12 +59,16 @@ pub fn common() -> Vec<QatItem> {
 /// this way moves to [`defaults`] (`UiState::sanitized`).
 pub const OLD_DEFAULTS: [&str; 6] = ["app.home", "file.save", "app.exportDialog", "edit.undo", "edit.redo", "show.fromStart"];
 
-/// The toolbar a new install starts with: the KrubOffice layout (`krub_icons::qat::DEFAULTS`,
-/// Save · Undo · Redo) and PhutKrub's own command, Start from Beginning. Home and Export are in
-/// the File menu, and the Customize menu adds them back.
+/// The toolbar the KrubOffice apps shared until RIBBON.2 (Save · Undo · Redo · Start from
+/// Beginning): an untouched toolbar still saved this way moves to [`defaults`] too.
+pub const SHARED_DEFAULTS_2025: [&str; 4] = ["file.save", "edit.undo", "edit.redo", "show.fromStart"];
+
+/// The toolbar a new install starts with: the KrubOffice layout (`krub_icons::qat::DEFAULTS`),
+/// only Undo · Redo (RIBBON.2, owner 2026-12-06). Save, Start from Beginning, Home and Export
+/// come back from the Customize menu.
 pub fn defaults() -> Vec<QatItem> {
     let all = common();
-    krub_icons::qat::DEFAULTS.iter().chain(&["show.fromStart"]).filter_map(|id| all.iter().find(|q| q.id == *id).cloned()).collect()
+    krub_icons::qat::DEFAULTS.iter().filter_map(|id| all.iter().find(|q| q.id == *id).cloned()).collect()
 }
 
 /// `app.qat`: `{add: id, params?, label?, icon?} | {remove: id, params?} | {reset: true}` → the toolbar.

@@ -17,10 +17,11 @@
 //! whose accessible label contains `label`; `{"drag": [[x0, y0], [x1, y1]]}` drags the primary
 //! button between two window points (logical, 1440×900 frame); with `"hold": true` the button
 //! stays down (a shot mid-drag) until `{"release": [x, y]}`. `{"rightClick": [x, y]}` right-clicks
-//! there (the context menu); `{"clickAt": [x, y]}` clicks there. `"printHook": true` on the first
+//! there (the context menu); `{"clickAt": [x, y]}` clicks there; `{"type": "text"}` types into the focused field. `"printHook": true` on the first
 //! line gives the host a print hook, so File › Print shows its Print button. `"startupPanels":
 //! "both"` (or `sidePanelOnly`, `navigationOnly`, `none`) starts the side panels as File › Options
-//! › Show at start says, as the apps do.
+//! › Show at start says, as the apps do. `"pickFile": "/abs/path"` on the first line answers every
+//! Open dialog with that file.
 
 use wordcraft_engine::Session;
 use wordcraft_ui_egui::{ControlRequest, Services, WordApp};
@@ -45,6 +46,11 @@ fn main() {
         wordcraft_engine::sample::sample_document()
     };
     let mut app = WordApp::new(Session::new(doc), Services::default()).with_control(rx);
+    // `"pickFile": "/abs/path"` on the first line: every Open dialog picks that file (a QR logo,
+    // a picture to insert).
+    if let Some(pick) = lines.first().and_then(|l| l.get("pickFile")).and_then(|v| v.as_str()).map(str::to_string) {
+        app.services.pick_open = Some(Box::new(move |_| Some(pick.clone())));
+    }
     // `"printHook": true` on the first line: a host that can print (the Print page's Print button).
     if lines.first().is_some_and(|l| l.get("printHook").is_some()) {
         app.services.print = Some(Box::new(|_| Ok(())));
@@ -114,6 +120,9 @@ fn main() {
             let step = if step == "last" { krub_icons::clear_drafts::Step::Last } else { krub_icons::clear_drafts::Step::First };
             krub_icons::clear_drafts::open(&harness.ctx, step);
             step_n(&mut harness, 2);
+        } else if let Some(text) = l.get("type").and_then(|v| v.as_str()) {
+            harness.input_mut().events.push(egui::Event::Text(text.to_string()));
+            step_n(&mut harness, 4);
         } else if let Some(label) = l.get("click").and_then(|v| v.as_str()) {
             use egui_kittest::kittest::Queryable;
             harness.get_by_label_contains(label).click();

@@ -2,7 +2,7 @@
 //! time a lookup needs them, native only), outline cache.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 use kurbo::BezPath;
@@ -435,6 +435,8 @@ const SYSTEM_FALLBACKS: &[&str] = &[
 ];
 
 static NEXT_ID: AtomicU32 = AtomicU32::new(1);
+/// See [`FontDb::generation`].
+static GENERATION: AtomicU64 = AtomicU64::new(0);
 const OUTLINE_CACHE_MAX: usize = 50_000;
 /// Most path elements one glyph outline may expand to. Composite and `VARC` glyphs can draw a
 /// shared outline many times over; a glyph past this draws nothing rather than holding megabytes.
@@ -1047,12 +1049,27 @@ impl FontDb {
     /// Add a user font (TTF/OTF/TTC bytes). Returns the number of faces added (0 if unparseable or
     /// every face was already present).
     pub fn add_font(&self, bytes: Vec<u8>) -> usize {
-        self.add_fonts(vec![bytes])
+        self.add_fonts(vec![bytes]).len()
+    }
+
+    /// Add a font file the user picked (TTF/OTF/TTC bytes): the families of the faces added,
+    /// sorted and without duplicates (empty if unparseable or every face was already present).
+    pub fn add_user_font(&self, bytes: Vec<u8>) -> Vec<String> {
+        let mut families: Vec<String> = self.add_fonts(vec![bytes]).iter().map(|f| f.family.clone()).collect();
+        families.sort_by_key(|f| f.to_lowercase());
+        families.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+        families
+    }
+
+    /// Changes whenever faces are added (fonts embedded in an opened file, a font the user added,
+    /// installed fonts loaded), so a view can draw its text again with them.
+    pub fn generation(&self) -> u64 {
+        GENERATION.load(Ordering::Relaxed)
     }
 
     /// Add font files together: lookups see all of their faces or none, never part of a family.
     /// Returns the number of faces added.
-    fn add_fonts(&self, files: Vec<Vec<u8>>) -> usize {
+    fn add_fonts(&self, files: Vec<Vec<u8>>) -> Vec<Arc<FontFace>> {
         let present = |faces: &[Arc<FontFace>], family: &str, style: &str| {
             faces.iter().any(|f| f.family.eq_ignore_ascii_case(family) && f.style.eq_ignore_ascii_case(style))
         };
@@ -1069,13 +1086,16 @@ impl FontDb {
             }
         }
         let mut faces = self.faces.write().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut added = 0;
+        let mut added = Vec::new();
         for f in new {
             // Checked again under the lock: another thread may have added the same face.
             if !present(&faces, &f.family, &f.style) {
-                faces.push(f);
-                added += 1;
+                faces.push(f.clone());
+                added.push(f);
             }
+        }
+        if !added.is_empty() {
+            GENERATION.fetch_add(1, Ordering::Relaxed);
         }
         added
     }

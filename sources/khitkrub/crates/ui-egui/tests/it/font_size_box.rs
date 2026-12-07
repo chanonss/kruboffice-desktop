@@ -12,6 +12,7 @@ type Harness = egui_kittest::Harness<'static, SheetApp>;
 
 fn harness() -> Harness {
     let mut s = Session::new();
+    crate::support::base_font(&mut s);
     s.new_workbook();
     s.execute("selection.set", json!({"range": "A1:B2"})).unwrap();
     let mut h = crate::common::builder().with_size(egui::vec2(1200.0, 800.0)).build_ui_state(

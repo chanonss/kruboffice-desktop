@@ -38,7 +38,7 @@ pub fn specs() -> Vec<CommandSpec> {
             r#"{"url": string} | {"bookmark": name} | {"heading": block (see link.targets)} | {"top": true}, "text"?: string (Place in This Document: a bookmark, a heading or the top of the document)"#,
         ),
         CommandSpec::new("insert.qrCode", "QR Code", "Insert › Links", qr_code).params(
-            r#"{"text": string (a link or any text), "size"?: pt (default 4 cm), "color"?: "RRGGBB" (default black), "caption"?: bool (default true: the text in a centred line under the code)}"#,
+            r#"{"text": string (a link or any text), "size"?: pt (default 4 cm), "color"?: "RRGGBB" (default black), "caption"?: bool (default true: the text in a centred line under the code), "logo"?: base64 PNG/JPG (a logo in the middle; the code is then made at level H), "logoSize"?: 0|1|2 (small, medium (default), large)}"#,
         ),
         CommandSpec::new("link.targets", "Link", "Insert › Links", link_targets).pure(),
         CommandSpec::new("insert.removeLink", "Remove Hyperlink", "Insert › Links", |s, _| super::format::apply(s, &|c| {
@@ -86,6 +86,9 @@ pub fn specs() -> Vec<CommandSpec> {
             sel_result(s)
         }),
         CommandSpec::new("insert.removeHeader", "Remove Header", "Insert › Header & Footer › Header", |s, _| {
+            if remove_first_hf(s, true)? {
+                return sel_result(s);
+            }
             s.doc.last_section.headers = Default::default();
             for path in s.doc.para_paths(StoryRef::Body) {
                 if s.doc.para(StoryRef::Body, &path).is_some_and(|p| p.section.is_some())
@@ -98,7 +101,9 @@ pub fn specs() -> Vec<CommandSpec> {
             sel_result(s)
         }),
         CommandSpec::new("insert.removeFooter", "Remove Footer", "Insert › Header & Footer › Footer", |s, _| {
-            s.doc.last_section.footers = Default::default();
+            if !remove_first_hf(s, false)? {
+                s.doc.last_section.footers = Default::default();
+            }
             sel_result(s)
         }),
         CommandSpec::new("insert.dateTime", "Date & Time", "Insert › Text", date_time).params(r#"{"format"?: "M/d/yyyy", "update"?: bool}"#),
@@ -472,7 +477,13 @@ fn qr_code(s: &mut Session, v: &Value) -> CmdResult {
     };
     let size = p::f32(v, "size").unwrap_or(krub_qr::cm_to_pt(4.0)).clamp(18.0, 600.0);
     let caption = p::bool(v, "caption").unwrap_or(true);
-    let png = krub_qr::png(&text, [ink.0, ink.1, ink.2], krub_qr::PNG_TARGET).map_err(|e| CmdError::Params(e.to_string()))?;
+    let logo = match p::str(v, "logo") {
+        Some(data) => Some(krub_qr::Logo::from_base64(data).map_err(|e| CmdError::Params(e.to_string()))?),
+        None => None,
+    };
+    let logo_size = p::f32(v, "logoSize").map_or(krub_qr::DEFAULT_LOGO_SIZE, |n| n.clamp(0.0, (krub_qr::LOGO_SIZES.len() - 1) as f32) as usize);
+    let png = krub_qr::png_with(&text, [ink.0, ink.1, ink.2], krub_qr::PNG_TARGET, logo.as_ref().map(|l| (l, logo_size)))
+        .map_err(|e| CmdError::Params(e.to_string()))?;
     // A caret inside a hyperlink (the right-click menu's case) puts the code after the link, not
     // in the middle of it.
     if s.sel.is_collapsed() {
@@ -689,6 +700,36 @@ fn edit_hf(s: &mut Session, v: &Value, header: bool) -> CmdResult {
     s.touch();
     s.sel = Selection::caret(s.doc.end_of(StoryRef::Part(id)));
     Ok(json!({"story": id}))
+}
+
+/// Remove the first-page variant while it is being edited, keeping the other page variants
+/// (upstream WordCraft 009a94b).
+fn remove_first_hf(s: &mut Session, header: bool) -> Result<bool, CmdError> {
+    let StoryRef::Part(story) = s.sel.focus.story else { return Ok(false) };
+    let page = s.page_hint;
+    let layout = s.layout();
+    let Some(page) = layout.pages.get(page) else { return Ok(false) };
+    let shown = if header { page.header_story } else { page.footer_story };
+    if page.hf_slot != wordcraft_layout::HfSlot::First || shown != Some(story) {
+        return Ok(false);
+    }
+    let index = page.section;
+    let sections = s.doc.sections();
+    let Some(&(end, _)) = sections.get(index) else { return Ok(false) };
+    let last = index + 1 == sections.len();
+    let inherits_first = sections[..index].iter().any(|(_, sec)| if header { sec.headers.first.is_some() } else { sec.footers.first.is_some() });
+    // An absent slot would show the previous section's first-page story again.
+    let replacement = if inherits_first {
+        let (kind, style) = if header { (PartKind::Header, "Header") } else { (PartKind::Footer, "Footer") };
+        Some(s.doc.try_add_part(kind, vec![para_block(Paragraph::new().styled(style))])?)
+    } else {
+        None
+    };
+    let section = if last { &mut s.doc.last_section } else { s.doc.section_mut(end) };
+    let set = if header { &mut section.headers } else { &mut section.footers };
+    set.first = replacement;
+    s.sel = s.hf_return.take().unwrap_or_else(|| Selection::caret(s.doc.start_of(StoryRef::Body)));
+    Ok(true)
 }
 
 /// The header (or footer) page `page` shows, if any; an error for a page that isn't there.
@@ -1486,6 +1527,78 @@ mod tests {
         assert_eq!(s.run("insert.editHeader", &json!({"page": 0})).unwrap()["story"].as_u64(), Some(first as u64));
         assert!(s.run("insert.editHeader", &json!({"page": 99})).is_err());
         assert!(s.run("insert.editHeader", &json!({"page": u64::MAX})).is_err());
+    }
+
+    #[test]
+    fn removing_a_first_page_header_or_footer_keeps_the_default() {
+        let mut s = two_pages();
+        s.run("layout.differentFirstPage", &json!({"value": true})).unwrap();
+        for (cmd, page, text) in [
+            ("insert.editHeader", 0, "Cover header"),
+            ("insert.editHeader", 1, "Default header"),
+            ("insert.editFooter", 0, "Cover footer"),
+            ("insert.editFooter", 1, "Default footer"),
+        ] {
+            s.run(cmd, &json!({"page": page})).unwrap();
+            s.run("text.insert", &json!({"text": text})).unwrap();
+            s.run("insert.closeHeader", &json!({})).unwrap();
+        }
+        let page_stories = |s: &mut Session| {
+            let pages = &s.layout().pages;
+            assert_eq!(pages.len(), 2);
+            [(pages[0].header_story, pages[0].footer_story), (pages[1].header_story, pages[1].footer_story)]
+        };
+        let [first, default] = page_stories(&mut s);
+        assert!(first.0.is_some() && first.1.is_some());
+        assert!(default.0.is_some() && default.1.is_some());
+        assert_ne!(first, default);
+
+        s.run("insert.editHeader", &json!({"page": 0})).unwrap();
+        s.run("insert.removeHeader", &json!({})).unwrap();
+        assert_eq!(page_stories(&mut s), [(None, first.1), default]);
+        assert_eq!(s.sel.focus.story, StoryRef::Body);
+        s.run("edit.undo", &json!({})).unwrap();
+        assert_eq!(page_stories(&mut s), [first, default]);
+        s.run("insert.closeHeader", &json!({})).unwrap();
+
+        s.run("insert.editFooter", &json!({"page": 0})).unwrap();
+        s.run("insert.removeFooter", &json!({})).unwrap();
+        assert_eq!(page_stories(&mut s), [(first.0, None), default]);
+        assert_eq!(s.sel.focus.story, StoryRef::Body);
+        s.run("edit.undo", &json!({})).unwrap();
+        assert_eq!(page_stories(&mut s), [first, default]);
+    }
+
+    #[test]
+    fn removing_an_inherited_first_page_header_keeps_the_previous_section() {
+        let mut s = two_pages();
+        s.run("layout.differentFirstPage", &json!({"value": true})).unwrap();
+        let first = s.run("insert.editHeader", &json!({"page": 0})).unwrap()["story"].as_u64().unwrap() as u32;
+        s.run("text.insert", &json!({"text": "Cover header"})).unwrap();
+        s.run("insert.closeHeader", &json!({})).unwrap();
+        s.run("layout.break", &json!({"kind": "nextPage"})).unwrap();
+        s.run("text.insert", &json!({"text": "Section two"})).unwrap();
+        s.run("layout.differentFirstPage", &json!({"value": true})).unwrap();
+        // Start with a linked first-page slot in the later section.
+        s.doc.last_section.headers.first = None;
+        s.touch();
+        let page = s.layout().pages.iter().position(|page| page.section == 1).unwrap();
+        assert_eq!(s.layout().pages[page].header_story, Some(first));
+        s.run("insert.editHeader", &json!({"page": page})).unwrap();
+        s.run("insert.removeHeader", &json!({})).unwrap();
+        let blank = s.doc.last_section.headers.first.unwrap();
+        assert_ne!(blank, first);
+        assert_eq!(s.layout().pages[0].header_story, Some(first));
+        assert_eq!(s.layout().pages[page].header_story, Some(blank));
+        assert!(s.doc.para(StoryRef::Part(blank), &Path(vec![0])).unwrap().text.is_empty());
+
+        let saved = wordcraft_docx::write(&s.doc).unwrap();
+        let mut reopened = Session::new(wordcraft_docx::read(&saved).unwrap());
+        let reopened_layout = reopened.layout();
+        let cover = reopened_layout.pages[0].header_story.unwrap();
+        let blank = reopened_layout.pages.iter().find(|page| page.section == 1).unwrap().header_story.unwrap();
+        assert_eq!(reopened.doc.para(StoryRef::Part(cover), &Path(vec![0])).unwrap().text.as_str(), "Cover header");
+        assert!(reopened.doc.para(StoryRef::Part(blank), &Path(vec![0])).unwrap().text.is_empty());
     }
 
     fn two_pages() -> Session {

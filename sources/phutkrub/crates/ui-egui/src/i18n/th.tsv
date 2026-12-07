@@ -429,6 +429,9 @@
 	Replace…	แทนที่…
 	Reply…	ตอบกลับ…
 	Rescan Installed Fonts	สแกนฟอนต์ที่ติดตั้งใหม่
+	Add Font…	เพิ่มฟอนต์…
+	Added {font}	เพิ่มฟอนต์ {font} แล้ว
+	Couldn't add {name}: it isn't a font file PhutKrub can read, or its fonts are already in the font list.	เพิ่ม {name} ไม่ได้ ไฟล์นี้ไม่ใช่ฟอนต์ที่พูดครับอ่านได้ หรือมีฟอนต์นี้ในรายการอยู่แล้ว
 	Pinned Fonts	ฟอนต์ที่ปักหมุด
 	All Fonts	ฟอนต์ทั้งหมด
 	Pin to Top	ปักหมุดไว้ด้านบน
@@ -1201,7 +1204,10 @@
 	Embed only the characters used in the presentation (best for reducing file size)	ฝังเฉพาะตัวอักษรที่ใช้ในงานนำเสนอ (ไฟล์เล็กที่สุด)
 	Embed all characters (best for editing by other people)	ฝังตัวอักษรทั้งหมด (เหมาะเมื่อผู้อื่นจะแก้ไขต่อ)
 	Fonts are embedded when the presentation is saved as a PowerPoint file. A font whose licence doesn't allow embedding is left out.	ฟอนต์จะถูกฝังเมื่อบันทึกงานนำเสนอเป็นไฟล์ PowerPoint ฟอนต์ที่สัญญาอนุญาตไม่ให้ฝังจะถูกข้ามไป
-	In the browser, only the fonts that come with DeckCraft and fonts embedded in an opened presentation can be embedded.	ในเบราว์เซอร์ ฝังได้เฉพาะฟอนต์ที่มากับ PhutKrub และฟอนต์ที่ฝังมากับงานนำเสนอที่เปิดอยู่
+	In the browser, only the fonts that come with DeckCraft and fonts embedded in an opened presentation can be embedded.	ในเบราว์เซอร์ ฝังได้เฉพาะฟอนต์ที่มากับพูดครับ และฟอนต์ที่ฝังมากับงานนำเสนอที่เปิดอยู่
+	In the browser, the fonts that come with DeckCraft, fonts you add with Add Font… (Home › Font list) and fonts embedded in an opened presentation can be embedded.	ในเบราว์เซอร์ ฝังได้ทั้งฟอนต์ที่มากับพูดครับ ฟอนต์ที่คุณเพิ่มด้วย เพิ่มฟอนต์… (ในรายการฟอนต์ของแท็บหน้าแรก) และฟอนต์ที่ฝังมากับงานนำเสนอที่เปิดอยู่
+	Remove the Fonts You Added	ลบฟอนต์ที่คุณเพิ่ม
+	The fonts you added are removed from this browser. They stay in the font list until the page is reloaded.	ลบฟอนต์ที่คุณเพิ่มออกจากเบราว์เซอร์นี้แล้ว ฟอนต์จะยังอยู่ในรายการจนกว่าจะโหลดหน้าใหม่
 	Swap Displays	สลับจอภาพ
 	Pane: {}	แผง: {}
 	Insert Shapes	แทรกรูปร่าง
@@ -1301,6 +1307,12 @@
 	QR Code	คิวอาร์โค้ด
 	Make QR Code	สร้างคิวอาร์โค้ด
 	Copied the QR code	คัดลอกคิวอาร์โค้ดแล้ว
+	Logo in the middle	โลโก้กลางคิวอาร์
+	Choose Picture…	เลือกรูป…
+	Logo size	ขนาดโลโก้
+	A PNG or JPG picture. It is kept small enough for the QR code to still scan	ใช้รูป PNG หรือ JPG โลโก้จะถูกย่อให้พอดี เพื่อให้คิวอาร์ยังสแกนได้
+	This picture can't be used as a logo: choose a PNG or JPG picture	ใช้รูปนี้เป็นโลโก้ไม่ได้ เลือกรูป PNG หรือ JPG
+	This picture is too large for a logo	รูปนี้ใหญ่เกินไปสำหรับโลโก้
 shapes	Lines	เส้น
 shapes	Rectangles	สี่เหลี่ยมผืนผ้า
 shapes	Basic Shapes	รูปร่างพื้นฐาน
@@ -1711,3 +1723,80 @@ shapes	Freeform: Scribble	รูปอิสระ: ลายเส้น
 	The theme's fonts	ฟอนต์ของธีม
 	Applies to new blank presentations. Open presentations and templates keep their own fonts.	ใช้กับงานนำเสนอเปล่าที่สร้างใหม่เท่านั้น งานนำเสนอที่เปิดอยู่และแม่แบบยังคงใช้ฟอนต์เดิมของตัวเอง
 	A computer without this font shows a similar one in its place.	เครื่องที่ไม่มีฟอนต์นี้จะแสดงด้วยฟอนต์ที่ใกล้เคียงแทน
+	Find and Replace	ค้นหาและแทนที่
+	Find what:	ค้นหา:
+	Replace with:	แทนที่ด้วย:
+	Match case	ตรงตามตัวพิมพ์ใหญ่-เล็ก
+	Find whole words only	เฉพาะทั้งคำ
+	Find Next	ค้นหาถัดไป
+	Replace All	แทนที่ทั้งหมด
+	Replaced {count} occurrence(s).	แทนที่แล้ว {count} แห่ง
+	PhutKrub can't find “{text}”.	พูดครับหา “{text}” ไม่พบ
+	Match {n} of {count} on slide {slide}.	คำที่ {n} จาก {count} ในสไลด์ {slide}
+	Match {n} of {count} on slide {slide} (notes).	คำที่ {n} จาก {count} ในบันทึกย่อของสไลด์ {slide}
+	Where to save files	ตำแหน่งที่บันทึกไฟล์
+	A file you have saved before opens the save window in its own folder, with its name. This choice is for new files.	ไฟล์ที่เคยบันทึกแล้ว หน้าต่างบันทึกจะเปิดที่โฟลเดอร์ของไฟล์นั้นพร้อมชื่อเดิมเสมอ ตัวเลือกนี้ใช้กับไฟล์ใหม่
+	New files: open the folder last used	ไฟล์ใหม่: เปิดที่โฟลเดอร์ที่ใช้ล่าสุด
+	New files: always open this folder	ไฟล์ใหม่: เปิดที่โฟลเดอร์นี้เสมอ
+	Choose a folder	เลือกโฟลเดอร์
+	Choose Folder…	เลือกโฟลเดอร์…
+	Folder for New Files	โฟลเดอร์สำหรับไฟล์ใหม่
+	Choose what this panel shows	เลือกว่าแผงนี้จะแสดงอะไร
+	Drawing	รูปวาด
+	Hide Side Panel	ซ่อนแผงด้านข้าง
+	Show Side Panel	แสดงแผงด้านข้าง
+	Lists	รายการ
+	More	เพิ่มเติม
+	Loose	ห่าง
+	Tight	ชิด
+	Very Loose	ห่างมาก
+	Very Tight	ชิดมาก
+	Rotate all text 90°	หมุนข้อความทั้งหมด 90°
+	Rotate all text 270°	หมุนข้อความทั้งหมด 270°
+	Selection Pane	บานหน้าต่างการเลือก
+	Stacked	เรียงซ้อน
+	This selection	สิ่งที่เลือกอยู่
+	Tools	เครื่องมือ
+	Shape Style	ลักษณะรูปร่าง
+	Transition Effects	เอฟเฟกต์การเปลี่ยนสไลด์
+	Animation Effects	เอฟเฟกต์ภาพเคลื่อนไหว
+	1 Column	1 คอลัมน์
+	{n} Columns	{n} คอลัมน์
+	A file you have saved before opens the save window in its own folder, with its name.	ไฟล์ที่เคยบันทึกแล้วจะเปิดหน้าต่างบันทึกในโฟลเดอร์ของมันเอง พร้อมชื่อไฟล์
+	Always this folder	โฟลเดอร์นี้เสมอ
+	Applies to new blank presentations. Open presentations and templates keep their own fonts. A computer without this font shows a similar one.	ใช้กับงานนำเสนอเปล่าที่สร้างใหม่เท่านั้น งานนำเสนอที่เปิดอยู่และแม่แบบยังใช้ฟอนต์เดิม เครื่องที่ไม่มีฟอนต์นี้จะแสดงฟอนต์ที่คล้ายกันแทน
+	Best for reducing file size. Off embeds all characters, best for editing by other people.	ช่วยให้ไฟล์เล็กลง หากปิดจะฝังทุกตัวอักษร เหมาะเมื่อคนอื่นจะแก้ไขต่อ
+	Center the ribbon tabs	จัดแท็บริบบิ้นไว้กลาง
+	Default font	ฟอนต์เริ่มต้น
+	Embed only the characters used in the presentation	ฝังเฉพาะตัวอักษรที่ใช้ในงานนำเสนอ
+	Fixes common typing mistakes, and replaces the words in your AutoCorrect list.	แก้คำที่พิมพ์ผิดบ่อย และแทนที่คำตามรายการแก้ไขอัตโนมัติของคุณ
+	Fonts that can't be embedded	ฟอนต์ที่ฝังไม่ได้
+	For sizes and positions in dialogs and on the ruler.	สำหรับขนาดและตำแหน่งในกล่องโต้ตอบและบนไม้บรรทัด
+	In the browser	ในเบราว์เซอร์
+	Interface fonts	ฟอนต์ของเมนู
+	Interface size	ขนาดเมนู
+	Interface theme	ธีมของโปรแกรม
+	Language and Region	ภาษาและภูมิภาค
+	Lines that show when a moved object lines up with the slide or with other objects.	เส้นที่ขึ้นเมื่อวัตถุที่ย้ายตรงแนวกับสไลด์หรือวัตถุอื่น
+	Load fonts	โหลดฟอนต์
+	Measurement units	หน่วยวัด
+	Mouse pointer	ตัวชี้เมาส์
+	New comments are recorded under this name.	ข้อคิดเห็นใหม่จะบันทึกไว้ในชื่อนี้
+	New presentations	งานนำเสนอใหม่
+	No folder chosen yet	ยังไม่ได้เลือกโฟลเดอร์
+	No settings match. Try another word.	ไม่พบการตั้งค่าที่ตรงกัน ลองคำอื่นดูครับ
+	Off	ปิด
+	Off: they start at the left, as in PowerPoint.	ปิด: แท็บเริ่มที่ด้านซ้าย เหมือนใน PowerPoint
+	On	เปิด
+	People who open the presentation see its text in the fonts you used, even without them installed.	คนที่เปิดงานนำเสนอจะเห็นฟอนต์เดียวกับที่คุณใช้ แม้ไม่ได้ติดตั้งฟอนต์นั้น
+	Region and units	ภูมิภาคและหน่วยวัด
+	Ribbon	ริบบิ้น
+	Saving	การบันทึก
+	Search results for “{query}”	ผลการค้นหา “{query}”
+	Search settings	ค้นหาการตั้งค่า
+	The folder last used	โฟลเดอร์ที่ใช้ล่าสุด
+	This presentation	เฉพาะงานนำเสนอนี้
+	User	ผู้ใช้
+	User name	ชื่อผู้ใช้
+	Where to save new files	ที่บันทึกไฟล์ใหม่
+	{name}: more settings	{name}: การตั้งค่าเพิ่มเติม

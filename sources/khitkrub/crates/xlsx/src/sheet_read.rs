@@ -896,8 +896,31 @@ fn read_ext(cx: &mut Ctx<'_>, e: &El, sheet: &mut Sheet, cf_kept_cells: &mut u64
                     }
                 }
                 "conditionalFormattings" => read_x14_cf(cx, c, sheet, cf_kept_cells),
+                "dropdowns" => read_dropdowns(c, sheet),
                 _ => {}
             }
+        }
+    }
+}
+
+/// KhitKrub's dropdown options, matched to the list rule with the same cells.
+fn read_dropdowns(e: &El, sheet: &mut Sheet) {
+    for d in e.kids("dropdown") {
+        let ranges = parse_sqref(d.attr("sqref"));
+        let Some(v) = sheet.validations.iter_mut().find(|v| v.kind == gridcraft_model::ValidationKind::List && v.ranges == ranges) else {
+            continue;
+        };
+        v.list.no_repeat = d.flag("noRepeat", false);
+        v.list.unique = d.flag("unique", false);
+        if let (Some(parent), Some(table)) = (d.attr("parent"), d.attr("table")) {
+            v.list.depends = Some(gridcraft_model::ListDepends {
+                parent: parent.to_string(),
+                table: table.to_string(),
+                match_col: d.attr_u32("matchCol").unwrap_or(0),
+                show_col: d.attr_u32("showCol").unwrap_or(1),
+                header: d.flag("header", false),
+                clear_on_change: d.flag("clearOnChange", true),
+            });
         }
     }
 }

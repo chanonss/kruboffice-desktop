@@ -154,16 +154,19 @@ pub fn sample_document() -> Document {
 }
 
 /// Every template id `file.new` knows, in the gallery's order.
-pub const TEMPLATE_IDS: [&str; 9] = ["blank", "sample", "letter", "resume", "report", "memo", "temple-cash", "temple-bank", "temple-balance"];
+pub const TEMPLATE_IDS: [&str; 10] =
+    ["blank", "sample", "letter", "resume", "report", "memo", "external-letter", "temple-cash", "temple-bank", "temple-balance"];
 
 /// The templates the owner made in KhianKrub, read from their `.docx`: the Thai official memo
-/// (บันทึกข้อความ, owner, 2026-11-28) with its Garuda emblem and guidance text in each part, and
+/// (บันทึกข้อความ, owner, 2026-11-28) with its Garuda emblem and guidance text in each part, the
+/// Thai external letter (หนังสือภายนอก, owner, 2026-11-30) laid out the same way, and
 /// the temple account forms (owner, 2026-11-21): form 1, the month's cash receipts and payments;
 /// form 2, the same for a bank account; form 3, the month-end balance report, with a sample
 /// temple's details to replace. None for another id, or if the file can't be read.
 pub fn docx_template(id: &str) -> Option<Document> {
     let bytes: &[u8] = match id {
         "memo" => include_bytes!("../templates/memo.docx"),
+        "external-letter" => include_bytes!("../templates/external-letter.docx"),
         "temple-cash" => include_bytes!("../templates/temple-cash.docx"),
         "temple-bank" => include_bytes!("../templates/temple-bank.docx"),
         "temple-balance" => include_bytes!("../templates/temple-balance.docx"),

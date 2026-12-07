@@ -52,7 +52,7 @@ fn an_overflowing_tab_shows_scroll_arrows_that_scroll() {
     h.run_steps(3);
     assert!(RibbonOverflow::get(&h.ctx).offset < scrolled);
     // A tab that fits shows no arrows.
-    let h = app_at(1440.0, "Automate");
+    let h = app_at(1440.0, "Review");
     assert!(!RibbonOverflow::get(&h.ctx).overflows());
     assert!(h.query_by_label("Scroll ribbon right").is_none());
 }
@@ -152,4 +152,31 @@ fn formulas_autosum_runs_sum_and_its_arrow_opens_the_menu() {
     h.run_steps(2);
     let last = h.state().session.journal.iter().rev().find(|(id, _)| id == "formulas.autoSum").map(|(_, p)| p.clone());
     assert_eq!(last.and_then(|p| p.get("function").and_then(|f| f.as_str().map(str::to_string))).as_deref(), Some("AVERAGE"));
+}
+
+/// Every control on a tab's line shares the line's middle (owner, 2026-12-06: some icons, labels,
+/// boxes and checkboxes sat a few pixels higher or lower than the buttons beside them).
+#[test]
+fn every_control_sits_on_the_lines_middle() {
+    use egui_kittest::kittest::NodeT as _;
+    for tab in TABS {
+        let h = app_at(2600.0, tab);
+        let o = RibbonOverflow::get(&h.ctx);
+        let line = o.visible_height;
+        assert!(line > 0.0, "{tab}: the card was laid out");
+        let mut middles: Vec<(f32, String)> = Vec::new();
+        for n in h.root().query_all(egui_kittest::kittest::by()) {
+            let Some(b) = n.accesskit_node().bounding_box() else { continue };
+            let (top, bottom) = (b.y0 as f32, b.y1 as f32);
+            // The command line, below the tabs and above the formula bar.
+            if top > 40.0 && bottom < 100.0 && bottom - top < 40.0 {
+                let label = n.accesskit_node().label().unwrap_or_default().to_string();
+                middles.push(((top + bottom) / 2.0, format!("{:?} {label}", n.accesskit_node().role())));
+            }
+        }
+        assert!(middles.len() > 3, "{tab}: found the line's controls");
+        let first = middles[0].0;
+        let off: Vec<_> = middles.iter().filter(|(m, _)| (m - first).abs() > 0.6).collect();
+        assert!(off.is_empty(), "{tab}: off the middle line {first}: {off:?}");
+    }
 }

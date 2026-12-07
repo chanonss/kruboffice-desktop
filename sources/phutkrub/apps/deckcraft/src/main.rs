@@ -28,6 +28,10 @@ mod pasteboard;
 #[cfg(target_os = "macos")]
 mod traffic_lights;
 
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
 use deckcraft_engine::Session;
 use deckcraft_ui_egui::{Services, SlideApp};
 
@@ -117,6 +121,13 @@ fn save_prefs(app: &SlideApp) {
     }
 }
 
+/// Remember `picked`'s folder for the next save dialog of a new presentation.
+fn remember_folder(last: &RefCell<Option<PathBuf>>, picked: &Path) {
+    if let Some(dir) = picked.parent().filter(|d| !d.as_os_str().is_empty()) {
+        *last.borrow_mut() = Some(dir.to_path_buf());
+    }
+}
+
 /// The desktop services. `native_wayland`: the window is a Wayland client (not Xwayland).
 fn services(native_wayland: bool) -> Services {
     // On native Wayland, egui-winit owns the clipboard through winit's data device, which carries
@@ -124,8 +135,16 @@ fn services(native_wayland: bool) -> Services {
     // Xwayland selection instead and skip egui's Wayland claim, so Ctrl+V would read something
     // else. There, text goes through egui and pictures arrive as `PasteImage` events.
     let pasteboard = !native_wayland;
+    // The folder of the presentation last opened or saved through a dialog, where a new
+    // presentation's Save As opens.
+    let last_folder: Rc<RefCell<Option<PathBuf>>> = Rc::default();
+    let (opened_in, saved_in) = (last_folder.clone(), last_folder);
     Services {
-        pick_open: Some(Box::new(|purpose: &str| {
+        pick_open: Some(Box::new(move |purpose: &str| {
+            if purpose == "folder" {
+                return rfd::FileDialog::new().pick_folder().map(|p| p.to_string_lossy().to_string());
+            }
+            let presentation = !matches!(purpose, "picture" | "audio" | "video" | "theme");
             let d = rfd::FileDialog::new();
             let d = match purpose {
                 "picture" => d.add_filter("Pictures", &["png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff"]),
@@ -142,9 +161,33 @@ fn services(native_wayland: bool) -> Services {
                     .add_filter("PowerPoint 97-2003", &["ppt", "pot", "pps"])
                     .add_filter("Outline", &["txt", "md"]),
             };
-            d.pick_file().map(|p| p.to_string_lossy().to_string())
+            let picked = d.pick_file();
+            if presentation && let Some(p) = &picked {
+                remember_folder(&opened_in, p);
+            }
+            picked.map(|p| p.to_string_lossy().to_string())
         })),
-        pick_save: Some(Box::new(|name: &str| rfd::FileDialog::new().set_file_name(name).save_file().map(|p| p.to_string_lossy().to_string()))),
+        pick_save: Some(Box::new(move |suggested: &str| {
+            // A saved presentation's own folder (the suggestion is a path in it), otherwise the
+            // folder last used, so the dialog doesn't open somewhere else.
+            let path = Path::new(suggested);
+            let name = path.file_name().map_or_else(|| suggested.to_string(), |n| n.to_string_lossy().into_owned());
+            let folder = path
+                .parent()
+                .filter(|d| !d.as_os_str().is_empty())
+                .map(Path::to_path_buf)
+                .or_else(|| saved_in.borrow().clone())
+                .filter(|d| d.is_dir());
+            let mut dialog = rfd::FileDialog::new().set_file_name(name);
+            if let Some(folder) = folder {
+                dialog = dialog.set_directory(folder);
+            }
+            let picked = dialog.save_file();
+            if let Some(p) = &picked {
+                remember_folder(&saved_in, p);
+            }
+            picked.map(|p| p.to_string_lossy().to_string())
+        })),
         read: Some(Box::new(|p: &str| std::fs::read(p).map_err(|e| e.to_string()))),
         write: Some(Box::new(|p: &str, b: &[u8]| std::fs::write(p, b).map_err(|e| e.to_string()))),
         clipboard_image: pasteboard.then(|| Box::new(pasteboard::image_png) as Box<dyn FnMut() -> Option<Vec<u8>>>),
@@ -333,6 +376,7 @@ fn main() -> eframe::Result {
         Box::new(move |cc| {
             deckcraft_ui_egui::install_ime_pass_hooks(&cc.egui_ctx);
             let mut app = SlideApp::new(Session::new(), services(native_wayland));
+            app.open_default_pane();
             // Presenter View asks winit how many displays there are when a show starts.
             #[cfg(all(unix, not(target_os = "macos")))]
             if let Some(window) = cc.winit_window().cloned() {

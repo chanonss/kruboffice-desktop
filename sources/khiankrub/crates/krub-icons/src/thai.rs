@@ -33,6 +33,29 @@ pub(crate) fn paint_arabic_digits(p: &Painter, rect: Rect, ink: Color32, flat: b
     p.line_segment([point(c + arm, c - arm), point(c - arm, c + arm)], stroke);
 }
 
+/// Type Thai Digits (typed 0–9 go in as ๐–๙): the Thai Digits square, smaller, at the top left,
+/// with a small keyboard over its lower right.
+pub(crate) fn paint_type_digits(p: &Painter, rect: Rect, ink: Color32, flat: bool) {
+    let size = rect.width().min(rect.height());
+    if !size.is_finite() || size <= 0.5 || !rect.center().is_finite() {
+        return;
+    }
+    let scale = size / 24.0;
+    let origin = rect.center() - vec2(size * 0.5, size * 0.5);
+    let point = |x: f32, y: f32| origin + vec2(x, y) * scale;
+    // The square lands on 2.2–15.1 of the 24-unit grid.
+    paint_framed(p, Rect::from_min_size(origin, vec2(size * 0.72, size * 0.72)), ink, flat, DIGIT_BANDS, DIGIT_CONTOURS);
+    let board = Rect::from_min_max(point(8.5, 15.8), point(22.8, 22.6));
+    let fill = if flat { Color32::TRANSPARENT } else { crate::gold(ink, crate::GoldRole::Surface, 1.0) };
+    p.rect_filled(board, 1.1 * scale, fill);
+    p.rect_stroke(board, 1.1 * scale, Stroke::new((1.3 * scale).max(0.85), ink), StrokeKind::Middle);
+    let key = vec2(1.9, 1.5) * scale;
+    for x in [10.6, 13.9, 17.2, 20.5] {
+        p.rect_filled(Rect::from_center_size(point(x, 17.9), key), 0.0, ink);
+    }
+    p.rect_filled(Rect::from_min_max(point(11.6, 19.9), point(19.7, 21.0)), 0.0, ink);
+}
+
 /// A square with a Thai letter or digit: its filled bands (see [`GLYPH_BANDS`]) and contours.
 fn paint_framed(p: &Painter, rect: Rect, ink: Color32, flat: bool, bands: &[(f32, f32, f32, f32, f32, f32)], contours: &[&[(f32, f32)]]) {
     let size = rect.width().min(rect.height());

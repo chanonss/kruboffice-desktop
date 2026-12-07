@@ -74,8 +74,8 @@ fn escape_leaves_file_fields_before_closing_the_view() {
         ("info", "Company"),
         ("info", "Keywords"),
         ("info", "Description"),
-        ("options", "Maximum Iterations:"),
-        ("options", "Maximum Change:"),
+        ("options", "Maximum Iterations"),
+        ("options", "Maximum Change"),
         ("print", "Copies"),
     ] {
         let services = Services {
@@ -275,6 +275,31 @@ fn thai_and_english_export_to_pdf_without_the_chinese_font() {
         assert!(has(b"/FontFile2"));
         assert!(has(b"<0E2A>"));
     }
+}
+
+/// Regression (user report, 2026-12-05): a cell set in Tahoma exported to PDF in Sarabun. Only TH
+/// Sarabun New and Sarabun were registered with the PDF writer, so text in any other font went to
+/// the Thai fallback (Sarabun) and Helvetica. Export now embeds the installed font the cell uses.
+/// Uses DejaVu Sans, which this test machine has (skipped where it is not installed).
+#[test]
+fn a_cell_in_an_installed_font_exports_to_pdf_in_that_font() {
+    let family = "DejaVu Sans";
+    if !gridcraft_ui_egui::fonts::catalog().iter().any(|f| f.family == family && f.index == 0 && !f.italic) {
+        return;
+    }
+    let files = Arc::new(Mutex::new(Vec::<(String, Vec<u8>)>::new()));
+    let capture = files.clone();
+    let mut h = harness(Services {
+        download: Some(Box::new(move |name, bytes| capture.lock().unwrap().push((name.to_string(), bytes.to_vec())))),
+        ..Default::default()
+    });
+    h.state_mut().run("cell.set", serde_json::json!({"cell": "A1", "input": "Hello"})).unwrap();
+    h.state_mut().run("home.fontName", serde_json::json!({"range": "A1", "name": family})).unwrap();
+    h.state_mut().run("file.exportPdf", serde_json::json!({})).unwrap();
+    let got = files.lock().unwrap();
+    let pdf = &got[0].1;
+    let has = |needle: &[u8]| pdf.windows(needle.len()).any(|w| w == needle);
+    assert!(has(b"/BaseFont /DejaVuSans "), "the cell's own font is embedded");
 }
 
 #[test]
@@ -572,7 +597,7 @@ fn options_sets_maximum_iterations_and_change_only_while_iteration_is_on() {
     };
 
     // Iteration is off: the two fields show the defaults, greyed out.
-    let (iterations, change) = (field(&h, "Maximum Iterations:"), field(&h, "Maximum Change:"));
+    let (iterations, change) = (field(&h, "Maximum Iterations"), field(&h, "Maximum Change"));
     assert!(disabled(&h, iterations) && disabled(&h, change), "the fields are disabled while iteration is off");
     assert_eq!(h.get_all_by_role(Role::TextInput).find(|n| n.rect() == iterations).unwrap().value().as_deref(), Some("100"));
     assert_eq!(h.get_all_by_role(Role::TextInput).find(|n| n.rect() == change).unwrap().value().as_deref(), Some("0.001"));
@@ -580,7 +605,7 @@ fn options_sets_maximum_iterations_and_change_only_while_iteration_is_on() {
     h.get_by_role_and_label(Role::CheckBox, "Enable iterative calculation").click();
     h.run_steps(3);
     assert!(calc(&h).iterative);
-    let (iterations, change) = (field(&h, "Maximum Iterations:"), field(&h, "Maximum Change:"));
+    let (iterations, change) = (field(&h, "Maximum Iterations"), field(&h, "Maximum Change"));
     assert!(!disabled(&h, iterations) && !disabled(&h, change));
 
     retype(&mut h, iterations, "500");
@@ -611,11 +636,11 @@ fn options_sets_maximum_iterations_and_change_only_while_iteration_is_on() {
     h.state_mut().run("edit.undo", serde_json::json!({})).unwrap();
     h.run_steps(3);
     assert_eq!(calc(&h).max_change, 0.01);
-    let change = field(&h, "Maximum Change:");
+    let change = field(&h, "Maximum Change");
     assert_eq!(h.get_all_by_role(Role::TextInput).find(|n| n.rect() == change).unwrap().value().as_deref(), Some("0.01"));
 
     // A value typed but not confirmed with Enter is dropped when the checkbox switches iteration off.
-    let iterations = field(&h, "Maximum Iterations:");
+    let iterations = field(&h, "Maximum Iterations");
     h.input_mut().events.push(egui::Event::PointerMoved(iterations.center()));
     h.run_steps(1);
     h.get_all_by_role(Role::TextInput).find(|n| n.rect() == iterations).unwrap().click();
@@ -635,7 +660,7 @@ fn options_sets_maximum_iterations_and_change_only_while_iteration_is_on() {
     h.state_mut().run("app.language.set", serde_json::json!({"language": Language::Es.code()})).unwrap();
     h.state_mut().run("file.options", serde_json::json!({})).unwrap();
     h.run_steps(3);
-    let change = field(&h, "Cambio máximo:");
+    let change = field(&h, "Cambio máximo");
     retype(&mut h, change, "0,02");
     assert_eq!(calc(&h).max_change, 0.02);
     retype(&mut h, change, "0.5");
@@ -746,4 +771,63 @@ fn control_requests_route_to_a_window_and_list_windows() {
     assert_eq!(rows[1]["active"].as_bool(), Some(true));
     let r = call(&mut h, "engine.execute", serde_json::json!({"command": "cell.get", "params": {"cell": "A1"}, "window": 999}));
     assert_eq!(r["ok"], false, "{r}");
+}
+
+/// A user's report on macOS: Save As started in some other folder and they had to find the
+/// workbook's folder again every time. Once the workbook has a file, the picker is offered a path
+/// in its folder (the desktop host opens the dialog there); a new workbook gets a bare name.
+#[test]
+fn save_as_offers_the_workbooks_own_folder() {
+    let dir = std::env::temp_dir().join(format!("gridcraft-save-folder-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let asked = Arc::new(Mutex::new(Vec::<String>::new()));
+    let capture = asked.clone();
+    let mut h = harness(Services {
+        pick_save: Some(Box::new(move |suggested| {
+            capture.lock().unwrap().push(suggested.to_string());
+            None
+        })),
+        ..Default::default()
+    });
+    h.state_mut().open_dialog("saveAs", serde_json::json!({}));
+    let book = dir.join("Budget.xlsx");
+    h.state_mut().run("file.save", serde_json::json!({"path": book.to_string_lossy()})).unwrap();
+    h.state_mut().open_dialog("saveAs", serde_json::json!({}));
+    let asked = asked.lock().unwrap().clone();
+    assert!(!asked[0].contains(std::path::MAIN_SEPARATOR), "a new workbook: a bare name ({})", asked[0]);
+    assert_eq!(asked[1], book.to_string_lossy(), "a saved workbook: its own path");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// SAVEDIR.2: the folder chosen in File ▸ Options ▸ Save is where a new workbook's Save As opens;
+/// a saved workbook still opens in its own folder; `auto` forgets the choice.
+#[test]
+fn a_chosen_save_folder_is_offered_for_new_workbooks() {
+    let dir = std::env::temp_dir().join(format!("gridcraft-chosen-folder-{}", std::process::id()));
+    let (chosen, other) = (dir.join("chosen"), dir.join("other"));
+    std::fs::create_dir_all(&chosen).unwrap();
+    std::fs::create_dir_all(&other).unwrap();
+    let asked = Arc::new(Mutex::new(Vec::<String>::new()));
+    let capture = asked.clone();
+    let mut h = harness(Services {
+        pick_save: Some(Box::new(move |suggested| {
+            capture.lock().unwrap().push(suggested.to_string());
+            None
+        })),
+        ..Default::default()
+    });
+    assert!(h.state_mut().run("options.saveFolder", serde_json::json!({"folder": "relative/folder"})).is_err());
+    assert!(h.state_mut().run("options.saveFolder", serde_json::json!({"folder": dir.join("missing").to_string_lossy()})).is_err());
+    h.state_mut().run("options.saveFolder", serde_json::json!({"folder": chosen.to_string_lossy()})).unwrap();
+    assert_eq!(h.state().ui.save_folder.as_deref(), Some(chosen.to_string_lossy().as_ref()));
+    h.state_mut().open_dialog("saveAs", serde_json::json!({}));
+    let book = other.join("Budget.xlsx");
+    h.state_mut().run("file.save", serde_json::json!({"path": book.to_string_lossy()})).unwrap();
+    h.state_mut().open_dialog("saveAs", serde_json::json!({}));
+    h.state_mut().run("options.saveFolder", serde_json::json!({"folder": "auto"})).unwrap();
+    assert_eq!(h.state().ui.save_folder, None);
+    let asked = asked.lock().unwrap().clone();
+    assert!(asked[0].starts_with(&*chosen.to_string_lossy()), "a new workbook: the chosen folder ({})", asked[0]);
+    assert_eq!(asked[1], book.to_string_lossy(), "a saved workbook: its own folder");
+    let _ = std::fs::remove_dir_all(&dir);
 }

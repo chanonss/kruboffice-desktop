@@ -137,6 +137,7 @@ pub enum Icon {
     Duplicates,
     TextColumns,
     Validation,
+    Dropdown,
     Group,
     Ungroup,
     Subtotal,
@@ -714,6 +715,12 @@ fn paint_with(p: &Painter, rect: Rect, icon: Icon, c: Color32, pal: &Palette, fl
             g.rect(2.0, 3.0, 12.0, 10.0, None, Some(c));
             g.line(&[(4.0, 8.0), (6.5, 10.5), (11.5, 5.5)], green, 1.4);
         }
+        Icon::Dropdown => {
+            g.rect(1.5, 2.5, 13.0, 4.5, None, Some(c));
+            g.line(&[(10.0, 4.0), (11.25, 5.25), (12.5, 4.0)], c, 1.1);
+            g.line(&[(3.0, 9.5), (11.0, 9.5)], c, 1.1);
+            g.line(&[(3.0, 12.5), (8.5, 12.5)], c, 1.1);
+        }
         Icon::Group | Icon::Ungroup | Icon::Subtotal => {
             g.stroke(&[(3.0, 3.0), (3.0, 13.0), (6.0, 13.0)], c);
             for y in [4.0, 7.0, 10.0] {
@@ -1126,6 +1133,7 @@ impl Icon {
         Self::Duplicates,
         Self::TextColumns,
         Self::Validation,
+        Self::Dropdown,
         Self::Group,
         Self::Ungroup,
         Self::Subtotal,
@@ -1280,6 +1288,7 @@ impl Icon {
             Self::Duplicates => "duplicates",
             Self::TextColumns => "text-columns",
             Self::Validation => "validation",
+            Self::Dropdown => "dropdown",
             Self::Group => "group",
             Self::Ungroup => "ungroup",
             Self::Subtotal => "subtotal",

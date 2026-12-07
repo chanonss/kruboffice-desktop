@@ -499,7 +499,7 @@ mod tests {
 
     #[test]
     fn kept_icons_stay_krub_office_drawings() {
-        for name in ["thai-distribution", "thaiDistribute", "thaiDigits", "fn-book-clock", "fn-book-theta"] {
+        for name in ["thai-distribution", "thaiDistribute", "thaiDigits", "typeThaiDigits", "fn-book-clock", "fn-book-theta"] {
             assert!(tabler_name(name).is_none(), "{name}");
         }
     }

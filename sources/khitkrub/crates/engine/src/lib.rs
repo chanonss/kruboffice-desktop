@@ -435,6 +435,11 @@ pub struct Prefs {
     pub user_name: String,
     pub default_font: String,
     pub default_font_size: f32,
+    /// Whether `default_font`/`default_font_size` were chosen (Options or `options.defaultFont`)
+    /// since 2026-12-06. Before then every saved preferences file held the built-in Sarabun
+    /// 11 pt, which is read as today's built-in default instead. Missing in older files: false.
+    #[serde(default = "no")]
+    pub default_font_chosen: bool,
     pub sheets_in_new_workbook: usize,
     pub r1c1: bool,
     /// Words added with Add to Dictionary.
@@ -449,6 +454,10 @@ pub struct Prefs {
     pub recent_functions: Vec<String>,
 }
 
+fn no() -> bool {
+    false
+}
+
 /// The longest font name a default font may have (the limit a spreadsheet file holds).
 pub const MAX_DEFAULT_FONT_CHARS: usize = 255;
 
@@ -458,23 +467,31 @@ impl Prefs {
     /// from a file or the browser, so a blank, overlong or control-character name is not used.
     pub fn new_workbook_font(&self) -> (String, f32) {
         let name = default_font_name(&self.default_font).unwrap_or(gridcraft_model::DEFAULT_FONT).to_string();
-        let size = default_font_size(f64::from(self.default_font_size)).unwrap_or(gridcraft_model::DEFAULT_FONT_SIZE);
+        let size = default_font_size(f64::from(self.default_font_size)).unwrap_or(gridcraft_model::NEW_WORKBOOK_FONT_SIZE);
+        // Sarabun 11 pt was the built-in default until 2026-12-06 and is in every saved
+        // preferences file: unless chosen since, it means the built-in default, now TH Sarabun
+        // New 16 pt.
+        if !self.default_font_chosen && name == "Sarabun" && size == gridcraft_model::DEFAULT_FONT_SIZE {
+            return (gridcraft_model::DEFAULT_FONT.to_string(), gridcraft_model::NEW_WORKBOOK_FONT_SIZE);
+        }
         (name, size)
     }
 
     /// Starts `wb` in the default font: the theme's body and heading fonts and the Normal style,
-    /// so cells, new styles and the saved file's Normal font all follow it.
+    /// so cells, new styles and the saved file's Normal font all follow it; its sheets' rows fit
+    /// that size.
     pub fn apply_default_font(&self, wb: &mut Workbook) {
         let (name, size) = self.new_workbook_font();
-        if name == gridcraft_model::DEFAULT_FONT && size == gridcraft_model::DEFAULT_FONT_SIZE {
-            return;
-        }
         wb.theme.major_font = name.clone();
         wb.theme.minor_font = name.clone();
         let mut normal = gridcraft_model::Style::default();
         normal.font.name = name;
         normal.font.size = size;
         wb.styles = gridcraft_model::StyleTable::with_default(normal);
+        let height = gridcraft_model::row_height_for_font_size(size);
+        for sh in &mut wb.sheets {
+            Arc::make_mut(sh).default_row_height = height;
+        }
     }
 }
 
@@ -515,7 +532,8 @@ impl Default for Prefs {
             autocomplete: true,
             user_name: "GridCraft User".into(),
             default_font: gridcraft_model::DEFAULT_FONT.into(),
-            default_font_size: gridcraft_model::DEFAULT_FONT_SIZE,
+            default_font_size: gridcraft_model::NEW_WORKBOOK_FONT_SIZE,
+            default_font_chosen: true,
             sheets_in_new_workbook: 1,
             r1c1: false,
             user_dictionary: vec![],
@@ -705,11 +723,11 @@ impl Session {
         let n = (1..).find(|n| !self.docs.iter().any(|d| d.title == format!("Book{n}") && d.path.is_none())).unwrap_or(1);
         let mut wb = Workbook::new();
         wb.props.author = self.prefs.user_name.clone();
-        self.prefs.apply_default_font(&mut wb);
         for _ in 1..self.prefs.sheets_in_new_workbook.clamp(1, 255) {
             let name = wb.next_sheet_name();
             wb.sheets.push(Arc::new(gridcraft_model::Sheet::new(name)));
         }
+        self.prefs.apply_default_font(&mut wb);
         self.add_document(DocState::new(wb, None, format!("Book{n}"), Trust::Local))
     }
 

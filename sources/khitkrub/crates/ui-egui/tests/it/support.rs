@@ -15,6 +15,15 @@ pub fn blank_session() -> Session {
     session
 }
 
+/// Pins `session`'s new workbooks to Sarabun 11 pt on 20 px rows, the font tests of cell and
+/// editor geometry were measured with (new workbooks start in TH Sarabun New 16 pt since
+/// 2026-12-06, which the test fonts can't draw at its real size).
+pub fn base_font(session: &mut Session) {
+    session.prefs.default_font = "Sarabun".into();
+    session.prefs.default_font_size = 11.0;
+    session.prefs.default_font_chosen = true;
+}
+
 /// The suite's usual 1200×800 harness around `session`, warmed for `steps` frames.
 pub fn harness(session: Session, steps: usize) -> Harness {
     harness_with(builder().with_size(egui::vec2(1200.0, 800.0)), app(session), steps)

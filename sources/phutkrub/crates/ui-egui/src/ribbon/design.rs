@@ -13,7 +13,33 @@ pub(super) fn design(app: &mut SlideApp, ui: &mut Ui) {
     group(ui, |ui| {
         let sel = themes.iter().position(|th| th.name == cur);
         let names: Vec<String> = themes.iter().map(|t| t.name.clone()).collect();
-        if let Some(i) = widgets::gallery(
+        // The one-line ribbon (owner, 2026-12-06): the themes open from one button, as KhianKrub's.
+        if crate::ribbon_layout::on_line(ui) {
+            let (m, a) = widgets::small_button_named(ui, Icon::Themes, tl!("Themes"), tl!("Themes"), true, false, true);
+            if let Some(a) = a {
+                widgets::split_popup(&m, &a).width(540.0).show(|ui| {
+                    ui.set_max_width(540.0);
+                    ui.horizontal_wrapped(|ui| {
+                        if let Some(i) = widgets::gallery(
+                            ui,
+                            themes.len(),
+                            vec2(84.0, 56.0),
+                            sel,
+                            |p, r, i| {
+                                if let Some(th) = themes.get(i) {
+                                    paint_theme_tile(p, r, th);
+                                }
+                            },
+                            |i| names.get(i).cloned().unwrap_or_default(),
+                        ) && let Some(n) = names.get(i)
+                        {
+                            run(app, "design.theme", json!({"name": n}));
+                            ui.close();
+                        }
+                    });
+                });
+            }
+        } else if let Some(i) = widgets::gallery(
             ui,
             themes.len(),
             vec2(84.0, 56.0),

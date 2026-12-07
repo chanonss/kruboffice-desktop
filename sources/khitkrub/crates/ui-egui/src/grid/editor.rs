@@ -125,7 +125,18 @@ pub(super) fn list_picker(app: &mut SheetApp, ui: &mut egui::Ui, geo: &Geo, was_
         app.grid.list_picker = None;
         return;
     };
-    let items = gridcraft_engine::cmd::data::list_items(&wb, si, c, &dv);
+    let info = gridcraft_engine::cmd::data::list_info(&wb, si, c, &dv);
+    let items = info.items;
+    // A "no repeat" list says how many entries are left (DROP.2); an empty dependent list says
+    // why it is empty (DROP.3).
+    let lang = crate::i18n::current(ui.ctx());
+    let note = if dv.list.no_repeat {
+        Some(lang.tr("{left} left of {total}").replace("{left}", &items.len().to_string()).replace("{total}", &info.total.to_string()))
+    } else if items.is_empty() && dv.list.depends.is_some() {
+        Some(lang.tr("Choose the cell it follows first").to_string())
+    } else {
+        None
+    };
     let r = geo.cell_rect(sh, c);
     // Fit the popup to its rows (up to LIST_PICKER_MAX_ROWS); without a minimum the scroll area collapses to its 64 px default.
     let height = list_picker_height(items.len(), LIST_PICKER_ROW_H, ui.spacing().item_spacing.y);
@@ -142,6 +153,9 @@ pub(super) fn list_picker(app: &mut SheetApp, ui: &mut egui::Ui, geo: &Geo, was_
     let response = egui::Area::new(egui::Id::unique("dv_list")).fixed_pos(at).pivot(pivot).order(egui::Order::Foreground).show(ui.ctx(), |ui| {
         egui::Frame::popup(ui.style()).inner_margin(2.0).show(ui, |ui| {
             ui.set_min_width(r.width().max(100.0));
+            if let Some(note) = &note {
+                ui.label(egui::RichText::new(note).small().color(crate::theme::Tokens::get(ui.ctx()).text_dim));
+            }
             egui::ScrollArea::vertical().max_height(height).min_scrolled_height(height).show(ui, |ui| {
                 for it in &items {
                     if ui

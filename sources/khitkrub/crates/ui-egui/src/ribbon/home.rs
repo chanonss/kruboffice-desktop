@@ -1,8 +1,7 @@
 use super::controls::{
-    ComboResult, act, active_style, anchor_keytip, control_keytip, editable_combo, icon_menu_items, invoke, keytip, list_combo, menu_items,
-    popup_command, sep, theme_colors,
+    ComboResult, act, active_style, control_keytip, editable_combo, icon_menu_items, invoke, keytip, list_combo, menu_items, popup_command, sep,
+    theme_colors,
 };
-use super::galleries::{cell_style_gallery, table_gallery};
 use super::{
     HAlign, Icon, Key, Modifiers, Rect, SheetApp, Style, Tokens, Ui, VAlign, big_button, big_split_button, color_palette, icon_button, json,
     keytip_table, small_button, small_split_button, split_button, theme, toggle_button, vec2,
@@ -227,46 +226,8 @@ pub(super) fn home(app: &mut SheetApp, ui: &mut Ui) {
         });
     });
     sep(ui);
-    // Alignment
+    // Alignment (vertical alignment, orientation and indent: Format Cells pane)
     crate::ribbon_layout::column(ui, |ui| {
-        ui.horizontal(|ui| {
-            for (icon, v, id, tip) in [
-                (Icon::AlignTop, VAlign::Top, "home.alignTop", "Top Align"),
-                (Icon::AlignMiddle, VAlign::Center, "home.alignMiddle", "Middle Align"),
-                (Icon::AlignBottom, VAlign::Bottom, "home.alignBottom", "Bottom Align"),
-            ] {
-                let __k = toggle_button(ui, icon, st.align.v == v, tip);
-                control_keytip(app, ui, &__k, id);
-                if __k.clicked() {
-                    act(app, id, json!({}));
-                }
-            }
-            let o = small_button(ui, Icon::Orientation, "", "Orientation", true);
-            control_keytip(app, ui, &o, "home.orientation");
-            let forced_o = invoke(app, "home.orientation");
-            egui::Popup::menu(&o).open_memory(popup_command(forced_o, o.clicked())).show(|ui| {
-                icon_menu_items(
-                    app,
-                    ui,
-                    &[
-                        (Icon::Orientation, "Angle Counterclockwise", "home.orientation", json!({"angle": "counterclockwise"})),
-                        (Icon::Orientation, "Angle Clockwise", "home.orientation", json!({"angle": "clockwise"})),
-                        (Icon::Orientation, "Vertical Text", "home.orientation", json!({"angle": "vertical"})),
-                        (Icon::Orientation, "Rotate Text Up", "home.orientation", json!({"angle": "up"})),
-                        (Icon::Orientation, "Rotate Text Down", "home.orientation", json!({"angle": "down"})),
-                        (Icon::Orientation, "Horizontal", "home.orientation", json!({"angle": 0})),
-                        (Icon::Paste, "-", "", json!(null)),
-                        (Icon::Format, "Format Cell Alignment…", "dialog:formatCells", json!({"tab": "Alignment"})),
-                    ],
-                );
-            });
-            let wrap = toggle_button(ui, Icon::Wrap, st.align.wrap, "Wrap Text");
-            control_keytip(app, ui, &wrap, "home.wrapText");
-            if wrap.clicked() {
-                act(app, "home.wrapText", json!({}));
-            }
-        });
-        ui.add_space(ROW_GAP);
         ui.horizontal(|ui| {
             for (icon, h, id, tip) in [
                 (Icon::AlignLeft, HAlign::Left, "home.alignLeft", "Align Left"),
@@ -281,15 +242,10 @@ pub(super) fn home(app: &mut SheetApp, ui: &mut Ui) {
                     act(app, id, json!({}));
                 }
             }
-            let __k = ribbon_icon_button(ui, Icon::IndentDec, t.text, "Decrease Indent");
-            control_keytip(app, ui, &__k, "home.decreaseIndent");
-            if __k.clicked() {
-                act(app, "home.decreaseIndent", json!({}));
-            }
-            let __k = ribbon_icon_button(ui, Icon::IndentInc, t.text, "Increase Indent");
-            control_keytip(app, ui, &__k, "home.increaseIndent");
-            if __k.clicked() {
-                act(app, "home.increaseIndent", json!({}));
+            let wrap = toggle_button(ui, Icon::Wrap, st.align.wrap, "Wrap Text");
+            control_keytip(app, ui, &wrap, "home.wrapText");
+            if wrap.clicked() {
+                act(app, "home.wrapText", json!({}));
             }
             let (m, ma) = small_split_button(ui, Icon::Merge, "Merge & Center", "Merge & Center");
             control_keytip(app, ui, &ma, "home.mergeCenter");
@@ -347,121 +303,6 @@ pub(super) fn home(app: &mut SheetApp, ui: &mut Ui) {
             if __k.clicked() {
                 act(app, "home.decreaseDecimal", json!({}));
             }
-        });
-    });
-    sep(ui);
-    // Styles
-    let cf = big_button(ui, Icon::CondFormat, "Conditional\nFormatting", "Conditional Formatting", true);
-    anchor_keytip(app, ui, &cf, &["home.conditionalFormat", "home.manageRules", "home.clearRules"]);
-    egui::Popup::menu(&cf).show(|ui| cf_menu(app, ui));
-    let ft = big_button(ui, Icon::FormatTable, "Format\nas Table", "Format as Table", true);
-    anchor_keytip(app, ui, &ft, &["table.style"]);
-    egui::Popup::menu(&ft).show(|ui| table_gallery(app, ui, "home.formatAsTable"));
-    let cs = big_button(ui, Icon::CellStyles, "Cell\nStyles", "Cell Styles", true);
-    anchor_keytip(app, ui, &cs, &["home.newCellStyle"]);
-    egui::Popup::menu(&cs).show(|ui| cell_style_gallery(app, ui));
-    sep(ui);
-    // Cells
-    crate::ribbon_layout::column(ui, |ui| {
-        ui.horizontal(|ui| {
-            let ins = small_button(ui, Icon::Insert, "Insert", "Insert", true);
-            for sequence in keytip_table::group_extension(
-                app.keytips.prefix().unwrap_or_default(),
-                &["dialog:insertCells", "home.insertRows", "home.insertColumns", "home.insertSheet"],
-            ) {
-                keytip(app, ui, sequence, ins.rect.center_bottom());
-            }
-            egui::Popup::menu(&ins).show(|ui| {
-                icon_menu_items(
-                    app,
-                    ui,
-                    &[
-                        (Icon::Insert, "Insert Cells…", "dialog:insertCells", json!({})),
-                        (Icon::Insert, "Insert Sheet Rows", "home.insertRows", json!({})),
-                        (Icon::Insert, "Insert Sheet Columns", "home.insertColumns", json!({})),
-                        (Icon::Insert, "Insert Sheet", "home.insertSheet", json!({})),
-                    ],
-                );
-            });
-            let del = small_button(ui, Icon::Delete, "Delete", "Delete", true);
-            for sequence in keytip_table::group_extension(
-                app.keytips.prefix().unwrap_or_default(),
-                &["dialog:deleteCells", "home.deleteRows", "home.deleteColumns", "home.deleteSheet"],
-            ) {
-                keytip(app, ui, sequence, del.rect.center_bottom());
-            }
-            egui::Popup::menu(&del).show(|ui| {
-                icon_menu_items(
-                    app,
-                    ui,
-                    &[
-                        (Icon::Delete, "Delete Cells…", "dialog:deleteCells", json!({})),
-                        (Icon::Delete, "Delete Sheet Rows", "home.deleteRows", json!({})),
-                        (Icon::Delete, "Delete Sheet Columns", "home.deleteColumns", json!({})),
-                        (Icon::Delete, "Delete Sheet", "home.deleteSheet", json!({})),
-                    ],
-                );
-            });
-        });
-        ui.add_space((crate::ribbon_layout::ROW_GAP - ui.spacing().item_spacing.y).max(0.0));
-        ui.horizontal(|ui| {
-            let fmt = small_button(ui, Icon::Format, "Format", "Format", true);
-            for sequence in keytip_table::group_extension(
-                app.keytips.prefix().unwrap_or_default(),
-                &[
-                    "dialog:rowHeight",
-                    "home.autofitRowHeight",
-                    "dialog:columnWidth",
-                    "home.autofitColumnWidth",
-                    "dialog:defaultWidth",
-                    "home.hideRows",
-                    "home.hideColumns",
-                    "home.unhideRows",
-                    "home.unhideColumns",
-                    "sheet.hide",
-                    "sheet.unhide",
-                    "dialog:renameSheet",
-                    "dialog:moveSheet",
-                    "dialog:protectSheet",
-                    "home.lockCell",
-                    "dialog:formatCells",
-                ],
-            ) {
-                keytip(app, ui, sequence, fmt.rect.center_bottom());
-            }
-            let format_keys = matches!(app.keytips.prefix(), Some("HO" | "OC"));
-            let mut format_popup = egui::Popup::menu(&fmt);
-            if format_keys {
-                format_popup = format_popup.open_memory(egui::SetOpenCommand::Bool(true));
-            }
-            let protect_label = if app.active_sheet_protected() { "Unprotect Sheet…" } else { "Protect Sheet…" };
-            format_popup.show(|ui| {
-                menu_items(
-                    app,
-                    ui,
-                    &[
-                        ("Row Height…", "dialog:rowHeight", json!({})),
-                        ("AutoFit Row Height", "home.autofitRowHeight", json!({})),
-                        ("Column Width…", "dialog:columnWidth", json!({})),
-                        ("AutoFit Column Width", "home.autofitColumnWidth", json!({})),
-                        ("Default Width…", "dialog:defaultWidth", json!({})),
-                        ("-", "", json!(null)),
-                        ("Hide Rows", "home.hideRows", json!({})),
-                        ("Hide Columns", "home.hideColumns", json!({})),
-                        ("Unhide Rows", "home.unhideRows", json!({})),
-                        ("Unhide Columns", "home.unhideColumns", json!({})),
-                        ("Hide Sheet", "sheet.hide", json!({})),
-                        ("Unhide Sheet…", "sheet.unhide", json!({})),
-                        ("-", "", json!(null)),
-                        ("Rename Sheet", "dialog:renameSheet", json!({})),
-                        ("Move or Copy Sheet…", "dialog:moveSheet", json!({})),
-                        ("-", "", json!(null)),
-                        (protect_label, "dialog:protectSheet", json!({})),
-                        ("Lock Cell", "home.lockCell", json!({})),
-                        ("Format Cells…", "dialog:formatCells", json!({})),
-                    ],
-                );
-            });
         });
     });
     sep(ui);
@@ -571,9 +412,61 @@ pub(super) fn home(app: &mut SheetApp, ui: &mut Ui) {
     });
 }
 
+/// Vertical alignment, orientation and indent: the Format Cells pane's Alignment page (the
+/// one-line ribbon keeps the left/centre/right buttons, owner 2026-12-06).
+pub(super) fn alignment_extras(app: &mut SheetApp, ui: &mut Ui) {
+    let t = Tokens::get(ui.ctx());
+    let st = font_style(app);
+    ui.horizontal_wrapped(|ui| {
+        for (icon, v, id, tip) in [
+            (Icon::AlignTop, VAlign::Top, "home.alignTop", "Top Align"),
+            (Icon::AlignMiddle, VAlign::Center, "home.alignMiddle", "Middle Align"),
+            (Icon::AlignBottom, VAlign::Bottom, "home.alignBottom", "Bottom Align"),
+        ] {
+            let __k = toggle_button(ui, icon, st.align.v == v, tip);
+            control_keytip(app, ui, &__k, id);
+            if __k.clicked() {
+                act(app, id, json!({}));
+            }
+        }
+        let o = small_button(ui, Icon::Orientation, "", "Orientation", true);
+        control_keytip(app, ui, &o, "home.orientation");
+        let forced_o = invoke(app, "home.orientation");
+        egui::Popup::menu(&o).open_memory(popup_command(forced_o, o.clicked())).show(|ui| {
+            // One picture per direction (owner, 2026-12-06: they all showed the same one).
+            super::controls::picture_menu_items(
+                app,
+                ui,
+                &[
+                    ("textAngleUp", "Angle Counterclockwise", "home.orientation", json!({"angle": "counterclockwise"})),
+                    ("textAngleDown", "Angle Clockwise", "home.orientation", json!({"angle": "clockwise"})),
+                    ("textStacked", "Vertical Text", "home.orientation", json!({"angle": "vertical"})),
+                    ("textRotateUp", "Rotate Text Up", "home.orientation", json!({"angle": "up"})),
+                    ("textRotateDown", "Rotate Text Down", "home.orientation", json!({"angle": "down"})),
+                    ("textLevel", "Horizontal", "home.orientation", json!({"angle": 0})),
+                ],
+            );
+            ui.separator();
+            icon_menu_items(app, ui, &[(Icon::Format, "Format Cell Alignment…", "dialog:formatCells", json!({"tab": "Alignment"}))]);
+        });
+    });
+    ui.horizontal_wrapped(|ui| {
+        let __k = ribbon_icon_button(ui, Icon::IndentDec, t.text, "Decrease Indent");
+        control_keytip(app, ui, &__k, "home.decreaseIndent");
+        if __k.clicked() {
+            act(app, "home.decreaseIndent", json!({}));
+        }
+        let __k = ribbon_icon_button(ui, Icon::IndentInc, t.text, "Increase Indent");
+        control_keytip(app, ui, &__k, "home.increaseIndent");
+        if __k.clicked() {
+            act(app, "home.increaseIndent", json!({}));
+        }
+    });
+}
+
 /// The active cell's style, or, with a text box or shape selected, that style with the font of
 /// the object's text (what the Font group then changes).
-fn font_style(app: &SheetApp) -> Style {
+pub(super) fn font_style(app: &SheetApp) -> Style {
     let mut st = active_style(app);
     if let Some(sp) = app.selected_text_shape() {
         let f = &sp.format;
@@ -587,9 +480,9 @@ fn font_style(app: &SheetApp) -> Style {
     st
 }
 
-fn font_combo(app: &mut SheetApp, ui: &mut Ui, st: &Style) {
+pub(super) fn font_combo(app: &mut SheetApp, ui: &mut Ui, st: &Style) {
     let name = st.font.name.clone();
-    let resp = ui.add_sized([150.0, 24.0], egui::Button::new(egui::RichText::new(&name).font(theme::ui_font(12.5))));
+    let resp = ui.add_sized([150.0, crate::widgets::SMALL_H], egui::Button::new(egui::RichText::new(&name).font(theme::ui_font(12.5))));
     control_keytip(app, ui, &resp, "home.fontName");
     let forced = invoke(app, "home.fontName");
     // The standard names, then the fonts installed on this computer (the web has none to add).
@@ -625,16 +518,16 @@ pub const FONTS: &[&str] = &[
 
 /// Excel's size box: type a size and press Enter to apply exactly that number (the command refuses
 /// sizes outside 1 to 409), Escape or clicking away reverts; the arrow opens the standard sizes.
-fn size_combo(app: &mut SheetApp, ui: &mut Ui, st: &Style) {
+pub(super) fn size_combo(app: &mut SheetApp, ui: &mut Ui, st: &Style) {
     let t = Tokens::get(ui.ctx());
     let size = st.font.size;
     let current = if size.fract() == 0.0 { format!("{}", size as i32) } else { format!("{size}") };
     let field = egui::Id::unique("gridcraft.font_size_box");
     let draft = field.with("draft");
     let mut text = ui.data_mut(|d| d.get_temp::<String>(draft)).unwrap_or_else(|| current.clone());
-    // One frame like the Font name box beside it (same fill, border, height and corners), with the
+    // One frame like the Font name box beside it (same fill, border, height and corners, a button's height), with the
     // text field and the dropdown arrow inside it, as in Excel.
-    let (frame, _) = ui.allocate_exact_size(vec2(52.0, 24.0), egui::Sense::hover());
+    let (frame, _) = ui.allocate_exact_size(vec2(52.0, crate::widgets::SMALL_H), egui::Sense::hover());
     // Painted once the field's focus and hover are known, but beneath the field and the arrow.
     let bg = ui.painter().add(egui::Shape::Noop);
     let text_rect = Rect::from_min_max(frame.min, egui::pos2(frame.right() - 16.0, frame.bottom()));
@@ -692,13 +585,13 @@ fn size_combo(app: &mut SheetApp, ui: &mut Ui, st: &Style) {
     }
 }
 
-fn number_combo(app: &mut SheetApp, ui: &mut Ui, st: &Style) {
+pub(super) fn number_combo(app: &mut SheetApp, ui: &mut Ui, st: &Style) {
     let code = st.num_fmt.as_str().to_string();
     let kind = gridcraft_engine::display::number_format(&code).kind();
     let current = format!("{kind:?}");
     let lang = app.ui.language;
     let sample = app.session.active().and_then(|d| d.wb.active().map(|sh| sh.value(d.selection.active))).unwrap_or_default();
-    let resp = ui.add_sized([150.0, 24.0], egui::Button::new(egui::RichText::new(lang.tr(&current)).font(theme::ui_font(12.5))));
+    let resp = ui.add_sized([150.0, crate::widgets::SMALL_H], egui::Button::new(egui::RichText::new(lang.tr(&current)).font(theme::ui_font(12.5))));
     control_keytip(app, ui, &resp, "home.numberFormat");
     let forced = invoke(app, "home.numberFormat");
     let names = [
@@ -732,91 +625,107 @@ fn number_combo(app: &mut SheetApp, ui: &mut Ui, st: &Style) {
     }
 }
 
-fn cf_menu(app: &mut SheetApp, ui: &mut Ui) {
-    ui.menu_button("Highlight Cells Rules", |ui| {
-        for (label, op) in [("Greater Than…", "greater"), ("Less Than…", "less"), ("Between…", "between"), ("Equal To…", "equal")] {
-            if ui.button(label).clicked() {
-                app.open_dialog("cfQuick", json!({"type": "cellIs", "operator": op, "title": label}));
-            }
+/// Conditional Formatting › New Rule….
+pub(super) fn cf_new_rule(app: &mut SheetApp) {
+    app.open_dialog("cfQuick", json!({"type": "expression", "title": "New Formatting Rule"}));
+}
+
+/// Conditional Formatting › Manage Rules….
+pub(super) fn cf_manage(app: &mut SheetApp) {
+    app.open_dialog("manageRules", json!({}));
+}
+
+/// Conditional Formatting › Highlight Cells Rules' items (the ribbon's menu and the Styles pane's).
+pub(super) fn cf_highlight_items(app: &mut SheetApp, ui: &mut Ui) {
+    let lang = app.ui.language;
+    for (label, op) in [("Greater Than…", "greater"), ("Less Than…", "less"), ("Between…", "between"), ("Equal To…", "equal")] {
+        if ui.button(lang.tr(label)).clicked() {
+            app.open_dialog("cfQuick", json!({"type": "cellIs", "operator": op, "title": label}));
         }
-        if ui.button("Text that Contains…").clicked() {
-            app.open_dialog("cfQuick", json!({"type": "containsText", "title": "Text that Contains"}));
-        }
-        if ui.button("A Date Occurring…").clicked() {
-            app.open_dialog("cfQuick", json!({"type": "timePeriod", "title": "A Date Occurring"}));
-        }
-        if ui.button("Duplicate Values…").clicked() {
-            act(app, "home.conditionalFormat", json!({"rule": {"type": "duplicate"}}));
-        }
-    });
-    ui.menu_button("Top/Bottom Rules", |ui| {
-        menu_items(
-            app,
-            ui,
-            &[
-                ("Top 10 Items", "home.conditionalFormat", json!({"rule": {"type": "top10", "rank": 10}})),
-                ("Top 10%", "home.conditionalFormat", json!({"rule": {"type": "top10", "rank": 10, "percent": true}})),
-                ("Bottom 10 Items", "home.conditionalFormat", json!({"rule": {"type": "top10", "rank": 10, "bottom": true}})),
-                ("Bottom 10%", "home.conditionalFormat", json!({"rule": {"type": "top10", "rank": 10, "bottom": true, "percent": true}})),
-                ("Above Average", "home.conditionalFormat", json!({"rule": {"type": "aboveAverage"}})),
-                ("Below Average", "home.conditionalFormat", json!({"rule": {"type": "aboveAverage", "below": true}})),
-            ],
-        );
-    });
-    ui.menu_button("Data Bars", |ui| {
-        for (label, c) in
-            [("Blue", "#638EC6"), ("Green", "#63BE7B"), ("Red", "#F8696B"), ("Orange", "#FFB628"), ("Light Blue", "#008AEF"), ("Purple", "#D6007B")]
-        {
-            if ui.button(label).clicked() {
-                act(app, "home.conditionalFormat", json!({"rule": {"type": "dataBar", "color": c}}));
-            }
-        }
-    });
-    ui.menu_button("Color Scales", |ui| {
-        for (label, cols) in [
-            ("Green - Yellow - Red", vec!["#63BE7B", "#FFEB84", "#F8696B"]),
-            ("Red - Yellow - Green", vec!["#F8696B", "#FFEB84", "#63BE7B"]),
-            ("Green - White - Red", vec!["#63BE7B", "#FCFCFF", "#F8696B"]),
-            ("Blue - White - Red", vec!["#5A8AC6", "#FCFCFF", "#F8696B"]),
-            ("White - Green", vec!["#FCFCFF", "#63BE7B"]),
-            ("White - Red", vec!["#FCFCFF", "#F8696B"]),
-        ] {
-            if ui.button(label).clicked() {
-                act(app, "home.conditionalFormat", json!({"rule": {"type": "colorScale", "colors": cols}}));
-            }
-        }
-    });
-    ui.menu_button("Icon Sets", |ui| {
-        for (label, set) in [
-            ("3 Arrows", "3Arrows"),
-            ("3 Traffic Lights", "3TrafficLights1"),
-            ("3 Symbols", "3Symbols"),
-            ("4 Ratings", "4Rating"),
-            ("5 Arrows", "5Arrows"),
-            ("5 Quarters", "5Quarters"),
-        ] {
-            if ui.button(label).clicked() {
-                act(app, "home.conditionalFormat", json!({"rule": {"type": "iconSet", "set": set}}));
-            }
-        }
-    });
-    ui.separator();
-    if ui.button("New Rule…").clicked() {
-        app.open_dialog("cfQuick", json!({"type": "expression", "title": "New Formatting Rule"}));
     }
-    ui.menu_button("Clear Rules", |ui| {
-        menu_items(
-            app,
-            ui,
-            &[
-                ("Clear Rules from Selected Cells", "home.clearRules", json!({})),
-                ("Clear Rules from Entire Sheet", "home.clearRules", json!({"sheet": true})),
-            ],
-        );
-    });
-    if ui.button("Manage Rules…").clicked() {
-        app.open_dialog("manageRules", json!({}));
+    if ui.button(lang.tr("Text that Contains…")).clicked() {
+        app.open_dialog("cfQuick", json!({"type": "containsText", "title": "Text that Contains"}));
     }
+    if ui.button(lang.tr("A Date Occurring…")).clicked() {
+        app.open_dialog("cfQuick", json!({"type": "timePeriod", "title": "A Date Occurring"}));
+    }
+    if ui.button(lang.tr("Duplicate Values…")).clicked() {
+        act(app, "home.conditionalFormat", json!({"rule": {"type": "duplicate"}}));
+    }
+}
+
+/// Conditional Formatting › Top/Bottom Rules' items.
+pub(super) fn cf_top_bottom_items(app: &mut SheetApp, ui: &mut Ui) {
+    menu_items(
+        app,
+        ui,
+        &[
+            ("Top 10 Items", "home.conditionalFormat", json!({"rule": {"type": "top10", "rank": 10}})),
+            ("Top 10%", "home.conditionalFormat", json!({"rule": {"type": "top10", "rank": 10, "percent": true}})),
+            ("Bottom 10 Items", "home.conditionalFormat", json!({"rule": {"type": "top10", "rank": 10, "bottom": true}})),
+            ("Bottom 10%", "home.conditionalFormat", json!({"rule": {"type": "top10", "rank": 10, "bottom": true, "percent": true}})),
+            ("Above Average", "home.conditionalFormat", json!({"rule": {"type": "aboveAverage"}})),
+            ("Below Average", "home.conditionalFormat", json!({"rule": {"type": "aboveAverage", "below": true}})),
+        ],
+    );
+}
+
+/// Conditional Formatting › Data Bars' items.
+pub(super) fn cf_data_bar_items(app: &mut SheetApp, ui: &mut Ui) {
+    let lang = app.ui.language;
+    for (label, c) in
+        [("Blue", "#638EC6"), ("Green", "#63BE7B"), ("Red", "#F8696B"), ("Orange", "#FFB628"), ("Light Blue", "#008AEF"), ("Purple", "#D6007B")]
+    {
+        if ui.button(lang.tr(label)).clicked() {
+            act(app, "home.conditionalFormat", json!({"rule": {"type": "dataBar", "color": c}}));
+        }
+    }
+}
+
+/// Conditional Formatting › Color Scales' items.
+pub(super) fn cf_color_scale_items(app: &mut SheetApp, ui: &mut Ui) {
+    let lang = app.ui.language;
+    for (label, cols) in [
+        ("Green - Yellow - Red", vec!["#63BE7B", "#FFEB84", "#F8696B"]),
+        ("Red - Yellow - Green", vec!["#F8696B", "#FFEB84", "#63BE7B"]),
+        ("Green - White - Red", vec!["#63BE7B", "#FCFCFF", "#F8696B"]),
+        ("Blue - White - Red", vec!["#5A8AC6", "#FCFCFF", "#F8696B"]),
+        ("White - Green", vec!["#FCFCFF", "#63BE7B"]),
+        ("White - Red", vec!["#FCFCFF", "#F8696B"]),
+    ] {
+        if ui.button(lang.tr(label)).clicked() {
+            act(app, "home.conditionalFormat", json!({"rule": {"type": "colorScale", "colors": cols}}));
+        }
+    }
+}
+
+/// Conditional Formatting › Icon Sets' items.
+pub(super) fn cf_icon_set_items(app: &mut SheetApp, ui: &mut Ui) {
+    let lang = app.ui.language;
+    for (label, set) in [
+        ("3 Arrows", "3Arrows"),
+        ("3 Traffic Lights", "3TrafficLights1"),
+        ("3 Symbols", "3Symbols"),
+        ("4 Ratings", "4Rating"),
+        ("5 Arrows", "5Arrows"),
+        ("5 Quarters", "5Quarters"),
+    ] {
+        if ui.button(lang.tr(label)).clicked() {
+            act(app, "home.conditionalFormat", json!({"rule": {"type": "iconSet", "set": set}}));
+        }
+    }
+}
+
+/// Conditional Formatting › Clear Rules' items.
+pub(super) fn cf_clear_items(app: &mut SheetApp, ui: &mut Ui) {
+    menu_items(
+        app,
+        ui,
+        &[
+            ("Clear Rules from Selected Cells", "home.clearRules", json!({})),
+            ("Clear Rules from Entire Sheet", "home.clearRules", json!({"sheet": true})),
+        ],
+    );
 }
 
 #[cfg(test)]

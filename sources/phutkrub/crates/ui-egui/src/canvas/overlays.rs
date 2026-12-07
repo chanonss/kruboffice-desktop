@@ -157,7 +157,51 @@ fn text_overlays(st: &DocState, ui: &Ui, painter: &egui::Painter, xf: Xf, t: &To
     }
 }
 
+/// Home › Find: while Find and Replace is open, every match on this slide is shaded yellow and
+/// the one Find Next stopped at orange (KhianKrub's colours). Matches in the notes show in the
+/// notes pane's text, not here.
+fn find_highlights(app: &mut SlideApp, painter: &egui::Painter, xf: Xf) {
+    use crate::dialogs::find;
+    app.find_hits.current = None;
+    let Some(d) = app.dialog.as_ref().filter(|d| d.id == "find") else {
+        app.find_hits.clear();
+        return;
+    };
+    let Some(q) = find::query(d) else { return };
+    let cur = d.fields.get("cur").cloned();
+    let list = app.find_hits.matches(&mut app.session, &q).to_vec();
+    let Some(st) = app.session.active() else { return };
+    let slide = st.selection.slide as u64;
+    let n = |m: &serde_json::Value, k: &str| m.get(k).and_then(serde_json::Value::as_u64);
+    // A slide full of one letter still draws quickly.
+    for m in list.iter().filter(|m| n(m, "slide") == Some(slide)).take(2000) {
+        let (Some(id), Some(para), Some(start), Some(end)) = (n(m, "shape"), n(m, "para"), n(m, "start"), n(m, "end")) else { continue };
+        let cell =
+            m.get("cell").and_then(serde_json::Value::as_array).and_then(|c| Some((c.first()?.as_u64()? as usize, c.get(1)?.as_u64()? as usize)));
+        let ts = deckcraft_engine::TextSel {
+            shape: deckcraft_model::ShapeId(id as u32),
+            anchor: (para as usize, start as usize),
+            caret: (para as usize, end as usize),
+            cell,
+            ..Default::default()
+        };
+        let Some(marks) = text_marks(st, &ts) else { continue };
+        let current = cur.as_deref().is_some_and(|c| serde_json::from_str::<serde_json::Value>(c).is_ok_and(|c| c == *m));
+        let mut bounds = Rect::NOTHING;
+        for quad in &marks.selection {
+            let pts: Vec<Pos2> = quad.iter().map(|q| xf.to_screen(*q)).collect();
+            pts.iter().for_each(|p| bounds.extend_with(*p));
+            let (fill, edge) = if current { (find::CURRENT_FILL, Stroke::new(1.5, find::CURRENT_EDGE)) } else { (find::HIT_FILL, Stroke::NONE) };
+            painter.add(egui::Shape::convex_polygon(pts, fill, edge));
+        }
+        if current && bounds.is_positive() {
+            app.find_hits.current = cur.clone().map(|c| (c, bounds));
+        }
+    }
+}
+
 pub(super) fn overlays(app: &mut SlideApp, ui: &Ui, painter: &egui::Painter, xf: Xf, t: &Tokens) {
+    find_highlights(app, painter, xf);
     // Spelling squiggles under misspelt words (checked in the background).
     if let Some(st) = app.session.active() {
         let lines = app.squiggles.update(st, Some(ui.ctx()));

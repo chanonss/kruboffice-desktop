@@ -262,6 +262,37 @@ mod tests {
         assert!(a * 2 < b, "{a} vs {b}");
     }
 
+    /// The last-resort face renamed `family` (as long as "Ubuntu"), so the database doesn't have it.
+    fn renamed_ubuntu(family: &str) -> Vec<u8> {
+        assert_eq!(family.len(), "Ubuntu".len());
+        let mut data = deckcraft_fonts::bundled().last().unwrap().to_vec();
+        let utf16 = |s: &str| s.encode_utf16().flat_map(u16::to_be_bytes).collect::<Vec<u8>>();
+        for (from, to) in [(utf16("Ubuntu"), utf16(family)), (b"Ubuntu".to_vec(), family.as_bytes().to_vec())] {
+            let mut i = 0;
+            while let Some(at) = data[i..].windows(from.len()).position(|w| w == from) {
+                data[i + at..i + at + to.len()].copy_from_slice(&to);
+                i += at + to.len();
+            }
+        }
+        data
+    }
+
+    #[test]
+    fn a_font_the_user_added_is_embedded_too() {
+        let _turn = turn();
+        const FAMILY: &str = "Addfnt";
+        let file = renamed_ubuntu(FAMILY);
+        let mut s = ubuntu_deck(false);
+        let r = s.execute("font.add", &json!({"name": "Addfnt.ttf", "data": crate::cmd::base64_encode(&file)})).unwrap();
+        assert_eq!(r["families"], json!([FAMILY]));
+        s.execute("font.replace", &json!({"from": deckcraft_fonts::LAST_RESORT_FAMILY, "to": FAMILY})).unwrap();
+        let back = saved(&s);
+        let part = font_part(&back, FAMILY);
+        assert!(deckcraft_fonts::embedded_sfnt(part).is_some(), "{FAMILY} is embedded as a font");
+        let again = s.execute("font.add", &json!({"name": "Addfnt.ttf", "data": crate::cmd::base64_encode(&file)}));
+        assert!(again.unwrap_err().to_string().contains("already available"), "the same font twice adds nothing");
+    }
+
     #[test]
     fn a_substitute_is_not_embedded_under_another_name() {
         let mut s = ubuntu_deck(false);

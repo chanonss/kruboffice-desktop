@@ -109,6 +109,9 @@ fn pack_validations(src: &gridcraft_model::Sheet, sorted: &[RangeRef], shifts: &
             let mut rule = dv.clone();
             rule.f1 = super::super::data::move_rule_formula(&dv.f1, from, to);
             rule.f2 = dv.f2.as_ref().map(|f| super::super::data::move_rule_formula(f, from, to));
+            if let Some(dep) = rule.list.depends.as_mut() {
+                dep.parent = super::super::data::move_rule_formula(&dep.parent, from, to);
+            }
             rule.ranges = ranges;
             packed_rules.push(rule);
         }

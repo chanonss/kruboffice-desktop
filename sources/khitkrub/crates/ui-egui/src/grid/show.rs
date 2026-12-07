@@ -216,9 +216,7 @@ pub fn show(app: &mut SheetApp, ui: &mut egui::Ui) {
         sheet: sh,
         selection: &sel,
     });
-    if sh.view == gridcraft_engine::model::SheetViewMode::PageBreakPreview {
-        paint_pages(app, &painter.with_clip_rect(geo.cells), &geo, sh);
-    }
+    paint_print_marks(app, &painter.with_clip_rect(geo.cells), &geo, sh);
     if geo.paper.is_some() {
         crate::paper_view::paint_headers_footers(app, ui, &painter, &geo, &wb, sh);
     }
@@ -812,7 +810,18 @@ pub(crate) fn paint_overlays(input: OverlayInput<'_>) {
     let _ = (wb, si);
 }
 
-fn paint_pages(app: &mut SheetApp, p: &Painter, geo: &Geo, sh: &Sheet) {
+/// Page Break Preview's pages, or Normal view's page breaks when they show.
+fn paint_print_marks(app: &mut SheetApp, p: &Painter, geo: &Geo, sh: &Sheet) {
+    if sh.view == gridcraft_engine::model::SheetViewMode::PageBreakPreview {
+        paint_pages(app, p, geo, sh);
+    } else if geo.paper.is_none() && page_breaks_shown(app) {
+        paint_page_breaks(app, p, geo, sh);
+    }
+}
+
+/// Fills [`GridState::pages`] for the active sheet when it is out of date: the printed pages as
+/// printing lays them out.
+fn update_pages(app: &mut SheetApp, sh: &Sheet) {
     let Some(d) = app.session.active() else { return };
     let key = (d.uid, d.revision, d.wb.active_sheet());
     if app.grid.pages.as_ref().is_none_or(|(k, _)| *k != key) {
@@ -831,6 +840,100 @@ fn paint_pages(app: &mut SheetApp, p: &Painter, geo: &Geo, sh: &Sheet) {
             .unwrap_or_default();
         app.grid.pages = Some((key, pages));
     }
+}
+
+/// Whether Normal view shows where pages break: after the workbook's page setup was changed,
+/// or it was previewed or printed, in this session (as Excel), unless turned off in Options.
+pub fn page_breaks_shown(app: &SheetApp) -> bool {
+    app.ui.show_page_breaks && app.session.active().is_some_and(|d| app.grid.page_breaks_on.contains(&d.uid))
+}
+
+/// Normal view's page breaks (owner, 2026-12-06): a grey dashed line where printing starts a new
+/// page, a solid one at a manual page break, across the whole sheet as Excel draws them.
+fn paint_page_breaks(app: &mut SheetApp, p: &Painter, geo: &Geo, sh: &Sheet) {
+    let c = p.clip_rect();
+    // Excel tiles pages over the whole sheet, empty cells too: lay out from A1 to the farther of
+    // the used range's end and the view's. A print area or fit-to-pages prints only what it
+    // says, so those pages are the printed ones.
+    let range = if sh.print.print_area.is_some() || sh.print.fit_to.is_some() {
+        String::new()
+    } else {
+        let used = sh.used_range().map(|r| r.end).unwrap_or_default();
+        let (row, col) = (geo.row_at(sh, c.bottom()).max(used.row), geo.col_at(sh, c.right()).max(used.col));
+        // In whole steps past the view, so scrolling a little doesn't lay the pages out again and
+        // the last laid-out page's edge (not a real break) stays out of sight.
+        let end = gridcraft_engine::core::CellRef::new(
+            (row / 64).saturating_add(2).saturating_mul(64).min(gridcraft_engine::core::MAX_ROWS - 1),
+            (col / 16).saturating_add(2).saturating_mul(16).min(gridcraft_engine::core::MAX_COLS - 1),
+        );
+        RangeRef::new(gridcraft_engine::core::CellRef::new(0, 0), end).a1()
+    };
+    let Some(d) = app.session.active() else { return };
+    let key = (d.uid, d.revision, d.wb.active_sheet(), range);
+    if app.grid.break_pages.as_ref().is_none_or(|(k, _)| *k != key) {
+        let params = if key.3.is_empty() { json!({}) } else { json!({"range": key.3}) };
+        let pages: Vec<RangeRef> = app
+            .session
+            .run("file.printPreview", params)
+            .ok()
+            .and_then(|v| {
+                v["pageList"].as_array().map(|a| {
+                    a.iter()
+                        .filter(|pg| pg["sheet"].as_str() == Some(sh.name.as_str()))
+                        .filter_map(|pg| RangeRef::parse(pg["range"].as_str()?))
+                        .collect()
+                })
+            })
+            .unwrap_or_default();
+        app.grid.break_pages = Some((key, pages));
+    }
+    let Some((_, pages)) = &app.grid.break_pages else { return };
+    let ink = Color32::from_gray(0x80);
+    let mut xs: Vec<(f32, u32)> = Vec::new();
+    let mut ys: Vec<(f32, u32)> = Vec::new();
+    for r in pages {
+        let rr = geo.range_rect(sh, *r);
+        xs.push((rr.right(), r.end.col + 1));
+        ys.push((rr.bottom(), r.end.row + 1));
+    }
+    for (x, col) in xs
+        .iter()
+        .copied()
+        .chain(sh.print.col_breaks.iter().map(|&b| (geo.range_rect(sh, RangeRef::cell(gridcraft_engine::core::CellRef::new(0, b))).left(), b)))
+    {
+        if x <= c.left() || x >= c.right() {
+            continue;
+        }
+        let manual = sh.print.col_breaks.contains(&col);
+        let x = x.round() - 0.5;
+        let (a, b) = (pos2(x, c.top()), pos2(x, c.bottom()));
+        if manual {
+            p.line_segment([a, b], Stroke::new(1.5, Color32::from_gray(0x50)));
+        } else {
+            p.extend(egui::Shape::dashed_line(&[a, b], Stroke::new(1.0, ink), 4.0, 3.0));
+        }
+    }
+    for (y, row) in ys
+        .iter()
+        .copied()
+        .chain(sh.print.row_breaks.iter().map(|&b| (geo.range_rect(sh, RangeRef::cell(gridcraft_engine::core::CellRef::new(b, 0))).top(), b)))
+    {
+        if y <= c.top() || y >= c.bottom() {
+            continue;
+        }
+        let manual = sh.print.row_breaks.contains(&row);
+        let y = y.round() - 0.5;
+        let (a, b) = (pos2(c.left(), y), pos2(c.right(), y));
+        if manual {
+            p.line_segment([a, b], Stroke::new(1.5, Color32::from_gray(0x50)));
+        } else {
+            p.extend(egui::Shape::dashed_line(&[a, b], Stroke::new(1.0, ink), 4.0, 3.0));
+        }
+    }
+}
+
+fn paint_pages(app: &mut SheetApp, p: &Painter, geo: &Geo, sh: &Sheet) {
+    update_pages(app, sh);
     let Some((_, pages)) = &app.grid.pages else { return };
     if pages.is_empty() {
         return;

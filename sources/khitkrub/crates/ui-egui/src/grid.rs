@@ -19,6 +19,8 @@ use crate::theme::{self, Tokens};
 pub(crate) type PaneQuad = ((u32, u32), (u32, u32), Rect);
 /// Cached Page Break Preview ranges, keyed by (doc uid, revision, sheet).
 type PagesCache = ((u64, u64, usize), Vec<(RangeRef, u32)>);
+/// Cached pages for Normal view's page breaks: (doc uid, revision, sheet, laid-out range).
+pub type BreakPages = ((u64, u64, usize, String), Vec<RangeRef>);
 /// Cached Show Details cells, keyed by (doc uid, revision, sheet, pivot).
 type DetailsCache = ((u64, u64, usize, usize), Option<std::collections::HashSet<(u32, u32)>>);
 
@@ -36,6 +38,7 @@ mod quadrant;
 mod ref_drag;
 mod selection;
 mod show;
+pub use show::page_breaks_shown;
 mod tables;
 
 pub(crate) use cell_paint::paint_border;
@@ -334,6 +337,11 @@ pub struct GridState {
     pub ink: Vec<[f32; 2]>,
     /// Page ranges for Page Break Preview, cached per (doc uid, revision, sheet).
     pub pages: Option<PagesCache>,
+    /// Workbooks (by uid) whose page setup was changed, or that were previewed or printed, this
+    /// session: Normal view shows their page breaks.
+    pub page_breaks_on: std::collections::HashSet<u64>,
+    /// The pages Normal view's page breaks are drawn from, per (doc uid, revision, sheet, range).
+    pub break_pages: Option<BreakPages>,
     /// The PivotTable Fields pane's `pivot.fields` answer, cached per (doc uid, revision, pivot):
     /// it scans the whole source list, far too slow to repeat every frame (#2113).
     pub pivot_fields: Option<((u64, u64, String), serde_json::Value)>,

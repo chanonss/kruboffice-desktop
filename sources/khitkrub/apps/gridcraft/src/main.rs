@@ -183,10 +183,21 @@ fn read_clipboard<T>(
     read(clipboard.as_mut()?).ok()
 }
 
+/// Remember `picked`'s folder for the next save dialog of a new workbook.
+fn remember_folder(last: &RefCell<Option<std::path::PathBuf>>, picked: &std::path::Path) {
+    if let Some(dir) = picked.parent().filter(|d| !d.as_os_str().is_empty()) {
+        *last.borrow_mut() = Some(dir.to_path_buf());
+    }
+}
+
 fn services() -> Services {
     // Keep the owner alive: X11/Wayland serve clipboard data from this handle.
     let clipboard: Rc<RefCell<Option<arboard::Clipboard>>> = Rc::default();
     let (html_clipboard, text_clipboard, image_clipboard) = (clipboard.clone(), clipboard.clone(), clipboard.clone());
+    // The folder of the workbook last opened or saved through a dialog, where a new workbook's
+    // Save As opens.
+    let last_folder: Rc<RefCell<Option<std::path::PathBuf>>> = Rc::default();
+    let (opened_in, saved_in) = (last_folder.clone(), last_folder.clone());
     Services {
         copy_html: Some(Box::new(move |html, text| {
             let mut clipboard = clipboard.borrow_mut();
@@ -201,7 +212,7 @@ fn services() -> Services {
             let image = read_clipboard(&image_clipboard, |clipboard| clipboard.get_image())?;
             image::RgbaImage::from_raw(u32::try_from(image.width).ok()?, u32::try_from(image.height).ok()?, image.bytes.into_owned())
         })),
-        pick_open: Some(Box::new(|| {
+        pick_open: Some(Box::new(move || {
             rfd::FileDialog::new()
                 .add_filter("Spreadsheets", &["xlsx", "xlsm", "xls", "xlsb", "ods", "csv", "tsv", "txt", "slk", "json"])
                 .add_filter("Excel Workbook", &["xlsx", "xlsm"])
@@ -210,16 +221,26 @@ fn services() -> Services {
                 .add_filter("OpenDocument Spreadsheet (data import)", &["ods"])
                 .add_filter("CSV", &["csv"])
                 .pick_file()
+                .inspect(|p| remember_folder(&opened_in, p))
                 .and_then(|p| p.to_str().map(str::to_string))
         })),
+        pick_folder: Some(Box::new(|| rfd::FileDialog::new().pick_folder().and_then(|p| p.to_str().map(str::to_string)))),
         pick_picture: Some(Box::new(|| {
             rfd::FileDialog::new()
                 .add_filter("Pictures (PNG, JPEG)", &["png", "jpg", "jpeg"])
                 .pick_file()
                 .and_then(|p| p.to_str().map(str::to_string))
         })),
-        pick_save: Some(Box::new(|suggested: &str| {
+        pick_save: Some(Box::new(move |suggested: &str| {
             let path = std::path::Path::new(suggested);
+            // A saved workbook's own folder (the suggestion is a path in it), otherwise the folder
+            // last used for a workbook in this window, so the dialog doesn't open somewhere else.
+            let folder = path
+                .parent()
+                .filter(|d| !d.as_os_str().is_empty())
+                .map(std::path::Path::to_path_buf)
+                .or_else(|| last_folder.borrow().clone())
+                .filter(|d| d.is_dir());
             let stem = path.file_stem().and_then(std::ffi::OsStr::to_str).unwrap_or("Book1").to_string();
             // The suggested name's type (an export asks for .pdf, .csv or .html) comes first.
             const TYPES: [(&str, &str); 5] = [
@@ -232,10 +253,13 @@ fn services() -> Services {
             let ext = path.extension().and_then(std::ffi::OsStr::to_str).map(str::to_ascii_lowercase).filter(|e| TYPES.iter().any(|(_, x)| x == e));
             let ext = ext.unwrap_or_else(|| "xlsx".to_string());
             let mut dialog = rfd::FileDialog::new().set_file_name(format!("{stem}.{ext}"));
+            if let Some(folder) = folder {
+                dialog = dialog.set_directory(folder);
+            }
             for (label, x) in TYPES.iter().filter(|(_, x)| *x == ext).chain(TYPES.iter().filter(|(_, x)| *x != ext)) {
                 dialog = dialog.add_filter(*label, &[*x]);
             }
-            dialog.save_file().and_then(|p| p.to_str().map(str::to_string))
+            dialog.save_file().inspect(|p| remember_folder(&saved_in, p)).and_then(|p| p.to_str().map(str::to_string))
         })),
         open_url: Some(Box::new(|url: &str| open_with_system(url))),
         printers: Some(print::discover()),
@@ -368,6 +392,7 @@ fn main() -> eframe::Result<()> {
         log::warn!("sample {s}: {e}");
     }
     let mut app = SheetApp::new(session, services());
+    app.open_default_pane();
     app.watch_desktop_theme();
     // No automatic update check: it would offer upstream GridCraft releases. KrubOffice will tell
     // people about new versions itself (kruboffice-desktop).

@@ -10,6 +10,7 @@ use serde_json::json;
 
 fn harness() -> egui_kittest::Harness<'static, SheetApp> {
     let mut session = Session::new();
+    crate::support::base_font(&mut session);
     session.new_workbook();
     session.execute("selection.set", json!({"cell": "C3"})).unwrap();
     let mut h = crate::common::builder().with_size(vec2(1200.0, 800.0)).build_ui_state(

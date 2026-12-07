@@ -65,6 +65,9 @@ fn home_convert_to_smartart_gallery_converts_the_text() {
         },
         app,
     );
+    // Convert to Diagram is on the Text panel's Paragraph page (owner, 2026-12-06).
+    let ctx = h.ctx.clone();
+    crate::ribbon::open_side_pane(h.state_mut(), &ctx, crate::ribbon::TEXT_PANE, 1);
     h.run_steps(3);
     h.get_by_label("Convert to Diagram").click();
     h.run_steps(3);

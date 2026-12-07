@@ -32,9 +32,9 @@ use sort::{quick_sort, sort};
 #[cfg(test)]
 use tools::split_delimited;
 use tools::{remove_duplicates, text_to_columns};
-pub use validation::{check_validation, list_items};
-use validation::{circle_invalid, validate_cmd, validation};
-pub(super) use validation::{move_rule_formula, remove_validation_cells};
+pub use validation::{ListInfo, check_validation, dropdown_settings, list_info, list_items, table_columns};
+use validation::{circle_invalid, dropdown, validate_cmd, validation};
+pub(super) use validation::{clear_stale_dependents, move_rule_formula, remove_validation_cells};
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
@@ -97,6 +97,15 @@ pub fn specs() -> Vec<CommandSpec> {
             "{range?, type: any|whole|decimal|list|date|time|textLength|custom, operator?: between|notBetween|equal|notEqual|greater|less|greaterOrEqual|lessOrEqual, formula1, formula2?, ignoreBlank?, dropdown?, inputTitle?, inputMessage?, errorStyle?: stop|warning|information, errorTitle?, errorMessage?, clear?: bool}",
             has_doc,
             validation
+        ),
+        cmd!(
+            "data.dropdown",
+            "Dropdown…",
+            ["Data", "Data Tools"],
+            None,
+            "{range?, sheet?, items?: [\"Red\", \"Green\"] | source?: \"Sheet2!A2:A40\" | depends?: {parent: \"B2\" (the cell the list follows, written for the range's first cell), table: \"Data!A1:C900\", matchColumn: 0, showColumn: 1 (columns counted from 0 in the table), header?: bool, clearOnChange?: bool (default true)}, noRepeat?: bool (leave out entries chosen in the range's other cells), unique?: bool (list repeated entries once), strict?: bool (default true: other values are refused), clear?: bool (removes the dropdowns)}; with none of items/source/depends/clear it opens the Dropdown dialog",
+            has_doc,
+            dropdown
         ),
         cmd!(query "data.validate", "Check Value Against Validation", [], None, "{cell?, input} → {ok, message?}", has_doc, validate_cmd),
         cmd!(noundo "data.circleInvalid", "Circle Invalid Data", ["Data", "Data Tools", "Data Validation"], None, "{} → {invalid: [cell], truncated: bool (true when the 100,000-cell scan allowance ended before every range was checked)}", has_doc, circle_invalid),

@@ -1325,7 +1325,8 @@ impl Writer<'_> {
     fn watermark_headers(&mut self, s: &SectionProps) -> wordcraft_doc::section::HeaderSet {
         let mut set = s.headers;
         let linked = &mut self.linked_headers;
-        if self.doc.settings.watermark.as_ref().and_then(super::watermark::text).is_some() {
+        let marks = self.doc.settings.official_marks.as_ref().is_some_and(|m| !m.is_empty());
+        if marks || self.doc.settings.watermark.as_ref().is_some_and(super::watermark::present) {
             let id = self.wm_header;
             if set.default.or(linked.default).is_none() {
                 set.default = Some(id);

@@ -80,3 +80,33 @@ pub(crate) fn sample(ui: &mut Ui, borders: &Borders, theme: &Theme) {
         }
     }
 }
+
+/// The picture of border `kind` (a `home.borders` preset) in `rect`, as KhianKrub draws its border
+/// buttons: a two-by-two cell whose lines `kind` sets are solid and the rest light solid guides.
+pub(crate) fn paint_kind(p: &egui::Painter, rect: Rect, kind: &str, ink: Color32) {
+    let size = rect.width().min(rect.height());
+    if !size.is_finite() || size <= 0.5 {
+        return;
+    }
+    let scale = size / 24.0;
+    let origin = rect.center() - vec2(size, size) * 0.5;
+    let pt = |x: f32, y: f32| origin + vec2(x, y) * scale;
+    let solid = Stroke::new((1.45 * scale).max(0.85), ink);
+    let guide = Stroke::new((1.0 * scale).max(0.8), ink.gamma_multiply(0.42));
+    let edge = |a: (f32, f32), b: (f32, f32), on: bool| {
+        p.line_segment([pt(a.0, a.1), pt(b.0, b.1)], if on { solid } else { guide });
+    };
+    let outer = matches!(kind, "all" | "outside");
+    let inner = matches!(kind, "all" | "inside");
+    edge((4.0, 4.0), (20.0, 4.0), outer || kind == "top");
+    edge((4.0, 20.0), (20.0, 20.0), outer || kind == "bottom");
+    edge((4.0, 4.0), (4.0, 20.0), outer || kind == "left");
+    edge((20.0, 4.0), (20.0, 20.0), outer || kind == "right");
+    edge((4.0, 12.0), (20.0, 12.0), inner || kind == "insideHorizontal");
+    edge((12.0, 4.0), (12.0, 20.0), inner || kind == "insideVertical");
+    match kind {
+        "diagonalDown" => edge((4.0, 4.0), (20.0, 20.0), true),
+        "diagonalUp" => edge((4.0, 20.0), (20.0, 4.0), true),
+        _ => {}
+    }
+}

@@ -215,6 +215,8 @@ attributes inside stories and style or list definitions; a regenerated theme. Te
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-29 | minor | DOCX: Word's picture watermark (a VML picture in the headers, washed out by `gain`/`blacklevel`) is read as the document's watermark and written back the same way (WM.2) |
+| 2026-11-29 | trivial | DOCX: a watermark's set size is read from and written to the VML textpath's `font-size` (Word writes `1pt` for Auto), with a shape about as wide as the text (WM.1) |
 | 2026-10-29 | minor | UP12.2/3: read/write w:doNotExpandShiftReturn; open Standard AES-128/192/256 Office encrypted packages by password (including packages named .doc/.dot). Saves continue to use Agile encryption; its mandatory HMAC checks remain intact. |
 | 2026-10-29 | minor | UP12.1: bounded DOCX and font input. DOCX elements are limited to 1,024 attributes. WOFF directory sizes and WOFF2 glyph point counts are checked before decoder allocations, including unsigned contour counts. Font face enumeration and colour-glyph payloads are bounded; the existing unhinted outline path is retained. |
 | 2026-10-13 | trivial | A cell's explicit top vertical alignment (`w:vAlign w:val="top"`) is kept on read and write and beats a table style that centres or bottom-aligns (#1288) |

@@ -30,6 +30,12 @@ pub use keys::key_name;
 const STATUS_LINGER_MS: f64 = 6000.0;
 
 impl SlideApp {
+    /// Opens the side panel with its side panes (Text first), as the apps start (owner,
+    /// 2026-12-06: the main panel open by default). The test harness starts without it.
+    pub fn open_default_pane(&mut self) {
+        self.open_side_panel = true;
+    }
+
     /// Remove temporary PDFs created for printing.
     pub fn cleanup_print_previews(&mut self) {
         self.print_previews.cleanup();
@@ -40,6 +46,7 @@ impl SlideApp {
     pub fn new(session: Session, mut services: Services) -> Self {
         let audio_out = services.audio_out.take();
         SlideApp {
+            open_side_panel: false,
             last_fill: serde_json::json!("accent1"),
             last_outline: serde_json::json!("tx1"),
             table_pen: serde_json::json!({"width": 1.0}),
@@ -50,6 +57,7 @@ impl SlideApp {
             control_rx: None,
             squiggles: Default::default(),
             dialog: None,
+            find_hits: Default::default(),
             thesaurus_query: String::new(),
             show: None,
             anim_preview: None,
@@ -110,6 +118,7 @@ impl SlideApp {
             recent_checked: HashMap::new(),
             twisting: false,
             next_file_id: 1,
+            font_generation: deckcraft_fonts::FontDb::global().generation(),
             pending_files: Vec::new(),
             host_start: None,
             ime_tracker: egui::ime_context::ImeContextTracker::new(),
@@ -303,6 +312,15 @@ impl SlideApp {
         crate::pointer::paint(ui.ctx(), self.ui.pointer);
     }
 
+    /// Fonts were added since the slides were last drawn: draw them again with the new faces.
+    fn watch_fonts(&mut self) {
+        let generation = deckcraft_fonts::FontDb::global().generation();
+        if generation != self.font_generation {
+            self.font_generation = generation;
+            self.textures.invalidate();
+        }
+    }
+
     fn ui_frame(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         if !Self::root_viewport_admitted(&ctx) {
@@ -311,6 +329,7 @@ impl SlideApp {
         }
         // Fonts pinned or unpinned in a font list last frame, and the list for this frame's.
         krub_icons::fonts::sync(&ctx, &mut self.ui.pinned_fonts);
+        self.watch_fonts();
         self.ui_inner(ui);
         // The last writer (all panels, dialogs, the custom producer and deferred child windows)
         // has run. Observe the actual custom descriptor for this pass, then reconcile the reset

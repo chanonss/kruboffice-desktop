@@ -47,7 +47,7 @@ pub(super) fn slide_show(app: &mut SlideApp, ui: &mut Ui) {
                     run(app, "show.setup", json!({"noNarration": !narr}));
                 }
             });
-            ui.add_space((crate::ribbon_layout::ROW_GAP - ui.spacing().item_spacing.y).max(0.0));
+            crate::ribbon_layout::row_gap(ui);
             ui.horizontal(|ui| {
                 let mut mc = app.session.active().is_none_or(|d| d.doc.show.show_media_controls);
                 if ui.checkbox(&mut mc, crate::i18n::t("Show Media Controls")).changed() {

@@ -4877,6 +4877,22 @@ const T_ROW_REMOVE: Glyph = Glyph {
     ],
     fills: &[],
 };
+/// Tabler `rubber-stamp`.
+const T_RUBBER_STAMP: Glyph = Glyph {
+    strokes: &[
+        M(21.0, 17.85),
+        L(3.0, 17.85),
+        C(3.0, 13.8, 4.421, 13.8, 6.79, 13.8),
+        C(12.0, 13.8, 8.0, 9.21, 8.0, 7.0),
+        C(8.0, 4.791, 9.791, 3.0, 12.0, 3.0),
+        C(14.209, 3.0, 16.0, 4.791, 16.0, 7.0),
+        C(16.0, 9.21, 12.0, 13.8, 17.21, 13.8),
+        C(19.579, 13.8, 21.0, 13.8, 21.0, 17.85),
+        M(5.0, 21.0),
+        L(19.0, 21.0),
+    ],
+    fills: &[],
+};
 /// Tabler `ruler`.
 const T_RULER: Glyph = Glyph {
     strokes: &[
@@ -6984,6 +7000,7 @@ pub fn tabler_name(name: &str) -> Option<&'static str> {
         "insert-below" | "insertBelow" => "row-insert-bottom",
         "insert-above" | "insertAbove" => "row-insert-top",
         "del_row" => "row-remove",
+        "stamp" => "rubber-stamp",
         "ruler" => "ruler",
         "designMode" => "ruler-2",
         "fit_fixed" | "guides" => "ruler-measure",
@@ -7340,6 +7357,7 @@ fn glyph(tabler: &str) -> Option<&'static Glyph> {
         "row-insert-bottom" => &T_ROW_INSERT_BOTTOM,
         "row-insert-top" => &T_ROW_INSERT_TOP,
         "row-remove" => &T_ROW_REMOVE,
+        "rubber-stamp" => &T_RUBBER_STAMP,
         "ruler" => &T_RULER,
         "ruler-2" => &T_RULER_2,
         "ruler-measure" => &T_RULER_MEASURE,
@@ -7578,7 +7596,7 @@ mod tests {
 
     #[test]
     fn kept_icons_stay_krub_office_drawings() {
-        for name in ["thai-distribution", "thaiDistribute", "thaiDigits", "fn-book-clock", "fn-book-theta"] {
+        for name in ["thai-distribution", "thaiDistribute", "thaiDigits", "typeThaiDigits", "fn-book-clock", "fn-book-theta"] {
             assert!(tabler_name(name).is_none(), "{name}");
         }
     }

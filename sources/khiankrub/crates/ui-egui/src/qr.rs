@@ -2,7 +2,9 @@
 //! KhianKrub. It opens prefilled with the hyperlink at the caret, else the selected text, else a
 //! web link on the clipboard; Insert runs `insert.qrCode` (one undo step: the picture in a centred
 //! paragraph and the link in a centred line under it), Save as File downloads (web) or asks where
-//! (desktop), Copy Picture puts the PNG on the clipboard.
+//! (desktop), Copy Picture puts the PNG on the clipboard. Choose Picture… under Logo picks a
+//! picture the way Insert › Picture does; it comes back through `WordApp::qr_logo_picked`
+//! (QRLOGO.1).
 
 use serde_json::{Value, json};
 
@@ -52,10 +54,45 @@ fn tr(s: &str) -> String {
 
 /// Draw the dialog's content and do what was asked; true closes it.
 pub fn body(app: &mut WordApp, ui: &mut egui::Ui, form: &mut QrForm) -> bool {
+    if let Some(picked) = app.qr_logo_picked.take() {
+        take_logo(form, &picked);
+    }
     let look = QrLook { tr: &tr, inches: crate::options::unit() == wordcraft_geom::Unit::Inches, can_copy: true };
     let Some(action) = krub_icons::qr_dialog::body(ui, form, &look) else { return false };
+    let close = act(app, ui, form, action);
+    if close {
+        // A picker still open must not hand its picture to a closed dialog.
+        app.qr_logo_pending = false;
+        app.qr_logo_picked = None;
+    }
+    close
+}
+
+/// Make the picked picture (`{"path"}` or `{"data", "name"}`) the form's logo.
+fn take_logo(form: &mut QrForm, picked: &Value) {
+    let (bytes, name) = if let Some(path) = picked.get("path").and_then(Value::as_str) {
+        (wordcraft_engine::io::read_file(path).ok(), path.to_string())
+    } else {
+        let data = picked.get("data").and_then(Value::as_str).unwrap_or("");
+        (krub_qr::base64_decode(data), picked.get("name").and_then(Value::as_str).unwrap_or("").to_string())
+    };
+    match bytes {
+        Some(b) => {
+            let _ = form.set_logo(&b, &name);
+        }
+        None => form.logo_error = Some(krub_qr::LogoError::Unreadable.message()),
+    }
+}
+
+/// Do what the dialog asked; true closes it.
+fn act(app: &mut WordApp, ui: &egui::Ui, form: &mut QrForm, action: QrAction) -> bool {
     match action {
         QrAction::Cancel => true,
+        QrAction::PickLogo => {
+            app.qr_logo_pending = true;
+            app.pick_picture();
+            false
+        }
         QrAction::Insert => {
             let r = app.run("insert.qrCode", insert_params(form));
             if let Err(e) = &r {
@@ -86,7 +123,12 @@ pub fn body(app: &mut WordApp, ui: &mut egui::Ui, form: &mut QrForm) -> bool {
 
 /// `insert.qrCode`'s params for what the form holds.
 pub fn insert_params(form: &QrForm) -> Value {
-    json!({"text": form.content(), "size": form.size_pt(), "color": form.hex(), "caption": form.caption})
+    let mut v = json!({"text": form.content(), "size": form.size_pt(), "color": form.hex(), "caption": form.caption});
+    if let Some(logo) = form.logo_base64() {
+        v["logo"] = json!(logo);
+        v["logoSize"] = json!(form.logo_size);
+    }
+    v
 }
 
 /// Hand `bytes` to the browser as a download (web), or write them where the person picks
@@ -102,7 +144,7 @@ pub fn save(app: &mut WordApp, name: String, bytes: Vec<u8>) -> Result<Value, St
             }
         };
     }
-    match app.ask_file(FileDialogRequest::Save { name }, AfterPick::SaveBytes { bytes }) {
+    match app.ask_file(FileDialogRequest::Save { name, dir: None }, AfterPick::SaveBytes { bytes }) {
         Asked::Done(r) => r,
         Asked::Pending => Ok(json!({"pending": "saveQrCode"})),
         Asked::Busy => Ok(json!({"done": false})),
@@ -146,6 +188,34 @@ mod tests {
         a.run("edit.undo", json!({})).unwrap();
         assert!(a.session.doc.media.values().count() <= 1);
         assert_eq!(a.session.doc.plain_text(wordcraft_doc::StoryRef::Body).trim_matches(['\u{FFFC}', '\n']), "");
+    }
+
+    #[test]
+    fn a_picked_logo_goes_to_the_open_dialog_not_the_text() {
+        let mut a = app();
+        a.run("ui.qrCode", json!({"text": "https://example.com"})).unwrap();
+        a.qr_logo_pending = true;
+        let png = krub_qr::encode_png(&image::RgbaImage::from_pixel(12, 12, image::Rgba([10, 120, 10, 255])));
+        a.services.inbox = Some(Default::default());
+        a.services.inbox.as_ref().unwrap().lock().unwrap().push(("logo.png".into(), png));
+        a.drain_inbox();
+        assert!(a.session.doc.media.is_empty(), "the logo went into the text");
+        let picked = a.qr_logo_picked.take().unwrap();
+        let Some(Dialog::QrCode { form }) = &mut a.dialog else { panic!("no QR dialog") };
+        form.text = "https://example.com".into();
+        take_logo(form, &picked);
+        assert_eq!(form.logo_name, "logo.png");
+        let params = insert_params(form);
+        assert_eq!(params["logoSize"], 1);
+        a.run("insert.qrCode", params).unwrap();
+        assert_eq!(a.session.doc.media.len(), 1);
+        // With no logo asked for, a picture goes into the text as always.
+        let mut b = app();
+        b.services.inbox = Some(Default::default());
+        let png = krub_qr::encode_png(&image::RgbaImage::from_pixel(12, 12, image::Rgba([10, 120, 10, 255])));
+        b.services.inbox.as_ref().unwrap().lock().unwrap().push(("logo.png".into(), png));
+        b.drain_inbox();
+        assert_eq!(b.session.doc.media.len(), 1);
     }
 
     #[test]

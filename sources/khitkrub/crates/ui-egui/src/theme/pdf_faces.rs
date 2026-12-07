@@ -43,6 +43,50 @@ pub fn prepare() {
     }
 }
 
+/// Registers with the PDF writer every installed family a workbook uses (`names`, e.g. Tahoma), so
+/// text set in it prints in it, as on screen. Without this only TH Sarabun New and Sarabun were
+/// registered, and a cell in Tahoma came out with its Thai in Sarabun (the fallback) and its Latin
+/// in Helvetica. A family is looked up once; one that is not installed, cannot be embedded (a
+/// collection, CFF outlines) or whose licence forbids embedding keeps the old behaviour. A no-op
+/// on the web, which has only the faces it ships.
+pub fn register_used(names: &[String]) {
+    if cfg!(target_arch = "wasm32") {
+        return;
+    }
+    let mut tried = TRIED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut todo: Vec<&str> = Vec::new();
+    for name in names {
+        let key = crate::fonts::family_key(name);
+        if key.is_empty() || ["thsarabunnew", "sarabun"].contains(&key.as_str()) || tried.contains(&key) {
+            continue;
+        }
+        tried.insert(key);
+        todo.push(name);
+    }
+    drop(tried);
+    if todo.is_empty() {
+        return;
+    }
+    let catalog = crate::fonts::catalog();
+    for name in todo {
+        let styles = styles_of(catalog, name).map(|b| b.filter(|b| embeddable(b)));
+        if styles.iter().any(Option::is_some) {
+            gridcraft_pdf::set_font_family(name, styles);
+        }
+    }
+}
+
+/// Family keys [`register_used`] has already looked up.
+static TRIED: std::sync::Mutex<std::collections::BTreeSet<String>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+/// Whether the font's licence lets a document embed it: OS/2 `fsType` without the
+/// restricted-licence bit (0x0002 alone). Fonts without an OS/2 table are embeddable.
+fn embeddable(bytes: &[u8]) -> bool {
+    use skrifa::raw::TableProvider as _;
+    let Ok(font) = skrifa::FontRef::new(bytes) else { return false };
+    font.os2().map_or(true, |os2| os2.fs_type() & 0x000F != 0x0002)
+}
+
 /// Families tried, in order, for the Thai fallback after Sarabun.
 const THAI_FAMILIES: &[&str] =
     &["Noto Sans Thai", "Noto Sans Thai UI", "Leelawadee UI", "Leelawadee", "Ayuthaya", "Silom", "Garuda", "Loma", "Tahoma", "TH Sarabun New"];
@@ -125,6 +169,11 @@ mod tests {
         assert!(bundled_dirs(exe).contains(&PathBuf::from("/Applications/KrubOffice.app/Contents/Resources/fonts")));
         let exe = Path::new("/usr/lib/kruboffice/khitkrub");
         assert!(bundled_dirs(exe).contains(&PathBuf::from("/usr/lib/kruboffice/fonts")));
+    }
+
+    #[test]
+    fn garbage_cannot_be_embedded() {
+        assert!(!embeddable(b"not a font"));
     }
 
     #[test]

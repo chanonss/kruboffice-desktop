@@ -81,11 +81,17 @@ pub struct Services {
     /// Web: read the computer's interface font through the browser's Local Font Access and use it
     /// for the menus and ribbon. The browser asks the person once; `None` when it can't.
     pub load_system_ui_fonts: Option<Box<dyn Fn()>>,
+    /// Web: keep a font file the person added (Add Font…) in the browser under its file name, so
+    /// it loads again on the next visit. Its presence shows Add Font… in the font lists.
+    pub store_font: Option<Box<dyn Fn(&str, &[u8])>>,
+    /// Web: forget every font kept by `store_font` (they stay usable until the page reloads).
+    pub forget_fonts: Option<Box<dyn Fn()>>,
     /// Browser-owned presenter popup; absent on native hosts.
     pub presenter: Option<Box<dyn crate::presenter::Host>>,
     /// Open-file dialog for a purpose (`open`, `picture`, `audio`, `video`) → path.
     pub pick_open: Option<PickFn>,
-    /// Save dialog with a suggested name → path.
+    /// Save dialog with a suggested name → path. Once the presentation has a file the name is a
+    /// full path in its folder: open the dialog in that folder with that file name.
     pub pick_save: Option<PickFn>,
     pub read: Option<ReadFn>,
     pub write: Option<WriteFn>,

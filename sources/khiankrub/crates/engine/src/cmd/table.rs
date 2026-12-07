@@ -106,18 +106,39 @@ pub fn specs() -> Vec<CommandSpec> {
             .params(r#"{"value"?: "horizontal|down|up"} (default: the next direction after the caret cell's, like Word's button)"#)),
         t(CommandSpec::new("table.autofit", "AutoFit", "Table Layout › Cell Size", autofit).params(r#"{"mode": "contents|window|fixed"}"#)),
         t(CommandSpec::new("table.distributeColumns", "Distribute Columns", "Table Layout › Cell Size", |s, _| {
+            // Like Word: the selected columns share their width evenly; with one column (or just
+            // the caret) selected, every column does.
+            let cells = selected_cells(s);
             with_table(s, |t| {
-                let total: f32 = t.grid.iter().sum();
-                let n = t.grid.len().max(1) as f32;
-                t.grid.iter_mut().for_each(|g| *g = total / n);
+                let mut cols = selected_grid_cols(t, &cells);
+                if cols.len() < 2 {
+                    cols = (0..t.grid.len()).collect();
+                }
+                let total: f32 = cols.iter().filter_map(|&g| t.grid.get(g)).sum();
+                let n = cols.len().max(1) as f32;
+                for &g in &cols {
+                    if let Some(x) = t.grid.get_mut(g) {
+                        *x = total / n;
+                    }
+                }
                 sync_cell_widths(t);
             })
         })),
         t(CommandSpec::new("table.distributeRows", "Distribute Rows", "Table Layout › Cell Size", |s, _| {
+            // Like Word: only the selected rows; with one row (or just the caret), every row.
+            let cells = selected_cells(s);
             with_table(s, |t| {
-                let h = t.rows.iter().filter_map(|r| r.props.height).fold(0.0f32, f32::max).max(18.0);
-                for r in &mut t.rows {
-                    r.props.height = Some(h);
+                let mut rows: Vec<usize> = cells.iter().map(|&(r, _)| r).filter(|&r| r < t.rows.len()).collect();
+                rows.sort_unstable();
+                rows.dedup();
+                if rows.len() < 2 {
+                    rows = (0..t.rows.len()).collect();
+                }
+                let h = rows.iter().filter_map(|&r| t.rows.get(r).and_then(|row| row.props.height)).fold(0.0f32, f32::max).max(18.0);
+                for &r in &rows {
+                    if let Some(row) = t.rows.get_mut(r) {
+                        row.props.height = Some(h);
+                    }
                 }
             })
         })),
@@ -319,6 +340,21 @@ fn set_column_widths(t: &mut Table, cells: &[(usize, usize)], w: f32) {
         t.props.width_pct = None;
         sync_cell_widths(t);
     }
+}
+
+/// The grid columns the `cells` (row, cell) pairs cover, merged cells counting every column
+/// they span; sorted, without repeats.
+fn selected_grid_cols(t: &Table, cells: &[(usize, usize)]) -> Vec<usize> {
+    let mut cols = Vec::new();
+    for &(r, c) in cells {
+        let Some(cell) = t.rows.get(r).and_then(|row| row.cells.get(c)) else { continue };
+        let g = t.grid_col(r, c);
+        let end = g.saturating_add(cell.span().max(1)).min(t.grid.len());
+        cols.extend(g..end);
+    }
+    cols.sort_unstable();
+    cols.dedup();
+    cols
 }
 
 /// Every grid column's width, `None` making it automatic ([`Table::auto_columns`]): its single

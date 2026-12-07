@@ -302,7 +302,9 @@ impl StyleForm {
             small_caps: rc.small_caps,
             caps: rc.caps,
             spacing: rc.spacing,
-            left: rp.indent_left / k,
+            // As in Word's Paragraph dialog, Left is where the first line of a hanging indent
+            // starts (`w:left` less `w:hanging`); `para` adds the hang back.
+            left: (rp.indent_left - (-rp.indent_first).max(0.0)) / k,
             right: rp.indent_right / k,
             first: rp.indent_first / k,
             before: rp.space_before,
@@ -420,7 +422,7 @@ impl StyleForm {
         Some(ParaProps {
             align: self.changed(|f| f.align.clone()).then_some(align_of(&self.align)),
             bidi: self.changed(|f| f.rtl).then_some(self.rtl),
-            indent_left: ch(|f| f.left.to_bits()).then_some(self.left * k),
+            indent_left: (ch(|f| f.left.to_bits()) || ch(|f| f.first.to_bits())).then_some((self.left + (-self.first).max(0.0)) * k),
             indent_right: ch(|f| f.right.to_bits()).then_some(self.right * k),
             indent_first: ch(|f| f.first.to_bits()).then_some(self.first * k),
             space_before: ch(|f| f.before.to_bits()).then_some(self.before.clamp(0.0, 1584.0)),
@@ -1432,7 +1434,8 @@ mod tests {
         let mut a = app();
         let mut f = StyleForm::read(&a, "Heading2").unwrap();
         let k = crate::options::unit().pt_per_unit();
-        f.left = 72.0 / k;
+        // Left 0.75" with Hanging 0.25": the hanging lines start at 1" (`w:left`), as in Word.
+        f.left = 54.0 / k;
         f.first = -18.0 / k;
         f.line_rule = "exactly".into();
         f.line = 20.0;

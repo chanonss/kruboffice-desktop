@@ -140,8 +140,7 @@ const DIALOGS: &[&str] = &[
     "organizer",
 ];
 const OPTIONS: &[&str] = &["general", "display", "proofing", "save", "language", "accessibility", "advanced", "agents"];
-const RIBBON_TABS: &[&str] =
-    &["Home", "Insert", "Draw", "Design", "Layout", "References", "Mailings", "Review", "View", "Developer", "Help", "Table Layout"];
+const RIBBON_TABS: &[&str] = &["Home", "Insert", "Draw", "Design", "Layout", "References", "Review", "View", "Developer", "Table Layout"];
 const FILE_PAGES: &[&str] = &["home", "new", "open", "info", "saveAs", "print", "export", "options"];
 
 fn sweep_all(limit: usize) -> Vec<String> {

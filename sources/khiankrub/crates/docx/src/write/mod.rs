@@ -129,6 +129,7 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, DocxError> {
 }
 
 pub use font_embed::EmbedFont;
+pub use watermark::OFFICIAL_MARK_ID;
 
 /// Write a package of the given flavour (`.docx`, `.docm`, `.dotx`, `.dotm`). The font table
 /// the file came with, and the fonts it embeds, are written back as they were.
@@ -264,9 +265,25 @@ fn write_parts_with(doc: &Document, flavor: Flavor, fonts: Option<&[EmbedFont]>)
         let blocks: Blocks = doc.parts.get(&id).map(|p| p.blocks.clone()).unwrap_or_default();
         // The watermark goes in every header, at the start of its first paragraph.
         wr.pending_watermark = match &doc.settings.watermark {
-            Some(wm) if !footer => watermark::run(wm, done, &doc.last_section),
+            Some(wm) if !footer => match &wm.picture {
+                // A picture watermark: the picture's file, related from this header.
+                Some(pic) => match wr.media_files.get(&pic.media).filter(|_| doc.media.contains_key(&pic.media)) {
+                    Some(file) => {
+                        let rid = prels.add(rt::IMAGE, &format!("media/{file}"), false);
+                        wr.used_media.insert(pic.media.clone());
+                        watermark::picture_run(pic, &rid, done, &doc.last_section)
+                    }
+                    None => None,
+                },
+                None => watermark::run(wm, done, &doc.last_section),
+            },
             _ => None,
         };
+        // The secrecy and urgency stamps ride along in every header, after the watermark.
+        if !footer && let Some(m) = doc.settings.official_marks.as_ref().filter(|m| !m.is_empty()) {
+            let runs = watermark::official_runs(m, done, &doc.last_section);
+            wr.pending_watermark = Some(wr.pending_watermark.take().unwrap_or_default() + &runs);
+        }
         wr.blocks(&mut w, &blocks, &mut prels, false, 0);
         // Always taken: the story ends with a top-level paragraph.
         wr.pending_watermark = None;

@@ -17,6 +17,12 @@ pub fn show(app: &mut SheetApp, ui: &mut Ui) {
     } else if app.grid.pane.is_some() && app.session.comments_pane {
         app.run_or_alert("review.showComments", json!({"on": false}));
     }
+    // Once the panel has been used it stays (owner, 2026-11-16): when the selection's pane goes
+    // and nothing else is open, the side pane last used comes back instead of an empty panel.
+    let ctx = ui.ctx().clone();
+    if app.grid.pane.is_none() && !app.session.comments_pane && sticky(&ctx) && crate::ribbon::object_panes(app).is_empty() {
+        app.grid.pane = Some(last_side(&ctx).to_string());
+    }
     dock(app, ui);
 }
 
@@ -28,6 +34,9 @@ fn key(ctx: &egui::Context, name: impl std::hash::Hash + std::fmt::Debug) -> egu
 /// A pane's title: the task panes (Comments, Watch Window…) and the object panes that follow the
 /// selection (Table, Chart, Picture, Shape).
 fn title(id: &str) -> &'static str {
+    if let Some(title) = crate::ribbon::pane_title(id) {
+        return title;
+    }
     match id {
         "comments" => "Comments",
         "watch" => "Watch Window",
@@ -45,6 +54,9 @@ fn title(id: &str) -> &'static str {
 /// The strip button's icon for a pane.
 fn strip_icon(id: &str) -> crate::icons::Icon {
     use crate::icons::Icon;
+    if let Some(icon) = crate::ribbon::pane_icon(id) {
+        return icon;
+    }
     match id {
         "obj:table" => Icon::Table,
         "obj:chart" | "formatChart" => Icon::Chart,
@@ -56,8 +68,9 @@ fn strip_icon(id: &str) -> crate::icons::Icon {
     }
 }
 
-/// The width of the strip of pane buttons on the dock's outer edge.
-pub const STRIP_W: f32 = 36.0;
+/// Every pane's width (owner, 2026-12-06, as KhianKrub's side panel): one width for all of them,
+/// so switching panes never moves the sheet; no drag handle.
+pub const PANE_W: f32 = 280.0;
 
 /// Whether an object pane shows: while the selection asks for it, unless its × closed it (until
 /// the selection no longer asks). While a mouse button is held, and on the frame it is released,
@@ -103,18 +116,81 @@ pub fn open_panes(app: &SheetApp, ctx: &egui::Context) -> Vec<&'static str> {
         })
         .collect();
     let task = app.grid.pane.as_deref().or_else(|| app.session.comments_pane.then_some("comments"));
-    let task = task.and_then(|p| ["comments", "watch", "selection", "formatChart"].into_iter().find(|k| *k == p));
+    let task = task.and_then(|p| ["comments", "watch", "selection", "formatChart"].into_iter().chain(crate::ribbon::SIDE_PANES).find(|k| *k == p));
     // Once an object pane has been open the dock stays open (owner, 2026-11-16): with nothing
     // selected it shows a placeholder at the same width, so the sheet doesn't move each time the
     // selection comes and goes. Its × closes the dock until an object is chosen again.
     let sticky = key(ctx, "dock_sticky");
     if !v.is_empty() {
         ctx.data_mut(|d| d.insert_temp(sticky, true));
-    } else if task.is_none() && ctx.data(|d| d.get_temp::<bool>(sticky).unwrap_or(false)) {
-        v.push("obj:idle");
     }
     v.extend(task);
     v
+}
+
+/// Whether the dock has been used and not hidden since (see [`open_panes`]).
+fn sticky(ctx: &egui::Context) -> bool {
+    let k = key(ctx, "dock_sticky");
+    ctx.data(|d| d.get_temp::<bool>(k).unwrap_or(false))
+}
+
+/// The side pane last shown, which the panel button and an emptied dock bring back.
+fn last_side(ctx: &egui::Context) -> &'static str {
+    let k = key(ctx, "dock_last_side");
+    ctx.data(|d| d.get_temp::<&'static str>(k)).unwrap_or(crate::ribbon::FORMAT_PANE)
+}
+
+/// Whether the side panel shows (the bar's panel button is lit).
+pub fn panel_shown(ctx: &egui::Context) -> bool {
+    active_pane(ctx).is_some()
+}
+
+/// Show or hide the side panel, as the bar's panel button does: hiding closes every pane (the
+/// selection's too, until it changes); showing brings back the side pane last used.
+pub fn toggle_panel(app: &mut SheetApp, ctx: &egui::Context) {
+    if panel_shown(ctx) {
+        for obj in ["table", "chart", "picture", "shape"] {
+            close_object_pane(ctx, obj);
+        }
+        if app.session.comments_pane {
+            app.run_or_alert("review.showComments", json!({"on": false}));
+        }
+        app.grid.pane = None;
+        let k = key(ctx, "dock_active");
+        ctx.data_mut(|d| d.insert_temp::<Option<&'static str>>(k, None));
+    } else {
+        open_side_pane(app, ctx, last_side(ctx));
+    }
+}
+
+/// Bring side pane `id` (`"fmtCells"`…) to the front of the panel.
+pub fn open_side_pane(app: &mut SheetApp, ctx: &egui::Context, id: &'static str) {
+    app.grid.pane = Some(id.to_string());
+    let k = key(ctx, "dock_pick");
+    ctx.data_mut(|d| d.insert_temp(k, Some(id)));
+}
+
+/// The bar's button that shows or hides the side panel (KhianKrub's, original artwork): a window
+/// with its right side marked off, filled while the panel shows. Returns whether it was clicked.
+pub fn panel_toggle(ui: &mut Ui, ink: Color32, hover: Color32, label_show: &str, label_hide: &str) -> bool {
+    let shown = panel_shown(ui.ctx());
+    let (r, resp) = ui.allocate_exact_size(vec2(28.0, 28.0), egui::Sense::click());
+    if resp.hovered() {
+        ui.painter().rect_filled(r, 5.0, hover);
+    }
+    let s = 20.0 / 24.0;
+    let o = r.center() - vec2(10.0, 10.0);
+    let at = |x: f32, y: f32| o + vec2(x * s, y * s);
+    let stroke = egui::Stroke::new(1.5, ink);
+    if shown {
+        ui.painter().rect_filled(egui::Rect::from_min_max(at(15.0, 5.0), at(21.0, 19.0)), 1.5, ink.gamma_multiply(0.55));
+    }
+    ui.painter().rect_stroke(egui::Rect::from_min_max(at(3.0, 5.0), at(21.0, 19.0)), 2.0, stroke, egui::StrokeKind::Middle);
+    ui.painter().line_segment([at(15.0, 5.0), at(15.0, 19.0)], stroke);
+    let label = if shown { label_hide } else { label_show };
+    let resp = resp.on_hover_text(label);
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, shown, label));
+    resp.clicked()
 }
 
 /// The pane the dock shows now (`"obj:table"`, `"comments"`…), if any.
@@ -138,9 +214,11 @@ fn dock(app: &mut SheetApp, ui: &mut Ui) {
         order.retain(|o| *o != id);
         order.insert(0, id);
     };
-    let task_open = open.iter().any(|id| !id.starts_with("obj:"));
+    // A tool (Comments, Watch Window…) stays in front of the selection's pane; a side pane
+    // doesn't: the selection's pane comes to the front (as in KhianKrub).
+    let tool_open = open.iter().any(|id| !id.starts_with("obj:") && !crate::ribbon::SIDE_PANES.contains(id));
     for id in open.iter().rev().filter(|id| id.starts_with("obj:") && !prev.contains(id)) {
-        if task_open {
+        if tool_open {
             order.retain(|o| o != id);
             order.push(id);
         } else {
@@ -150,86 +228,35 @@ fn dock(app: &mut SheetApp, ui: &mut Ui) {
     for id in open.iter().filter(|id| !id.starts_with("obj:") && !prev.contains(id)) {
         front(&mut order, id);
     }
-    ctx.data_mut(|d| d.insert_temp(prev_id, open.clone()));
-    let mut active = order.iter().copied().find(|id| open.contains(id)).or_else(|| open.first().copied());
-    if open.is_empty() {
-        ctx.data_mut(|d| {
-            d.insert_temp(order_id, order);
-            d.insert_temp::<Option<&'static str>>(active_id, None);
-        });
-        return;
+    // A pane picked in the title's menu or with a ribbon button.
+    let k = key(&ctx, "dock_pick");
+    if let Some(pick) = ctx.data_mut(|d| d.remove_temp::<Option<&'static str>>(k)).flatten() {
+        front(&mut order, pick);
     }
-    egui::Panel::right("task_pane_strip")
-        .exact_size(STRIP_W)
-        .resizable(false)
-        .frame(egui::Frame::NONE.fill(t.ribbon).inner_margin(egui::Margin::symmetric(3, 8)).stroke(egui::Stroke::new(1.0, t.separator)))
-        .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 4.0;
-            for id in &open {
-                let on = active == Some(*id);
-                let (r, resp) = ui.allocate_exact_size(vec2(30.0, 30.0), egui::Sense::click());
-                let fill = if on {
-                    t.selected
-                } else if resp.hovered() {
-                    t.hover
-                } else {
-                    Color32::TRANSPARENT
-                };
-                ui.painter().rect_filled(r, 5.0, fill);
-                if on {
-                    ui.painter().rect_stroke(r, 5.0, egui::Stroke::new(1.0, t.accent), egui::StrokeKind::Inside);
-                }
-                crate::widgets::paint_icon(ui, egui::Rect::from_center_size(r.center(), vec2(20.0, 20.0)), strip_icon(id), t.text);
-                let lang = crate::i18n::current(ui.ctx());
-                let name = lang.tr(title(id)).to_string();
-                // Named apart from the pane's own heading: "Pane: Comments".
-                let label = lang.tr("Pane: {}").replace("{}", &name);
-                let resp = resp.on_hover_text(&name);
-                resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, &label));
-                if resp.clicked() {
-                    active = Some(*id);
-                }
-            }
-        });
+    ctx.data_mut(|d| d.insert_temp(prev_id, open.clone()));
+    let active = order.iter().copied().find(|id| open.contains(id)).or_else(|| open.first().copied());
     if let Some(id) = active {
         front(&mut order, id);
+        if crate::ribbon::SIDE_PANES.contains(&id) {
+            let k = key(&ctx, "dock_last_side");
+            ctx.data_mut(|d| d.insert_temp(k, id));
+        }
     }
     ctx.data_mut(|d| {
         d.insert_temp(order_id, order);
         d.insert_temp(active_id, active);
     });
     let Some(pane) = active else { return };
-    // Capped at half the window so a pane can never cover the sheet, whatever its content asks for.
-    let max = (ui.available_width() / 2.0).max(300.0);
-    let panel = egui::Panel::right("task_pane").default_size(300.0).max_size(max).resizable(true);
-    panel.frame(egui::Frame::NONE.fill(t.ribbon).inner_margin(10)).show(ui, |ui| {
-        ui.horizontal(|ui| {
-            let name = crate::i18n::current(ui.ctx()).tr(title(pane)).to_string();
-            ui.label(egui::RichText::new(name).font(theme::ui_bold(15.0)));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if crate::widgets::icon_button(ui, crate::icons::Icon::Close, t.text_dim, "Close", vec2(22.0, 22.0)).clicked() {
-                    match pane.strip_prefix("obj:") {
-                        Some(obj) => close_object_pane(ui.ctx(), obj),
-                        None => {
-                            if pane == "comments" {
-                                app.run_or_alert("review.showComments", json!({"on": false}));
-                            }
-                            app.grid.pane = None;
-                        }
-                    }
-                }
-            });
-        });
-        ui.separator();
-        egui::ScrollArea::vertical().id_salt(("task_pane_scroll", pane)).show(ui, |ui| match pane {
+    let panel = egui::Panel::right("task_pane").exact_size(PANE_W).resizable(false);
+    panel.frame(egui::Frame::NONE.fill(t.ribbon).inner_margin(10).stroke(egui::Stroke::new(1.0, t.separator))).show(ui, |ui| {
+        title_row(app, ui, pane, &open);
+        ui.add_space(6.0);
+        egui::ScrollArea::vertical().id_salt(("task_pane_scroll", pane)).auto_shrink([false, false]).show(ui, |ui| match pane {
             "comments" => comments(app, ui),
             "watch" => watch(app, ui),
             "selection" => selection(app, ui),
             "formatChart" => format_chart(app, ui),
-            "obj:idle" => {
-                let hint = crate::i18n::current(ui.ctx()).tr("Choose a table, chart, picture or shape on the sheet to see its commands here.");
-                ui.label(egui::RichText::new(hint).color(t.text_dim));
-            }
+            side if crate::ribbon::SIDE_PANES.contains(&side) => crate::ribbon::show_pane(app, ui, side),
             obj => {
                 if let Some(obj) = obj.strip_prefix("obj:") {
                     crate::ribbon::object_pane(app, ui, obj);
@@ -237,6 +264,78 @@ fn dock(app: &mut SheetApp, ui: &mut Ui) {
             }
         });
     });
+}
+
+/// The panel's title row (KhianKrub's): the pane's icon and name as a menu of the panes there are
+/// to show (the four side panes, then the selection's pane and an open tool), and × for a tool or
+/// the selection's pane.
+fn title_row(app: &mut SheetApp, ui: &mut Ui, pane: &'static str, open: &[&'static str]) {
+    let t = Tokens::get(ui.ctx());
+    let lang = crate::i18n::current(ui.ctx());
+    let mut pick: Option<&'static str> = None;
+    ui.horizontal(|ui| {
+        let label = lang.tr(title(pane)).to_string();
+        let font = theme::ui_bold(15.0);
+        let galley = ui.painter().layout_no_wrap(label.clone(), font, t.text);
+        let w = (galley.size().x + 26.0 + 22.0).min(ui.available_width() - 30.0);
+        let (r, resp) = ui.allocate_exact_size(vec2(w, 28.0), egui::Sense::click());
+        if resp.hovered() || egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp)) {
+            ui.painter().rect_filled(r, 5.0, t.hover);
+        }
+        crate::widgets::paint_icon(
+            ui,
+            egui::Rect::from_center_size(egui::pos2(r.min.x + 13.0, r.center().y), vec2(18.0, 18.0)),
+            strip_icon(pane),
+            t.text,
+        );
+        let gs = galley.size();
+        ui.painter().galley(egui::pos2(r.min.x + 26.0, r.center().y - gs.y / 2.0), galley, t.text);
+        crate::widgets::paint_icon(
+            ui,
+            egui::Rect::from_center_size(egui::pos2(r.max.x - 10.0, r.center().y), vec2(10.0, 10.0)),
+            crate::icons::Icon::Chevron,
+            t.text_dim,
+        );
+        let resp = resp.on_hover_text(lang.tr("Choose what this panel shows"));
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{label}, {}", lang.tr("panel menu"))));
+        egui::Popup::menu(&resp).show(|ui| {
+            ui.set_min_width(230.0);
+            let others: Vec<&'static str> = open.iter().copied().filter(|id| !crate::ribbon::SIDE_PANES.contains(id)).collect();
+            for id in crate::ribbon::SIDE_PANES.into_iter().chain(others) {
+                if crate::widgets::icon_menu_item(ui, strip_icon(id), lang.tr(title(id)), 220.0).clicked() {
+                    pick = Some(id);
+                    ui.close();
+                }
+            }
+        });
+        if !crate::ribbon::SIDE_PANES.contains(&pane) {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if crate::widgets::icon_button(ui, crate::icons::Icon::Close, t.text_dim, "Close", vec2(22.0, 22.0)).clicked() {
+                    match pane.strip_prefix("obj:") {
+                        Some(obj) => {
+                            close_object_pane(ui.ctx(), obj);
+                            // The panel stays, with the side pane last used.
+                            app.grid.pane = Some(last_side(ui.ctx()).to_string());
+                        }
+                        None => {
+                            if pane == "comments" {
+                                app.run_or_alert("review.showComments", json!({"on": false}));
+                            }
+                            app.grid.pane = Some(last_side(ui.ctx()).to_string());
+                        }
+                    }
+                }
+            });
+        }
+    });
+    if let Some(id) = pick {
+        if crate::ribbon::SIDE_PANES.contains(&id) {
+            open_side_pane(app, ui.ctx(), id);
+        } else {
+            let k = key(ui.ctx(), "dock_pick");
+            ui.ctx().data_mut(|d| d.insert_temp(k, Some(id)));
+        }
+    }
 }
 
 /// Lists comments and replies, links each to its cell, and runs delete/resolve/reopen/reply commands.

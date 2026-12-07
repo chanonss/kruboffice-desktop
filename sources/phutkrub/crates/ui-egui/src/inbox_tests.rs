@@ -199,3 +199,41 @@ fn background_picture_picker_uses_the_requested_slide() {
     assert!(matches!(slides[0].background, Some(deckcraft_model::Background::Fill { fill: deckcraft_model::Fill::Picture(_) })));
     assert!(!matches!(slides[1].background, Some(deckcraft_model::Background::Fill { fill: deckcraft_model::Fill::Picture(_) })));
 }
+
+/// Add Font… on the web: the picked font joins the font list, is kept in the browser and the
+/// status line says so; dropped on a window with no presentation it opens nothing.
+#[test]
+fn a_picked_or_dropped_font_is_added_and_kept() {
+    let font = include_bytes!("../../fonts/tests/fixtures/legacy-semibold.ttf").to_vec();
+    let kept: Arc<Mutex<Vec<(String, usize)>>> = Arc::default();
+    let record = kept.clone();
+    let (mut app, inbox, started) = setup();
+    app.services.store_font = Some(Box::new(move |name, bytes| record.lock().unwrap().push((name.to_string(), bytes.len()))));
+    app.pick_font();
+    let (purpose, id) = started.lock().unwrap().last().cloned().unwrap();
+    assert_eq!(purpose, "font");
+    deliver(&inbox, id, "legacy-semibold.ttf", font.clone());
+    app.drain_inbox();
+    let status = app.status.clone().map(|s| s.0).unwrap_or_default();
+    if status.starts_with("Added ") {
+        assert_eq!(kept.lock().unwrap().as_slice(), &[("legacy-semibold.ttf".to_string(), font.len())]);
+    } else {
+        // Another test added it first: then it is refused and not kept again.
+        assert!(status.starts_with("Couldn't add legacy-semibold.ttf"), "{status}");
+        assert!(kept.lock().unwrap().is_empty());
+    }
+    // Dropped again on a window with no presentation: refused (already there), nothing opens.
+    app.session.execute("file.close", &json!({})).ok();
+    let docs = app.session.documents().len();
+    let id = app.begin_external_file("drop");
+    deliver(&inbox, id, "legacy-semibold.ttf", font);
+    app.drain_inbox();
+    assert_eq!(app.session.documents().len(), docs, "a font file opens no presentation");
+    assert!(app.status.clone().unwrap().0.starts_with("Couldn't add"));
+    // A non-font picked for Add Font… is refused by name.
+    app.pick_font();
+    let (_, id) = started.lock().unwrap().last().cloned().unwrap();
+    deliver(&inbox, id, "notes.txt", b"hello".to_vec());
+    app.drain_inbox();
+    assert!(app.session.documents().len() == docs);
+}

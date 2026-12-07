@@ -526,6 +526,7 @@ split	arrows-split
 split-cells	separator-vertical
 splitCells	separator-vertical
 splitTable	separator-horizontal
+stamp	rubber-stamp
 star	star
 step	stairs
 stop	player-stop

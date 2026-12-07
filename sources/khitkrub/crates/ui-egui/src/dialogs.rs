@@ -33,7 +33,7 @@ mod zoom;
 
 use analysis::toolpak_defaults;
 use charts::select_chart;
-use data::{abs, data_validation_fields, remove_duplicates_range, validation_defaults};
+use data::{abs, data_validation_fields, dropdown_dialog, remove_duplicates_range, validation_defaults};
 use find::go_to_entries;
 pub(crate) use names::insert_name;
 use names::pasteable_names;
@@ -77,7 +77,7 @@ pub struct Dialog {
     /// The first text or number field still has to take keyboard focus (set when a form opens,
     /// used once): like Excel, Column Width opens ready to type, its value selected.
     focus_first_field: bool,
-    picture_inbox: Option<crate::Inbox>,
+    pub(crate) picture_inbox: Option<crate::Inbox>,
     picture_target: Option<(u64, usize)>,
     /// The dialog this one was opened from (Name Manager › New…): it comes back when this closes.
     back: Option<Box<Dialog>>,
@@ -862,6 +862,7 @@ impl Dialog {
                     json!({"table": table, "range": range}),
                 )
             }
+            "dropdown" => dropdown_dialog(app),
             "dataValidation" => Dialog::form(
                 "dataValidation",
                 "Data Validation",

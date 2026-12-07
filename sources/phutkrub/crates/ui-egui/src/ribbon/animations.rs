@@ -43,22 +43,34 @@ pub(super) fn animations(app: &mut SlideApp, ui: &mut Ui) {
             })
             .collect();
         let sel = cur.as_ref().and_then(|c| quick.iter().position(|a| a.0 == c.effect));
-        if let Some(i) = widgets::gallery(
-            ui,
-            quick.len(),
-            vec2(50.0, 56.0),
-            sel,
-            |p, r, i| {
-                if let Some(a) = quick.get(i) {
-                    paint_anim_tile(p, r, a.1, a.2, has_sel);
-                }
-            },
-            |i| quick.get(i).map(|a| crate::i18n::t(a.1).to_string()).unwrap_or_default(),
-        ) && let Some(a) = quick.get(i)
+        if !crate::ribbon_layout::on_line(ui)
+            && let Some(i) = widgets::gallery(
+                ui,
+                quick.len(),
+                vec2(50.0, 56.0),
+                sel,
+                |p, r, i| {
+                    if let Some(a) = quick.get(i) {
+                        paint_anim_tile(p, r, a.1, a.2, has_sel);
+                    }
+                },
+                |i| quick.get(i).map(|a| crate::i18n::t(a.1).to_string()).unwrap_or_default(),
+            )
+            && let Some(a) = quick.get(i)
         {
             run(app, "animation.set", json!({"effect": a.0, "class": a.2.xml()}));
         }
-        let more = widgets::drop_button(ui, "", vec2(14.0, 52.0), has_sel);
+        // The one-line ribbon (owner, 2026-12-06): every effect opens from one button.
+        let more = if crate::ribbon_layout::on_line(ui) {
+            let (m, a) =
+                widgets::small_button_named(ui, Icon::AnimEntrance, tl!("Animation Effects"), tl!("Animation Effects"), has_sel, false, true);
+            match a {
+                Some(a) => m.union(a),
+                None => m,
+            }
+        } else {
+            widgets::drop_button(ui, "", vec2(14.0, 52.0), has_sel)
+        };
         egui::Popup::menu(&more).width(420.0).show(|ui| {
             for (cls, label) in
                 [(AnimClass::Entrance, "Entrance"), (AnimClass::Emphasis, "Emphasis"), (AnimClass::Exit, "Exit"), (AnimClass::Path, "Motion Paths")]
@@ -173,7 +185,7 @@ pub(super) fn animations(app: &mut SlideApp, ui: &mut Ui) {
                     }
                 });
             });
-            ui.add_space((crate::ribbon_layout::ROW_GAP - ui.spacing().item_spacing.y).max(0.0));
+            crate::ribbon_layout::row_gap(ui);
             ui.horizontal(|ui| {
                 ui.label(tl!("Duration:"));
                 if let Some(v) =

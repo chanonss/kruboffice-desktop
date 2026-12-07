@@ -25,6 +25,7 @@ mod picture_format;
 mod playback;
 mod review;
 mod shape_format;
+mod side_panels;
 mod slide_show;
 mod smartart;
 mod table;
@@ -51,6 +52,7 @@ use picture_format::picture_format;
 use playback::playback;
 use review::review;
 use shape_format::shape_format;
+pub use side_panels::{DRAWING_PANE, SIDE_PANES, SLIDES_PANE, TEXT_PANE, open_side_pane, pane_face_button, pane_icon, pane_title, show_pane};
 use slide_show::{record, slide_show};
 use smartart::smartart_design;
 pub use table::paint_table_style;
@@ -168,21 +170,8 @@ fn visible_tabs(app: &SlideApp) -> Vec<&'static str> {
     TABS.iter().copied().filter(|t| *t != "Draw" || app.ui.show_draw_tab).collect()
 }
 
-/// The active tab: a white tab with rounded top corners whose bottom corners curve outward into the
-/// ribbon below, so the tab and the ribbon read as one shape. `bottom` is the band's lower edge.
-fn active_tab_shape(painter: &egui::Painter, tab: Rect, bottom: f32, fill: Color32, band: Color32) {
-    const R: f32 = 8.0;
-    let body = Rect::from_min_max(tab.min, pos2(tab.max.x, bottom));
-    painter.rect_filled(body, CornerRadius { nw: R as u8, ne: R as u8, sw: 0, se: 0 }, fill);
-    for left in [true, false] {
-        let x = if left { tab.min.x - R } else { tab.max.x };
-        let flare = Rect::from_min_size(pos2(x, bottom - R), vec2(R, R));
-        let clipped = painter.with_clip_rect(flare);
-        clipped.rect_filled(flare, CornerRadius::ZERO, fill);
-        let centre = pos2(if left { flare.min.x } else { flare.max.x }, flare.min.y);
-        clipped.circle_filled(centre, R, band);
-    }
-}
+/// Height of a tab's pill on the strip (RIBBON.2, as in KhianKrub).
+const TAB_PILL_H: f32 = 24.0;
 
 /// Tab row and the ribbon card.
 pub fn show(app: &mut SlideApp, ui: &mut Ui) {
@@ -201,7 +190,7 @@ pub fn show(app: &mut SlideApp, ui: &mut Ui) {
     // As much room under the tabs' row as above it, so the row sits in the bar's middle; the
     // active tab reaches down through it into the ribbon.
     let foot = krub_icons::chrome::ONE_BAR_FOOT;
-    let ribbon_h = krub_icons::chrome::RIBBON_H;
+    let ribbon_h = crate::ribbon_layout::RIBBON_H;
     let h = if app.ui.ribbon_collapsed { bar_h } else { bar_h + ribbon_h };
     let (_, left, _) = title_bar::title_geometry(app.integrated_titlebar);
     egui::Panel::top("ribbon").exact_size(h).show_separator_line(false).frame(egui::Frame::NONE.fill(t.card)).show(ui, |ui| {
@@ -230,13 +219,17 @@ pub fn show(app: &mut SlideApp, ui: &mut Ui) {
             }
             x += w + 2.0;
         }
-        // Save, Undo and Redo follow File (owner, 2026-11-18).
+        // The Quick Access Toolbar follows File (owner, 2026-11-18): Undo and Redo by default.
         let qat_w = title_bar::quick_access_width(app);
         let qat = Rect::from_min_size(pos2(x + 2.0, strip.min.y), vec2(qat_w, strip.height()));
-        ui.scope_builder(egui::UiBuilder::new().max_rect(qat).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
-            title_bar::bar_quick_access(app, ui)
-        });
-        x = qat.right() + 6.0;
+        let drawn = ui
+            .scope_builder(egui::UiBuilder::new().max_rect(qat).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
+                title_bar::bar_quick_access(app, ui)
+            })
+            .response
+            .rect;
+        // The tabs start after what the toolbar really drew, so they never overlap it.
+        x = qat.right().max(drawn.right()) + 6.0;
         let right_row = Rect::from_min_max(pos2(x, strip.min.y), pos2(strip.max.x - 10.0, strip.max.y));
         let action_left = ui
             .scope_builder(egui::UiBuilder::new().max_rect(right_row).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| {
@@ -254,7 +247,7 @@ pub fn show(app: &mut SlideApp, ui: &mut Ui) {
         let metrics: Vec<_> = all
             .iter()
             .map(|(name, contextual)| {
-                let w = ui.fonts_mut(|f| f.layout_no_wrap(tl!(name).to_string(), theme::bold(13.0), b.text).size().x) + 18.0;
+                let w = ui.fonts_mut(|f| f.layout_no_wrap(tl!(name).to_string(), theme::bold(13.0), b.text).size().x) + 24.0;
                 let priority = if app.ui.tab == *name { 2 } else { u8::from(*contextual) };
                 (w + if show_numbers { crate::ribbon_layout::TAB_BADGE_SPACE } else { 0.0 }, priority)
             })
@@ -268,15 +261,16 @@ pub fn show(app: &mut SlideApp, ui: &mut Ui) {
             let resp = ui.interact(r, ui.scope_id().with(("tab", name)), Sense::click());
             resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, shown));
             let active = app.ui.tab == name;
-            let joined = active && !app.ui.ribbon_collapsed;
-            if resp.hovered() && !active {
-                ui.painter().rect_filled(r.shrink2(vec2(2.0, 2.0)), CornerRadius::same(4), b.hover);
+            // Each tab is its own pill (RIBBON.2, owner 2026-12-06, as in KhianKrub): the active
+            // one filled in the ribbon's white, the others clear until hovered.
+            let pill = Rect::from_center_size(r.center(), vec2(r.width(), TAB_PILL_H));
+            if active {
+                ui.painter().rect_filled(pill, TAB_PILL_H / 2.0, t.card);
+            } else if resp.hovered() {
+                ui.painter().rect_filled(pill, TAB_PILL_H / 2.0, b.hover);
             }
-            if joined {
-                active_tab_shape(ui.painter(), r, band_rect.bottom(), t.card, t.band);
-            }
-            // Contextual tabs are gold on the band; the active tab is white with a coral name.
-            let col = if joined {
+            // Contextual tabs are gold on the band; the active tab is a white pill with a coral name.
+            let col = if active {
                 if t.dark { t.text } else { t.band_ink }
             } else if contextual {
                 b.accent
@@ -295,10 +289,6 @@ pub fn show(app: &mut SlideApp, ui: &mut Ui) {
                 show_numbers.then_some((index + 1, t.band_ink)),
                 choosing.then_some(b.accent),
             );
-            if active && !joined {
-                let uw = (r.width() - 20.0).max(16.0);
-                ui.painter().rect_filled(Rect::from_center_size(pos2(r.center().x, r.max.y - 1.0), vec2(uw, 3.0)), CornerRadius::same(1), b.accent);
-            }
             if resp.clicked() {
                 if active {
                     app.ui.ribbon_collapsed = !app.ui.ribbon_collapsed;
@@ -335,7 +325,7 @@ pub fn show(app: &mut SlideApp, ui: &mut Ui) {
         ui.painter().line_segment([pos2(rect.min.x, rect.max.y - 0.5), pos2(rect.max.x, rect.max.y - 0.5)], Stroke::new(1.0, t.card_border));
         let margin = crate::ribbon_layout::CONTENT_MARGIN;
         let inner = Rect::from_min_size(
-            pos2(rect.min.x + margin, card.min.y + krub_icons::chrome::RIBBON_PAD),
+            pos2(rect.min.x + margin, card.min.y + crate::ribbon_layout::RIBBON_PAD),
             vec2((rect.width() - 2.0 * margin).max(0.0), RIBBON_H),
         );
         let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(inner));
@@ -365,8 +355,15 @@ pub fn show(app: &mut SlideApp, ui: &mut Ui) {
         let scroll =
             area.scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).auto_shrink([false, false]).show(&mut sui, |ui| {
                 ui.set_min_height(RIBBON_H);
-                ui.horizontal_top(|ui| {
-                    ui.spacing_mut().item_spacing.x = 1.0;
+                // One line, every control on its middle (owner, 2026-12-06, as KhitKrub): egui
+                // centres a row's controls in a row as tall as `interact_size.y` when it starts,
+                // and a taller control makes the rest of that row taller (lower). So the line
+                // starts at its full height, and every row inside it at a button's height.
+                ui.spacing_mut().interact_size.y = RIBBON_H;
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().interact_size.y = crate::ribbon_layout::SMALL_H;
+                    ui.set_min_height(RIBBON_H);
+                    ui.spacing_mut().item_spacing.x = 2.0;
                     // Accent colours on the ribbon's icons (style A, owner 2026-11-25), as in
                     // KhianKrub; flat icons on the band and disabled buttons stay one colour.
                     let ctx = ui.ctx().clone();
@@ -521,7 +518,8 @@ pub fn picture_menu_item(app: &mut SlideApp, ui: &mut Ui, pic: &str, label: &str
 
 pub fn menu_item(app: &mut SlideApp, ui: &mut Ui, icon: Icon, label: &str, id: &str, p: Value) {
     let en = enabled(app, id);
-    let r = small_button(ui, icon, label, en, false);
+    // A menu row: the icon and its name (small buttons carry no visible name off the panes).
+    let r = crate::widgets::icon_menu_item(ui, icon, crate::i18n::t(label), en);
     if r.clicked() {
         run(app, id, p);
         ui.close();

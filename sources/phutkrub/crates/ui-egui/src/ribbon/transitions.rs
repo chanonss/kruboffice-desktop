@@ -26,18 +26,29 @@ pub(super) fn transitions(app: &mut SlideApp, ui: &mut Ui) {
         let list = deckcraft_model::anim::TRANSITIONS;
         let shown: Vec<_> = list.iter().take(12).collect();
         let sel = shown.iter().position(|x| x.0 == kind);
-        if let Some(i) = widgets::gallery(
-            ui,
-            shown.len(),
-            vec2(54.0, 56.0),
-            sel,
-            |p, r, i| paint_transition_tile(p, r, shown.get(i).map(|x| (x.0, x.1)).unwrap_or(("", ""))),
-            |i| shown.get(i).map(|x| crate::i18n::t(x.1).to_string()).unwrap_or_default(),
-        ) && let Some(x) = shown.get(i)
+        if !crate::ribbon_layout::on_line(ui)
+            && let Some(i) = widgets::gallery(
+                ui,
+                shown.len(),
+                vec2(54.0, 56.0),
+                sel,
+                |p, r, i| paint_transition_tile(p, r, shown.get(i).map(|x| (x.0, x.1)).unwrap_or(("", ""))),
+                |i| shown.get(i).map(|x| crate::i18n::t(x.1).to_string()).unwrap_or_default(),
+            )
+            && let Some(x) = shown.get(i)
         {
             run(app, "transition.set", json!({"kind": x.0}));
         }
-        let more = widgets::drop_button(ui, "", vec2(14.0, 52.0), true);
+        // The one-line ribbon (owner, 2026-12-06): every effect opens from one button.
+        let more = if crate::ribbon_layout::on_line(ui) {
+            let (m, a) = widgets::small_button_named(ui, Icon::Sparkle, tl!("Transition Effects"), tl!("Transition Effects"), true, false, true);
+            match a {
+                Some(a) => m.union(a),
+                None => m,
+            }
+        } else {
+            widgets::drop_button(ui, "", vec2(14.0, 52.0), true)
+        };
         egui::Popup::menu(&more).width(480.0).show(|ui| {
             for cat in ["Subtle", "Exciting", "Dynamic Content"] {
                 ui.label(egui::RichText::new(crate::i18n::t(cat)).font(theme::bold(12.0)));
@@ -81,7 +92,8 @@ pub(super) fn transitions(app: &mut SlideApp, ui: &mut Ui) {
                     .and_then(|t| t.sound)
                     .and_then(|m| app.session.active().and_then(|d| d.doc.media(m).map(|i| i.name.trim_end_matches(".wav").to_string())))
                     .unwrap_or_else(|| tl!(if stop { "[Stop Previous Sound]" } else { "[No Sound]" }).to_string());
-                let combo = craft_ui::ComboBox::from_id_salt("transition_sound").width(140.0).selected_text(name).show_ui(ui, |ui| {
+                // KhianKrub's box, as the other fields on the line (owner, 2026-12-06).
+                let combo = widgets::dropdown(ui, tl!("Sound"), &name, 150.0, true, |ui| {
                     let none = cur.as_ref().is_none_or(|t| t.sound.is_none() && !t.stop_sound);
                     if ui.selectable_label(none, tl!("[No Sound]")).clicked() {
                         run(app, "transition.sound", json!({"none": true}));
@@ -110,7 +122,7 @@ pub(super) fn transitions(app: &mut SlideApp, ui: &mut Ui) {
                         run(app, "transition.sound", json!({"loop": lp}));
                     }
                 });
-                let _ = combo.response.labelled_by(field.id);
+                let _ = combo.labelled_by(field.id);
             });
         });
         rows(ui, |ui| {
@@ -126,7 +138,7 @@ pub(super) fn transitions(app: &mut SlideApp, ui: &mut Ui) {
                     run(app, "transition.timing", json!({"onClick": click}));
                 }
             });
-            ui.add_space((crate::ribbon_layout::ROW_GAP - ui.spacing().item_spacing.y).max(0.0));
+            crate::ribbon_layout::row_gap(ui);
             ui.horizontal(|ui| {
                 let after = cur.as_ref().and_then(|t| t.advance_after_ms);
                 let mut on = after.is_some();

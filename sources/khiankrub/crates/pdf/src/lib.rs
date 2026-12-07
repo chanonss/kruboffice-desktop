@@ -888,10 +888,20 @@ impl Exporter<'_> {
         if let Some(pic) = self.doc.settings.page_picture.clone() {
             self.tagged(s, Role::Artifact(ArtifactType::Other), None, |me, s| me.page_picture(s, &pic, w, h));
         }
-        if let Some(wm) = self.doc.settings.watermark.clone()
-            && !wm.text.trim().is_empty()
+        if let Some(marks) = self.doc.settings.official_marks.clone()
+            && !marks.is_empty()
         {
-            self.tagged(s, Role::Artifact(ArtifactType::Watermark), None, |me, s| me.watermark(s, &wm, w, h));
+            let body = page.body;
+            self.tagged(s, Role::Artifact(ArtifactType::Other), None, |me, s| me.official_marks(s, &marks, h, body));
+        }
+        if let Some(wm) = self.doc.settings.watermark.clone()
+            && wm.is_visible()
+        {
+            let body = page.body;
+            self.tagged(s, Role::Artifact(ArtifactType::Watermark), None, |me, s| match &wm.picture {
+                Some(pic) => me.watermark_picture(s, pic, body),
+                None => me.watermark(s, &wm, w, h),
+            });
         }
         let dopts = DisplayOptions {
             marks: false,
@@ -1631,10 +1641,23 @@ impl Exporter<'_> {
         Some(o)
     }
 
+    /// A picture watermark, centred in the text area `body` at its watermark size, pale when
+    /// washed out.
+    fn watermark_picture(&mut self, s: &mut Surface, pic: &wordcraft_doc::WatermarkPicture, body: Rect) {
+        if !self.doc.media.contains_key(&pic.media) {
+            return;
+        }
+        let (w, h) = pic.size_in(body.w, body.h);
+        let (cx, cy) = (body.x + body.w / 2.0, body.y + body.h / 2.0);
+        if !(cx.is_finite() && cy.is_finite()) {
+            return;
+        }
+        self.picture(s, &Rect::new(cx - w / 2.0, cy - h / 2.0, w, h), &pic.media, &[0.0; 4], pic.alpha());
+    }
+
     fn watermark(&mut self, s: &mut Surface, wm: &wordcraft_doc::Watermark, w: f32, h: f32) {
-        let r = wordcraft_fonts::word::resolve(&wm.font, false, false);
-        let face = r.face;
         let text: String = wm.text.chars().take(200).collect();
+        let face = wordcraft_fonts::word::face_for_text(&wm.font, &text);
         let shaped = wordcraft_fonts::shape(&face, &text, &[], |c| c);
         let upem = face.upem.max(1.0) as f32;
         let raw_w: f32 = shaped.iter().map(|g| g.x_advance as f32).sum::<f32>() / upem;
@@ -1642,13 +1665,32 @@ impl Exporter<'_> {
             return;
         }
         let hh = h.min(2000.0);
-        let diag = if wm.diagonal { (w * w + hh * hh).sqrt() } else { w };
-        let size = (diag * 0.7 / raw_w).min(300.0);
+        let size = wm.font_size(raw_w, w, hh);
         let angle = if wm.diagonal { -(hh / w.max(1.0)).atan() } else { 0.0 };
         let (c, sn) = (angle.cos(), angle.sin());
         let (dx, dy) = (-raw_w * size / 2.0, size * 0.35);
         let (cx, cy) = (w / 2.0, hh / 2.0);
-        let font = self.font(&face);
+        let at = Transform::from_row(c, sn, -sn, c, c * dx - sn * dy + cx, sn * dx + c * dy + cy);
+        self.text_line(s, &face, &shaped, &text, size, at, fill(wm.color, wm.alpha()), None);
+    }
+
+    /// One shaped line of `text` in `face` at `size`, its baseline origin placed by `at`: as
+    /// text when the font embeds, as outlines otherwise. `outline` also strokes the glyphs in
+    /// that colour (bold drawn from a regular face).
+    #[allow(clippy::too_many_arguments)]
+    fn text_line(
+        &mut self,
+        s: &mut Surface,
+        face: &wordcraft_fonts::FaceRef,
+        shaped: &[wordcraft_fonts::ShapedGlyph],
+        text: &str,
+        size: f32,
+        at: Transform,
+        paint: Fill,
+        outline: Option<(Rgb, f32)>,
+    ) {
+        let upem = face.upem.max(1.0) as f32;
+        let font = self.font(face);
         if font.is_none() && !self.outlined.contains(&face.id()) {
             return;
         }
@@ -1669,28 +1711,47 @@ impl Exporter<'_> {
                 )
             })
             .collect();
-        s.push_transform(&Transform::from_row(c, sn, -sn, c, c * dx - sn * dy + cx, sn * dx + c * dy + cy));
-        s.set_stroke(None);
-        s.set_fill(Some(fill(wm.color, if wm.semitransparent { 0.5 } else { 1.0 })));
+        s.push_transform(&at);
+        s.set_stroke(outline.map(|(c, w)| Stroke { paint: rgb::Color::new(c.0, c.1, c.2).into(), width: w, ..Default::default() }));
+        s.set_fill(Some(paint));
         match font {
             Some(font) => {
-                s.draw_glyphs(Point::from_xy(0.0, 0.0), &glyphs, font, &text, size, false);
+                s.draw_glyphs(Point::from_xy(0.0, 0.0), &glyphs, font, text, size, false);
             }
             None => {
                 let k = size / upem;
                 let mut x = 0.0;
                 let mut pen = Vec::with_capacity(shaped.len());
-                for g in &shaped {
+                for g in shaped {
                     pen.push((g.gid, x + g.x_offset as f32 * k, -(g.y_offset as f32) * k));
                     x += g.x_advance as f32 * k;
                 }
-                if let Some(path) = glyph_outlines(&face, size, &pen) {
+                if let Some(path) = glyph_outlines(face, size, &pen) {
                     s.draw_path(&path);
                 }
             }
         }
+        s.set_stroke(None);
         s.set_fill(None);
         s.pop();
+    }
+
+    /// The secrecy and urgency stamps, as the screen draws them.
+    fn official_marks(&mut self, s: &mut Surface, marks: &wordcraft_doc::OfficialMarks, page_h: f32, body: Rect) {
+        use wordcraft_doc::OfficialMarks;
+        for (text, place) in marks.marks() {
+            let text: String = text.chars().take(40).collect();
+            let face = wordcraft_fonts::word::face_for_text_styled(OfficialMarks::FONT, &text, true);
+            let shaped = wordcraft_fonts::shape(&face, &text, &[], |c| c);
+            let size = OfficialMarks::SIZE;
+            let width = shaped.iter().map(|g| g.x_advance as f32).sum::<f32>() * size / face.upem.max(1.0) as f32;
+            if !width.is_finite() || width <= 0.0 {
+                continue;
+            }
+            let (x, y) = OfficialMarks::origin(place, width, page_h.min(2000.0), (body.x, body.y, body.w, body.h));
+            let outline = (face.weight < 600.0).then_some((OfficialMarks::COLOR, size * 0.03));
+            self.text_line(s, &face, &shaped, &text, size, Transform::from_translate(x, y), fill(OfficialMarks::COLOR, 1.0), outline);
+        }
     }
 }
 

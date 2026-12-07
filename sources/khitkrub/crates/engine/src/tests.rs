@@ -4948,6 +4948,31 @@ fn links_to_files_are_saved_as_external_relationships() {
 }
 
 #[test]
+fn evaluate_formula_steps_snap_only_the_root() {
+    // Excel snaps a near-cancelling subtraction only at the root of a formula, so an inner step shows
+    // the IEEE residue while the final result of =(A1-B1) is the same residue, and =A1-B1 shows 0 for both.
+    let mut s = s();
+    s.execute("range.setValues", json!({"range": "A1", "values": [[1.0, 1.0 + f64::EPSILON]]})).unwrap();
+    let steps = |s: &mut Session, f: &str| s.execute("formulas.evaluateFormula", json!({"formula": f})).unwrap();
+    let find = |r: &serde_json::Value, expr: &str| {
+        r["steps"].as_array().unwrap().iter().find(|x| x["expression"] == expr).map(|x| x["value"].as_f64().unwrap())
+    };
+
+    let r = steps(&mut s, "=(A1-B1)");
+    assert_eq!(find(&r, "A1-B1"), Some(-f64::EPSILON));
+    assert_eq!(r["result"].as_f64(), Some(-f64::EPSILON));
+
+    let r = steps(&mut s, "=A1-B1");
+    assert_eq!(find(&r, "A1-B1"), Some(0.0), "the root step is the result");
+    assert_eq!(r["result"].as_f64(), Some(0.0));
+
+    // An inner step of a larger formula does not snap, even when it is itself a subtraction.
+    let r = steps(&mut s, "=A1-B1+0");
+    assert_eq!(find(&r, "A1-B1"), Some(-f64::EPSILON));
+    assert_eq!(r["result"].as_f64(), Some(-f64::EPSILON));
+}
+
+#[test]
 fn vertical_alignment_commands_and_roundtrip() {
     let mut s = s();
     s.execute("cell.set", json!({"cell": "A1", "input": "top"})).unwrap();
@@ -6838,6 +6863,120 @@ fn unique_nonce() -> u64 {
     N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
+/// Protect Sheet's Delete Rows and Delete Columns delete a line only when every cell in it is
+/// unlocked, as Excel does ("You are trying to delete a row that contains a locked cell"). The
+/// line-level check read a line without a format of its own as carrying the default style, which
+/// is locked, so every delete was refused however the permission was set; a cell the sheet does
+/// not store is judged by the format it shows, its row's, then its column's, then the default.
+#[test]
+fn a_protected_sheet_deletes_blank_lines_when_the_normal_style_is_unlocked() {
+    // A file whose Normal style is unlocked leaves every unformatted cell unlocked, stored or not.
+    let mut sess = s();
+    sess.execute("review.protectSheet", json!({})).unwrap();
+    {
+        let d = sess.doc_mut().unwrap();
+        let mut wb = (*d.wb).clone();
+        let mut normal = wb.styles.get(gridcraft_model::StyleId::DEFAULT).clone();
+        normal.protection.locked = false;
+        wb.styles = gridcraft_model::StyleTable::with_default(normal);
+        // The sheet must be protected, or the deletes below would pass without checking anything.
+        let p = wb.sheet_mut(0).and_then(|sh| sh.protection.as_mut()).expect("review.protectSheet protected sheet 0");
+        p.delete_rows = true;
+        p.delete_columns = true;
+        d.wb = std::sync::Arc::new(wb);
+    }
+    sess.execute("selection.set", json!({"range": "A7:A7"})).unwrap();
+    assert!(sess.execute("home.deleteRows", json!({})).is_ok(), "a blank row of unlocked default cells");
+    sess.execute("selection.set", json!({"range": "F1:F1"})).unwrap();
+    assert!(sess.execute("home.deleteColumns", json!({})).is_ok(), "a blank column of unlocked default cells");
+}
+
+#[test]
+fn a_protected_sheet_deletes_lines_when_it_says_so() {
+    fn grant(sess: &mut Session) {
+        let d = sess.doc_mut().unwrap();
+        let mut wb = (*d.wb).clone();
+        if let Some(p) = wb.sheet_mut(0).and_then(|sh| sh.protection.as_mut()) {
+            p.delete_rows = true;
+            p.delete_columns = true;
+        }
+        d.wb = std::sync::Arc::new(wb);
+    }
+    // Values in A1:A3, the given ranges unlocked (or locked again) in order, then protected.
+    let book = |locks: &[(&str, bool)], granted: bool| {
+        let mut sess = s();
+        for (c, v) in [("A1", "1"), ("A2", "2"), ("A3", "3")] {
+            sess.execute("cell.set", json!({"cell": c, "input": v})).unwrap();
+        }
+        for (range, on) in locks {
+            sess.execute("home.lockCell", json!({"range": range, "on": on})).unwrap();
+        }
+        sess.execute("review.protectSheet", json!({})).unwrap();
+        if granted {
+            grant(&mut sess);
+        }
+        sess
+    };
+    let delete = |sess: &mut Session, what: &str, at: &str| {
+        sess.execute("selection.set", json!({"range": format!("{at}:{at}")})).unwrap();
+        sess.execute(what, json!({})).is_ok()
+    };
+    let (rows, cols) = ("home.deleteRows", "home.deleteColumns");
+    const SHEET: &str = "A1:XFD1048576";
+
+    // Granted, over whole rows the user unlocked: the row goes, and the rows below move up.
+    let mut sess = book(&[("A1:XFD10", false)], true);
+    assert!(delete(&mut sess, rows, "A1"), "an unlocked row is deleted");
+    assert_eq!((v(&sess, "A1"), v(&sess, "A2")), (Value::Number(2.0), Value::Number(3.0)));
+    // Its columns still have locked cells below row 10, so a column is not deleted.
+    assert!(!delete(&mut sess, cols, "A1"), "a column with locked cells stays");
+
+    // Granted, over a whole column the user unlocked: the column goes.
+    let mut sess = book(&[("A1:A1048576", false)], true);
+    assert!(delete(&mut sess, cols, "A1"), "an unlocked column is deleted");
+    assert_eq!(v(&sess, "A1"), Value::Empty);
+
+    // Granted, with the whole sheet unlocked: blank lines go too, judged by their columns' format.
+    let mut sess = book(&[(SHEET, false)], true);
+    assert!(delete(&mut sess, rows, "A7"), "a blank row under unlocked columns");
+    assert!(delete(&mut sess, cols, "F1"), "a blank unlocked column");
+
+    // Not granted: refused, and the rows stay.
+    let mut sess = book(&[(SHEET, false)], false);
+    assert!(!delete(&mut sess, rows, "A1"), "Delete rows is off");
+    assert!(!delete(&mut sess, cols, "A1"), "Delete columns is off");
+    assert_eq!(v(&sess, "A1"), Value::Number(1.0));
+
+    // Granted, but only a block of cells is unlocked: the rest of each line is locked by default,
+    // so neither its rows nor its columns are deleted.
+    let mut sess = book(&[("A1:D10", false)], true);
+    assert!(!delete(&mut sess, rows, "A1"), "E1 onwards are locked");
+    assert!(!delete(&mut sess, cols, "A1"), "A11 onwards are locked");
+    assert_eq!(v(&sess, "A1"), Value::Number(1.0));
+
+    // Granted, nothing unlocked: a blank line is locked by the default like any other, and a line
+    // with a locked value in it is refused by that cell.
+    let mut sess = book(&[], true);
+    assert!(!delete(&mut sess, rows, "A7"), "a blank row of default cells is locked");
+    assert!(!delete(&mut sess, cols, "F1"), "a blank column of default cells is locked");
+    assert!(!delete(&mut sess, rows, "A1"), "locked cells are not deleted");
+    assert_eq!(v(&sess, "A1"), Value::Number(1.0));
+
+    // Granted, the sheet unlocked but row 5 locked again by a format of its own: row 5 is refused,
+    // and so is every column, since row 5's format comes before a column's in each cell it crosses.
+    // The format has to go on before the sheet is protected, since changing a format on a
+    // protected sheet is itself refused.
+    let mut sess = book(&[(SHEET, false), ("A5:XFD5", true)], true);
+    assert!(!delete(&mut sess, rows, "A5"), "a locked row format refuses");
+    assert!(!delete(&mut sess, cols, "B1"), "B5 is locked by its row");
+    assert!(delete(&mut sess, rows, "A6"), "the rows beside it are not");
+
+    // An unprotected sheet is untouched by any of this.
+    let mut sess = s();
+    sess.execute("cell.set", json!({"cell": "A1", "input": "1"})).unwrap();
+    sess.execute("home.deleteRows", json!({})).unwrap();
+}
+
 /// Normal, Page Layout and Page Break Preview are not undo steps (as in Excel), so undoing or
 /// redoing an edit keeps each sheet in the view it is in now, instead of putting back the view
 /// of the snapshot it swaps in. Found through the command-sequence fuzz (seed 177).
@@ -7112,12 +7251,36 @@ fn pivot_new_sheet_destination_respects_workbook_structure_protection() {
 }
 
 #[test]
-fn a_new_workbook_is_set_in_sarabun() {
+fn a_new_workbook_is_set_in_th_sarabun_new_16() {
     let mut s = Session::new();
     s.new_workbook();
     let d = s.doc().unwrap();
-    assert_eq!(d.wb.styles.get(gridcraft_model::StyleId::DEFAULT).font.name, "Sarabun", "the Normal style's font");
-    assert_eq!(d.wb.theme.minor_font, "Sarabun");
+    let normal = &d.wb.styles.get(gridcraft_model::StyleId::DEFAULT).font;
+    assert_eq!((normal.name.as_str(), normal.size), ("TH Sarabun New", 16.0), "the Normal style's font (owner, 2026-12-06)");
+    assert_eq!(d.wb.theme.minor_font, "TH Sarabun New");
+    // Rows fit 16 pt text, and typing it doesn't make a row taller than the rest.
+    let tall = gridcraft_model::row_height_for_font_size(16.0);
+    assert!(tall > gridcraft_model::DEFAULT_ROW_HEIGHT);
+    assert_eq!(d.wb.active().unwrap().default_row_height, tall);
+    s.execute("cell.set", json!({"cell": "A1", "input": "สวัสดี"})).unwrap();
+    assert_eq!(s.doc().unwrap().wb.active().unwrap().row_height(0), tall);
+    // A sheet added later fits it too.
+    s.execute("home.insertSheet", json!({})).unwrap();
+    assert_eq!(s.doc().unwrap().wb.active().unwrap().default_row_height, tall);
+}
+
+/// Saved preferences from before 2026-12-06 hold the old built-in Sarabun 11 pt: they start new
+/// workbooks in today's default; a Sarabun 11 pt chosen since stays.
+#[test]
+fn an_old_saved_default_font_reads_as_the_new_default() {
+    let old: crate::Prefs = serde_json::from_value(json!({"defaultFont": "Sarabun", "defaultFontSize": 11.0})).unwrap();
+    assert_eq!(old.new_workbook_font(), ("TH Sarabun New".to_string(), 16.0));
+    let mut s = s();
+    s.prefs = old;
+    assert_eq!(s.execute("options.defaultFont", json!({"size": 14})).unwrap(), json!({"name": "TH Sarabun New", "size": 14.0}));
+    assert_eq!(s.execute("options.defaultFont", json!({"name": "Sarabun", "size": 11})).unwrap(), json!({"name": "Sarabun", "size": 11.0}));
+    let saved: crate::Prefs = serde_json::from_value(serde_json::to_value(&s.prefs).unwrap()).unwrap();
+    assert_eq!(saved.new_workbook_font(), ("Sarabun".to_string(), 11.0));
 }
 
 #[test]
@@ -7229,13 +7392,13 @@ fn rename_names_an_unsaved_workbook_and_renames_a_saved_file() {
 #[test]
 fn new_workbooks_start_in_the_default_font_set_in_options() {
     let mut s = s();
-    assert_eq!(s.execute("options.defaultFont", json!({})).unwrap(), json!({"name": "Sarabun", "size": 11.0}));
+    assert_eq!(s.execute("options.defaultFont", json!({})).unwrap(), json!({"name": "TH Sarabun New", "size": 16.0}));
     s.execute("cell.set", json!({"cell": "A1", "input": "kept"})).unwrap();
     assert_eq!(s.execute("options.defaultFont", json!({"name": "  Tahoma ", "size": 14.2})).unwrap(), json!({"name": "Tahoma", "size": 14.0}));
 
     // The open workbook keeps its font; a new one starts in the chosen font.
     let first = s.doc().unwrap().wb.styles.get(gridcraft_model::StyleId::DEFAULT).font.clone();
-    assert_eq!((first.name.as_str(), first.size), ("Sarabun", 11.0));
+    assert_eq!((first.name.as_str(), first.size), ("TH Sarabun New", 16.0));
     s.execute("file.new", json!({})).unwrap();
     let wb = &s.doc().unwrap().wb;
     let normal = &wb.styles.get(gridcraft_model::StyleId::DEFAULT).font;
@@ -7261,12 +7424,12 @@ fn the_default_font_refuses_what_cannot_be_a_font() {
     for p in [json!({"size": 0}), json!({"size": 410}), json!({"size": "big"}), json!({"size": -1})] {
         assert!(s.execute("options.defaultFont", p.clone()).is_err(), "{p}");
     }
-    assert_eq!(s.execute("options.defaultFont", json!({})).unwrap(), json!({"name": "Sarabun", "size": 11.0}));
+    assert_eq!(s.execute("options.defaultFont", json!({})).unwrap(), json!({"name": "TH Sarabun New", "size": 16.0}));
 
     // Saved preferences read back with junk fall back to KhitKrub's own default.
     s.prefs.default_font = "\u{0}".into();
     s.prefs.default_font_size = f32::NAN;
     s.execute("file.new", json!({})).unwrap();
     let normal = &s.doc().unwrap().wb.styles.get(gridcraft_model::StyleId::DEFAULT).font;
-    assert_eq!((normal.name.as_str(), normal.size), (gridcraft_model::DEFAULT_FONT, gridcraft_model::DEFAULT_FONT_SIZE));
+    assert_eq!((normal.name.as_str(), normal.size), (gridcraft_model::DEFAULT_FONT, gridcraft_model::NEW_WORKBOOK_FONT_SIZE));
 }

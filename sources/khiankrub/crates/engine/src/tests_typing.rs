@@ -1373,6 +1373,29 @@ fn type_thai_digits_when_the_font_has_them() {
     assert_eq!(s.doc.plain_text(StoryRef::Body), "No 1 ๒๐5");
 }
 
+/// The Type Thai Digits toggle beside the Thai Digits button (owner, 2026-12-05): it flips the
+/// same switch as the AutoCorrect option, so typed digits go in as Thai until it is clicked off.
+#[test]
+fn the_type_thai_digits_toggle_switches_typing() {
+    let mut s = s();
+    run(&mut s, "format.font", json!({"name": "Sarabun"}));
+    assert_eq!(s.run("format.typeThaiDigits", &json!({})).unwrap()["value"], true);
+    assert!(s.prefs.autocorrect.thai_digits, "the AutoCorrect option follows the toggle");
+    for key in ["2", "5", "6", "9"] {
+        run(&mut s, "text.insert", json!({"text": key}));
+    }
+    assert_eq!(s.doc.plain_text(StoryRef::Body), "๒๕๖๙");
+    assert_eq!(s.run("format.typeThaiDigits", &json!({})).unwrap()["value"], false);
+    run(&mut s, "text.insert", json!({"text": "1"}));
+    assert_eq!(s.doc.plain_text(StoryRef::Body), "๒๕๖๙1");
+    // An explicit value sets rather than toggles.
+    run(&mut s, "format.typeThaiDigits", json!({"value": false}));
+    assert!(!s.prefs.autocorrect.thai_digits);
+    run(&mut s, "format.typeThaiDigits", json!({"value": true}));
+    run(&mut s, "format.typeThaiDigits", json!({"value": true}));
+    assert!(s.prefs.autocorrect.thai_digits);
+}
+
 /// #6788: Enter in a paragraph with a drop cap makes a normal paragraph; only the first keeps
 /// the cap (Word behaviour).
 #[test]
@@ -1488,4 +1511,39 @@ fn a_selected_picture_survives_enter_and_breaks() {
     let mut s = picture_between_paragraphs();
     run(&mut s, "text.pageBreak", json!({}));
     assert!(crate::cmd::objects::object_selection(&s).is_some(), "Page Break keeps the picture, selected");
+}
+
+/// The x and y offsets of the drawings in the picture's paragraph, in order.
+#[cfg(not(target_arch = "wasm32"))]
+fn picture_offsets(s: &Session) -> Vec<(f32, f32)> {
+    let p = s.doc.para_at(&Pos::body(1, 0)).expect("the picture's paragraph");
+    p.object_offsets().into_iter().filter_map(|o| p.object_at(o)?.frame().map(|(_, _, f)| (f.x, f.y))).collect()
+}
+
+/// A floating picture (In Front of Text, Behind Text, Square) copied and pasted while selected:
+/// the original stays, the copy lands a step down and right and is selected, and pasting again
+/// steps again, as in Word. An inline picture pastes as before.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn pasted_floating_pictures_step_clear_of_the_original() {
+    let step = crate::cmd::paste::FLOAT_PASTE_STEP;
+    let obj = wordcraft_doc::para::OBJ.len_utf8();
+    for wrap in ["inFrontOfText", "behindText", "square"] {
+        let mut s = picture_between_paragraphs();
+        run(&mut s, "arrange.wrap", json!({"wrap": wrap}));
+        run(&mut s, "edit.copy", json!({}));
+        let [(x, y)] = picture_offsets(&s)[..] else { panic!("{wrap}: one picture") };
+        run(&mut s, "edit.paste", json!({}));
+        assert_eq!(picture_offsets(&s), vec![(x, y), (x + step, y + step)], "{wrap}: the original stays, the copy steps");
+        let (at, o) = crate::cmd::objects::object_selection(&s).unwrap_or_else(|| panic!("{wrap}: the copy is selected"));
+        assert_eq!(at.off, obj, "{wrap}: the copy (after the original) is the one selected");
+        assert!(o.is_floating(), "{wrap}: the copy floats");
+        run(&mut s, "edit.paste", json!({}));
+        assert_eq!(picture_offsets(&s), vec![(x, y), (x + step, y + step), (x + 2.0 * step, y + 2.0 * step)], "{wrap}: pasting again steps again");
+    }
+    let mut s = picture_between_paragraphs();
+    run(&mut s, "edit.copy", json!({}));
+    let before = picture_offsets(&s);
+    run(&mut s, "edit.paste", json!({}));
+    assert_eq!(picture_offsets(&s), before, "an inline picture pasted over itself stays as it was");
 }

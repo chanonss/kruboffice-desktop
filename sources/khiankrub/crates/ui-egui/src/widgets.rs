@@ -265,12 +265,20 @@ pub fn key_text(sc: &str) -> String {
     }
 }
 
+/// The Type Thai Digits toggle's tooltip line (owner, 2026-12-05).
+pub const TYPE_THAI_DIGITS_TIP: &str =
+    "While on, typing 0–9 (top row or number pad) puts in ๐–๙, whatever the keyboard language. Click again to turn it off.";
+
 /// `label` is already in the interface language.
 fn tooltip(app: &WordApp, resp: Response, label: &str, id: &str) -> Response {
     let sc = shortcut_text(app, id);
     let desc = app.session.registry.get(id).map(|s| crate::i18n::location(s.location)).unwrap_or_default();
     // Commands the front end runs itself, described in a line of their own.
-    let desc = if id == "ui.qrCode" { tl!(crate::qr::TIP).to_string() } else { desc };
+    let desc = match id {
+        "ui.qrCode" => tl!(crate::qr::TIP).to_string(),
+        "format.typeThaiDigits" => tl!(TYPE_THAI_DIGITS_TIP).to_string(),
+        _ => desc,
+    };
     let enabled = app.session.registry.get(id).map(|s| (s.enabled)(&app.session).is_none()).unwrap_or(true);
     resp.on_hover_ui(|ui| {
         ui.set_max_width(260.0);
@@ -332,6 +340,7 @@ pub fn enabled(app: &WordApp, id: &str) -> bool {
         // Zotero: one command at a time, and only in the desktop app.
         None if id.starts_with("ui.zotero.") => app.zotero.busy.is_none() && !cfg!(target_arch = "wasm32"),
         None if id == "ui.linkTextBox" => enabled(app, "shape.link"),
+        None if id == "ui.saveAsStamp" => enabled(app, "stamp.save"),
         None if id == "ui.changePicture" => !wordcraft_engine::cmd::objects::selection_locked(&app.session),
         None if id == "ui.crop" => crate::crop::can_toggle(app) && !wordcraft_engine::cmd::objects::selection_locked(&app.session),
         None => id.starts_with("ui."),
@@ -1059,8 +1068,6 @@ pub fn command_icon(id: &str) -> &str {
         ("format.strikethrough", "strike"),
         ("format.highlight", "highlight"),
         ("insert.signatureLine", "signature"),
-        ("mailings.envelopes", "envelope"),
-        ("mailings.insertField", "mergeField"),
         ("para.ltr", "textLtr"),
         ("para.rtl", "textRtl"),
         ("para.bullets", "bullets"),
@@ -1068,7 +1075,7 @@ pub fn command_icon(id: &str) -> &str {
         ("table.insertRowAbove", "insertAbove"),
         ("view.commentsPane", "showComments"),
         ("view.marks", "pilcrow"),
-        ("edit.repeat", "redo"),
+        ("edit.repeat", "loop"),
         ("file.new", "blankPage"),
         ("tools.customizeRibbon", "more"),
     ];

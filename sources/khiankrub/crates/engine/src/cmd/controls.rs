@@ -173,6 +173,33 @@ fn content_props(base: &CharProps) -> CharProps {
     p
 }
 
+/// `n` ids no control in the document has, and different from each other (STAMP.1: a stamp's
+/// check boxes all go in at once).
+pub(crate) fn new_ids(s: &Session, n: usize) -> Vec<i64> {
+    let mut used = std::collections::BTreeSet::new();
+    wordcraft_doc::control::walk_controls(&s.doc.body, &mut |c| {
+        if let Some(id) = c.id {
+            used.insert(id);
+        }
+    });
+    for p in s.doc.parts.values() {
+        wordcraft_doc::control::walk_controls(&p.blocks, &mut |c| {
+            if let Some(id) = c.id {
+                used.insert(id);
+            }
+        });
+    }
+    let mut out = Vec::with_capacity(n);
+    let mut id = 1_000_000 + used.len() as i64;
+    while out.len() < n {
+        if !used.contains(&id) {
+            out.push(id);
+        }
+        id += 1;
+    }
+    out
+}
+
 /// An id no control in the document has.
 fn new_id(s: &Session) -> i64 {
     let mut used = std::collections::BTreeSet::new();
