@@ -141,6 +141,10 @@ pub struct StartCenter {
     /// The pinned files (KrubOffice's `settings.json`), and where they are kept.
     pins: Vec<PathBuf>,
     pins_path: Option<PathBuf>,
+    /// The files taken off the list (`settings.json`'s `removedRecent`), oldest first.
+    removed: Vec<PathBuf>,
+    /// The folder of the programs' settings, once the list was read from it (never in tests).
+    root: Option<PathBuf>,
     /// The mouse pointer's arrow (`settings.json`'s `pointer`): the system's or a KrubOffice picture.
     pointer: crate::pointer::Pointer,
     /// The Settings or About window, when open.
@@ -166,6 +170,8 @@ impl StartCenter {
             filter: Filter::All,
             pins: Vec::new(),
             pins_path: None,
+            removed: Vec::new(),
+            root: None,
             pointer: crate::pointer::Pointer::System,
             window: None,
             #[cfg(target_os = "macos")]
@@ -214,9 +220,75 @@ impl StartCenter {
         };
         let settings = updates::settings_path(&root);
         self.pins = recent::load_pins(&settings);
+        self.removed = recent::load_removed(&settings);
         self.pointer = serde_json::from_value(recent::load_key(&settings, "pointer")).unwrap_or_default();
         self.pins_path = Some(settings);
-        self.recent = recent::with_pins(recent::collect(&root, MAX_RECENT), &self.pins);
+        self.root = Some(root.clone());
+        self.recent = recent::with_pins(recent::collect(&root, MAX_RECENT, &self.removed), &self.pins);
+    }
+
+    /// Take one file off the list (right-click › Remove from list, or its ✕): off the Start
+    /// Center, off its program's own recent list, and unpinned. The file itself is untouched.
+    fn remove_recent(&mut self, path: &std::path::Path) {
+        self.recent.retain(|r| r.path != path);
+        if let Some(i) = self.pins.iter().position(|p| p == path) {
+            self.pins.remove(i);
+            if let Some(settings) = &self.pins_path
+                && let Err(e) = recent::save_pins(settings, &self.pins)
+            {
+                log::error!("{e}");
+            }
+        }
+        self.removed.retain(|p| p != path);
+        self.removed.push(path.to_path_buf());
+        self.keep_removed(Some(&[path.to_path_buf()]));
+    }
+
+    /// Clear all: every recent file off the list and off the three programs' own lists. Pinned
+    /// files stay. No file is touched.
+    fn clear_recent(&mut self) {
+        let pins = self.pins.clone();
+        let gone: Vec<PathBuf> = self.recent.iter().map(|r| r.path.clone()).filter(|p| !pins.contains(p)).collect();
+        self.recent.retain(|r| pins.contains(&r.path));
+        self.removed.retain(|p| !gone.contains(p));
+        self.removed.extend(gone);
+        self.keep_removed(None);
+    }
+
+    /// Save the removed files and take them off the programs' lists (`None`: every file).
+    fn keep_removed(&mut self, paths: Option<&[PathBuf]>) {
+        let mut failed = false;
+        if let Some(settings) = &self.pins_path
+            && let Err(e) = recent::save_removed(settings, &self.removed)
+        {
+            log::error!("{e}");
+            failed = true;
+        }
+        if let Some(root) = &self.root
+            && let Err(e) = recent::remove_from_lists(root, paths)
+        {
+            log::error!("{e}");
+            failed = true;
+        }
+        if failed {
+            self.say("บันทึกรายการไฟล์ล่าสุดไม่ได้ครับ");
+        }
+    }
+
+    /// Files opened from KrubOffice come back on the list if they were taken off it.
+    /// Read from disk: a file opened from Finder or Explorer arrives before the list is loaded.
+    fn list_again(&mut self, files: &[PathBuf]) {
+        let Some(root) = recent::settings_root() else { return };
+        let settings = updates::settings_path(&root);
+        let mut removed = recent::load_removed(&settings);
+        let before = removed.len();
+        removed.retain(|p| !files.contains(p));
+        if removed.len() != before
+            && let Err(e) = recent::save_removed(&settings, &removed)
+        {
+            log::error!("{e}");
+        }
+        self.removed = removed;
     }
 
     /// Pin `path`, or unpin it when it's pinned, and keep the choice.
@@ -245,6 +317,7 @@ impl StartCenter {
 
     /// Open files in their programs. Returns whether every file was handed over.
     fn open(&mut self, files: Vec<PathBuf>) -> bool {
+        self.list_again(&files);
         let (groups, unknown) = dispatch::group(files);
         let mut ok = unknown.is_empty();
         let Some(install) = self.install.clone() else {
@@ -337,6 +410,11 @@ fn logo(painter: &egui::Painter, rect: egui::Rect) {
 
 /// The most recent files listed (pinned ones come on top of these).
 const MAX_RECENT: usize = 40;
+
+/// The same words as KhianKrub's, KhitKrub's and PhutKrub's File › Home recent lists.
+const REMOVE: &str = "นำออกจากรายการ";
+const CLEAR_ALL: &str = "ล้างทั้งหมด";
+const CLEAR_ALL_TIP: &str = "นำไฟล์ทั้งหมดออกจากรายการนี้ ตัวไฟล์ยังอยู่ที่เดิม ไฟล์ที่ปักหมุดไว้ยังอยู่";
 
 /// Which recent files the Start Center shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -706,7 +784,7 @@ impl StartCenter {
     /// The recent files as cards, with the heading, the filters and Open File.
     fn gallery(&mut self, ui: &mut egui::Ui, p: &Palette) {
         ui.label(RichText::new("ทำต่อจากที่ค้างไว้").font(bold(22.0)).color(p.text));
-        ui.label(RichText::new("ไฟล์ที่เปิดล่าสุดจากทั้งสามโปรแกรม คลิกขวาที่ไฟล์เพื่อปักหมุด").size(13.0).color(p.sub));
+        ui.label(RichText::new("ไฟล์ที่เปิดล่าสุดจากทั้งสามโปรแกรม คลิกขวาที่ไฟล์เพื่อปักหมุดหรือนำออกจากรายการ").size(13.0).color(p.sub));
         ui.add_space(12.0);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
@@ -720,6 +798,16 @@ impl StartCenter {
             for (f, text) in choices {
                 if chip(ui, self.filter == f, text, p) {
                     self.filter = f;
+                }
+            }
+            // Clear all, as KhianKrub's File › Home: every file off the list, pinned ones stay.
+            if self.recent.iter().any(|r| !self.pins.contains(&r.path)) {
+                ui.add_space(8.0);
+                let clear = ui
+                    .add(egui::Button::new(RichText::new(CLEAR_ALL).size(13.0).color(p.sub)).frame(false).min_size(vec2(0.0, 28.0)))
+                    .on_hover_text(CLEAR_ALL_TIP);
+                if clear.clicked() {
+                    self.clear_recent();
                 }
             }
         });
@@ -753,6 +841,8 @@ impl StartCenter {
         let icons = self.icons.textures.clone();
         let mut open = None;
         let mut pin = None;
+        let mut remove = None;
+        let mut clear = false;
         let mut pick = false;
         let mut items: Vec<Option<&Recent>> = files.iter().map(Some).collect();
         items.push(None);
@@ -765,7 +855,10 @@ impl StartCenter {
                             let texture = icons.iter().find(|(a, _)| *a == r.app).map(|(_, t)| t);
                             let pinned = self.pins.contains(&r.path);
                             let resp = file_card(ui, r, card_w, pinned, texture, p);
-                            if resp.clicked() {
+                            // The ✕ on the picture's corner, while the card is pointed at.
+                            if ui.rect_contains_pointer(resp.rect) && remove_button(ui, resp.id, resp.rect, p).clicked() {
+                                remove = Some(r.path.clone());
+                            } else if resp.clicked() {
                                 open = Some(r.path.clone());
                             }
                             resp.context_menu(|ui| {
@@ -774,6 +867,13 @@ impl StartCenter {
                                 }
                                 if ui.button(if pinned { "เลิกปักหมุด" } else { "ปักหมุด" }).clicked() {
                                     pin = Some(r.path.clone());
+                                }
+                                if ui.button(REMOVE).clicked() {
+                                    remove = Some(r.path.clone());
+                                }
+                                ui.separator();
+                                if ui.button(CLEAR_ALL).on_hover_text(CLEAR_ALL_TIP).clicked() {
+                                    clear = true;
                                 }
                             });
                         }
@@ -792,6 +892,12 @@ impl StartCenter {
         }
         if let Some(path) = pin {
             self.toggle_pin(&path);
+        }
+        if let Some(path) = remove {
+            self.remove_recent(&path);
+        }
+        if clear {
+            self.clear_recent();
         }
         if pick {
             self.pick_and_open();
@@ -1022,6 +1128,20 @@ fn file_card(ui: &mut egui::Ui, r: &Recent, width: f32, pinned: bool, texture: O
     named(resp.on_hover_text(r.path.display().to_string()).on_hover_cursor(egui::CursorIcon::PointingHand), &label)
 }
 
+/// The ✕ on a card's top-left corner (the pin has the right one): takes the file off the list.
+fn remove_button(ui: &mut egui::Ui, card: egui::Id, card_rect: egui::Rect, p: &Palette) -> egui::Response {
+    let rect = egui::Rect::from_min_size(card_rect.min + vec2(8.0, 8.0), vec2(24.0, 24.0));
+    let resp = ui.interact(rect, card.with("remove"), Sense::click());
+    let painter = ui.painter();
+    let c = rect.center();
+    painter.circle_filled(c, 12.0, if resp.hovered() { p.hover } else { p.card });
+    painter.circle_stroke(c, 12.0, Stroke::new(1.0, p.line));
+    let ink = Stroke::new(1.6, if resp.hovered() { p.text } else { p.sub });
+    painter.line_segment([c + vec2(-4.5, -4.5), c + vec2(4.5, 4.5)], ink);
+    painter.line_segment([c + vec2(4.5, -4.5), c + vec2(-4.5, 4.5)], ink);
+    named(resp.on_hover_text(REMOVE), REMOVE)
+}
+
 /// The last card: Open File, also where files can be dropped.
 fn open_card(ui: &mut egui::Ui, width: f32, p: &Palette) -> egui::Response {
     let pic_h = (width * 0.72).round();
@@ -1085,5 +1205,48 @@ mod tests {
         assert_eq!(names(&s), ["Talk.pptx"], "the search ignores case");
         s.search = "ไม่มีไฟล์นี้".into();
         assert!(names(&s).is_empty());
+    }
+
+    #[test]
+    fn a_file_comes_off_the_list_and_clear_all_keeps_the_pinned_ones() {
+        let mut s = StartCenter::new(None, Vec::new());
+        s.show_with(vec![file("a.docx"), file("b.xlsx"), file("c.pptx"), file("d.docx")]);
+        s.pin_for_show(vec![PathBuf::from("/files/c.pptx"), PathBuf::from("/files/d.docx")]);
+        s.remove_recent(std::path::Path::new("/files/d.docx"));
+        assert_eq!(s.recent.len(), 3);
+        assert_eq!(s.pins, [PathBuf::from("/files/c.pptx")], "a removed file is unpinned too");
+        assert_eq!(s.removed, [PathBuf::from("/files/d.docx")]);
+        s.clear_recent();
+        assert_eq!(s.recent.iter().map(|r| r.path.clone()).collect::<Vec<_>>(), [PathBuf::from("/files/c.pptx")], "pinned files stay");
+        assert_eq!(s.removed.len(), 3);
+    }
+
+    #[test]
+    fn the_cross_and_the_right_click_menu_take_a_file_off_the_list() {
+        use egui_kittest::kittest::Queryable;
+        let mut s = StartCenter::new(None, Vec::new());
+        s.show_with(vec![file("a.docx"), file("b.xlsx")]);
+        let mut fonts_done = false;
+        let mut h = egui_kittest::Harness::builder().with_size(vec2(1040.0, 650.0)).build_ui_state(
+            move |ui, s: &mut StartCenter| {
+                if !fonts_done {
+                    crate::fonts::install(ui.ctx(), None);
+                    fonts_done = true;
+                }
+                s.draw(ui)
+            },
+            s,
+        );
+        h.run();
+        assert!(h.query_by_label(REMOVE).is_none(), "the ✕ shows only while a card is pointed at");
+        h.get_by_label("a.docx, เอกสาร").hover();
+        h.run();
+        h.get_by_label(REMOVE).click();
+        h.run();
+        assert_eq!(h.state().recent.len(), 1);
+        assert!(h.state().recent.iter().all(|r| r.path.as_path() != std::path::Path::new("/files/a.docx")));
+        h.get_by_label(CLEAR_ALL).click();
+        h.run();
+        assert!(h.state().recent.is_empty());
     }
 }

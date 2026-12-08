@@ -1,8 +1,11 @@
 //! Recent files of all three programs, for the Start Center.
 //!
 //! Each program keeps its own list in `ui.json` (`"recent": [paths…]`, newest first) in its
-//! settings folder. KrubOffice reads the three lists (never writes them), keeps the files that
-//! still exist, and orders them by when each was last changed.
+//! settings folder. KrubOffice reads the three lists, keeps the files that still exist, and orders
+//! them by when each was last changed. Taking a file off the Start Center (or Clear all) also takes
+//! it off its program's own list, as each program's File › Home does, and KrubOffice remembers it
+//! in its own `settings.json` (`"removedRecent"`), so a program that was running and writes its
+//! old list back doesn't bring the file back. Opening the file from KrubOffice again lists it again.
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -75,13 +78,13 @@ pub fn read_list(ui_json: &Path) -> Vec<PathBuf> {
 }
 
 /// Recent files of all three programs under `root`, newest first, at most `limit`. A file that
-/// no longer exists, or that the program listing it isn't the one KrubOffice would open it with,
-/// is left out.
-pub fn collect(root: &Path, limit: usize) -> Vec<Recent> {
+/// no longer exists, that was taken off the list (`removed`), or that the program listing it isn't
+/// the one KrubOffice would open it with, is left out.
+pub fn collect(root: &Path, limit: usize, removed: &[PathBuf]) -> Vec<Recent> {
     let mut out: Vec<Recent> = Vec::new();
     for app in App::ALL {
         for path in read_list(&settings_dir(root, app).join("ui.json")) {
-            if app_for(&path) != Some(app) || out.iter().any(|r| r.path == path) {
+            if app_for(&path) != Some(app) || out.iter().any(|r| r.path == path) || removed.contains(&path) {
                 continue;
             }
             let Ok(meta) = std::fs::metadata(&path) else { continue };
@@ -102,6 +105,63 @@ pub const MAX_PINS: usize = 200;
 /// The files pinned on the Start Center, from KrubOffice's own `settings.json` (`"pinned":
 /// [paths…]`). Anything unreadable gives none.
 pub fn load_pins(settings: &Path) -> Vec<PathBuf> {
+    load_paths(settings, "pinned", MAX_PINS)
+}
+
+/// The most files remembered as taken off the list.
+pub const MAX_REMOVED: usize = 1000;
+
+/// The files taken off the Start Center (`settings.json`'s `"removedRecent"`).
+pub fn load_removed(settings: &Path) -> Vec<PathBuf> {
+    load_paths(settings, "removedRecent", MAX_REMOVED)
+}
+
+/// Write the files taken off the Start Center into `settings.json`, keeping its other keys. Only
+/// the newest [`MAX_REMOVED`] (the end of the list) are kept.
+pub fn save_removed(settings: &Path, removed: &[PathBuf]) -> Result<(), String> {
+    let skip = removed.len().saturating_sub(MAX_REMOVED);
+    let list: Vec<serde_json::Value> = removed.iter().skip(skip).map(|p| serde_json::Value::String(p.to_string_lossy().into_owned())).collect();
+    save_key(settings, "removedRecent", serde_json::Value::Array(list))
+}
+
+/// Take `paths` off the recent lists of all three programs under `root` (`ui.json`'s `"recent"`),
+/// keeping every other setting. `None` takes every file off (Clear all). A `ui.json` that can't be
+/// read as settings is left alone. The files themselves are never touched.
+pub fn remove_from_lists(root: &Path, paths: Option<&[PathBuf]>) -> Result<(), String> {
+    let mut first_error = None;
+    for app in App::ALL {
+        let file = settings_dir(root, app).join("ui.json");
+        if let Err(e) = remove_from_list(&file, paths) {
+            first_error.get_or_insert(e);
+        }
+    }
+    first_error.map_or(Ok(()), Err)
+}
+
+fn remove_from_list(ui_json: &Path, paths: Option<&[PathBuf]>) -> Result<(), String> {
+    let Ok(meta) = std::fs::metadata(ui_json) else { return Ok(()) };
+    if meta.len() > MAX_SETTINGS_BYTES {
+        return Ok(());
+    }
+    let Ok(bytes) = std::fs::read(ui_json) else { return Ok(()) };
+    let Ok(mut v) = serde_json::from_slice::<serde_json::Value>(&bytes) else { return Ok(()) };
+    let Some(list) = v.get_mut("recent").and_then(serde_json::Value::as_array_mut) else { return Ok(()) };
+    let before = list.len();
+    match paths {
+        None => list.clear(),
+        Some(paths) => list.retain(|p| !p.as_str().is_some_and(|p| paths.iter().any(|q| q.as_os_str() == p))),
+    }
+    if list.len() == before {
+        return Ok(());
+    }
+    let tmp = ui_json.with_extension("json.kruboffice-tmp");
+    let text = serde_json::to_string(&v).map_err(|e| e.to_string())?;
+    std::fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, ui_json).map_err(|e| format!("{}: {e}", ui_json.display()))
+}
+
+/// A list of paths kept in `settings.json` under `key`, without blanks or repeats, at most `max`.
+fn load_paths(settings: &Path, key: &str, max: usize) -> Vec<PathBuf> {
     let Ok(meta) = std::fs::metadata(settings) else { return Vec::new() };
     if meta.len() > MAX_SETTINGS_BYTES {
         return Vec::new();
@@ -109,9 +169,9 @@ pub fn load_pins(settings: &Path) -> Vec<PathBuf> {
     let Ok(bytes) = std::fs::read(settings) else { return Vec::new() };
     let Ok(v) = serde_json::from_slice::<serde_json::Value>(&bytes) else { return Vec::new() };
     let mut out: Vec<PathBuf> = Vec::new();
-    for p in v.get("pinned").and_then(|r| r.as_array()).into_iter().flatten().filter_map(|p| p.as_str()) {
+    for p in v.get(key).and_then(|r| r.as_array()).into_iter().flatten().filter_map(|p| p.as_str()) {
         let p = PathBuf::from(p);
-        if !p.as_os_str().is_empty() && !out.contains(&p) && out.len() < MAX_PINS {
+        if !p.as_os_str().is_empty() && !out.contains(&p) && out.len() < max {
             out.push(p);
         }
     }
@@ -236,11 +296,14 @@ mod tests {
         write_list(&root, App::KhianKrub, &[&doc, &gone]);
         write_list(&root, App::KhitKrub, &[&sheet, &doc]);
         write_list(&root, App::PhutKrub, &[&deck]);
-        let r = collect(&root, 10);
+        let r = collect(&root, 10, &[]);
         let names: Vec<_> = r.iter().map(|r| r.path.file_name().unwrap().to_string_lossy().into_owned()).collect();
         assert_eq!(names, ["talk.pptx", "งบ.xlsx", "รายงาน.docx"], "newest first; missing and misplaced files dropped");
         assert_eq!(r.first().map(|r| r.app), Some(App::PhutKrub));
-        assert_eq!(collect(&root, 1).len(), 1);
+        assert_eq!(collect(&root, 1, &[]).len(), 1);
+        let r = collect(&root, 10, std::slice::from_ref(&sheet));
+        assert_eq!(r.len(), 2, "a file taken off the list stays off");
+        assert!(r.iter().all(|r| r.path != sheet));
     }
 
     #[test]
@@ -280,7 +343,45 @@ mod tests {
             std::fs::write(dir.join("ui.json"), junk).unwrap();
             assert!(read_list(&dir.join("ui.json")).is_empty());
         }
-        assert!(collect(tmp.path(), 10).is_empty());
+        assert!(collect(tmp.path(), 10, &[]).is_empty());
         assert!(read_list(&tmp.path().join("missing.json")).is_empty());
+    }
+
+    #[test]
+    fn removing_takes_files_off_every_program_s_list_and_keeps_other_settings() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let (a, b, c) = (Path::new("/x/a.docx"), Path::new("/x/b.docx"), Path::new("/x/c.xlsx"));
+        write_list(root, App::KhianKrub, &[a, b]);
+        write_list(root, App::KhitKrub, &[c, a]);
+        write_list(root, App::PhutKrub, &[]);
+        let khian = settings_dir(root, App::KhianKrub).join("ui.json");
+        let khit = settings_dir(root, App::KhitKrub).join("ui.json");
+        remove_from_lists(root, Some(&[a.to_path_buf()])).unwrap();
+        assert_eq!(read_list(&khian), [b]);
+        assert_eq!(read_list(&khit), [c]);
+        let v: serde_json::Value = serde_json::from_slice(&std::fs::read(&khian).unwrap()).unwrap();
+        assert_eq!(v["zoom"], 1.0, "the program's other settings are kept");
+        remove_from_lists(root, None).unwrap();
+        assert!(read_list(&khian).is_empty() && read_list(&khit).is_empty(), "Clear all empties every list");
+        // A settings file that isn't JSON is left as it is; a missing one is no error.
+        std::fs::write(&khian, b"not json").unwrap();
+        std::fs::remove_file(&khit).unwrap();
+        remove_from_lists(root, None).unwrap();
+        assert_eq!(std::fs::read(&khian).unwrap(), b"not json");
+    }
+
+    #[test]
+    fn removed_files_round_trip_newest_kept() {
+        let tmp = tempfile::tempdir().unwrap();
+        let settings = tmp.path().join("KrubOffice").join("settings.json");
+        assert!(load_removed(&settings).is_empty());
+        save_pins(&settings, &[PathBuf::from("/p.docx")]).unwrap();
+        let many: Vec<PathBuf> = (0..MAX_REMOVED + 5).map(|i| PathBuf::from(format!("/f{i}.docx"))).collect();
+        save_removed(&settings, &many).unwrap();
+        let back = load_removed(&settings);
+        assert_eq!(back.len(), MAX_REMOVED);
+        assert_eq!(back.first(), Some(&PathBuf::from("/f5.docx")), "the oldest are dropped");
+        assert_eq!(load_pins(&settings), [PathBuf::from("/p.docx")], "pins are kept");
     }
 }
