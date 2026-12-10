@@ -17,6 +17,12 @@
 # Start it by pushing a tag that matches Cargo.toml's version (`git tag v0.1.0 && git push origin
 # v0.1.0`); run it by hand (workflow_dispatch) to build and check without releasing.
 #
+# Build once (owner, 2026-12-07: every build takes over an hour). A manual run builds, signs and
+# notarizes exactly what a tag run would. So when a tag is pushed, the `reuse` job looks for a passing
+# manual run of all three platforms whose commit has the same git tree as the tag (a PR merged with a
+# merge commit keeps the tree), and the release is made from that run's artifacts without building
+# again. With no such run, the tag run builds as before.
+#
 # The three programs come from private repositories at the commits in packaging/sources.json, read
 # with the SOURCES_TOKEN secret: a fine-grained token with read-only Contents access to
 # khiankrub-web-source, khitkrub-web-source and phutkrub-web-source. After a release, their desktop-only files are
@@ -41,8 +47,49 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  reuse:
+    if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      run_id: ${{ steps.find.outputs.run_id }}
+    steps:
+      - name: Find a passing manual build of the same tree
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          repo="$GITHUB_REPOSITORY"
+          tree="$(gh api "repos/$repo/git/commits/$GITHUB_SHA" --jq .tree.sha)"
+          echo "tag $GITHUB_REF_NAME: commit $GITHUB_SHA, tree $tree"
+          run_id=""
+          for row in $(gh api "repos/$repo/actions/workflows/release.yml/runs?event=workflow_dispatch&status=success&per_page=30" \
+                         --jq '.workflow_runs[] | "\(.id):\(.head_sha)"'); do
+            id="${row%%:*}"; sha="${row#*:}"
+            t="$(gh api "repos/$repo/git/commits/$sha" --jq .tree.sha 2>/dev/null)" || continue
+            [ "$t" = "$tree" ] || continue
+            # All three platforms built in that run (not a one-platform run), artifacts not expired.
+            n="$(gh api "repos/$repo/actions/runs/$id/artifacts" \
+                   --jq '[.artifacts[] | select(.expired | not) | .name | select(. == "macos" or . == "windows" or . == "linux")] | unique | length')"
+            [ "$n" = 3 ] || { echo "run $id: same tree but only $n of 3 platform artifacts"; continue; }
+            # The Mac app was signed and notarized there (signing secrets set), not ad-hoc.
+            notarized="$(gh api "repos/$repo/actions/runs/$id/jobs" \
+                   --jq '[.jobs[] | select(.name == "macos") | .steps[] | select(.name | startswith("Notarize")) | .conclusion] | (length == 2 and all(. == "success"))')"
+            [ "$notarized" = true ] || { echo "run $id: same tree but the Mac app was not notarized"; continue; }
+            run_id="$id"; break
+          done
+          if [ -n "$run_id" ]; then
+            echo "Releasing the artifacts of run $run_id (https://github.com/$repo/actions/runs/$run_id): no new build."
+          else
+            echo "No passing manual build of this tree: building now."
+          fi
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+
   macos:
-    if: ${{ !inputs.only || inputs.only == 'macos' }}
+    needs: reuse
+    if: ${{ !cancelled() && !needs.reuse.outputs.run_id && (!inputs.only || inputs.only == 'macos') }}
     runs-on: macos-latest
     timeout-minutes: 150
     steps:
@@ -144,7 +191,8 @@ jobs:
         with: { name: macos, path: "dist/*.dmg", if-no-files-found: error }
 
   windows:
-    if: ${{ !inputs.only || inputs.only == 'windows' }}
+    needs: reuse
+    if: ${{ !cancelled() && !needs.reuse.outputs.run_id && (!inputs.only || inputs.only == 'windows') }}
     runs-on: windows-latest
     timeout-minutes: 150
     steps:
@@ -223,7 +271,8 @@ jobs:
   linux:
     # Debian and Ubuntu package (amd64). Built on the oldest supported Ubuntu so it runs on newer releases,
     # Debian 13 (Trixie) included.
-    if: ${{ !inputs.only || inputs.only == 'linux' }}
+    needs: reuse
+    if: ${{ !cancelled() && !needs.reuse.outputs.run_id && (!inputs.only || inputs.only == 'linux') }}
     runs-on: ubuntu-22.04
     timeout-minutes: 150
     steps:
@@ -306,11 +355,13 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: [macos, windows, linux]
-    # All platforms must have succeeded: a tag releases Windows, Linux and the notarized Mac app together.
-    if: ${{ startsWith(github.ref, 'refs/tags/v') && needs.windows.result == 'success' && needs.macos.result == 'success' && needs.linux.result == 'success' }}
+    needs: [reuse, macos, windows, linux]
+    # All platforms must have succeeded (here, or in the reused run): a tag releases Windows, Linux and
+    # the notarized Mac app together.
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && ((needs.reuse.result == 'success' && needs.reuse.outputs.run_id) || (needs.windows.result == 'success' && needs.macos.result == 'success' && needs.linux.result == 'success')) }}
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -323,7 +374,12 @@ jobs:
           test -f "packaging/release-notes/${GITHUB_REF_NAME}.md" || { echo "no release notes for ${GITHUB_REF_NAME}"; exit 1; }
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v4
-        with: { path: out, merge-multiple: true }
+        with:
+          path: out
+          merge-multiple: true
+          # This run's artifacts, or those of the manual run the reuse job found.
+          run-id: ${{ needs.reuse.outputs.run_id || github.run_id }}
+          github-token: ${{ github.token }}
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
