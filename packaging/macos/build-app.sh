@@ -147,6 +147,9 @@ add_helper() {
     mkdir -p "$h/Contents/MacOS" "$h/Contents/Resources"
     cp "$bin" "$h/Contents/MacOS/$exe"
     make_icns "$icon" "$h/Contents/Resources/$name.icns"
+    # KrubOffice.app's Info.plist names CFBundleTypeIconFile = $name for .docx/.xlsx/.pptx, which
+    # macOS looks for in the main bundle's Contents/Resources/.
+    cp "$h/Contents/Resources/$name.icns" "$APP/Contents/Resources/$name.icns"
     helper_plist "$name" "$exe" "app.kruboffice.$(echo "$name" | tr '[:upper:]' '[:lower:]')" "$version" > "$h/Contents/Info.plist"
 }
 add_helper KhianKrub "$KHIAN_BIN" khiankrub "$MAC_ICONS/khiankrub-macos-1024.png" "$khian_version"
