@@ -109,7 +109,8 @@ jobs:
           "$app/Contents/MacOS/kruboffice" --version
           test "$("$app/Contents/MacOS/kruboffice" --list-types)" = "$(cat packaging/types.txt)"
           plutil -lint "$app/Contents/Info.plist"
-          ls "$app/Contents/Resources/fonts/Sarabun-Regular.ttf" "$app/Contents/Resources/icons/khiankrub-192.png"
+          ls "$app/Contents/Resources/fonts/Sarabun-Regular.ttf" "$app/Contents/Resources/icons/khiankrub-192.png" \
+             "$app/Contents/Resources/KhianKrub.icns" "$app/Contents/Resources/KhitKrub.icns" "$app/Contents/Resources/PhutKrub.icns"
       - name: Notarize and staple the app
         if: ${{ steps.sign.outputs.identity != '-' }}
         env:
