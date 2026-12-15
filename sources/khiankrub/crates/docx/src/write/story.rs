@@ -2,7 +2,7 @@
 
 use wordcraft_doc::effects::ShapeEffects;
 use wordcraft_doc::para::{AltText, Anchor, Float, NoteKind, ShapeKind, Wrap};
-use wordcraft_doc::props::{CharProps, PropChange, Rgb, TextColor};
+use wordcraft_doc::props::{CharProps, PropChange, Rgb, TabAlign, TabLeader, TextColor};
 use wordcraft_doc::section::{LineNumberRestart, NoteProps, SectionProps, SectionStart};
 use wordcraft_doc::table::Table;
 use wordcraft_doc::{Block, Blocks, InlineObject, Paragraph, RevisionKind};
@@ -18,6 +18,9 @@ const MAX_DEPTH: usize = 24;
 enum Piece<'a> {
     Text(String),
     Tab,
+    /// A tab that reaches the paragraph's right-margin stop: Word's alignment tab, right
+    /// aligned at the margin (`w:ptab`, ECMA-376 §17.3.3.23), with the stop's leader.
+    MarginTab(TabLeader),
     Br(Option<&'static str>),
     NbHyphen,
     SoftHyphen,
@@ -25,7 +28,40 @@ enum Piece<'a> {
     Obj(&'a InlineObject, usize),
 }
 
+/// `w:ptab`'s `w:leader` value.
+fn ptab_leader(l: TabLeader) -> &'static str {
+    match l {
+        TabLeader::None => "none",
+        TabLeader::Dot => "dot",
+        TabLeader::Hyphen => "hyphen",
+        TabLeader::Underscore => "underscore",
+        TabLeader::MiddleDot => "middleDot",
+    }
+}
+
 impl Writer<'_> {
+    /// In a paragraph with a right-margin stop, the tab on each line that reaches it becomes an
+    /// alignment tab. Tabs fill the positioned stops in order, so a line's last tab goes to the
+    /// margin when the line has more tabs than positioned stops (bar stops take no tab).
+    fn margin_tabs(&self, p: &Paragraph, pieces: &mut [(Piece, &CharProps)]) {
+        let tabs = self.doc.styles.resolve_para(&p.props).tabs;
+        let Some(margin) = tabs.iter().find(|t| t.is_margin()) else { return };
+        let positioned = tabs.iter().filter(|t| !t.is_margin() && t.align != TabAlign::Bar).count();
+        let mut start = 0;
+        while start < pieces.len() {
+            let end = pieces.get(start..).and_then(|r| r.iter().position(|(pc, _)| matches!(pc, Piece::Br(_)))).map_or(pieces.len(), |k| start + k);
+            if let Some(line) = pieces.get_mut(start..end) {
+                let count = line.iter().filter(|(pc, _)| matches!(pc, Piece::Tab)).count();
+                if count > positioned
+                    && let Some((pc, _)) = line.iter_mut().rev().find(|(pc, _)| matches!(pc, Piece::Tab))
+                {
+                    *pc = Piece::MarginTab(margin.leader);
+                }
+            }
+            start = end + 1;
+        }
+    }
+
     /// Write a block list. `top` = body level (sections allowed).
     pub fn blocks(&mut self, w: &mut W, bl: &Blocks, rels: &mut PartRels, top: bool, depth: usize) {
         if depth > MAX_DEPTH {
@@ -283,6 +319,7 @@ impl Writer<'_> {
                 pieces.push((Piece::Text(buf), props));
             }
         }
+        self.margin_tabs(p, &mut pieces);
 
         let mut open_link: Option<String> = None;
         let mut i = 0;
@@ -370,6 +407,9 @@ impl Writer<'_> {
                         start(self, w, &mut open, cs);
                         match pc {
                             Piece::Tab => w.empty("w:tab", &[]),
+                            Piece::MarginTab(l) => {
+                                w.empty("w:ptab", &[("w:relativeTo", "margin"), ("w:alignment", "right"), ("w:leader", ptab_leader(*l))])
+                            }
                             Piece::Br(None) => w.empty("w:br", &[]),
                             Piece::Br(Some(t)) => w.empty("w:br", &[("w:type", t)]),
                             Piece::NbHyphen => w.empty("w:noBreakHyphen", &[]),

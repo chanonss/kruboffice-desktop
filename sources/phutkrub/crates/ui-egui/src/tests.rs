@@ -1088,14 +1088,21 @@ fn recent_entry_can_be_removed() {
     let mut harness = harness();
     harness.state_mut().ui.recent = vec!["/deckcraft-tests/172/a.deckcraft".into(), "/deckcraft-tests/172/b.deckcraft".into()];
     harness.run_steps(2);
-    let removes = harness.get_all_by_label("Remove from Recent").collect::<Vec<_>>();
-    assert_eq!(removes.len(), 2);
+    assert!(harness.query_by_label("Remove from list").is_none(), "the ✕ shows only while a row is pointed at");
+    harness.get_by_label("b.deckcraft").hover();
+    harness.run_steps(2);
+    let removes = harness.get_all_by_label("Remove from list").collect::<Vec<_>>();
+    assert_eq!(removes.len(), 1);
     // The remove button must sit inside the visible part of the row even when the page's
     // content is wider than the window.
-    assert!(removes[1].rect().right() < 1200.0, "reachable in the 1200-wide window: {:?}", removes[1].rect());
-    removes[1].click();
+    assert!(removes[0].rect().right() < 1200.0, "reachable in the 1200-wide window: {:?}", removes[0].rect());
+    removes[0].click();
     harness.run_steps(1);
     assert_eq!(harness.state().ui.recent, vec!["/deckcraft-tests/172/a.deckcraft"]);
+    // Clear all empties the list; no file is touched.
+    harness.get_by_label("Clear all").click();
+    harness.run_steps(1);
+    assert!(harness.state().ui.recent.is_empty());
 }
 
 /// The existence probe tells present files from missing ones and never touches remote paths.
@@ -2740,4 +2747,42 @@ fn a_chosen_save_folder_is_offered_for_new_presentations() {
     assert!(asked[0].starts_with(&*chosen.to_string_lossy()), "a new presentation: the chosen folder ({})", asked[0]);
     assert_eq!(asked[1], file.to_string_lossy(), "a saved presentation: its own folder");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// SIZEGUARD.1 (owner, 2026-12-08): a KhianKrub user set the largest interface size on a
+/// 2560×1440 screen and could not reach Options to set it back. The size is now kept to what
+/// leaves room on the screen, Ctrl+Alt+0 puts it back to 100 %, and a size on trial goes back by
+/// itself.
+#[test]
+fn a_huge_interface_size_cannot_lock_the_user_out() {
+    let ctx = egui::Context::default();
+    let mut app = SlideApp::new(Session::new(), Services::default());
+    let frame = |app: &mut SlideApp, time: f64, events: Vec<egui::Event>| {
+        let mut raw = egui::RawInput { events, time: Some(time), ..Default::default() };
+        let info = raw.viewports.entry(egui::ViewportId::ROOT).or_default();
+        // A 1366×768 laptop at 100 %: 1024×640 points of room allow at most 120 %.
+        info.monitor_size = Some(egui::vec2(1366.0, 768.0) / ctx.zoom_factor());
+        info.native_pixels_per_point = Some(1.0);
+        ctx.run_ui(raw, |ui| app.ui(ui)).drop_without_applying_deltas();
+    };
+    app.ui.ui_scale = 3.0;
+    for i in 0..4 {
+        frame(&mut app, 1.0 + f64::from(i) * 0.1, Vec::new());
+    }
+    assert!((ctx.zoom_factor() - 1.2).abs() < 1e-3, "300 % is drawn at 120 %: {}", ctx.zoom_factor());
+    let reset = egui::Event::Key {
+        key: egui::Key::Num0,
+        physical_key: Some(egui::Key::Num0),
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers { alt: true, ..egui::Modifiers::COMMAND },
+    };
+    frame(&mut app, 2.0, vec![reset]);
+    assert_eq!(app.ui.ui_scale, 1.0);
+    app.size_trial = Some(krub_icons::ui_size::Pending::start(None, 1.0, 2.0));
+    app.ui.ui_scale = 0.9;
+    frame(&mut app, 10.0, Vec::new());
+    assert_eq!(app.ui.ui_scale, 0.9, "still waiting");
+    frame(&mut app, 17.5, Vec::new());
+    assert_eq!((app.ui.ui_scale, app.size_trial), (1.0, None), "went back");
 }

@@ -40,6 +40,8 @@ pub fn specs() -> Vec<CommandSpec> {
             sel_result(s)
         }),
         CommandSpec::new("references.removeToc", "Remove Table of Contents", "References › Table of Contents", |s, _| {
+            // A TOC from Word (a range field) becomes the engine's first, so all of it goes.
+            range_toc_to_field(s)?;
             if let Some((start, end)) = toc_range(s) {
                 for i in (start..=end).rev() {
                     s.doc.remove_block(StoryRef::Body, &Path::top(i))?;
@@ -419,7 +421,42 @@ pub fn update_caption_numbers(s: &mut Session) -> Result<(), CmdError> {
 /// offers Update Field for the whole table.
 pub fn caret_in_toc(s: &Session) -> bool {
     let at = &s.sel.focus;
-    at.story == StoryRef::Body && at.path.depth() == 0 && toc_range(s).is_some_and(|(start, end)| (start..=end).contains(&at.path.last()))
+    at.story == StoryRef::Body && at.path.depth() == 0 && toc_blocks(s).is_some_and(|(start, end)| (start..=end).contains(&at.path.last()))
+}
+
+/// The body blocks of the table of contents, first and last: the engine's own TOC, or else one
+/// imported as a range field, as Word writes it (the RMUTK report template, a thesis made in
+/// Word…), with the TOC heading right above it. The gold frame and the context menu go by this,
+/// so a table of contents from Word gets them too (owner, 2026-12-15); its commands turn such a
+/// range into the engine's TOC first ([`range_toc_to_field`]).
+pub fn toc_blocks(s: &Session) -> Option<(usize, usize)> {
+    toc_range(s).or_else(|| range_toc_blocks(s))
+}
+
+/// Whether a field code is a table of contents (not a table of figures: no `\c`).
+fn is_contents_field(instr: &str) -> bool {
+    let field = FieldCode::parse(instr);
+    field.name == "TOC" && !field.has('c')
+}
+
+/// The first unlocked, top-level TOC range field, as [`range_toc_to_field`] picks it.
+fn range_toc(s: &Session) -> Option<wordcraft_doc::FieldRange> {
+    s.doc
+        .field_ranges(StoryRef::Body)
+        .into_iter()
+        .find(|r| r.depth == 0 && !r.locked && is_contents_field(&r.instr) && r.start.path.depth() == 0 && r.end.path.depth() == 0)
+}
+
+/// The blocks of a TOC imported as a range field: from its start's paragraph (or the TOC heading
+/// right above it) to its end's.
+fn range_toc_blocks(s: &Session) -> Option<(usize, usize)> {
+    let r = range_toc(s)?;
+    let (mut start, end) = (r.start.path.last(), r.end.path.last());
+    let heading = |i: usize| s.doc.body.get(i).and_then(|b| b.as_para()).is_some_and(|p| p.props.style.as_deref() == Some("TOCHeading"));
+    if start > 0 && heading(start - 1) {
+        start -= 1;
+    }
+    (start <= end).then_some((start, end))
 }
 
 /// A TOC imported as a range field (`FieldStart`…`FieldEnd`: one without a TOC heading, or with
@@ -432,16 +469,7 @@ pub(crate) fn range_toc_to_field(s: &mut Session) -> Result<(), CmdError> {
     if toc_range(s).is_some() {
         return Ok(());
     }
-    let is_toc = |instr: &str| {
-        let field = FieldCode::parse(instr);
-        field.name == "TOC" && !field.has('c')
-    };
-    let Some(r) = s
-        .doc
-        .field_ranges(StoryRef::Body)
-        .into_iter()
-        .find(|r| r.depth == 0 && !r.locked && is_toc(&r.instr) && r.start.path.depth() == 0 && r.end.path.depth() == 0)
-    else {
+    let Some(r) = range_toc(s) else {
         return Ok(());
     };
     let Some(after_end) = r.end.off.checked_add(OBJ.len_utf8()) else { return Ok(()) };

@@ -576,3 +576,27 @@ fn every_kind_shares_one_stacking_order_that_files_keep() {
     let new = id_of(&s.execute("insert.shape", json!({"kind": "rectangle", "at": "B30"})).unwrap(), "shape");
     assert_eq!(ids(&s).last(), Some(&new));
 }
+
+#[test]
+fn compress_pictures_downsamples_floating_and_cell_pictures() {
+    let mut s = s();
+    let img = image::RgbImage::from_fn(800, 400, |x, y| image::Rgb([(x * 7 % 256) as u8, (y * 5 % 256) as u8, ((x ^ y) % 256) as u8]));
+    let mut raw = Vec::new();
+    image::DynamicImage::ImageRgb8(img).write_to(&mut std::io::Cursor::new(&mut raw), image::ImageFormat::Png).unwrap();
+    let b64 = crate::io::base64_encode(&raw);
+    let r = s.execute("insert.picture", json!({"base64": b64, "mime": "image/png", "at": "B2", "width": 72, "height": 36})).unwrap();
+    let id = id_of(&r, "image");
+    s.execute("insert.picture", json!({"base64": b64, "mime": "image/png", "at": "D2", "placement": "cell"})).unwrap();
+
+    assert!(s.execute("picture.compress", json!({"ppi": 5, "all": true})).is_err());
+
+    let res = s.execute("picture.compress", json!({"ppi": 150, "id": id})).unwrap();
+    assert_eq!(res["pictures"], 1);
+    assert!(res["after"].as_u64().unwrap() < res["before"].as_u64().unwrap());
+    let im = sheet(&s, 0).images.iter().find(|i| i.id == id).unwrap();
+    let decoded = image::load_from_memory(&im.data).unwrap();
+    assert_eq!((decoded.width(), decoded.height()), (150, 75));
+
+    let res_all = s.execute("picture.compress", json!({"ppi": 96, "all": true})).unwrap();
+    assert_eq!(res_all["pictures"], 2);
+}

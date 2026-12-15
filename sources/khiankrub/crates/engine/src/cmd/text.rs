@@ -2,7 +2,7 @@
 
 use serde_json::Value;
 use wordcraft_doc::para::{COLUMN_BREAK, NB_HYPHEN, NBSP, OBJ, SOFT_HYPHEN};
-use wordcraft_doc::props::{Border, BorderStyle, NumRef};
+use wordcraft_doc::props::{Border, BorderStyle, NumRef, TabAlign};
 use wordcraft_doc::{Block, ListKind, Path, Pos, StoryRef, Table};
 
 use super::{delete_selection, non_mac, sel_result, split_para, type_text};
@@ -18,6 +18,10 @@ pub fn specs() -> Vec<CommandSpec> {
             .key("Mod+Shift+Enter"),
         CommandSpec::new("text.tab", "Tab", "Editing", tab).key("Tab"),
         CommandSpec::new("text.backTab", "Shift+Tab", "Editing", back_tab).key("Shift+Tab"),
+        // A tab character wherever the caret is, also in a table cell (where Tab moves to the next
+        // cell) and at the start of a paragraph (where Tab indents): Ctrl+Tab as in Word. macOS
+        // keeps ⌘Tab for switching apps, so Control+Tab and Option+Tab work there too.
+        CommandSpec::new("text.insertTab", "Insert Tab Character", "Editing", insert_tab).key("Mod+Tab / Ctrl+Tab / Alt+Tab"),
         CommandSpec::new("text.backspace", "Backspace", "Editing", backspace).key("Backspace"),
         CommandSpec::new("text.delete", "Delete", "Editing", delete).key("Delete"),
         CommandSpec::new("text.deleteWordBack", "Delete Previous Word", "Editing", delete_word_back).key("Mod+Backspace / Alt+Backspace"),
@@ -101,6 +105,10 @@ fn typing_options(s: &mut Session, text: &str) {
 fn insert(s: &mut Session, v: &Value) -> CmdResult {
     let text = p::req_str(v, "text")?;
     let raw = p::bool(v, "raw").unwrap_or(false);
+    if !raw && let Some(marks) = thai_retype(s, text) {
+        type_text(s, &marks)?;
+        return sel_result(s);
+    }
     typing_options(s, text);
     let t = if raw { None } else { autoformat(s, text) };
     type_text(s, t.as_deref().unwrap_or(text))?;
@@ -130,6 +138,19 @@ fn insert(s: &mut Session, v: &Value) -> CmdResult {
         }
     }
     sel_result(s)
+}
+
+/// A Thai vowel, tone mark or sign typed on a consonant that already has one of its kind
+/// replaces it (THAIMARK.1, [`crate::thai_marks`]): selects the marks there and returns what to
+/// type over them. Typing over a selection or in overtype is left alone.
+fn thai_retype(s: &mut Session, text: &str) -> Option<String> {
+    if !s.sel.is_collapsed() || s.prefs.overtype {
+        return None;
+    }
+    let f = s.sel.focus.clone();
+    let r = crate::thai_marks::retype(s.doc.para_at(&f)?.text.get(..f.off)?, text)?;
+    s.sel = Selection { anchor: Pos { off: f.off - r.bytes, ..f.clone() }, focus: f };
+    Some(r.text)
 }
 
 /// "* " / "- " / "> " → bullets, "1. " / "a) " → numbering, typed at the start of a paragraph.
@@ -658,7 +679,53 @@ fn tab(s: &mut Session, _: &Value) -> CmdResult {
         // Several paragraphs or a whole paragraph selected: increase indent.
         return super::para::indent(s, &Value::Null);
     }
+    if s.sel.is_collapsed() && f.off == 0 && tab_indents(s, &f) {
+        return sel_result(s);
+    }
     ins_char(s, '\t')
+}
+
+/// A tab character, never an indent or a move to the next cell (Ctrl+Tab).
+fn insert_tab(s: &mut Session, _: &Value) -> CmdResult {
+    ins_char(s, '\t')
+}
+
+/// Word's "Set left- and first-indent with tabs and backspaces" (on by default): Tab at the start
+/// of a paragraph that already has text indents it instead of typing a tab, so the ruler's
+/// markers move with the text. The first Tab gives the first line an indent up to the next tab
+/// stop (one default interval, 1.27 cm, unless the paragraph has its own stops); each further Tab
+/// moves the whole paragraph's left indent on by an interval, keeping the first-line indent.
+/// An empty paragraph still gets a tab character, as in Word. True when it indented.
+fn tab_indents(s: &mut Session, f: &Pos) -> bool {
+    let Some(para) = s.doc.para_at(f) else { return false };
+    if para.is_empty() || para.plain_text().starts_with('\t') {
+        return false;
+    }
+    let rp = s.doc.styles.resolve_para(&para.props);
+    if rp.indent_first < -0.01 {
+        return false; // a hanging indent: Tab types a tab to the hanging stop
+    }
+    let tab = s.doc.settings.default_tab.max(1.0);
+    let Ok(p) = s.doc.para_mut(f.story, &f.path) else { return false };
+    if rp.indent_first > 0.01 {
+        p.props.indent_left = Some((((rp.indent_left + 0.01) / tab).floor() + 1.0) * tab);
+        p.props.cancel_char_indents(true, false, false);
+    } else {
+        // The next tab stop past where the first line starts: the paragraph's own stops first.
+        let first = rp.indent_left + rp.indent_first.max(0.0);
+        let stop = rp
+            .tabs
+            .iter()
+            .filter(|t| !matches!(t.align, TabAlign::Clear | TabAlign::Bar | TabAlign::RightMargin))
+            .map(|t| t.pos)
+            .filter(|&x| x > first + 0.01)
+            .fold(f32::INFINITY, f32::min);
+        let next = if stop.is_finite() { stop } else { (((first + 0.01) / tab).floor() + 1.0) * tab };
+        p.props.indent_first = Some((next - rp.indent_left).max(0.0));
+        p.props.cancel_char_indents(false, false, true);
+    }
+    p.touch();
+    true
 }
 
 fn back_tab(s: &mut Session, _: &Value) -> CmdResult {
@@ -740,6 +807,17 @@ fn backspace_inner(s: &mut Session, _: &Value) -> CmdResult {
         let p = s.doc.para_mut(f.story, &f.path)?;
         p.props.indent_first = Some(0.0);
         p.props.cancel_char_indents(false, false, true);
+        p.touch();
+        return sel_result(s);
+    }
+    // Then each Backspace takes the paragraph's own left indent back one default tab interval,
+    // undoing what Tab at the start did (Word's "Set left- and first-indent with tabs and
+    // backspaces"), before it joins the paragraph to the one above.
+    if let Some(left) = para.props.indent_left.filter(|&x| x > 0.01) {
+        let tab = s.doc.settings.default_tab.max(1.0);
+        let p = s.doc.para_mut(f.story, &f.path)?;
+        p.props.indent_left = Some((((left - 0.01) / tab).ceil() - 1.0).max(0.0) * tab);
+        p.props.cancel_char_indents(true, false, false);
         p.touch();
         return sel_result(s);
     }

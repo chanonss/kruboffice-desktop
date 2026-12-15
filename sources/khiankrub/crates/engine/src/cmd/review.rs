@@ -146,7 +146,9 @@ fn new_comment(s: &mut Session, v: &Value) -> CmdResult {
     let props = Default::default();
     s.doc.insert_object(&b, InlineObject::CommentEnd { id }, &props)?;
     s.doc.insert_object(&a, InlineObject::CommentStart { id }, &props)?;
-    s.view.comments_pane = true;
+    if !s.balloons_shown() || !s.prefs.markup.comments {
+        s.view.comments_pane = true;
+    }
     Ok(json!({"id": id, "story": part}))
 }
 

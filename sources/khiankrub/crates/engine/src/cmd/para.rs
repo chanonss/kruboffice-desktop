@@ -184,7 +184,7 @@ pub fn specs() -> Vec<CommandSpec> {
             r#"{"kinsoku"?: bool (East Asian line-breaking rules), "wordWrap"?: bool (false: Latin words may break at any character), "overflowPunct"?: bool (hanging punctuation), "topLinePunct"?: bool (compress punctuation at the start of a line), "autoSpaceDE"?: bool (space between Asian and Latin text), "autoSpaceDN"?: bool (space between Asian text and numbers)} — flags left out stay as they are; returns the flags at the caret"#,
         ),
         CommandSpec::new("para.tabs", "Tabs", "Home › Paragraph › Paragraph", tabs).params(
-            r#"{"tabs"?: [TabStop] (replace the direct stops), "set"?: [TabStop], "clear"?: [pt], "clearAll"?: bool, "default"?: pt} where TabStop = {"pos": pt, "align"?: "left|center|right|decimal|bar", "leader"?: "none|dot|hyphen|underscore|middleDot"}"#,
+            r#"{"tabs"?: [TabStop] (replace the direct stops), "set"?: [TabStop], "clear"?: [pt], "clearAll"?: bool, "default"?: pt} where TabStop = {"pos": pt, "align"?: "left|center|right|decimal|bar|rightMargin" (rightMargin: right aligned on the column's right edge, following margin changes; its pos is ignored), "leader"?: "none|dot|hyphen|underscore|middleDot"}"#,
         ),
         CommandSpec::new("para.outlineLevel", "Outline Level", "Home › Paragraph › Paragraph", |s, v| {
             let l = p::u64(v, "level").map(|x| x.min(9) as u8);
@@ -285,7 +285,7 @@ fn align(s: &mut Session, a: Align) -> CmdResult {
 }
 
 /// Set the alignment as seen on the page in every selected paragraph, in its own direction.
-fn set_align(s: &mut Session, a: Align) -> CmdResult {
+pub(super) fn set_align(s: &mut Session, a: Align) -> CmdResult {
     let focus_rtl = cur(s).bidi;
     fmt(s, &|p| p.align = Some(a.visual(p.bidi.unwrap_or(focus_rtl))))
 }
@@ -638,7 +638,11 @@ const MAX_TABS: usize = 64;
 fn tabs(s: &mut Session, v: &Value) -> CmdResult {
     let stops = |k: &str| -> Result<Option<Vec<TabStop>>, CmdError> {
         let Some(x) = v.get(k).filter(|x| !x.is_null()) else { return Ok(None) };
-        let list: Vec<TabStop> = serde_json::from_value(x.clone()).map_err(|e| CmdError::Params(format!("`{k}`: {e}")))?;
+        let mut list: Vec<TabStop> = serde_json::from_value(x.clone()).map_err(|e| CmdError::Params(format!("`{k}`: {e}")))?;
+        // A right-margin stop's position is a placeholder: there is one per paragraph.
+        for t in list.iter_mut().filter(|t| t.is_margin()) {
+            t.pos = wordcraft_doc::props::MARGIN_TAB_POS;
+        }
         if list.len() > MAX_TABS {
             return Err(CmdError::Params(format!("at most {MAX_TABS} tab stops")));
         }

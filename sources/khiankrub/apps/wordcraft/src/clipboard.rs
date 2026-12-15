@@ -36,6 +36,9 @@ thread_local! {
 /// arboard would fall back to X11 and native Wayland programs might not see it. RTF that can't be
 /// added is logged: the HTML still carries the copy.
 pub fn set_rich(text: &str, html: &str, rtf: &str) -> bool {
+    if let Some(ok) = platform::set_wayland(text, html, rtf) {
+        return ok;
+    }
     if !platform::can_set() {
         return false;
     }
@@ -164,6 +167,46 @@ mod platform {
             )
     }
 
+    /// On Wayland with `wlr-data-control`, serve HTML, RTF, plain text, and (when a picture is
+    /// copied alone) the decoded image MIME type together so both rich-text and image-only
+    /// targets (like KhitKrub or image editors) can paste it. Returns `None` outside Wayland.
+    pub fn set_wayland(text: &str, html: &str, rtf: &str) -> Option<bool> {
+        use wl_clipboard_rs::copy::{MimeSource, MimeType, Options, Source};
+
+        if !wayland() {
+            return None;
+        }
+        if !can_set() {
+            return Some(false);
+        }
+        let mut sources = Vec::new();
+        let picture = if text.is_empty() { super::single_data_image(html) } else { None };
+        if !text.is_empty() {
+            sources.push(MimeSource { source: Source::Bytes(text.as_bytes().to_vec().into_boxed_slice()), mime_type: MimeType::Text });
+        }
+        if !html.is_empty() {
+            sources.push(MimeSource {
+                source: Source::Bytes(html.as_bytes().to_vec().into_boxed_slice()),
+                mime_type: MimeType::Specific("text/html".into()),
+            });
+        }
+        if !rtf.is_empty() {
+            sources.push(MimeSource {
+                source: Source::Bytes(rtf.as_bytes().to_vec().into_boxed_slice()),
+                mime_type: MimeType::Specific("text/rtf".into()),
+            });
+        }
+        if let Some((mime, bytes)) = picture {
+            sources.push(MimeSource { source: Source::Bytes(bytes.into_boxed_slice()), mime_type: MimeType::Specific(mime) });
+        } else if text.is_empty() {
+            sources.push(MimeSource { source: Source::Bytes(Box::new([])), mime_type: MimeType::Text });
+        }
+        if sources.is_empty() {
+            return Some(true);
+        }
+        Some(Options::new().copy_multi(sources).map_err(|e| log::warn!("clipboard: {e}")).is_ok())
+    }
+
     pub fn rtf() -> Option<Vec<u8>> {
         if !wayland() {
             return None;
@@ -212,6 +255,10 @@ mod platform {
         true
     }
 
+    pub fn set_wayland(_text: &str, _html: &str, _rtf: &str) -> Option<bool> {
+        None
+    }
+
     /// Add "Rich Text Format" to what arboard just set, NUL-terminated as is usual.
     pub fn add_rtf(rtf: &str) {
         let Some(format) = raw::register_format("Rich Text Format") else { return };
@@ -251,6 +298,10 @@ mod platform {
         true
     }
 
+    pub fn set_wayland(_text: &str, _html: &str, _rtf: &str) -> Option<bool> {
+        None
+    }
+
     /// Add RTF to the pasteboard item arboard just wrote (it cleared the pasteboard first).
     pub fn add_rtf(rtf: &str) {
         if !NSPasteboard::generalPasteboard().setData_forType(Some(&NSData::with_bytes(rtf.as_bytes())), &NSString::from_str(RTF)) {
@@ -281,5 +332,54 @@ mod platform {
 
     pub fn can_set() -> bool {
         true
+    }
+
+    pub fn set_wayland(_text: &str, _html: &str, _rtf: &str) -> Option<bool> {
+        None
+    }
+}
+
+/// Extract the MIME type and decoded bytes when `html` carries a single `data:image/...;base64,...`
+/// `<img>` (for example, a picture copied alone in KhianKrub).
+#[cfg_attr(not(all(unix, not(any(target_os = "macos", target_os = "android", target_os = "emscripten")))), allow(dead_code))]
+fn single_data_image(html: &str) -> Option<(String, Vec<u8>)> {
+    let lower = html.to_ascii_lowercase();
+    let needle = "data:image/";
+    let first = lower.find(needle)?;
+    if lower[first + needle.len()..].contains(needle) {
+        return None;
+    }
+    let quote = html[..first].bytes().rev().find(|b| *b == b'"' || *b == b'\'')?;
+    let rest = &html[first..];
+    let end = rest.find(quote as char)?;
+    let url = &rest[..end];
+    let (header, b64) = url.split_once(";base64,")?;
+    let mime = header.strip_prefix("data:")?.trim().to_ascii_lowercase();
+    if !matches!(mime.as_str(), "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/bmp") {
+        return None;
+    }
+    let bytes = wordcraft_engine::cmd::insert::base64_decode(b64)?;
+    (!bytes.is_empty()).then_some((mime, bytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::single_data_image;
+
+    #[test]
+    fn single_data_image_extracts_png_from_copied_html() {
+        let png = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+        let b64 = wordcraft_engine::cmd::insert::base64_encode(&png);
+        let html = format!("<p><img src=\"data:image/png;base64,{b64}\" width=\"10\" height=\"10\"></p><!--KhianKrubClip1:abc-->");
+        let (mime, bytes) = single_data_image(&html).unwrap();
+        assert_eq!(mime, "image/png");
+        assert_eq!(bytes, png);
+    }
+
+    #[test]
+    fn single_data_image_rejects_multiple_images() {
+        let b64 = wordcraft_engine::cmd::insert::base64_encode(&[1, 2, 3]);
+        let html = format!("<img src=\"data:image/png;base64,{b64}\"><img src=\"data:image/png;base64,{b64}\">");
+        assert!(single_data_image(&html).is_none());
     }
 }

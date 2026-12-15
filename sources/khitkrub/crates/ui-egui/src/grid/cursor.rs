@@ -57,6 +57,7 @@ fn drag_cursor(drag: &Drag, rtl: bool) -> Option<CursorIcon> {
         Drag::ResizeCol { .. } => Some(CursorIcon::ResizeColumn),
         Drag::ResizeRow { .. } => Some(CursorIcon::ResizeRow),
         Drag::Freeze { cols, .. } => Some(if *cols { CursorIcon::ResizeHorizontal } else { CursorIcon::ResizeVertical }),
+        Drag::PrintArea { edge, .. } => Some(if edge.vertical() { CursorIcon::ResizeHorizontal } else { CursorIcon::ResizeVertical }),
         Drag::Rotate { .. } => Some(CursorIcon::Crosshair),
         Drag::Corner { .. } => Some(CursorIcon::PointingHand),
         Drag::FormulaRef { grab: super::ref_drag::RefGrab::Border { .. }, .. } => Some(CursorIcon::Move),
@@ -70,6 +71,10 @@ fn hover_cursor(app: &SheetApp, ctx: &egui::Context, resp: &egui::Response, poin
     let (freeze_cols, freeze_rows) = freeze_handles(geo);
     if freeze_cols.contains(p) || freeze_rows.contains(p) {
         freeze_cursor(app, ctx, resp, pointer, freeze_cols.contains(p));
+        return;
+    }
+    if let Some((edge, _)) = super::print_area_drag::hit(app, geo, sh, p) {
+        ctx.set_cursor_icon(if edge.vertical() { CursorIcon::ResizeHorizontal } else { CursorIcon::ResizeVertical });
         return;
     }
     // Editing a formula: a reference's corners resize it and its border moves it.

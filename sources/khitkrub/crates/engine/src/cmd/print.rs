@@ -56,6 +56,15 @@ const MAX_CHART_PRIMS: usize = 4_000_000;
 #[cfg(test)]
 use layout::bands;
 pub(crate) use layout::split_bands;
+/// How a cell prints: its style (its own, or its table's, with conditional formats laid over) and
+/// its fill as one RGB colour. `cf` caches conditional formats across the cells of one sheet
+/// (start it at `Some(CfCache::new())`). For on-screen print previews.
+pub fn printed_look(wb: &Workbook, si: usize, c: CellRef, cf: &mut Option<crate::cf::CfCache>) -> Option<(Style, Option<Rgb>)> {
+    let sh = wb.sheet(si)?;
+    let look = draw::cell_look(wb, si, sh, c, cf);
+    Some((look.style, look.fill))
+}
+
 pub use layout::{PrintOptions, SheetLayout, layout_sheet, layouts, paper_size, print_range};
 use layout::{known_paper, seg_size, segments};
 use objects::{PicCache, draw_objects};

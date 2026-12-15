@@ -26,6 +26,9 @@ pub(super) fn insert(app: &mut SheetApp, ui: &mut Ui) {
                 ui.close();
             }
         }
+        ui.separator();
+        let lang = crate::i18n::current(ui.ctx());
+        ui.menu_button(lang.tr("Compress Pictures…"), |ui| crate::panes::compress_menu(app, ui, None, true));
     });
     let shapes = big_button(ui, Icon::Shapes, "Shapes", "Shapes", true);
     anchor_keytip(app, ui, &shapes, &["insert.shape"]);

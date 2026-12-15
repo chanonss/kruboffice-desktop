@@ -182,13 +182,20 @@ fn display(app: &mut SheetApp, ui: &mut Ui, lang: Language) {
                 // need this on the ribbon").
                 let current = app.ui.interface_scale;
                 let text = |v: u16| if v == 100 { lang.tr("Auto").to_string() } else { format!("{v}%") };
+                // SIZEGUARD.1: a size too large for this screen is greyed out, and a new size is
+                // on trial until the user keeps it (`SheetApp::size_trial_box`).
+                let native = ui.ctx().native_pixels_per_point().unwrap_or(1.0);
+                let monitor = app.screen.pixels();
                 craft_ui::ComboBox::from_id_salt("backstage_interface_size")
                     .width(220.0)
                     .selected_text(text(current))
                     .show_ui(ui, |ui| {
                         for v in [100, 75, 90, 110, 125, 150, 175, 200] {
-                            if ui.selectable_label(v == current, text(v)).clicked() {
-                                app.run_or_alert("view.interfaceScale", json!({"percent": v}));
+                            let fits = krub_icons::ui_size::fits(f32::from(v) / 100.0, native, monitor);
+                            let item = ui.add_enabled_ui(fits, |ui| ui.selectable_label(v == current, text(v))).inner;
+                            let item = item.on_disabled_hover_text(lang.tr("Too large for this screen"));
+                            if item.clicked() {
+                                app.run_or_alert("view.interfaceScale", json!({"percent": v, "confirm": true}));
                             }
                         }
                     })

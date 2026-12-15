@@ -412,7 +412,7 @@
 	Remove Section & Slides	นำส่วนและสไลด์ออก
 	Remove bullets and numbering	นำหัวข้อย่อยและลำดับเลขออก
 	Remove from Quick Access Toolbar	นำออกจากแถบเครื่องมือด่วน
-	Remove from Recent	นำออกจากรายการล่าสุด
+	Remove from list	นำออกจากรายการ
 	Remove the picture style	นำลักษณะรูปภาพออก
 	Remove\nBackground	นำ\nพื้นหลังออก
 	Rename	เปลี่ยนชื่อ
@@ -1727,7 +1727,7 @@ shapes	Freeform: Scribble	รูปอิสระ: ลายเส้น
 	Find what:	ค้นหา:
 	Replace with:	แทนที่ด้วย:
 	Match case	ตรงตามตัวพิมพ์ใหญ่-เล็ก
-	Find whole words only	เฉพาะทั้งคำ
+	Find whole words only	ทั้งคำ (รองรับภาษาไทย)
 	Find Next	ค้นหาถัดไป
 	Replace All	แทนที่ทั้งหมด
 	Replaced {count} occurrence(s).	แทนที่แล้ว {count} แห่ง
@@ -1800,3 +1800,29 @@ shapes	Freeform: Scribble	รูปอิสระ: ลายเส้น
 	User name	ชื่อผู้ใช้
 	Where to save new files	ที่บันทึกไฟล์ใหม่
 	{name}: more settings	{name}: การตั้งค่าเพิ่มเติม
+	Keep this interface size?	ใช้ขนาดเมนูนี้ต่อไหม
+	The interface goes back to its previous size in {seconds} seconds.	จะกลับเป็นขนาดเดิมเองใน {seconds} วินาที
+	Keep this size	ใช้ขนาดนี้
+	Go back	กลับเป็นขนาดเดิม
+	Ctrl+Alt+0 (Cmd+Option+0 on a Mac) puts the interface size back to 100% at any time.	กด Ctrl+Alt+0 (บน Mac กด Cmd+Option+0) ได้ทุกเมื่อ เพื่อคืนขนาดเมนูเป็น 100%
+	Too large for this screen	ใหญ่เกินจอนี้
+# Recent list: take a presentation off it, or all of them (same words as KhianKrub and KhitKrub).
+	Clear all	ล้างทั้งหมด
+	Take every presentation off this list. The files stay where they are.	นำงานนำเสนอทั้งหมดออกจากรายการนี้ ตัวไฟล์ยังอยู่ที่เดิม
+	Take every file off this list. The files stay on Google Drive.	นำไฟล์ทั้งหมดออกจากรายการนี้ ตัวไฟล์ยังอยู่ใน Google Drive
+	Compress Pictures…	บีบอัดรูปภาพ…
+	HD (330 ppi): good quality for high-definition displays	HD (330 ppi): คุณภาพดีสำหรับหน้าจอความละเอียดสูง
+	Print (220 ppi): excellent quality on most printers and screens	พิมพ์ (220 ppi): คุณภาพดีเยี่ยมสำหรับเครื่องพิมพ์และหน้าจอทั่วไป
+	Web (150 ppi): good for web pages and projectors	เว็บ (150 ppi): เหมาะสำหรับหน้าเว็บและโปรเจ็กเตอร์
+	E-mail (96 ppi): minimise document size for sharing	อีเมล (96 ppi): ลดขนาดไฟล์ให้เล็กที่สุดสำหรับแชร์
+	Pictures are already at or below that resolution	รูปภาพมีความละเอียดไม่เกินที่เลือกอยู่แล้ว
+	Compressed {n} picture(s): {before} KB → {after} KB	บีบอัดรูปภาพแล้ว {n} รูป: {before} KB → {after} KB
+	Don't replace inside these words (exceptions)	ไม่แทนที่ในคำเหล่านี้ (คำยกเว้น)
+	Don't find inside these words (exceptions)	ไม่ค้นหาในคำเหล่านี้ (คำยกเว้น)
+	Type a word and press Enter…	พิมพ์คำแล้วกด Enter…
+	Matches of “{text}” inside these words are skipped.	ถ้า “{text}” อยู่ในคำเหล่านี้ จะข้ามไป
+	Words in the presentation that contain “{text}”	คำในงานนำเสนอที่มี “{text}” อยู่ข้างใน
+	{count} places	{count} แห่ง
+	Excepted	ยกเว้นแล้ว
+	Except	ยกเว้น
+	All done. Replaced {count}, skipped {skipped} inside exception words.	เสร็จแล้ว แทนที่ {count} แห่ง · ข้าม {skipped} แห่งที่อยู่ในคำยกเว้น

@@ -111,16 +111,21 @@ fn settings(app: &mut WordApp, ui: &mut Ui) {
             _ => tl!("Where each stamp usually goes"),
         };
         let mut pick: Option<Option<&str>> = None;
-        egui::ComboBox::from_id_salt("stamp_pane_place").selected_text(name(now.as_deref())).width(ui.available_width()).show_ui(ui, |ui| {
-            if ui.selectable_label(now.is_none(), name(None)).clicked() {
-                pick = Some(None);
-            }
-            for (k, _) in PLACES {
-                if ui.selectable_label(now.as_deref() == Some(k), name(Some(k))).clicked() {
-                    pick = Some(Some(k));
+        // Truncated with …, so a long choice ("Where each stamp usually goes", or longer in Thai)
+        // can't widen the pane past the panel (the setting rows lay out sideways, which never wrap).
+        egui::ComboBox::from_id_salt("stamp_pane_place").selected_text(name(now.as_deref())).width(ui.available_width()).truncate().show_ui(
+            ui,
+            |ui| {
+                if ui.selectable_label(now.is_none(), name(None)).clicked() {
+                    pick = Some(None);
                 }
-            }
-        });
+                for (k, _) in PLACES {
+                    if ui.selectable_label(now.as_deref() == Some(k), name(Some(k))).clicked() {
+                        pick = Some(Some(k));
+                    }
+                }
+            },
+        );
         if let Some(k) = pick {
             crate::options::set(app, json!({"stampPlace": k.unwrap_or("auto")}));
         }

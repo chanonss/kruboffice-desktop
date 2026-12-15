@@ -247,6 +247,11 @@ pub struct Workbook {
     /// separator back (a `;` file stays a `;` file). `None` = not read from CSV: CSV saves use `,`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub csv_delimiter: Option<u8>,
+    /// The legacy code page a CSV/TSV/TXT was read in (`windows-874`, `windows-1252`), `None` for
+    /// UTF-8/UTF-16 and other formats. Not saved: `file.open` reports it so the user can reopen
+    /// the file in another encoding (KhitKrub ENC.1).
+    #[serde(skip)]
+    pub text_encoding: Option<&'static str>,
     /// GridCraft macros (typed command lists, not VBA), in the order the macro list shows them.
     /// The JSON format keeps them as this field; xlsx keeps them in hidden defined names.
     #[serde(default, skip_serializing_if = "crate::macros::Macros::is_empty", skip_deserializing)]
@@ -365,6 +370,7 @@ impl Workbook {
             phonetics: vec![],
             vba_project: None,
             csv_delimiter: None,
+            text_encoding: None,
             macros: crate::macros::Macros::default(),
             macros_read: vec![],
             macros_unread: Arc::default(),

@@ -349,6 +349,7 @@ pub(super) fn format_shape(app: &mut SlideApp, ui: &mut Ui) {
             if ui.button(tl!("Reset Picture")).clicked() {
                 run(app, "picture.reset", json!({}));
             }
+            ui.menu_button(tl!("Compress Pictures…"), |ui| crate::ribbon::picture_format::compress_menu(app, ui));
         }
         _ => {
             // Fill & Line.

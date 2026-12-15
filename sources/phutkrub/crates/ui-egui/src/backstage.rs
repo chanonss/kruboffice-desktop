@@ -372,37 +372,39 @@ pub fn show(app: &mut SlideApp, ui: &mut Ui) {
     egui::Panel::left("backstage_nav").exact_size(NAV_W).resizable(false).frame(egui::Frame::NONE.fill(nav_bg)).show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
         theme::band_ui(ui);
-        if app.integrated_titlebar {
-            let (_, drag) = ui.allocate_exact_size(vec2(NAV_W, 28.0), Sense::click_and_drag());
-            if drag.drag_started() {
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
-            }
-        }
-        ui.add_space(18.0);
-        let mut index = 0;
-        for nav in &top {
-            if *nav == Nav::Back {
+        // The column scrolls when the window is shorter than it (SIZEGUARD.1: at a large
+        // interface size the foot covered Options, so the size could not be set back).
+        let mut first_bottom = 0;
+        krub_icons::ui_size::nav_column(ui, "backstage", |ui, part| {
+            if part == krub_icons::ui_size::NavPart::Bottom {
                 separator(ui, &nt);
+                for (k, nav) in bottom.iter().enumerate() {
+                    if nav_item(ui, *nav, &bs, first_bottom + k, &nt, true, web).clicked() {
+                        bs.focus = None;
+                        commit_props(app, &bs);
+                        match act(app, *nav, bs.page) {
+                            None => out.close = true,
+                            Some(p) => out.page = Some(p),
+                        }
+                    }
+                }
+                ui.add_space(8.0);
+                return;
             }
-            let enabled = enabled_top.contains(nav);
-            if nav_item(ui, *nav, &bs, index, &nt, enabled, web).clicked() {
-                bs.focus = None;
-                commit_props(app, &bs);
-                match act(app, *nav, bs.page) {
-                    None => out.close = true,
-                    Some(p) => out.page = Some(p),
+            if app.integrated_titlebar {
+                let (_, drag) = ui.allocate_exact_size(vec2(NAV_W, 28.0), Sense::click_and_drag());
+                if drag.drag_started() {
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
                 }
             }
-            if enabled {
-                index += 1;
-            }
-        }
-        let first_bottom = index;
-        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-            ui.add_space(8.0);
-            // Bottom-up: draw the last entry first.
-            for (k, nav) in bottom.iter().enumerate().rev() {
-                if nav_item(ui, *nav, &bs, first_bottom + k, &nt, true, web).clicked() {
+            ui.add_space(18.0);
+            let mut index = 0;
+            for nav in &top {
+                if *nav == Nav::Back {
+                    separator(ui, &nt);
+                }
+                let enabled = enabled_top.contains(nav);
+                if nav_item(ui, *nav, &bs, index, &nt, enabled, web).clicked() {
                     bs.focus = None;
                     commit_props(app, &bs);
                     match act(app, *nav, bs.page) {
@@ -410,8 +412,11 @@ pub fn show(app: &mut SlideApp, ui: &mut Ui) {
                         Some(p) => out.page = Some(p),
                     }
                 }
+                if enabled {
+                    index += 1;
+                }
             }
-            separator(ui, &nt);
+            first_bottom = index;
         });
     });
     egui::CentralPanel::default().frame(egui::Frame::NONE.fill(page_bg)).show(ui, |ui| {

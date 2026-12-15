@@ -28,6 +28,7 @@ pub mod sample;
 pub mod sounds;
 pub mod spell;
 pub mod templates;
+pub mod thai_marks;
 pub mod thesaurus;
 pub mod tools;
 

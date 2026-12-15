@@ -57,102 +57,107 @@ pub fn show(app: &mut WordApp, ui: &mut Ui) {
             bottom: 12,
         }))
         .show(ui, |ui| {
-            if mac {
-                // macOS (#222): the Backstage covers the title bar, so its top band is the title
-                // bar (beside the traffic lights): it drags the window.
-                let (_, drag) = ui.allocate_exact_size(vec2(200.0, app.mac_titlebar.height), Sense::click_and_drag());
-                if drag.drag_started() {
-                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+            // The column scrolls when the window is shorter than it (SIZEGUARD.1: at a large
+            // interface size the foot covered Options, so the size could not be set back).
+            krub_icons::ui_size::nav_column(ui, "backstage", |ui, part| {
+                if part == krub_icons::ui_size::NavPart::Bottom {
+                    // KrubOffice has no Help tab (owner, 2026-12-03): its Commands, Check for
+                    // Updates and About live here, at the foot of the File menu.
+                    if bottom_item(ui, "macros", "Commands") {
+                        app.ui.backstage = false;
+                        let _ = app.run("ui.dialog", json!({"name": "commands"}));
+                    }
+                    if app.services.latest_release.is_some() && bottom_item(ui, "checkUpdates", "Check for Updates") {
+                        let _ = app.run("ui.checkForUpdates", json!({}));
+                    }
+                    if bottom_item(ui, "info", "About") {
+                        app.dialog = crate::dialogs::Dialog::open("about", app);
+                    }
+                    return;
                 }
-            }
-            // Escape in the built-in file browser closes only the browser.
-            if !app.file_dialog_open() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                app.ui.backstage = false;
-                app.canvas.want_focus = true;
-            }
-            ui.add_space(if mac { 12.0 } else { 6.0 });
-            for (id, label) in pages(cfg!(target_arch = "wasm32")) {
-                // No document open (#1129): Info, Save, Save As, Print and Export are greyed out.
-                let on = has_document || works_without_document(id);
-                let (r, resp) = ui.add_enabled_ui(on, |ui| ui.allocate_exact_size(vec2(200.0, 38.0), Sense::click())).inner;
-                resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, on, tl!(label)));
-                let active = app.ui.backstage_page == id;
-                if active {
-                    ui.painter().rect_filled(r, 0.0, egui::Color32::from_white_alpha(46));
-                } else if on && resp.hovered() {
-                    ui.painter().rect_filled(r, 0.0, egui::Color32::from_white_alpha(26));
-                }
-                let ink = if on { egui::Color32::WHITE } else { egui::Color32::from_white_alpha(110) };
-                nav_icon(ui, r, page_icon(id), ink);
-                ui.painter().text(
-                    pos2(r.min.x + NAV_TEXT_X, r.center().y),
-                    Align2::LEFT_CENTER,
-                    tl!(label),
-                    if active { semibold(14.0) } else { medium(14.0) },
-                    ink,
-                );
-                if resp.clicked() {
-                    match id {
-                        // A document without a file goes to the Save As page (as in Word) instead
-                        // of `file.save`, which would also open the native Save As dialog.
-                        // In the browser a save is a download, so it saves right away.
-                        "save" if app.session.path.is_none() && app.services.download.is_none() => {
-                            app.ui.backstage_page = "saveAs".into();
-                        }
-                        "save" => {
-                            let r = app.run("file.save", json!({}));
-                            // A Google Drive document's save goes back to Drive and finishes there.
-                            if r.is_ok_and(|v| {
-                                v.get("saved").and_then(serde_json::Value::as_bool) == Some(true)
-                                    || v.get("downloaded").is_some()
-                                    || v.get("googleDrive").is_some()
-                            }) {
-                                app.ui.backstage = false;
-                                app.canvas.want_focus = true;
-                            } else {
-                                app.ui.backstage_page = "saveAs".into();
-                            }
-                        }
-                        "saveAs" => {
-                            app.ui.backstage_page = "saveAs".into();
-                        }
-                        // Not a page: `file.close` asks Save / Don't Save / Cancel first when there
-                        // are unsaved changes, and Cancel leaves the Backstage where it was.
-                        "close" => {
-                            let _ = app.run("file.close", json!({}));
-                        }
-                        _ => app.ui.backstage_page = id.into(),
+                if mac {
+                    // macOS (#222): the Backstage covers the title bar, so its top band is the title
+                    // bar (beside the traffic lights): it drags the window.
+                    let (_, drag) = ui.allocate_exact_size(vec2(200.0, app.mac_titlebar.height), Sense::click_and_drag());
+                    if drag.drag_started() {
+                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
                     }
                 }
-            }
-            // Back to the document: after Options, set apart by a rule, as it opens no page.
-            ui.add_space(8.0);
-            let (rule, _) = ui.allocate_exact_size(vec2(200.0, 1.0), Sense::hover());
-            ui.painter().hline(rule.min.x + 22.0..=rule.max.x - 22.0, rule.center().y, Stroke::new(1.0, egui::Color32::from_white_alpha(46)));
-            ui.add_space(8.0);
-            let (r, resp) = ui.allocate_exact_size(vec2(200.0, 38.0), Sense::click());
-            resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tl!("Back")));
-            if resp.hovered() {
-                ui.painter().rect_filled(r, 0.0, egui::Color32::from_white_alpha(26));
-            }
-            nav_icon(ui, r, "back", egui::Color32::WHITE);
-            ui.painter().text(pos2(r.min.x + NAV_TEXT_X, r.center().y), Align2::LEFT_CENTER, tl!("Back"), medium(14.0), egui::Color32::WHITE);
-            if resp.clicked() {
-                app.ui.backstage = false;
-                app.canvas.want_focus = true;
-            }
-            // KrubOffice has no Help tab (owner, 2026-12-03): its About, Check for Updates and
-            // Commands live here, at the bottom of the File menu (drawn bottom up).
-            ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                if bottom_item(ui, "info", "About") {
-                    app.dialog = crate::dialogs::Dialog::open("about", app);
-                }
-                if app.services.latest_release.is_some() && bottom_item(ui, "checkUpdates", "Check for Updates") {
-                    let _ = app.run("ui.checkForUpdates", json!({}));
-                }
-                if bottom_item(ui, "macros", "Commands") {
+                // Escape in the built-in file browser closes only the browser.
+                if !app.file_dialog_open() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     app.ui.backstage = false;
-                    let _ = app.run("ui.dialog", json!({"name": "commands"}));
+                    app.canvas.want_focus = true;
+                }
+                ui.add_space(if mac { 12.0 } else { 6.0 });
+                for (id, label) in pages(cfg!(target_arch = "wasm32")) {
+                    // No document open (#1129): Info, Save, Save As, Print and Export are greyed out.
+                    let on = has_document || works_without_document(id);
+                    let (r, resp) = ui.add_enabled_ui(on, |ui| ui.allocate_exact_size(vec2(200.0, 38.0), Sense::click())).inner;
+                    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, on, tl!(label)));
+                    let active = app.ui.backstage_page == id;
+                    if active {
+                        ui.painter().rect_filled(r, 0.0, egui::Color32::from_white_alpha(46));
+                    } else if on && resp.hovered() {
+                        ui.painter().rect_filled(r, 0.0, egui::Color32::from_white_alpha(26));
+                    }
+                    let ink = if on { egui::Color32::WHITE } else { egui::Color32::from_white_alpha(110) };
+                    nav_icon(ui, r, page_icon(id), ink);
+                    ui.painter().text(
+                        pos2(r.min.x + NAV_TEXT_X, r.center().y),
+                        Align2::LEFT_CENTER,
+                        tl!(label),
+                        if active { semibold(14.0) } else { medium(14.0) },
+                        ink,
+                    );
+                    if resp.clicked() {
+                        match id {
+                            // A document without a file goes to the Save As page (as in Word) instead
+                            // of `file.save`, which would also open the native Save As dialog.
+                            // In the browser a save is a download, so it saves right away.
+                            "save" if app.session.path.is_none() && app.services.download.is_none() => {
+                                app.ui.backstage_page = "saveAs".into();
+                            }
+                            "save" => {
+                                let r = app.run("file.save", json!({}));
+                                // A Google Drive document's save goes back to Drive and finishes there.
+                                if r.is_ok_and(|v| {
+                                    v.get("saved").and_then(serde_json::Value::as_bool) == Some(true)
+                                        || v.get("downloaded").is_some()
+                                        || v.get("googleDrive").is_some()
+                                }) {
+                                    app.ui.backstage = false;
+                                    app.canvas.want_focus = true;
+                                } else {
+                                    app.ui.backstage_page = "saveAs".into();
+                                }
+                            }
+                            "saveAs" => {
+                                app.ui.backstage_page = "saveAs".into();
+                            }
+                            // Not a page: `file.close` asks Save / Don't Save / Cancel first when there
+                            // are unsaved changes, and Cancel leaves the Backstage where it was.
+                            "close" => {
+                                let _ = app.run("file.close", json!({}));
+                            }
+                            _ => app.ui.backstage_page = id.into(),
+                        }
+                    }
+                }
+                // Back to the document: after Options, set apart by a rule, as it opens no page.
+                ui.add_space(8.0);
+                let (rule, _) = ui.allocate_exact_size(vec2(200.0, 1.0), Sense::hover());
+                ui.painter().hline(rule.min.x + 22.0..=rule.max.x - 22.0, rule.center().y, Stroke::new(1.0, egui::Color32::from_white_alpha(46)));
+                ui.add_space(8.0);
+                let (r, resp) = ui.allocate_exact_size(vec2(200.0, 38.0), Sense::click());
+                resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tl!("Back")));
+                if resp.hovered() {
+                    ui.painter().rect_filled(r, 0.0, egui::Color32::from_white_alpha(26));
+                }
+                nav_icon(ui, r, "back", egui::Color32::WHITE);
+                ui.painter().text(pos2(r.min.x + NAV_TEXT_X, r.center().y), Align2::LEFT_CENTER, tl!("Back"), medium(14.0), egui::Color32::WHITE);
+                if resp.clicked() {
+                    app.ui.backstage = false;
+                    app.canvas.want_focus = true;
                 }
             });
         });
@@ -362,7 +367,7 @@ fn template_tile(ui: &mut Ui, app: &mut WordApp, label: &str, template: &str, ne
 }
 
 /// The built-in templates in gallery order: display label and the `file.new` template id.
-const TEMPLATES: [(&str, &str); 10] = [
+const TEMPLATES: [(&str, &str); 11] = [
     ("Blank document", "blank"),
     ("Studio handbook (sample)", "sample"),
     ("Letter", "letter"),
@@ -372,6 +377,8 @@ const TEMPLATES: [(&str, &str); 10] = [
     ("Official memo", "memo"),
     // The Thai external letter, หนังสือภายนอก (owner, 2026-11-30).
     ("External letter", "external-letter"),
+    // The RMUTK project report, รูปเล่มโครงงาน มทร.กรุงเทพ (owner, 2026-12-10).
+    ("Project report (RMUTK)", "rmutk-project"),
     // The temple account forms (owner, 2026-11-21).
     ("Temple accounts, form 1: cash", "temple-cash"),
     ("Temple accounts, form 2: bank account", "temple-bank"),
@@ -572,7 +579,14 @@ fn drive_list(app: &mut WordApp, ui: &mut Ui, new_tab: bool) {
         .and_then(|r| (r.drafts)(&app.ui.language))
         .map_or_else(Vec::new, |d| d.into_iter().map(|d| d.id).collect());
     let width = ui.available_width().min(700.0);
-    ui.label(egui::RichText::new(tl!("Google Drive")).font(semibold(16.0)));
+    // Clear all at the heading's end, as the Recent list's.
+    let mut clear_all = false;
+    ui.allocate_ui_with_layout(vec2(width, 24.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        ui.label(egui::RichText::new(tl!("Google Drive")).font(semibold(16.0)));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            clear_all = ui.button(tl!("Clear all")).on_hover_text(tl!("Take every file off this list. The files stay on Google Drive.")).clicked();
+        });
+    });
     ui.label(
         egui::RichText::new(tl!("Files you opened or saved on Google Drive in this browser. Saving goes back to the file on Drive."))
             .font(regular(12.0))
@@ -583,6 +597,7 @@ fn drive_list(app: &mut WordApp, ui: &mut Ui, new_tab: bool) {
         Drive(String),
         Draft(String),
         Forget(String),
+        ForgetAll,
     }
     let mut todo = None;
     for f in &files {
@@ -627,11 +642,28 @@ fn drive_list(app: &mut WordApp, ui: &mut Ui, new_tab: bool) {
                 ui.close();
             }
             ui.separator();
-            if ui.button(tl!("Remove from this list")).clicked() {
+            if ui.button(tl!("Remove from list")).clicked() {
                 *todo = Some(Do::Forget(f.id.clone()));
                 ui.close();
             }
+            ui.separator();
+            if ui.button(tl!("Clear all")).clicked() {
+                *todo = Some(Do::ForgetAll);
+                ui.close();
+            }
         };
+        // The ✕ at the row's end, while the row is pointed at.
+        let mut remove = false;
+        if ui.rect_contains_pointer(r) {
+            let x_rect = Rect::from_center_size(pos2(r.max.x - 20.0, r.center().y), vec2(26.0, 26.0));
+            let x = ui.interact(x_rect, resp.id.with("remove"), Sense::click());
+            x.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tl!("Remove from list")));
+            if x.hovered() {
+                ui.painter().rect_filled(x_rect, 4.0, t.pressed);
+            }
+            icons::paint(ui.painter(), x_rect.shrink(6.0), "close", t.icon, t.accent);
+            remove = x.on_hover_text(tl!("Remove from list")).clicked();
+        }
         resp.context_menu(|ui| menu(ui, &mut todo));
         // With unsaved changes a click asks which to open; without, it opens the file.
         if unsaved.is_some() {
@@ -639,6 +671,12 @@ fn drive_list(app: &mut WordApp, ui: &mut Ui, new_tab: bool) {
         } else if resp.clicked() {
             todo = Some(Do::Drive(f.id.clone()));
         }
+        if remove {
+            todo = Some(Do::Forget(f.id.clone()));
+        }
+    }
+    if clear_all {
+        todo = Some(Do::ForgetAll);
     }
     ui.add_space(20.0);
     let (doc, rev) = (app.session.document_id(), app.session.rev());
@@ -666,6 +704,13 @@ fn drive_list(app: &mut WordApp, ui: &mut Ui, new_tab: bool) {
         Some(Do::Forget(id)) => {
             if let Some(drive) = &app.services.google_drive {
                 (drive.forget_recent)(id);
+            }
+        }
+        Some(Do::ForgetAll) => {
+            if let Some(drive) = &app.services.google_drive {
+                for f in files {
+                    (drive.forget_recent)(f.id);
+                }
             }
         }
         None => {}
@@ -1322,11 +1367,12 @@ mod tests {
         let ids = |q: &str| matching_templates(q).into_iter().map(|(_, id)| id).collect::<Vec<_>>();
         assert_eq!(ids(""), wordcraft_engine::sample::TEMPLATE_IDS);
         assert_eq!(ids("  LETTER "), ["letter", "external-letter"]);
-        assert_eq!(ids("re"), ["resume", "report", "temple-balance"]);
+        assert_eq!(ids("re"), ["resume", "report", "rmutk-project", "temple-balance"]);
         assert_eq!(ids("temple"), ["temple-cash", "temple-bank", "temple-balance"]);
         assert_eq!(ids("memo"), ["memo"]);
         assert_eq!(ids("official"), ["memo"]);
         assert_eq!(ids("external"), ["external-letter"]);
+        assert_eq!(ids("rmutk"), ["rmutk-project"]);
         assert_eq!(ids("résumé"), ["resume"]);
         assert!(ids("no such template").is_empty());
     }
@@ -1432,6 +1478,59 @@ mod tests {
         h.get_by_label("Open the Google Drive version").click();
         h.run_steps(2);
         assert_eq!(asked.borrow().last(), Some(&(DraftAction::Discard, "tab-7".to_string())), "the Drive version leaves the changes behind");
+    }
+
+    /// RECENT.1: a Google Drive file comes off Home's list with its ✕ (shown while the row is
+    /// pointed at); Clear all takes every one off. Nothing on Drive is touched.
+    #[test]
+    fn web_home_drive_files_come_off_the_list_one_or_all() {
+        use crate::{BrowserRecoveryServices, DraftAction};
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        let list: Rc<RefCell<Vec<&'static str>>> = Rc::new(RefCell::new(vec!["1report", "1budget"]));
+        let (shown, forget) = (list.clone(), list.clone());
+        let mut a = WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::new()), Services::default());
+        a.ui.language = "en".into();
+        a.services.browser_recovery = Some(BrowserRecoveryServices {
+            status: Box::new(|| "Recovery ready on this device"),
+            has_drafts: Box::new(|| false),
+            fragile: Box::new(|| false),
+            open_draft: Box::new(|| None),
+            manage: Box::new(|| {}),
+            drafts: Box::new(|_| Some(Vec::new())),
+            act: Box::new(|_: DraftAction, _: &str| {}),
+        });
+        a.services.google_drive = Some(crate::DriveServices {
+            recent: Box::new(move |_| {
+                shown
+                    .borrow()
+                    .iter()
+                    .map(|id| krub_drive::RecentDriveFile { id: id.to_string(), name: format!("{id}.docx"), when: "17/11/2026".into(), draft: None })
+                    .collect()
+            }),
+            forget_recent: Box::new(move |id| forget.borrow_mut().retain(|f| *f != id)),
+            ..Default::default()
+        });
+        assert!(a.start_screen());
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_ui_state(
+            |ui, app: &mut WordApp| {
+                let ctx = ui.ctx().clone();
+                app.logic(&ctx);
+                app.ui(ui);
+            },
+            a,
+        );
+        h.run_steps(4);
+        assert!(h.query_by_label("Remove from list").is_none(), "the ✕ shows only while a row is pointed at");
+        h.get_by_label("1budget.docx").hover();
+        h.run_steps(2);
+        h.get_by_label("Remove from list").click();
+        h.run_steps(2);
+        assert_eq!(*list.borrow(), ["1report"]);
+        assert!(opened_urls(&h).is_empty(), "the ✕ doesn't open the file");
+        h.get_by_label("Clear all").click();
+        h.run_steps(2);
+        assert!(list.borrow().is_empty());
     }
 
     /// Web Home lists the drafts kept in the browser in place of Recent: clicking one asks the

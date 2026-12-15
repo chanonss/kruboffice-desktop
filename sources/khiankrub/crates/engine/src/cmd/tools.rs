@@ -655,12 +655,14 @@ pub fn specs() -> Vec<CommandSpec> {
         .pure(),
         CommandSpec::new("view.vertical", "Vertical", "View › Page Movement", |s, _| {
             s.view.multi_page = false;
+            s.view.book_pages = false;
             s.view.fit.clear();
             Ok(json!({"pageMovement": "vertical"}))
         })
         .pure(),
         CommandSpec::new("view.sideToSide", "Side to Side", "View › Page Movement", |s, _| {
             s.view.multi_page = true;
+            s.view.book_pages = false;
             s.view.single_column = false;
             s.view.fit = "multiplePages".into();
             Ok(json!({"pageMovement": "sideToSide"}))

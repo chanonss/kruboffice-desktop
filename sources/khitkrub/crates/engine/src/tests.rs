@@ -5938,6 +5938,44 @@ fn csv_as_text_keeps_identifier_columns_as_written() {
     assert_eq!(crate::io::base64_decode(saved["base64"].as_str().unwrap()).unwrap(), csv.replace('\n', "\r\n").as_bytes());
 }
 
+/// ENC.1 (KhitKrub): a CSV saved by a Thai accounting program (Express) is Windows-874, which read
+/// as Latin letters (`¹éÓÂÒ¶Ù¾×é¹`). It opens as Thai, says so, and opens again in a chosen encoding.
+#[test]
+fn a_thai_windows_874_csv_opens_as_thai() {
+    // รหัส,ชื่อสินค้า / 001,น้ำยาถูพื้น in Windows-874.
+    let thai = |t: &str| -> Vec<u8> {
+        t.chars().map(|c| if c.is_ascii() { c as u8 } else { u8::try_from(u32::from(c) - 0x0E01 + 0xA1).unwrap() }).collect()
+    };
+    let bytes = thai("รหัส,ชื่อสินค้า\r\n001,น้ำยาถูพื้น\r\n");
+    let b64 = crate::io::base64_encode(&bytes);
+    let value = |s: &mut Session, cell: &str| s.execute("cell.get", json!({"cell": cell})).unwrap()["value"].clone();
+    let mut s = s();
+    let r = s.execute("file.open", json!({"name": "stock.CSV", "base64": b64})).unwrap();
+    assert_eq!(r["encoding"], json!("windows-874"));
+    assert_eq!(value(&mut s, "B1"), json!("ชื่อสินค้า"));
+    assert_eq!(value(&mut s, "B2"), json!("น้ำยาถูพื้น"));
+    let mut s = self::s();
+    let r = s.execute("file.open", json!({"name": "stock.CSV", "base64": b64, "encoding": "windows-1252"})).unwrap();
+    assert_eq!(r["encoding"], json!("windows-1252"));
+    assert_eq!(value(&mut s, "B2"), json!("¹éÓÂÒ¶Ù¾×é¹"));
+    assert!(s.execute("file.open", json!({"name": "stock.CSV", "base64": b64, "encoding": "klingon"})).is_err());
+    // UTF-8 reports no legacy encoding.
+    let mut s = self::s();
+    let r = s.execute("file.open", json!({"name": "u.csv", "base64": crate::io::base64_encode("ชื่อ,1".as_bytes())})).unwrap();
+    assert_eq!(r["encoding"], serde_json::Value::Null);
+    // Get Data reads the file the same way.
+    let dir = std::env::temp_dir().join(format!("khit-enc-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("stock.csv");
+    std::fs::write(&path, &bytes).unwrap();
+    let mut s = self::s();
+    s.execute("data.getData", json!({"path": path.to_str().unwrap()})).unwrap();
+    let sheet = s.doc().unwrap().wb.active().unwrap();
+    let texts: Vec<String> = sheet.cells.iter().map(|(_, c)| c.value.display()).collect();
+    assert!(texts.iter().any(|t| t == "น้ำยาถูพื้น"), "{texts:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 fn validation_areas(s: &Session) -> Vec<String> {
     let sh = s.doc().unwrap().wb.active().unwrap();
     let mut out: Vec<String> = sh.validations.iter().map(|dv| dv.ranges.iter().map(|r| r.a1()).collect::<Vec<_>>().join(" ")).collect();

@@ -64,6 +64,64 @@ fn yes() -> bool {
     true
 }
 
+/// Smallest and largest side of a custom paper size, in millimetres (1 inch to 50 inches).
+pub const CUSTOM_PAPER_MM: (f32, f32) = (25.4, 1270.0);
+
+/// The width and height in millimetres of a custom paper size named as [`custom_paper_name`]
+/// writes it (`Custom 210x297mm`; `cm`, `in` and `×` are read too), or `None` for any other name
+/// or a side outside [`CUSTOM_PAPER_MM`].
+pub fn custom_paper_mm(name: &str) -> Option<(f32, f32)> {
+    let n: String = name.trim().to_lowercase().chars().filter(|c| !c.is_whitespace()).collect();
+    let n = n.strip_prefix("custom")?.trim_start_matches(':');
+    let (body, per_unit) = if let Some(b) = n.strip_suffix("mm") {
+        (b, 1.0)
+    } else if let Some(b) = n.strip_suffix("cm") {
+        (b, 10.0)
+    } else {
+        (n.strip_suffix("in")?, 25.4)
+    };
+    let (w, h) = body.split_once(['x', '×'])?;
+    let side = |s: &str| s.parse::<f32>().ok().map(|v| v * per_unit).filter(|v| v.is_finite() && (CUSTOM_PAPER_MM.0..=CUSTOM_PAPER_MM.1).contains(v));
+    Some((side(w)?, side(h)?))
+}
+
+/// The paper name of a custom size, width and height in millimetres (kept to a tenth, inside
+/// [`CUSTOM_PAPER_MM`]): `Custom 210x297mm`.
+pub fn custom_paper_name(w_mm: f32, h_mm: f32) -> String {
+    let side = |v: f32| {
+        let v = if v.is_finite() { v } else { 210.0 };
+        let v = (v.clamp(CUSTOM_PAPER_MM.0, CUSTOM_PAPER_MM.1) * 10.0).round() / 10.0;
+        let s = format!("{v:.1}");
+        s.trim_end_matches('0').trim_end_matches('.').to_string()
+    };
+    format!("Custom {}x{}mm", side(w_mm), side(h_mm))
+}
+
+#[cfg(test)]
+mod custom_paper_tests {
+    use super::*;
+
+    #[test]
+    fn a_custom_paper_name_reads_back() {
+        assert_eq!(custom_paper_name(210.0, 297.0), "Custom 210x297mm");
+        assert_eq!(custom_paper_mm("Custom 210x297mm"), Some((210.0, 297.0)));
+        assert_eq!(custom_paper_mm(&custom_paper_name(101.64, 152.4)), Some((101.6, 152.4)));
+        assert_eq!(custom_paper_mm("custom 10 × 15 cm"), Some((100.0, 150.0)));
+        let tenths = custom_paper_mm("Custom: 4x6in").map(|(w, h)| ((w * 10.0).round(), (h * 10.0).round()));
+        assert_eq!(tenths, Some((1016.0, 1524.0)));
+    }
+
+    #[test]
+    fn other_names_and_hostile_sizes_are_not_custom() {
+        for name in
+            ["A4", "Letter", "Custom", "Custom 210mm", "Custom 0x297mm", "Custom 5x5mm", "Custom 210x99999mm", "Custom NaNxNaNmm", "Custom 210x297"]
+        {
+            assert_eq!(custom_paper_mm(name), None, "{name}");
+        }
+        assert_eq!(custom_paper_name(f32::NAN, 1e9), "Custom 210x1270mm");
+    }
+}
+
 /// The sequence of a sheet's pages (XLSX `pageSetup pageOrder`, ECMA-376 `ST_PageOrder`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

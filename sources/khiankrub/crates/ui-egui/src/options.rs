@@ -268,6 +268,22 @@ fn general(app: &mut WordApp, ui: &mut Ui) {
             tl!("Applies to new blank documents. Open documents, files and templates keep their own fonts."),
             |ui, app| new_document_font(app, ui),
         );
+        r.row(
+            app,
+            tl!("Default paper size"),
+            tl!("Applies to new blank documents. Open documents, files and templates keep their own paper."),
+            |ui, app| new_document_paper(app, ui),
+        );
+        let m = wordcraft_engine::cmd::options::new_document_margins(&app.session);
+        let summary = crate::i18n::fmt(
+            tl!("Top {top}, bottom {bottom}, left {left}, right {right}"),
+            &[("top", &length(m[0])), ("bottom", &length(m[1])), ("left", &length(m[2])), ("right", &length(m[3]))],
+        );
+        r.expander(app, "default_margins", tl!("Default margins"), &summary, new_document_margins_reset, |r, app| {
+            for (i, side) in ["Top", "Bottom", "Left", "Right"].into_iter().enumerate() {
+                r.row(app, tl!(side), "", |ui, app| new_document_margin(app, ui, i));
+            }
+        });
     });
     if app.services.browser_recovery.is_some() {
         rows::group(ui, app, tl!("Recovery on this device"), None, |r, app| {
@@ -347,6 +363,56 @@ fn new_document_font(app: &mut WordApp, ui: &mut Ui) {
     });
     if chosen && ui.button(tl!("Reset")).on_hover_text(tl!("Use KhianKrub's default font")).clicked() {
         set(app, json!({"defaultFont": "auto", "defaultFontSize": "auto"}));
+    }
+}
+
+/// The paper new blank documents start on (`file.options` `defaultPaper`): the Layout › Size
+/// papers with their sizes in the measurement unit, and Reset once the user chose one.
+fn new_document_paper(app: &mut WordApp, ui: &mut Ui) {
+    let (current, _, _) = wordcraft_engine::cmd::options::new_document_paper(&app.session);
+    let label = |n: &str, w: f32, h: f32| {
+        let name = if n.starts_with("Envelope ") { tl!(n) } else { n };
+        format!("{name}   {} × {}", length(w), length(h))
+    };
+    let shown = wordcraft_geom::PAPER_SIZES.iter().find(|(n, _, _)| *n == current).map_or_else(|| current.to_string(), |(n, w, h)| label(n, *w, *h));
+    if app.session.prefs.user_default_paper().is_some()
+        && ui.button(tl!("Reset")).on_hover_text(tl!("Use KhianKrub's default paper size (A4)")).clicked()
+    {
+        set(app, json!({"defaultPaper": "auto"}));
+    }
+    egui::ComboBox::from_id_salt("options_default_paper").selected_text(shown).width(240.0).height(320.0).show_ui(ui, |ui| {
+        for (n, w, h) in wordcraft_geom::PAPER_SIZES {
+            if ui.selectable_label(*n == current, label(n, *w, *h)).clicked() {
+                set(app, json!({"defaultPaper": n}));
+            }
+        }
+    });
+}
+
+/// Reset on the Default margins row, once the user chose margins.
+fn new_document_margins_reset(ui: &mut Ui, app: &mut WordApp) {
+    if app.session.prefs.user_default_margins().is_some()
+        && ui.button(tl!("Reset")).on_hover_text(tl!("Use KhianKrub's default margins (2.54 cm all round)")).clicked()
+    {
+        set(app, json!({"defaultMargins": "auto"}));
+    }
+}
+
+/// One side's default margin (`side`: 0 top, 1 bottom, 2 left, 3 right) in the measurement unit.
+fn new_document_margin(app: &mut WordApp, ui: &mut Ui, side: usize) {
+    const SIDES: [&str; 4] = ["top", "bottom", "left", "right"];
+    let unit = unit();
+    let ppu = unit.pt_per_unit();
+    let m = wordcraft_engine::cmd::options::new_document_margins(&app.session);
+    let Some(pt) = m.get(side).copied() else { return };
+    let mut v = pt / ppu;
+    let range = 0.0..=wordcraft_engine::cmd::options::MAX_DEFAULT_MARGIN / ppu;
+    let r = ui.add(crate::numfield::NumField::new(&mut v).speed(3.6 / ppu).range(range).measure(unit).max_decimals(2));
+    if r.changed()
+        && let Some(key) = SIDES.get(side)
+        && ((v * ppu) - pt).abs() >= 0.005
+    {
+        set(app, json!({"defaultMargins": {*key: v * ppu}}));
     }
 }
 
@@ -855,13 +921,20 @@ fn interface_size_combo(app: &mut WordApp, ui: &mut Ui) {
     let native = ui.ctx().native_pixels_per_point().unwrap_or(1.0);
     let auto = crate::i18n::fmt(tl!("Auto ({percent}%)"), &[("percent", &InterfaceSize::AUTO.drawn_percent(native).to_string())]);
     let selected = size.percent().map_or_else(|| auto.clone(), |pct| format!("{pct}%"));
+    // SIZEGUARD.1: a size too large for this screen is greyed out, and a new size is on trial
+    // until the user keeps it (`WordApp::size_trial_box`).
+    let native = crate::theme::usable_scale(native);
+    let monitor = app.screen.pixels();
     egui::ComboBox::from_id_salt("interface_size").selected_text(selected).width(220.0).show_ui(ui, |ui| {
         if ui.steady_label(size.is_auto(), auto).clicked() {
-            run(app, "ui.interfaceSize", json!({"value": "auto"}));
+            run(app, "ui.interfaceSize", json!({"value": "auto", "confirm": true}));
         }
         for pct in InterfaceSize::PRESETS {
-            if ui.steady_label(size.percent() == Some(pct), format!("{pct}%")).clicked() {
-                run(app, "ui.interfaceSize", json!({"percent": pct}));
+            let fits = InterfaceSize::from_percent(f64::from(pct)).is_some_and(|s| krub_icons::ui_size::fits(s.zoom_factor(native), native, monitor));
+            let item = ui.add_enabled_ui(fits, |ui| ui.steady_label(size.percent() == Some(pct), format!("{pct}%"))).inner;
+            let item = item.on_disabled_hover_text(tl!("Too large for this screen"));
+            if item.clicked() {
+                run(app, "ui.interfaceSize", json!({"percent": pct, "confirm": true}));
             }
         }
     });

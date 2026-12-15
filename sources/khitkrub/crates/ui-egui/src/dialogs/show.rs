@@ -493,6 +493,8 @@ pub fn show(app: &mut SheetApp, ctx: &egui::Context) {
                 } else if d.name == "openPassword" {
                     let path = d.values.get("path").and_then(Json::as_str).map(str::to_string);
                     app.after_open(path.as_deref(), &r);
+                } else if d.name == "textEncoding" {
+                    app.after_reopen_text(&d.values, &r);
                 }
             }
             // Data Analysis asks before replacing data in its output range.

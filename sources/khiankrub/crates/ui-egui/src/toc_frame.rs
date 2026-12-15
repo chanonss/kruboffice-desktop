@@ -51,7 +51,7 @@ pub fn shown_range(app: &WordApp) -> Option<(usize, usize, Kind)> {
         return None;
     }
     if references::caret_in_toc(s) {
-        return references::toc_range(s).map(|(a, b)| (a, b, Kind::Contents));
+        return references::toc_blocks(s).map(|(a, b)| (a, b, Kind::Contents));
     }
     if let Some((a, b, field)) = citations::caption_list_at_caret(s) {
         let kind = match citations::caption_list_kind(&field) {

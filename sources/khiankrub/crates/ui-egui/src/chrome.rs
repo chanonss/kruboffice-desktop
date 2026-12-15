@@ -26,6 +26,9 @@ fn qat_button(ui: &mut Ui, app: &mut WordApp, icon: &str, tip: &str, id: &str, e
 /// Commands the Quick Access Toolbar's menu offers to show or hide with one click (#376).
 /// Repeat is left out (RIBBON.2, owner 2026-12-06): beside Redo (ทำซ้ำ) it read as a duplicate; it
 /// is still in More Commands….
+/// Room the status bar keeps on its right for Focus, the view buttons and zoom (pt).
+const STATUS_RIGHT_CONTROLS: f32 = 400.0;
+
 const QAT_MENU: [&str; 9] =
     ["file.new", "file.open", "file.save", "file.print", "edit.undo", "edit.redo", "review.spelling", "view.readMode", "insert.table"];
 
@@ -600,7 +603,10 @@ fn status_bar_body(app: &mut WordApp, ui: &mut Ui) {
                 if app.session.prefs.overtype && st(ui, tl!("Overtype")).on_hover_text(tl!("Click to switch back to inserting")).clicked() {
                     let _ = app.run("text.overtype", json!({"value": false}));
                 }
-                if let Some(recovery) = &app.services.browser_recovery {
+                // A fresh status message (Replace All's, REPLEX.1) takes the draft-saving label's
+                // place for its few seconds, so a narrow window still shows it.
+                let message_now = app.status_msg.as_ref().is_some_and(|(_, at)| crate::now_ms() - at < 6000.0);
+                if let Some(recovery) = app.services.browser_recovery.as_ref().filter(|_| !message_now) {
                     let text = crate::i18n::t((recovery.status)());
                     let button = egui::Button::new(text).frame(false).truncate();
                     let width = (ui.available_width() - 380.0).clamp(72.0, 200.0);
@@ -613,8 +619,25 @@ fn status_bar_body(app: &mut WordApp, ui: &mut Ui) {
                 {
                     let font = TypeRung::Caption.regular();
                     let track = TypeRung::Caption.tracking();
-                    paint_text(ui.painter(), pos2(ui.cursor().min.x, ui.cursor().min.y), Align2::LEFT_TOP, msg, &font, track, t.accent_text);
-                    ui.allocate_space(vec2(text_width(ui.painter(), msg, &font, track, t.accent_text) + 1.0, TypeRung::Caption.line_height()));
+                    // Leave the zoom, view and Focus controls on the right their room: a long
+                    // message (Replace All's, REPLEX.1) is cut short with … instead of being drawn
+                    // over them, and shows whole on hover.
+                    let room = ui.available_width() - STATUS_RIGHT_CONTROLS;
+                    let fits = |s: &str| text_width(ui.painter(), s, &font, track, t.accent_text) <= room;
+                    let shown = if fits(msg) {
+                        Some(msg.clone())
+                    } else {
+                        let chars: Vec<char> = msg.chars().collect();
+                        (1..chars.len()).rev().map(|n| format!("{}…", chars[..n].iter().collect::<String>().trim_end())).find(|s| fits(s))
+                    };
+                    if let Some(shown) = shown {
+                        paint_text(ui.painter(), pos2(ui.cursor().min.x, ui.cursor().min.y), Align2::LEFT_TOP, &shown, &font, track, t.accent_text);
+                        let w = text_width(ui.painter(), &shown, &font, track, t.accent_text) + 1.0;
+                        let resp = ui.allocate_response(vec2(w, TypeRung::Caption.line_height()), Sense::hover());
+                        if shown != *msg {
+                            resp.on_hover_text(msg.as_str());
+                        }
+                    }
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing = vec2(4.0, 0.0);

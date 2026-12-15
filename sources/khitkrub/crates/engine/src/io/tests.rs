@@ -680,25 +680,36 @@ fn a_part_over_the_size_limit_says_how_to_get_the_data_in() {
     let mut wb = Workbook::new();
     wb.sheet_mut(0).unwrap().set_value(CellRef::new(0, 0), gridcraft_core::Value::text("big"));
     let package = save_bytes(&wb, "big.xlsx").unwrap();
-    // The size reported in storytold/gridcraft#1242.
-    let msg = open_bytes("big.xlsx", &declaring(package.clone(), "xl/worksheets/sheet1.xml", 540_278_731)).unwrap_err().to_string();
+    // The size reported in storytold/gridcraft#1242, on a part that is read whole.
+    let msg = open_bytes("big.xlsx", &declaring(package.clone(), "xl/styles.xml", 540_278_731)).unwrap_err().to_string();
     assert!(msg.starts_with("We can't open 'big.xlsx': "), "{msg}");
-    assert!(msg.contains("xl/worksheets/sheet1.xml") && msg.contains("515 MB") && msg.contains("512 MB"), "{msg}");
-    assert!(msg.contains("several sheets") && msg.contains("CSV"), "{msg}");
-    assert!(!msg.contains("bytes"), "{msg}");
-    // Splitting sheets doesn't shrink the shared strings, which every sheet uses: only CSV helps.
-    let msg = open_bytes("big.xlsx", &declaring(package.clone(), "xl/sharedStrings.xml", 540_278_731)).unwrap_err().to_string();
-    assert!(msg.contains("xl/sharedStrings.xml") && msg.contains("515 MB") && msg.contains("CSV"), "{msg}");
-    assert!(!msg.contains("several sheets"), "{msg}");
+    assert!(msg.contains("xl/styles.xml") && msg.contains("515 MB") && msg.contains("512 MB") && msg.contains("CSV"), "{msg}");
+    assert!(!msg.contains("bytes") && !msg.contains("several sheets"), "{msg}");
     // Just over the limit never reads as a size equal to it.
-    let msg = open_bytes("big.xlsx", &declaring(package, "xl/worksheets/sheet1.xml", 512 * 1024 * 1024 + 1)).unwrap_err().to_string();
+    let msg = open_bytes("big.xlsx", &declaring(package, "xl/styles.xml", 512 * 1024 * 1024 + 1)).unwrap_err().to_string();
     assert!(msg.contains("more than 512 MB"), "{msg}");
     // A package that fails for another reason keeps its own error, oversized part or not.
-    let mut broken = declaring(save_bytes(&wb, "big.xlsx").unwrap(), "xl/worksheets/sheet1.xml", 540_278_731);
+    let mut broken = declaring(save_bytes(&wb, "big.xlsx").unwrap(), "xl/styles.xml", 540_278_731);
     let at = central_entry(&broken, "xl/workbook.xml");
     broken[at + 46 + "xl/workbook.xml".len() - 1] = b'x';
     let msg = open_bytes("big.xlsx", &broken).unwrap_err().to_string();
     assert!(msg.starts_with("We can't open 'big.xlsx': ") && !msg.contains("unpacks"), "{msg}");
+}
+
+/// A worksheet or shared-strings part over the per-part limit (a 1,333 MB sheet from a user)
+/// is read as a stream, row by row, instead of being refused.
+#[test]
+fn a_sheet_over_the_part_limit_is_streamed() {
+    let mut wb = Workbook::new();
+    wb.sheet_mut(0).unwrap().set_value(CellRef::new(0, 0), gridcraft_core::Value::text("big"));
+    wb.sheet_mut(0).unwrap().set_value(CellRef::new(1, 2), gridcraft_core::Value::Number(42.0));
+    let package = save_bytes(&wb, "big.xlsx").unwrap();
+    for part in ["xl/worksheets/sheet1.xml", "xl/sharedStrings.xml"] {
+        let (opened, _) = open_bytes("big.xlsx", &declaring(package.clone(), part, 1_397_828_591)).unwrap_or_else(|e| panic!("{part}: {e}"));
+        let sheet = opened.sheet(0).unwrap();
+        assert_eq!(sheet.value(CellRef::new(0, 0)), gridcraft_core::Value::text("big"), "{part}");
+        assert_eq!(sheet.value(CellRef::new(1, 2)), gridcraft_core::Value::Number(42.0), "{part}");
+    }
 }
 
 #[test]

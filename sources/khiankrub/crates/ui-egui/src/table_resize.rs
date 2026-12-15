@@ -471,8 +471,8 @@ pub(crate) mod tests {
     }
 
     /// #49: in a cell the ruler's indents are the cell's: the left-indent marker sits where the
-    /// cell's text starts (its box less its margins), and dragging it 18 points indents the
-    /// paragraph 18 points.
+    /// cell's text starts (its box less its margins), and dragging it half a centimetre indents
+    /// the paragraph half a centimetre (drags snap to the centimetre ruler's 0.25 cm ticks).
     #[test]
     fn in_a_cell_the_ruler_measures_indents_from_its_text() {
         let mut h = table_window();
@@ -493,10 +493,12 @@ pub(crate) mod tests {
         let near = screen(&mut h, left, b.y);
         let bar_bottom = ruler_marker(&h, "Table Column Width", near).bottom();
         let start = egui::pos2(near.x, bar_bottom - 3.0);
-        let end = start + egui::vec2(screen(&mut h, left + 18.0, b.y).x - near.x, 0.0);
+        let half_cm = wordcraft_geom::PT_PER_CM / 2.0;
+        let end = start + egui::vec2(screen(&mut h, left + half_cm, b.y).x - near.x, 0.0);
         drag(&mut h, start, end);
         let focus = h.state().session.sel.focus.clone();
-        assert_eq!(h.state().session.doc.para_at(&focus).and_then(|p| p.props.indent_left), Some(18.0));
+        let indent = h.state().session.doc.para_at(&focus).and_then(|p| p.props.indent_left).unwrap_or(0.0);
+        assert!((indent - half_cm).abs() < 0.01, "{indent}");
     }
 
     /// With Ctrl held, the change of a dragged column border is shared by the columns right of

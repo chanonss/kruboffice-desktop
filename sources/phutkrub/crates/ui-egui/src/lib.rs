@@ -20,7 +20,7 @@ macro_rules! tl {
 /// PhutKrub's own version number, shown in File › About and read by `packaging/web/publish.sh`.
 /// The DeckCraft version this fork is based on is in the crates' own `Cargo.toml` and in
 /// `FORK-CHANGES.md`; change this one for each release.
-pub const APP_VERSION: &str = "0.13.0";
+pub const APP_VERSION: &str = "0.14.0";
 
 /// DeckCraft as craft-update knows it, with its 128 px icon and accent colour: the update
 /// prompt shows both, and an AppImage's menu entry gets the icon.
@@ -257,6 +257,12 @@ pub struct SlideApp {
     pub session: Session,
     pub services: Services,
     pub ui: UiState,
+    /// An interface size picked in File › Options waiting for "Keep" (SIZEGUARD.1): the size to
+    /// go back to when the user doesn't answer within 15 seconds ([`krub_icons::ui_size`]).
+    pub size_trial: Option<krub_icons::ui_size::Pending<f32>>,
+    /// The screen the window is on, in pixels, when the host reports it: a chosen interface size
+    /// is kept small enough to leave room on it (SIZEGUARD.1).
+    pub screen: krub_icons::ui_size::Screen,
     pub textures: textures::Textures,
     pub control_rx: Option<Receiver<ControlRequest>>,
     /// Spelling squiggles, checked on a worker thread.

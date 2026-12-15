@@ -261,9 +261,12 @@ pub fn show(app: &mut SheetApp, ui: &mut Ui) {
                     // One scroll state per tab: a tab opened after scrolling another starts at its
                     // left edge, and a tab keeps its own offset while others are used.
                     let tab = app.ui.ribbon_tab.clone();
+                    // SIZEGUARD.1 (owner, 2026-12-08): a line wider than the window shows a thin
+                    // scroll bar and scrolls with the mouse wheel too, not only with the arrows.
+                    ui.style_mut().always_scroll_the_only_direction = true;
                     let mut area = egui::ScrollArea::horizontal()
                         .id_salt(("ribbon_scroll", tab.as_str()))
-                        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden);
+                        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded);
                     // egui 0.37 keeps `ScrollArea`'s offset private; `scroll_offset` is the supported
                     // way to move it. An arrow click records the requested offset for the next frame.
                     // Expire it if this tab stops rendering, rather than replaying it much later.

@@ -64,7 +64,7 @@ fn rename(s: &mut Session, v: &Value) -> CmdResult {
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("file.rename", "Rename Document", "File › Info", rename).params(r#"{"name": string (document name without its extension)}"#).pure(),
-        CommandSpec::new("file.new", "New", "File", new).key("Mod+N").params(r#"{"template"?: "blank|sample|letter|resume|report|memo|external-letter|temple-cash|temple-bank|temple-balance"}"#).pure(),
+        CommandSpec::new("file.new", "New", "File", new).key("Mod+N").params(r#"{"template"?: "blank|sample|letter|resume|report|memo|external-letter|rmutk-project|temple-cash|temple-bank|temple-balance"}"#).pure(),
         CommandSpec::new("file.open", "Open", "File", open)
             .key("Mod+O / Mod+F12 / Mod+Alt+F2")
             .params(r#"{"path": string, "data"?: base64 (the file's bytes; `path` then only names it), "password"?: string (for a password-protected Word document)}"#)
@@ -232,8 +232,7 @@ fn normal_document(s: &Session) -> Document {
     if s.thai_defaults {
         d.apply_khiankrub_blank_defaults();
     }
-    let (font, size) = s.prefs.user_default_font();
-    d.apply_user_default_font(font, size);
+    s.prefs.apply_new_document_defaults(&mut d);
     d
 }
 
@@ -264,13 +263,12 @@ fn open(s: &mut Session, v: &Value) -> CmdResult {
     {
         doc.styles.default_chr.lang = Some(lang.clone());
     }
-    // Nor fonts: they get a new document's.
+    // Nor fonts or pages: they get a new document's.
     if matches!(ext.as_str(), "txt" | "text" | "md" | "markdown") {
         if s.thai_defaults {
             doc.apply_thai_defaults();
         }
-        let (font, size) = s.prefs.user_default_font();
-        doc.apply_user_default_font(font, size);
+        s.prefs.apply_new_document_defaults(&mut doc);
     }
     s.set_document(doc);
     if let Some(z) = s.doc.settings.zoom {

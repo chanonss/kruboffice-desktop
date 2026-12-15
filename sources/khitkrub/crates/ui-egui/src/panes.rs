@@ -260,10 +260,72 @@ fn dock(app: &mut SheetApp, ui: &mut Ui) {
             obj => {
                 if let Some(obj) = obj.strip_prefix("obj:") {
                     crate::ribbon::object_pane(app, ui, obj);
+                    if obj == "picture" {
+                        let target_id = app.selected_object.filter(|o| o.kind == ObjKind::Image).map(|o| o.id);
+                        ui.add_space(8.0);
+                        ui.separator();
+                        ui.add_space(4.0);
+                        compress_menu(app, ui, target_id, false);
+                    }
                 }
             }
         });
     });
+}
+
+/// Compress Pictures options, matching Word/PowerPoint/Excel: target resolution (330/220/150/96
+/// ppi) and apply to this picture or all pictures in the workbook.
+pub(crate) fn compress_menu(app: &mut SheetApp, ui: &mut Ui, target_id: Option<u32>, close_popup: bool) {
+    let lang = crate::i18n::current(ui.ctx());
+    let has_cell_pic = app.session.active().and_then(|d| d.wb.active().map(|sh| sh.cell_pictures.contains_key(&d.selection.active))).unwrap_or(false);
+    let can_single = target_id.is_some() || has_cell_pic;
+    let id = egui::Id::unique("compress_pictures_opts");
+    let (mut ppi, mut only_selected): (u32, bool) = ui.data_mut(|d| d.get_temp(id).unwrap_or((220, true)));
+    if !can_single {
+        only_selected = false;
+    }
+    ui.label(egui::RichText::new(lang.tr("Compression options")).strong());
+    ui.add_enabled(can_single, egui::Checkbox::new(&mut only_selected, lang.tr("Apply only to this picture")));
+    ui.separator();
+    ui.label(egui::RichText::new(lang.tr("Resolution")).strong());
+    for (v, label) in [
+        (330, lang.tr("HD (330 ppi): good quality for high-definition displays")),
+        (220, lang.tr("Print (220 ppi): excellent quality on most printers and screens")),
+        (150, lang.tr("Web (150 ppi): good for web pages and projectors")),
+        (96, lang.tr("E-mail (96 ppi): minimise document size for sharing")),
+    ] {
+        ui.radio_value(&mut ppi, v, label);
+    }
+    ui.data_mut(|d| d.insert_temp(id, (ppi, only_selected)));
+    ui.separator();
+    if ui.button(lang.tr("Compress")).clicked() {
+        let mut params = serde_json::Map::new();
+        params.insert("ppi".into(), json!(ppi));
+        params.insert("all".into(), json!(!only_selected || !can_single));
+        if only_selected && let Some(tid) = target_id {
+            params.insert("id".into(), json!(tid));
+        }
+        match app.session.run("picture.compress", Json::Object(params)) {
+            Ok(r) => {
+                let kb = |v: &Json| v.as_u64().unwrap_or(0) / 1024;
+                let text = match r["pictures"].as_u64().unwrap_or(0) {
+                    0 => lang.tr("Pictures are already at or below that resolution").to_string(),
+                    n => lang
+                        .tr("Compressed {n} picture(s): {before} KB → {after} KB")
+                        .replace("{n}", &n.to_string())
+                        .replace("{before}", &kb(&r["before"]).to_string())
+                        .replace("{after}", &kb(&r["after"]).to_string()),
+                };
+                app.notice = Some(crate::Notice { text, kind: crate::NoticeKind::Info, action: None });
+            }
+            Err(e) => {
+                app.notice = Some(crate::Notice { text: e.to_string(), kind: crate::NoticeKind::Warning, action: None });
+            }
+        }
+        if close_popup {
+            ui.close();
+        }
+    }
 }
 
 /// The panel's title row (KhianKrub's): the pane's icon and name as a menu of the panes there are

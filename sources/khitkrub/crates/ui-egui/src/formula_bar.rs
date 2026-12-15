@@ -494,6 +494,15 @@ pub fn editor_widget(app: &mut SheetApp, ui: &mut egui::Ui, id: egui::Id, font: 
     let focused = ui.ctx().memory(|m| m.focused());
     let has_focus = focused == Some(id) || (mine && (ed.request_focus || focused.is_none()));
     let EditorKeyOutcome { action, arrow, cancel, to_python } = editor_shortcuts(app, ui, id, &mut ed, mine, has_focus);
+    // A Thai vowel, tone mark or การันต์ typed on a consonant that has one replaces it (THAIMARK.1).
+    if mine
+        && app.dialog.is_none()
+        && let Some(c) = crate::thai_marks_input::apply(ui.ctx(), id, &mut ed.text)
+    {
+        ed.caret = c;
+        ed.anchor = c;
+        ed.sync_fmts();
+    }
     // The text widget.
     let refs = formula_refs(&ed.text);
     let t = Tokens::get(ui.ctx());

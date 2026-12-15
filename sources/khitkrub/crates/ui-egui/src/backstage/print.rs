@@ -1,6 +1,6 @@
 use super::{
-    Align2, Backstage, Icon, Json, Outcome, PrintWhat, Rect, Sense, SheetApp, Stroke, StrokeKind, Tokens, Ui, dim, json, pos2, square_button, theme,
-    vec2,
+    Align2, Backstage, Color32, Icon, Json, Outcome, PrintWhat, Rect, Sense, SheetApp, Stroke, StrokeKind, Tokens, Ui, dim, json, pos2,
+    square_button, theme, vec2,
 };
 
 /// Builds the print scope and fit-to-page parameters, caches `file.printPreview` per document revision/options, and draws page thumbnails with navigation plus the print settings and Print action.
@@ -136,6 +136,13 @@ fn paint_page(p: &egui::Painter, rect: Rect, paper_w: f32, page: &Json, wb: &gri
     let font = theme::ui_font((11.0 * per_pt * print_scale).clamp(3.0, 14.0));
     let last_row = range.end.row.min(range.start.row.saturating_add(PREVIEW_ROWS));
     let last_col = range.end.col.min(range.start.col.saturating_add(PREVIEW_COLS));
+    // Fills go under the gridlines and the text, borders over them, as on paper (owner,
+    // 2026-12-08: the preview showed only the values, not the cells' borders).
+    let mut fills: Vec<(Rect, Color32)> = Vec::new();
+    let mut lines: Vec<([egui::Pos2; 2], Stroke, bool)> = Vec::new();
+    let mut texts: Vec<(Rect, Align2, egui::Pos2, String, Color32)> = Vec::new();
+    let mut cells = Rect::NOTHING;
+    let mut cf = if sh.cond_formats.is_empty() { None } else { Some(gridcraft_engine::cf::CfCache::new()) };
     let mut y = body.top();
     for row in range.start.row..=last_row {
         let h = sh.row_height(row) * per_px;
@@ -155,6 +162,28 @@ fn paint_page(p: &egui::Painter, rect: Rect, paper_w: f32, page: &Json, wb: &gri
                 break;
             }
             let cell = gridcraft_engine::core::CellRef::new(row, col);
+            let cr = Rect::from_min_size(pos2(x, y), vec2(w, h));
+            cells = cells.union(cr);
+            let (style, fill) =
+                gridcraft_engine::cmd::print::printed_look(wb, si, cell, &mut cf).unwrap_or_else(|| (wb.styles.get(sh.style_id(cell)).clone(), None));
+            if let Some([r, g, b]) = fill {
+                fills.push((cr, Color32::from_rgb(r, g, b)));
+            }
+            let b = &style.borders;
+            for (line, ends) in [
+                (b.top, [cr.left_top(), cr.right_top()]),
+                (b.bottom, [cr.left_bottom(), cr.right_bottom()]),
+                (b.left, [cr.left_top(), cr.left_bottom()]),
+                (b.right, [cr.right_top(), cr.right_bottom()]),
+                (b.diag_down, [cr.left_top(), cr.right_bottom()]),
+                (b.diag_up, [cr.left_bottom(), cr.right_top()]),
+            ] {
+                if !line.is_none() {
+                    let colour = colour_of(line.color, wb).unwrap_or(Color32::BLACK);
+                    let width = (line.style.width() * per_pt * 0.75).clamp(0.6, 3.0);
+                    lines.push((ends, Stroke::new(width, colour), is_dashed(line.style)));
+                }
+            }
             let text = gridcraft_engine::display::cell_text(wb, sh, cell);
             if !text.is_empty() {
                 let numeric = sh.value(cell).as_f64().is_some();
@@ -170,13 +199,64 @@ fn paint_page(p: &egui::Painter, rect: Rect, paper_w: f32, page: &Json, wb: &gri
                 let clip = Rect::from_min_size(pos2(x, y), vec2(span, h)).intersect(body);
                 let (anchor, at) =
                     if numeric { (Align2::RIGHT_CENTER, pos2(x + w - 1.0, y + h / 2.0)) } else { (Align2::LEFT_CENTER, pos2(x + 1.0, y + h / 2.0)) };
-                p.with_clip_rect(clip).text(at, anchor, text, font.clone(), t.cell_text);
+                let ink = colour_of(style.font.color, wb).unwrap_or(t.cell_text);
+                texts.push((clip, anchor, at, text, ink));
             }
             x += w;
         }
         y += h;
     }
+    // A little past the margins, so a border on the first row or column is drawn whole.
+    let paper = p.with_clip_rect(body.expand(2.0));
+    for (r, c) in fills {
+        paper.rect_filled(r, 0.0, c);
+    }
+    // Page Setup › Sheet › Gridlines: light lines between every printed cell.
+    if sh.print.gridlines && cells.is_positive() {
+        let grid = Stroke::new(0.5, Color32::from_gray(0xC0));
+        let mut y = cells.top();
+        for row in range.start.row..=last_row {
+            y += (sh.row_height(row) * per_px).max(0.0);
+            if y > cells.bottom() + 0.5 {
+                break;
+            }
+            paper.line_segment([pos2(cells.left(), y), pos2(cells.right(), y)], grid);
+        }
+        let mut x = cells.left();
+        for col in range.start.col..=last_col {
+            x += (sh.col_width(col) * per_px).max(0.0);
+            if x > cells.right() + 0.5 {
+                break;
+            }
+            paper.line_segment([pos2(x, cells.top()), pos2(x, cells.bottom())], grid);
+        }
+        paper.rect_stroke(cells, 0.0, grid, StrokeKind::Middle);
+    }
+    for (clip, anchor, at, text, ink) in texts {
+        p.with_clip_rect(clip).text(at, anchor, text, font.clone(), ink);
+    }
+    for (ends, stroke, dashed) in lines {
+        if dashed {
+            paper.extend(egui::Shape::dashed_line(&ends, stroke, 2.0, 1.5));
+        } else {
+            paper.line_segment(ends, stroke);
+        }
+    }
     paint_objects(&p.with_clip_rect(body), body.min, per_px, range, wb, si, sh, doc);
+}
+
+/// A theme or RGB colour as the preview paints it; `None` for Automatic.
+fn colour_of(c: gridcraft_engine::model::Color, wb: &gridcraft_engine::model::Workbook) -> Option<Color32> {
+    c.resolve(&wb.theme).map(|[r, g, b]| Color32::from_rgb(r, g, b))
+}
+
+/// Border styles drawn as broken lines.
+fn is_dashed(style: gridcraft_engine::model::BorderStyle) -> bool {
+    use gridcraft_engine::model::BorderStyle as B;
+    matches!(
+        style,
+        B::Hair | B::Dashed | B::Dotted | B::DashDot | B::DashDotDot | B::MediumDashed | B::MediumDashDot | B::MediumDashDotDot | B::SlantDashDot
+    )
 }
 
 /// Draws the floating objects that overlap the page's `range`, as the printed page has them:

@@ -11,7 +11,7 @@ mod ribbon_layout;
 /// KhitKrub's own version number, shown on the Account page and in the About dialog and read by
 /// `packaging/web/publish.sh`. The GridCraft version this fork is based on is in the crates' own
 /// `Cargo.toml` (0.14.2 at the fork) and in `FORK-CHANGES.md`; change this one for each release.
-pub const APP_VERSION: &str = "0.11.0";
+pub const APP_VERSION: &str = "0.12.0";
 
 /// GridCraft as craft-update knows it, with its 128 px icon and accent colour: the update
 /// prompt shows both, and an AppImage's menu entry gets the icon.
@@ -68,6 +68,8 @@ pub mod sheet_group;
 pub mod tabs;
 pub mod text_box;
 mod text_direction;
+mod thai_marks;
+mod thai_marks_input;
 pub mod theme;
 #[cfg(not(target_arch = "wasm32"))]
 mod updates_ui;
@@ -298,6 +300,9 @@ pub struct SheetApp {
     pub toast: Option<(String, f64)>,
     /// Dismissible info bar under the ribbon (open-time notices).
     pub notice: Option<Notice>,
+    /// The last CSV/TSV/TXT opened in a legacy encoding: its `file.open` source (`path`, or `name`
+    /// and `base64`) and the workbook's uid, for the notice's Change Encoding… (KhitKrub ENC.1).
+    pub(crate) reopen_text: Option<(Json, u64)>,
     /// The web start screen is showing: a page of its own (templates, drafts) over the blank workbook the
     /// window opened with, until the user opens something in this tab.
     web_start: bool,
@@ -337,6 +342,14 @@ pub struct SheetApp {
     desktop_theme: desktop_theme::DesktopTheme,
     /// The last answer [`desktop_theme`] gave, so a frame that asks costs nothing.
     desktop_dark: Option<bool>,
+    /// An interface size picked in File › Options waiting for "Keep" (SIZEGUARD.1): the size to
+    /// go back to when the user doesn't answer within 15 seconds ([`krub_icons::ui_size`]).
+    pub size_trial: Option<krub_icons::ui_size::Pending<u16>>,
+    /// The screen the window is on, in pixels, when the host reports it: a chosen interface size
+    /// is kept small enough to leave room on it (SIZEGUARD.1).
+    pub screen: krub_icons::ui_size::Screen,
+    /// egui's clock at the last frame, for the trial's deadline when a command starts one.
+    pub frame_time: f64,
     pub name_box: Option<String>,
     /// Transient ribbon keyboard navigation; never saved with UI preferences.
     pub keytips: keytips::KeyTips,

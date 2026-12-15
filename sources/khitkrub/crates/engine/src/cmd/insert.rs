@@ -149,6 +149,15 @@ pub fn specs() -> Vec<CommandSpec> {
             insert_picture
         ),
         cmd!(
+            "picture.compress",
+            "Compress Pictures",
+            ["Picture Format", "Adjust"],
+            None,
+            "{ppi?: 330|220|150|96 (default 220), all?: bool (default false), id?: u32 (floating image id on the active sheet)} → {pictures, before, after, ppi}",
+            has_doc,
+            objects::compress_pictures
+        ),
+        cmd!(
             "insert.qrCode",
             "QR Code",
             ["Insert", "Links"],

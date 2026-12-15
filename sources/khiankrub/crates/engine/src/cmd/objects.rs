@@ -226,12 +226,9 @@ pub fn specs() -> Vec<CommandSpec> {
         })
         .params(r#"{"tolerance"?: 0..255}"#)
         .when(has_picture),
-        CommandSpec::new("picture.compress", "Compress Pictures", "Picture Format › Adjust", |s, v| {
-            let max = p::u64(v, "maxPixels").unwrap_or(1600).clamp(32, 20000) as u32;
-            adjust(s, move |img| if img.width().max(img.height()) > max { img.resize(max, max, image::imageops::FilterType::Lanczos3) } else { img })
-        })
-        .params(r#"{"maxPixels"?: n}"#)
-        .when(has_picture),
+        CommandSpec::new("picture.compress", "Compress Pictures", "Picture Format › Adjust", compress_pictures)
+            .params(r#"{"ppi"?: 330|220|150|96 (default 220), "deleteCropped"?: bool (default true), "all"?: bool (default false), "maxPixels"?: n} → {"pictures", "before", "after", "ppi"}"#)
+            .when(has_picture),
         CommandSpec::new("picture.reset", "Reset Picture", "Picture Format › Adjust", reset).when(has_picture),
         CommandSpec::new("picture.save", "Save as Picture", "Picture › Context Menu", save_picture)
             .params(r#"{"path": string (the extension of the picture's own format is added when missing)} → {"path", "format", "bytes"}"#)
@@ -339,25 +336,16 @@ pub fn specs() -> Vec<CommandSpec> {
         .when(has_movable),
         CommandSpec::new("arrange.sendBehindText", "Send Behind Text", "Layout › Arrange › Send Backward", |s, _| with_float(s, |f| f.wrap = Wrap::BehindText))
             .when(has_movable),
-        CommandSpec::new("arrange.align", "Align", "Layout › Arrange", |s, v| {
-            let h = p::str(v, "value").unwrap_or("center").to_string();
-            let tw = super::page::sect(s).text_width();
-            let w = selected(s).map(|(_, o)| obj_size(&o).0).unwrap_or(72.0);
-            with_float(s, |f| {
-                if f.wrap == Wrap::Inline {
-                    f.wrap = Wrap::Square;
-                }
-                f.h_rel = wordcraft_doc::para::Anchor::Margin;
-                f.h_align = None;
-                f.x = match h.as_str() {
-                    "left" => 0.0,
-                    "right" => tw - w,
-                    _ => (tw - w) / 2.0,
-                };
-            })
-        })
-        .params(r#"{"value": "left|center|right"}"#)
-        .when(has_movable),
+        CommandSpec::new("arrange.align", "Align", "Layout › Arrange", align_objects)
+            .params(
+                r#"{"value": "left|center|right|top|middle|bottom", "to"?: "margin|page|selected"}  (to: the margins (default with one object), the page's edges, or each other (default with two or more objects picked with Shift+click). An object in line with text aligns its paragraph left, centre or right; top, middle or bottom first gives it Square wrapping)"#,
+            )
+            .when(has_movable),
+        CommandSpec::new("arrange.distribute", "Distribute", "Layout › Arrange › Align", distribute_objects)
+            .params(
+                r#"{"direction": "horizontal|vertical", "to"?: "margin|page|selected"}  (equal gaps between the picked floating objects: within the outermost two (selected, the default: three or more objects), or from edge to edge of the margins or the page)"#,
+            )
+            .when(has_movable),
         CommandSpec::new("arrange.selectionPane", "Selection Pane", "Layout › Arrange", objects_list).pure(),
         CommandSpec::new("arrange.bounds", "Move or Resize", "Layout › Arrange", bounds)
             .params(r#"{"width"?: pt, "height"?: pt, "x"?: pt, "y"?: pt, "page"?: n}  (x/y: the top-left on page `page` (0-based, default its page); moving an inline object floats it)"#)
@@ -931,15 +919,21 @@ fn move_object(s: &mut Session, pos: Pos, page: Option<u64>, x: f32, y: f32, (w,
 /// Turn the selected floating object's alignment (left, centred, …) into an offset from its
 /// column / paragraph that keeps it where it is, so it can be moved by an offset.
 fn unalign(s: &mut Session) -> Result<(), CmdError> {
+    let (pos, _) = selected(s).ok_or_else(|| CmdError::Disabled("no picture or shape selected".into()))?;
+    unalign_at(s, &pos)
+}
+
+/// [`unalign`] for the object at `pos`.
+fn unalign_at(s: &mut Session, pos: &Pos) -> Result<(), CmdError> {
     use wordcraft_doc::para::Anchor;
-    let (pos, obj) = selected(s).ok_or_else(|| CmdError::Disabled("no picture or shape selected".into()))?;
+    let obj = s.doc.para_at(pos).and_then(|p| p.object_at(pos.off)).cloned().ok_or_else(|| CmdError::Failed("object vanished".into()))?;
     let Some((_, _, float)) = obj.frame() else { return Ok(()) };
     if float.h_align.is_none() && float.v_align.is_none() {
         return Ok(());
     }
-    let hit = s.layout().object(&pos, s.page_hint).ok_or_else(|| CmdError::Failed("the object isn't laid out".into()))?;
+    let hit = s.layout().object(pos, s.page_hint).ok_or_else(|| CmdError::Failed("the object isn't laid out".into()))?;
     let (ox, oy) = (hit.rect.x - hit.origin.x, hit.rect.y - hit.origin.y);
-    edit_float(s, &pos, |f| {
+    edit_float(s, pos, |f| {
         if f.h_align.is_some() {
             f.h_align = None;
             f.h_rel = Anchor::Column;
@@ -952,6 +946,211 @@ fn unalign(s: &mut Session) -> Result<(), CmdError> {
         }
     })?;
     Ok(())
+}
+
+/// What Align and Distribute line objects up with (Word's Align to Page, Align to Margin and
+/// Align Selected Objects).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AlignTo {
+    Margin,
+    Page,
+    Selected,
+}
+
+/// The objects Align and Distribute act on (the Shift+click picks, else the selected one) and
+/// what they line up with: `to`, or by default each other when two or more are picked, else the
+/// margins.
+fn align_targets(s: &Session, v: &Value) -> Result<(Vec<Pos>, AlignTo), CmdError> {
+    let mut picks = picked_objects(s);
+    if picks.is_empty() {
+        let (pos, _) = selected(s).ok_or_else(|| CmdError::Disabled("no picture or shape selected".into()))?;
+        picks.push(pos);
+    }
+    let to = match p::str(v, "to") {
+        None if picks.len() >= 2 => AlignTo::Selected,
+        None | Some("margin") => AlignTo::Margin,
+        Some("page") => AlignTo::Page,
+        Some("selected") => AlignTo::Selected,
+        Some(x) => return Err(CmdError::Params(format!("unknown `to` {x:?}: margin, page or selected"))),
+    };
+    for pos in &picks {
+        match s.doc.para_at(pos).and_then(|p| p.object_at(pos.off)) {
+            Some(o @ InlineObject::Graphic { .. }) if !editable_graphic(o) => return Err(CmdError::Disabled(FROZEN.into())),
+            Some(_) => {}
+            None => return Err(CmdError::Failed("object vanished".into())),
+        }
+    }
+    Ok((picks, to))
+}
+
+/// The picked objects' frames on the page, for lining them up with each other: all floating (an
+/// object in line with text moves with its line, not on its own) and on one page.
+fn picked_frames(s: &mut Session, picks: &[Pos]) -> Result<Vec<(Pos, wordcraft_geom::Rect)>, CmdError> {
+    let layout = s.layout();
+    let mut out = Vec::new();
+    let mut page = None;
+    for pos in picks {
+        let floating = s.doc.para_at(pos).and_then(|p| p.object_at(pos.off)).is_some_and(InlineObject::is_floating);
+        if !floating {
+            return Err(CmdError::Disabled(
+                "objects in line with text can't be lined up with each other: choose a text wrapping for them first, or align them to the margin"
+                    .into(),
+            ));
+        }
+        let hit = layout.object(pos, s.page_hint).ok_or_else(|| CmdError::Failed("the object isn't laid out".into()))?;
+        if *page.get_or_insert(hit.page) != hit.page {
+            return Err(CmdError::Disabled("the objects are on different pages".into()));
+        }
+        out.push((pos.clone(), hit.rect));
+    }
+    Ok(out)
+}
+
+/// Move the floating object at `pos` along one axis so its frame starts at `want` (page points),
+/// keeping its anchors: an aligned side becomes an offset first. Measured afresh, as moving an
+/// earlier object can reflow the text another one is anchored in.
+fn move_side_to(s: &mut Session, pos: &Pos, horizontal: bool, want: f32) -> Result<(), CmdError> {
+    let rect = s.layout().object(pos, s.page_hint).ok_or_else(|| CmdError::Failed("the object isn't laid out".into()))?.rect;
+    let d = want - if horizontal { rect.x } else { rect.y };
+    if d.abs() < 0.01 {
+        return Ok(());
+    }
+    unalign_at(s, pos)?;
+    edit_float(s, pos, |f| {
+        if horizontal {
+            f.x = (f.x + d).clamp(-MAX_OFFSET, MAX_OFFSET);
+        } else {
+            f.y = (f.y + d).clamp(-MAX_OFFSET, MAX_OFFSET);
+        }
+    })?;
+    Ok(())
+}
+
+/// `arrange.align`: Word's Align menu. To the margins or the page, an object keeps the
+/// alignment (`wp:align`), so it stays put when the margins change; to each other, the objects
+/// move to the outermost edge (or the middle) of the picked ones.
+fn align_objects(s: &mut Session, v: &Value) -> CmdResult {
+    use wordcraft_doc::para::{Anchor, FloatAlign};
+    let value = p::str(v, "value").unwrap_or("center").to_string();
+    let (horizontal, edge) = match value.as_str() {
+        "left" => (true, FloatAlign::Start),
+        "center" => (true, FloatAlign::Center),
+        "right" => (true, FloatAlign::End),
+        "top" => (false, FloatAlign::Start),
+        "middle" => (false, FloatAlign::Center),
+        "bottom" => (false, FloatAlign::End),
+        x => return Err(CmdError::Params(format!("unknown alignment {x:?}: left, center, right, top, middle or bottom"))),
+    };
+    let (picks, to) = align_targets(s, v)?;
+    if to == AlignTo::Selected && picks.len() >= 2 {
+        let frames = picked_frames(s, &picks)?;
+        let start = |r: &wordcraft_geom::Rect| if horizontal { r.x } else { r.y };
+        let len = |r: &wordcraft_geom::Rect| if horizontal { r.w } else { r.h };
+        let lo = frames.iter().map(|(_, r)| start(r)).fold(f32::INFINITY, f32::min);
+        let hi = frames.iter().map(|(_, r)| start(r) + len(r)).fold(f32::NEG_INFINITY, f32::max);
+        for (pos, r) in &frames {
+            let want = match edge {
+                FloatAlign::Start => lo,
+                FloatAlign::End => hi - len(r),
+                _ => (lo + hi - len(r)) / 2.0,
+            };
+            move_side_to(s, pos, horizontal, want)?;
+        }
+        return sel_result(s);
+    }
+    let anchor = match (to, horizontal) {
+        (AlignTo::Page, _) => Anchor::Page,
+        _ => Anchor::Margin,
+    };
+    let keep = s.sel.clone();
+    let mut result = Ok(());
+    for pos in &picks {
+        let inline = s.doc.para_at(pos).and_then(|p| p.object_at(pos.off)).is_some_and(|o| !o.is_floating());
+        if inline && horizontal {
+            // In line with text: the picture goes where its paragraph is aligned (Word's way).
+            let a = match edge {
+                FloatAlign::Start => wordcraft_doc::props::Align::Left,
+                FloatAlign::End => wordcraft_doc::props::Align::Right,
+                _ => wordcraft_doc::props::Align::Center,
+            };
+            s.sel = Selection { anchor: pos.clone(), focus: Pos { off: pos.off + wordcraft_doc::para::OBJ.len_utf8(), ..pos.clone() } };
+            if let Err(e) = super::para::set_align(s, a) {
+                result = Err(e);
+                break;
+            }
+            continue;
+        }
+        let edited = edit_obj(s, pos, |o| {
+            if let Some(f) = o.float_mut() {
+                if f.wrap == Wrap::Inline {
+                    f.wrap = Wrap::Square;
+                    if f.dist == 0.0 {
+                        f.dist = 9.0;
+                    }
+                }
+                if horizontal {
+                    (f.h_rel, f.h_align) = (anchor, Some(edge));
+                } else {
+                    (f.v_rel, f.v_align) = (anchor, Some(edge));
+                }
+            }
+        });
+        if let Err(e) = edited {
+            result = Err(e);
+            break;
+        }
+    }
+    s.sel = keep;
+    result?;
+    sel_result(s)
+}
+
+/// `arrange.distribute`: equal gaps between the picked floating objects, across the span of the
+/// outermost two, or from edge to edge of the margins or the page.
+fn distribute_objects(s: &mut Session, v: &Value) -> CmdResult {
+    let horizontal = match p::str(v, "direction").unwrap_or("horizontal") {
+        "horizontal" => true,
+        "vertical" => false,
+        x => return Err(CmdError::Params(format!("unknown direction {x:?}: horizontal or vertical"))),
+    };
+    let (picks, to) = align_targets(s, v)?;
+    if to == AlignTo::Selected && picks.len() < 3 {
+        return Err(CmdError::Disabled("pick three or more objects (Shift+click) to distribute them, or distribute to the margin or page".into()));
+    }
+    let mut frames = picked_frames(s, &picks)?;
+    let start = |r: &wordcraft_geom::Rect| if horizontal { r.x } else { r.y };
+    let len = |r: &wordcraft_geom::Rect| if horizontal { r.w } else { r.h };
+    frames.sort_by(|a, b| (start(&a.1) + len(&a.1) / 2.0).total_cmp(&(start(&b.1) + len(&b.1) / 2.0)));
+    let (lo, hi) = match to {
+        AlignTo::Selected => (
+            frames.iter().map(|(_, r)| start(r)).fold(f32::INFINITY, f32::min),
+            frames.iter().map(|(_, r)| start(r) + len(r)).fold(f32::NEG_INFINITY, f32::max),
+        ),
+        AlignTo::Page | AlignTo::Margin => {
+            let sect = super::page::sect(s);
+            match (to, horizontal) {
+                (AlignTo::Page, true) => (0.0, sect.page_w),
+                (AlignTo::Page, false) => (0.0, sect.page_h),
+                (_, true) => {
+                    let x0 = sect.page_w - sect.margin_right - sect.text_width();
+                    (x0, x0 + sect.text_width())
+                }
+                (_, false) => (sect.margin_top, sect.margin_top + sect.text_height()),
+            }
+        }
+    };
+    let total: f32 = frames.iter().map(|(_, r)| len(r)).sum();
+    let n = frames.len();
+    let mut at = lo;
+    let gap = if n >= 2 { (hi - lo - total) / (n - 1) as f32 } else { 0.0 };
+    if n == 1 {
+        at = lo + (hi - lo - total) / 2.0;
+    }
+    for (pos, r) in &frames {
+        move_side_to(s, pos, horizontal, at)?;
+        at += len(r) + gap;
+    }
+    sel_result(s)
 }
 
 /// Whether a floating object moves with its text (Word's "Move with Text"): its vertical position
@@ -1335,6 +1534,316 @@ fn adjust_media(s: &mut Session, base: &str, f: impl Fn(image::DynamicImage) -> 
             *media = key.clone();
         }
     })
+}
+
+/// Whether `crop` cuts something away (and only cuts: negative values pad, and are kept).
+fn real_crop(c: &[f32; 4]) -> bool {
+    c.iter().all(|v| (0.0..1.0).contains(v)) && c.iter().any(|v| *v > 0.0) && c[0] + c[2] < 1.0 && c[1] + c[3] < 1.0
+}
+
+/// Largest picture decoded for compression, in pixels (61 MP camera frame fits).
+const COMPRESS_MAX_PIXELS: u64 = 64_000_000;
+/// Most memory the decoder may allocate for one picture.
+const COMPRESS_MAX_DECODE_BYTES: u64 = 512 << 20;
+
+fn decode_for_compress(data: &[u8], format: image::ImageFormat) -> Option<image::DynamicImage> {
+    let (w, h) = image::ImageReader::with_format(std::io::Cursor::new(data), format).into_dimensions().ok()?;
+    if w == 0 || h == 0 || u64::from(w) * u64::from(h) > COMPRESS_MAX_PIXELS {
+        return None;
+    }
+    let mut reader = image::ImageReader::with_format(std::io::Cursor::new(data), format);
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(w);
+    limits.max_image_height = Some(h);
+    limits.max_alloc = Some(COMPRESS_MAX_DECODE_BYTES);
+    reader.limits(limits);
+    reader.decode().ok()
+}
+
+/// Compress `data` for a picture shown `w_pt` × `h_pt` with `crop`, at `ppi`. `None` when the
+/// format isn't a raster we re-encode (SVG, EMF, GIF…) or nothing would get smaller.
+fn pack_image(data: &[u8], crop: [f32; 4], w_pt: f32, h_pt: f32, ppi: f64, delete_cropped: bool) -> Option<(Vec<u8>, &'static str, [f32; 4])> {
+    use image::ImageFormat as F;
+    let format = image::guess_format(data).ok()?;
+    if !matches!(format, F::Png | F::Jpeg | F::Bmp | F::Tiff | F::WebP) {
+        return None;
+    }
+    let mut img = decode_for_compress(data, format)?;
+    let (iw, ih) = (f64::from(img.width()), f64::from(img.height()));
+    if iw < 1.0 || ih < 1.0 {
+        return None;
+    }
+    let cut = delete_cropped && real_crop(&crop);
+    let mut new_crop = crop;
+    let (mut fx, mut fy) = ((1.0 - f64::from(crop[0]) - f64::from(crop[2])).max(0.01), (1.0 - f64::from(crop[1]) - f64::from(crop[3])).max(0.01));
+    if cut {
+        let x = (f64::from(crop[0]) * iw).floor() as u32;
+        let y = (f64::from(crop[1]) * ih).floor() as u32;
+        let max_w = img.width().saturating_sub(x.min(img.width().saturating_sub(1))).max(1);
+        let max_h = img.height().saturating_sub(y.min(img.height().saturating_sub(1))).max(1);
+        let w = ((fx * iw).round() as u32).clamp(1, max_w);
+        let h = ((fy * ih).round() as u32).clamp(1, max_h);
+        img = img.crop_imm(x, y, w, h);
+        new_crop = [0.0; 4];
+        (fx, fy) = (1.0, 1.0);
+    } else if !crop.iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    let need_w = (f64::from(w_pt.abs()) / 72.0 * ppi / fx).ceil().max(1.0);
+    let need_h = (f64::from(h_pt.abs()) / 72.0 * ppi / fy).ceil().max(1.0);
+    let k = (need_w / f64::from(img.width())).max(need_h / f64::from(img.height()));
+    let resized = k < 1.0;
+    if resized {
+        let w = ((f64::from(img.width()) * k).round() as u32).max(1);
+        let h = ((f64::from(img.height()) * k).round() as u32).max(1);
+        img = img.resize_exact(w, h, image::imageops::FilterType::Lanczos3);
+    }
+    if !resized && !cut {
+        return None;
+    }
+    let alpha = img.color().has_alpha() && img.to_rgba8().pixels().any(|p| p.0[3] < 255);
+    let mut out = std::io::Cursor::new(Vec::new());
+    let ext = if format == F::Jpeg && !alpha {
+        let rgb = img.to_rgb8();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 85).encode_image(&rgb).ok()?;
+        "jpg"
+    } else {
+        img.write_to(&mut out, F::Png).ok()?;
+        "png"
+    };
+    let bytes = out.into_inner();
+    if bytes.len() >= data.len() && !cut {
+        return None;
+    }
+    Some((bytes, ext, new_crop))
+}
+
+fn collect_obj_media(obj: &InlineObject, out: &mut std::collections::HashSet<String>, depth: usize) {
+    if depth > 64 {
+        return;
+    }
+    match obj {
+        InlineObject::Image { media, .. } => {
+            out.insert(media.clone());
+        }
+        InlineObject::Group { children, .. } => {
+            for ch in children {
+                collect_obj_media(&ch.obj, out, depth + 1);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn collect_blocks_media(blocks: &[std::sync::Arc<wordcraft_doc::Block>], out: &mut std::collections::HashSet<String>, depth: usize) {
+    if depth > 64 {
+        return;
+    }
+    for b in blocks {
+        match b.as_ref() {
+            wordcraft_doc::Block::Para(p) => {
+                for o in &p.objects {
+                    collect_obj_media(o, out, depth + 1);
+                }
+            }
+            wordcraft_doc::Block::Table(t) => {
+                for row in &t.rows {
+                    for cell in &row.cells {
+                        collect_blocks_media(&cell.blocks, out, depth + 1);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn collect_doc_media(doc: &wordcraft_doc::Document) -> std::collections::HashSet<String> {
+    let mut used = std::collections::HashSet::new();
+    collect_blocks_media(&doc.body, &mut used, 0);
+    for part in doc.parts.values() {
+        collect_blocks_media(&part.blocks, &mut used, 0);
+    }
+    if let Some(wm) = &doc.settings.watermark
+        && let Some(pic) = &wm.picture
+        && !pic.media.is_empty()
+    {
+        used.insert(pic.media.clone());
+    }
+    used
+}
+
+type CompressCache = std::collections::HashMap<(String, [u32; 4], u32, u32), Option<(String, [f32; 4])>>;
+
+#[allow(clippy::too_many_arguments)]
+fn compress_obj(
+    obj: &mut InlineObject,
+    media_map: &mut std::collections::BTreeMap<String, std::sync::Arc<Vec<u8>>>,
+    added: &mut Vec<(String, Vec<u8>, &'static str)>,
+    cache: &mut CompressCache,
+    changed: &mut Vec<String>,
+    before: &mut usize,
+    after: &mut usize,
+    count: &mut usize,
+    ppi: f64,
+    delete_cropped: bool,
+    depth: usize,
+) {
+    if depth > 64 {
+        return;
+    }
+    match obj {
+        InlineObject::Image { media, w, h, crop, .. } => {
+            let key = (media.clone(), crop.map(f32::to_bits), w.to_bits(), h.to_bits());
+            let hit = if let Some(v) = cache.get(&key) {
+                v.clone()
+            } else {
+                let packed = media_map.get(media.as_str()).filter(|m| !m.is_empty()).and_then(|m| {
+                    let old = m.len();
+                    pack_image(m, *crop, *w, *h, ppi, delete_cropped).map(|pk| (pk, old))
+                });
+                let v = packed.map(|((bytes, ext, new_crop), old)| {
+                    *before += old;
+                    *after += bytes.len();
+                    let mut n = media_map.len().saturating_add(added.len()).saturating_add(1);
+                    let mut new_key = format!("image{n}.{ext}");
+                    while media_map.contains_key(&new_key) || added.iter().any(|(k, _, _)| k == &new_key) {
+                        n = n.saturating_add(1);
+                        new_key = format!("image{n}.{ext}");
+                    }
+                    added.push((new_key.clone(), bytes, ext));
+                    (new_key, new_crop)
+                });
+                cache.insert(key, v.clone());
+                v
+            };
+            if let Some((new_key, new_crop)) = hit {
+                changed.push(media.clone());
+                *media = new_key;
+                *crop = new_crop;
+                *count += 1;
+            }
+        }
+        InlineObject::Group { children, .. } => {
+            for ch in children {
+                compress_obj(&mut ch.obj, media_map, added, cache, changed, before, after, count, ppi, delete_cropped, depth + 1);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compress_blocks(
+    blocks: &mut [std::sync::Arc<wordcraft_doc::Block>],
+    media_map: &mut std::collections::BTreeMap<String, std::sync::Arc<Vec<u8>>>,
+    added: &mut Vec<(String, Vec<u8>, &'static str)>,
+    cache: &mut CompressCache,
+    changed: &mut Vec<String>,
+    before: &mut usize,
+    after: &mut usize,
+    count: &mut usize,
+    ppi: f64,
+    delete_cropped: bool,
+    depth: usize,
+) {
+    if depth > 64 {
+        return;
+    }
+    for b in blocks {
+        match std::sync::Arc::make_mut(b) {
+            wordcraft_doc::Block::Para(p) => {
+                let before_count = *count;
+                for o in &mut p.objects {
+                    compress_obj(o, media_map, added, cache, changed, before, after, count, ppi, delete_cropped, depth + 1);
+                }
+                if *count != before_count {
+                    p.touch();
+                }
+            }
+            wordcraft_doc::Block::Table(t) => {
+                for row in &mut t.rows {
+                    for cell in &mut row.cells {
+                        compress_blocks(&mut cell.blocks, media_map, added, cache, changed, before, after, count, ppi, delete_cropped, depth + 1);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn compress_pictures(s: &mut Session, v: &Value) -> CmdResult {
+    // Legacy `maxPixels` parameter (when `ppi` is not given).
+    if v.get("maxPixels").is_some() && v.get("ppi").is_none() {
+        let max = p::u64(v, "maxPixels").unwrap_or(1600).clamp(32, 20000) as u32;
+        return adjust(
+            s,
+            move |img| if img.width().max(img.height()) > max { img.resize(max, max, image::imageops::FilterType::Lanczos3) } else { img },
+        );
+    }
+    let ppi = p::f32(v, "ppi").map(f64::from).unwrap_or(220.0);
+    if !ppi.is_finite() || !(36.0..=1200.0).contains(&ppi) {
+        return Err(CmdError::Params("`ppi` must be between 36 and 1200 (Word offers 330, 220, 150 and 96)".into()));
+    }
+    let delete_cropped = p::bool(v, "deleteCropped").unwrap_or(true);
+    let all = p::bool(v, "all").unwrap_or(false);
+    let mut before = 0usize;
+    let mut after = 0usize;
+    let mut count = 0usize;
+    let mut changed: Vec<String> = Vec::new();
+    let mut added: Vec<(String, Vec<u8>, &'static str)> = Vec::new();
+    let mut cache: CompressCache = CompressCache::new();
+    if all {
+        let mut media_snapshot = s.doc.media.clone();
+        compress_blocks(
+            &mut s.doc.body,
+            &mut media_snapshot,
+            &mut added,
+            &mut cache,
+            &mut changed,
+            &mut before,
+            &mut after,
+            &mut count,
+            ppi,
+            delete_cropped,
+            0,
+        );
+        for part in s.doc.parts.values_mut() {
+            compress_blocks(
+                &mut part.blocks,
+                &mut media_snapshot,
+                &mut added,
+                &mut cache,
+                &mut changed,
+                &mut before,
+                &mut after,
+                &mut count,
+                ppi,
+                delete_cropped,
+                0,
+            );
+        }
+    } else {
+        let (pos, _) = selected(s).ok_or_else(|| CmdError::Disabled("no picture".into()))?;
+        let mut media_snapshot = s.doc.media.clone();
+        let para = s.doc.para_mut(pos.story, &pos.path).map_err(|_| CmdError::Failed("paragraph missing".into()))?;
+        let obj = para.object_at_mut(pos.off).ok_or_else(|| CmdError::Disabled("no picture".into()))?;
+        compress_obj(obj, &mut media_snapshot, &mut added, &mut cache, &mut changed, &mut before, &mut after, &mut count, ppi, delete_cropped, 0);
+        if count > 0 {
+            para.touch();
+        }
+    }
+    for (k, bytes, _) in added {
+        s.doc.media.insert(k, std::sync::Arc::new(bytes));
+    }
+    if !changed.is_empty() {
+        let used = collect_doc_media(&s.doc);
+        let dropped: std::collections::HashSet<String> = changed.into_iter().filter(|k| !used.contains(k)).collect();
+        if !dropped.is_empty() {
+            s.doc.media.retain(|k, _| !dropped.contains(k));
+            s.originals.retain(|k, orig| !dropped.contains(k) && !dropped.contains(orig));
+        }
+    }
+    Ok(json!({"pictures": count, "before": before, "after": after, "ppi": ppi}))
 }
 
 /// The file format of a picture's bytes, as a file extension: what Save as Picture writes. Word's
@@ -2044,6 +2553,29 @@ mod tests {
         );
         s.run("picture.reset", &json!({})).unwrap();
         assert_eq!(rgba(&s), orig, "reset still finds the original");
+    }
+
+    #[test]
+    fn compress_pictures_downsamples_crops_and_prunes_unused_originals() {
+        let mut s = Session::new(wordcraft_doc::Document::new());
+        // A noisy 800 × 400 PNG shown at 72 × 36 pt (1 × 0.5 in): at 150 ppi needs 150 × 75 px.
+        let img = image::RgbImage::from_fn(800, 400, |x, y| image::Rgb([(x * 7 % 256) as u8, (y * 5 % 256) as u8, ((x ^ y) % 256) as u8]));
+        let mut raw = Vec::new();
+        image::DynamicImage::ImageRgb8(img).write_to(&mut std::io::Cursor::new(&mut raw), image::ImageFormat::Png).unwrap();
+        let data = super::super::insert::base64_encode(&raw);
+        s.run("insert.picture", &json!({"data": data, "width": 72, "height": 36})).unwrap();
+        s.run("picture.crop", &json!({"left": 0.25, "right": 0.25})).unwrap();
+        let media_before = s.doc.media.len();
+        let r = s.run("picture.compress", &json!({"ppi": 150, "deleteCropped": true})).unwrap();
+        assert_eq!(r["pictures"], 1);
+        assert!(r["after"].as_u64().unwrap() < r["before"].as_u64().unwrap(), "compressed smaller: {r}");
+        assert_eq!(s.doc.media.len(), media_before, "unused original was pruned");
+        let (_, InlineObject::Image { media, crop, .. }) = selected(&s).unwrap() else { panic!("expected image") };
+        assert_eq!(crop, [0.0; 4], "cropped area was deleted");
+        let out = image::load_from_memory(s.doc.media.get(&media).unwrap()).unwrap();
+        assert_eq!((out.width(), out.height()), (150, 150), "downsampled cropped 400x400 square to 150 ppi");
+        // Invalid PPI is rejected cleanly.
+        assert!(s.run("picture.compress", &json!({"ppi": 5})).is_err());
     }
 
     /// #513: Wrap Text › Fix Position on Page / Move with Text re-anchor a floating picture
@@ -2797,5 +3329,123 @@ mod tests {
         // In line with text: not stacked.
         s.run("arrange.wrap", &json!({"wrap": "inline"})).unwrap();
         assert!(s.run("arrange.bringToFront", &json!({})).is_err());
+    }
+
+    /// Three 80 × 40 rectangles at (100, 100), (250, 160) and (420, 130) on a blank page.
+    fn three_rectangles() -> Session {
+        let mut s = Session::new(wordcraft_doc::Document::new());
+        for (i, (x, y)) in [(100, 100), (250, 160), (420, 130)].into_iter().enumerate() {
+            if i > 0 {
+                s.run("select.collapse", &json!({"end": true})).unwrap();
+            }
+            s.run("insert.shape", &json!({"kind": "rectangle", "width": 80, "height": 40})).unwrap();
+            s.run("arrange.bounds", &json!({"x": x, "y": y})).unwrap();
+        }
+        s
+    }
+
+    /// Each object's frame on the page, in Selection Pane order.
+    fn frames(s: &mut Session) -> Vec<wordcraft_geom::Rect> {
+        let list: Vec<Pos> = all_objects(s).into_iter().map(|(p, _)| p).collect();
+        let layout = s.layout();
+        list.iter().map(|p| layout.object(p, 0).unwrap().rect).collect()
+    }
+
+    fn pick_all(s: &mut Session, n: u64) {
+        s.run("select.collapse", &json!({})).unwrap();
+        s.run("select.objects", &json!({"index": 0})).unwrap();
+        for i in 1..n {
+            s.run("select.addObject", &json!({"index": i})).unwrap();
+        }
+    }
+
+    /// ALIGN.1: Align with several objects picked lines them up with each other (Word's Align
+    /// Selected Objects), each side and the middles, in one undo step.
+    #[test]
+    fn align_lines_picked_objects_up_with_each_other() {
+        let mut s = three_rectangles();
+        let before = frames(&mut s);
+        pick_all(&mut s, 3);
+        s.run("arrange.align", &json!({"value": "top"})).unwrap();
+        let ys: Vec<f32> = frames(&mut s).iter().map(|r| r.y).collect();
+        assert!(ys.iter().all(|y| (y - before[0].y).abs() < 0.5), "all at the topmost: {ys:?}");
+        let xs: Vec<f32> = frames(&mut s).iter().map(|r| r.x).collect();
+        assert!(xs.iter().zip(&before).all(|(x, b)| (x - b.x).abs() < 0.5), "Align Top leaves x alone: {xs:?}");
+        s.run("arrange.align", &json!({"value": "right"})).unwrap();
+        let right = before[2].x + before[2].w;
+        let now = frames(&mut s);
+        assert!(now.iter().all(|r| (r.x + r.w - right).abs() < 0.5), "all at the rightmost edge {right}: {now:?} (before {before:?})");
+        s.run("arrange.align", &json!({"value": "center"})).unwrap();
+        s.run("edit.undo", &json!({})).unwrap();
+        assert!(frames(&mut s).iter().all(|r| (r.x + r.w - right).abs() < 0.5), "one undo step");
+        s.run("arrange.align", &json!({"value": "middle"})).unwrap();
+        let mid = frames(&mut s).iter().map(|r| r.y + r.h / 2.0).collect::<Vec<_>>();
+        assert!(mid.iter().all(|m| (m - mid[0]).abs() < 0.5), "{mid:?}");
+    }
+
+    /// ALIGN.1: one object aligns to the margins by default, or to the page, and keeps the
+    /// alignment itself (saved as `wp:align`).
+    #[test]
+    fn align_one_object_to_the_margin_or_the_page() {
+        use wordcraft_doc::para::{Anchor, FloatAlign};
+        let mut s = three_rectangles();
+        s.run("select.objects", &json!({"index": 1})).unwrap();
+        let sect = super::super::page::sect(&s);
+        s.run("arrange.align", &json!({"value": "right"})).unwrap();
+        let f = selected(&s).unwrap().1.frame().unwrap().2.clone();
+        assert_eq!((f.h_rel, f.h_align), (Anchor::Margin, Some(FloatAlign::End)));
+        let r = frames(&mut s)[1];
+        assert!((r.x + r.w - (sect.page_w - sect.margin_right)).abs() < 0.5, "at the right margin: {r:?}");
+        s.run("arrange.align", &json!({"value": "bottom", "to": "page"})).unwrap();
+        let r = frames(&mut s)[1];
+        assert!((r.y + r.h - sect.page_h).abs() < 0.5, "at the page's bottom edge: {r:?}");
+        let xml = String::from_utf8_lossy(&wordcraft_docx::write(&s.doc).unwrap()).to_string();
+        let _ = xml; // the docx writer's `wp:align` is covered by its own tests
+        let back = Session::new(wordcraft_docx::read(&wordcraft_docx::write(&s.doc).unwrap()).unwrap());
+        let mut back = back;
+        let r2 = frames(&mut back)[1];
+        assert!((r2.x - r.x).abs() < 0.5 && (r2.y - r.y).abs() < 0.5, "reopened in the same place: {r:?} {r2:?}");
+    }
+
+    /// ALIGN.1: a picture in line with text aligns its paragraph and stays in line.
+    #[test]
+    fn align_an_inline_picture_aligns_its_paragraph() {
+        let data = super::super::insert::base64_encode(&png(20, 10));
+        let mut s = Session::new(wordcraft_doc::Document::new());
+        s.run("insert.picture", &json!({"data": data})).unwrap();
+        s.run("select.objects", &json!({"index": 0})).unwrap();
+        s.run("arrange.align", &json!({"value": "center"})).unwrap();
+        assert!(!selected(&s).unwrap().1.is_floating(), "still in line with text");
+        let align = s.doc.para_at(&Pos::body(0, 0)).and_then(|p| p.props.align);
+        assert_eq!(align, Some(wordcraft_doc::props::Align::Center));
+        assert!(object_selection(&s).is_some(), "the picture stays selected");
+        // Top, middle or bottom float it first.
+        s.run("arrange.align", &json!({"value": "top"})).unwrap();
+        assert!(selected(&s).unwrap().1.is_floating());
+    }
+
+    /// ALIGN.1: Distribute spaces three or more picked objects evenly between the outer two, or
+    /// across the margins.
+    #[test]
+    fn distribute_spaces_picked_objects_evenly() {
+        let mut s = three_rectangles();
+        pick_all(&mut s, 2);
+        assert!(s.run("arrange.distribute", &json!({"direction": "horizontal"})).is_err(), "two objects: nothing to distribute");
+        pick_all(&mut s, 3);
+        let before = frames(&mut s);
+        s.run("arrange.distribute", &json!({"direction": "vertical"})).unwrap();
+        let r = frames(&mut s);
+        // Sorted by middle: 100 (#0), 130 (#2), 160 (#1); outer two stay, the middle one centres.
+        assert!((r[0].y - before[0].y).abs() < 0.5 && (r[1].y - before[1].y).abs() < 0.5);
+        assert!((r[2].y - 130.0 - (r[0].y - 100.0)).abs() < 0.5, "already even: {r:?}");
+        s.run("arrange.align", &json!({"value": "top"})).unwrap();
+        s.run("arrange.distribute", &json!({"direction": "horizontal", "to": "margin"})).unwrap();
+        let sect = super::super::page::sect(&s);
+        let r = frames(&mut s);
+        let x0 = sect.page_w - sect.margin_right - sect.text_width();
+        assert!((r[0].x - x0).abs() < 0.5, "first at the left margin: {r:?}");
+        assert!((r[2].x + r[2].w - (sect.page_w - sect.margin_right)).abs() < 0.5, "last at the right margin: {r:?}");
+        let gaps = [r[1].x - (r[0].x + r[0].w), r[2].x - (r[1].x + r[1].w)];
+        assert!((gaps[0] - gaps[1]).abs() < 0.5, "{gaps:?}");
     }
 }

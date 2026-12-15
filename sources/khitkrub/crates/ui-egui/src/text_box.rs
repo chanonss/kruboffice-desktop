@@ -208,6 +208,8 @@ pub(crate) fn show(app: &mut SheetApp, ui: &mut egui::Ui, geo: &Geo, sh: &gridcr
         caret_at_end(ui.ctx(), &ed.text);
         ui.memory_mut(|m| m.request_focus(id));
     }
+    // A Thai vowel, tone mark or การันต์ typed on a consonant that has one replaces it (THAIMARK.1).
+    let _ = crate::thai_marks_input::apply(ui.ctx(), id, &mut ed.text);
     // The object's own face, size (kept between 8 and 200 px at 100% so the box stays usable),
     // colour and alignment, so the draft looks like the result.
     let (font, color) = app.session.active().map_or((FontId::new(14.0 * geo.z, egui::FontFamily::Name(theme::CELL.into())), Color32::BLACK), |d| {

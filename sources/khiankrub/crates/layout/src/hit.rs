@@ -516,7 +516,7 @@ impl DocLayout {
             None => in_row(&cands, gx, dir),
         };
         if let Some(l) = target {
-            let off = l.para.off_at_x(l.li, gx - l.x);
+            let off = l.para.off_at_x_on_line(l.li, gx - l.x);
             return Some((Pos { story: l.story, path: l.path.clone(), off }, gx));
         }
         // Next/previous page.
@@ -524,7 +524,7 @@ impl DocLayout {
         let p = self.pages.get(np)?;
         let lines = page_lines(p, pos.story);
         let l = if dir < 0 { lines.iter().max_by(|a, b| a.top.total_cmp(&b.top))? } else { lines.iter().min_by(|a, b| a.top.total_cmp(&b.top))? };
-        let off = l.para.off_at_x(l.li, gx - l.x);
+        let off = l.para.off_at_x_on_line(l.li, gx - l.x);
         Some((Pos { story: l.story, path: l.path.clone(), off }, gx))
     }
 

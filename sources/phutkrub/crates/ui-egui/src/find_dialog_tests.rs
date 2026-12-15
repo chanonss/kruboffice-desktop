@@ -2,6 +2,7 @@
 
 use deckcraft_engine::Session;
 use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
 use serde_json::json;
 
 use crate::{Services, SlideApp};
@@ -136,4 +137,42 @@ fn the_dialog_dodges_below_above_or_beside_a_match() {
     let win = egui::Rect::from_min_size(egui::pos2(600.0, 0.0), egui::vec2(360.0, 700.0));
     let hit = egui::Rect::from_min_size(egui::pos2(650.0, 380.0), egui::vec2(40.0, 20.0));
     assert_eq!(dodge(screen, win, hit), egui::pos2(274.0, 0.0));
+}
+
+#[test]
+fn replace_all_skips_exception_words_and_suggests_them() {
+    // REPLEX.1 (feedback row 46): replacing ข้า with ฉัน must leave ข้าพเจ้า and ข้าว whole.
+    let mut h = harness_with(&[("ข้าพเจ้าขอรับรองว่า ข้า กินข้าวแล้ว ข้าจะไปตลาด", [40.0, 40.0, 700.0, 60.0])]);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::F);
+    h.run_steps(3);
+    if let Some(d) = h.state_mut().dialog.as_mut() {
+        for (k, v) in [("replace", "1"), ("text", "ข้า"), ("with", "ฉัน"), ("except", "ข้าพเจ้า")] {
+            d.fields.insert(k.into(), v.into());
+        }
+    }
+    h.run_steps(4);
+    // The words of the presentation that contain ข้า: ข้าว is offered, ข้าพเจ้า is already in.
+    h.get_by_label("+ Except").click();
+    h.run_steps(3);
+    let except = h.state().dialog.as_ref().map(crate::dialogs::find::except_list).unwrap_or_default();
+    assert_eq!(except, vec!["ข้าพเจ้า".to_string(), "ข้าว".to_string()]);
+    if let Ok(path) = std::env::var("PHUT_FIND_SHOT") {
+        h.run_steps(2);
+        if let Ok(img) = h.render() {
+            let _ = img.save(path);
+        }
+    }
+    h.get_by_label("Replace All").click();
+    h.run_steps(3);
+    let doc = &h.state().session.doc().unwrap().doc;
+    let text = doc
+        .slides
+        .iter()
+        .flat_map(|sl| sl.shapes.iter())
+        .filter_map(|s| s.text.as_ref()?.paragraphs.first().map(|p| p.text()))
+        .find(|t| t.contains("ข้า"))
+        .unwrap();
+    assert_eq!(text, "ข้าพเจ้าขอรับรองว่า ฉัน กินข้าวแล้ว ฉันจะไปตลาด");
+    let status = h.state().dialog.as_ref().and_then(|d| d.fields.get("status").cloned()).unwrap_or_default();
+    assert!(status.contains("skipped 2"), "{status}");
 }

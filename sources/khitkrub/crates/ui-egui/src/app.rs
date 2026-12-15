@@ -48,6 +48,7 @@ impl SheetApp {
             message: None,
             toast: None,
             notice: None,
+            reopen_text: None,
             web_start: false,
             services,
             printing: Default::default(),
@@ -73,6 +74,9 @@ impl SheetApp {
             effective_dark: false,
             desktop_theme: desktop_theme::DesktopTheme::default(),
             desktop_dark: None,
+            size_trial: None,
+            screen: krub_icons::ui_size::Screen::default(),
+            frame_time: 0.0,
             name_box: None,
             keytips: keytips::KeyTips::default(),
             keytip_tabs: Vec::new(),
@@ -209,6 +213,8 @@ impl SheetApp {
 
     /// Lays out the whole window.
     pub fn ui(&mut self, ui: &mut egui::Ui) {
+        // Before the frame, so its Escape goes back instead of closing File as well.
+        self.size_trial_box(ui.ctx());
         self.ui_frame(ui);
         // Last, once every widget has asked for its cursor: the chosen arrow, if any.
         crate::pointer::paint(ui.ctx(), self.ui.pointer);
@@ -419,6 +425,46 @@ mod lifecycle_tests {
         let mut out = ctx.run_ui(raw, f);
         out.textures_delta.clear();
         out
+    }
+
+    /// SIZEGUARD.1 (owner, 2026-12-08): a KhianKrub user set the largest interface size on a
+    /// 2560×1440 screen and could not reach Options to set it back. The size is now kept to what
+    /// leaves room on the screen, Ctrl+Alt+0 puts it back to Auto, and a size on trial goes back
+    /// by itself.
+    #[test]
+    fn a_huge_interface_size_cannot_lock_the_user_out() {
+        let ctx = egui::Context::default();
+        let mut app = app();
+        let frame = |app: &mut SheetApp, time: f64, events: Vec<egui::Event>| {
+            let mut raw = egui::RawInput { events, time: Some(time), ..Default::default() };
+            let info = raw.viewports.entry(egui::ViewportId::ROOT).or_default();
+            // A 1366×768 laptop at 100 %: 1024×640 points of room allow at most 120 %.
+            info.monitor_size = Some(egui::vec2(1366.0, 768.0) / ctx.zoom_factor());
+            info.native_pixels_per_point = Some(1.0);
+            ui_pass(&ctx, raw, |ui| {
+                app.logic(ui.ctx());
+                app.size_trial_box(ui.ctx());
+            });
+        };
+        app.run("view.interfaceScale", json!({"percent": 200})).unwrap();
+        for i in 0..4 {
+            frame(&mut app, 1.0 + f64::from(i) * 0.02, Vec::new());
+        }
+        assert!((ctx.zoom_factor() - 1.2).abs() < 1e-3, "200 % is drawn at 120 %: {}", ctx.zoom_factor());
+        let reset = egui::Event::Key {
+            key: egui::Key::Num0,
+            physical_key: Some(egui::Key::Num0),
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers { alt: true, ..egui::Modifiers::COMMAND },
+        };
+        frame(&mut app, 1.2, vec![reset]);
+        assert_eq!(app.ui.interface_scale, 100);
+        app.run("view.interfaceScale", json!({"percent": 110, "confirm": true})).unwrap();
+        frame(&mut app, 10.0, Vec::new());
+        assert_eq!(app.ui.interface_scale, 110, "still waiting");
+        frame(&mut app, 16.5, Vec::new());
+        assert_eq!((app.ui.interface_scale, app.size_trial), (100, None), "went back");
     }
 
     #[test]

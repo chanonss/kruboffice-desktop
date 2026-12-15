@@ -12,6 +12,7 @@ workspace = true
 krub-chart-format = { path = "../krub-chart-format" }
 krub-icons = { path = "../krub-icons" }
 krub-qr = { path = "../krub-qr" }
+krub-thai-find = { path = "../krub-thai-find" }
 krub-drive = { path = "../krub-drive" }
 deckcraft-geom = { workspace = true }
 deckcraft-color = { workspace = true }

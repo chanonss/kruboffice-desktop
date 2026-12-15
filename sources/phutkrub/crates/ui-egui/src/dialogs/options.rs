@@ -137,13 +137,23 @@ fn display(app: &mut SlideApp, ui: &mut Ui) {
             tl!("Makes the ribbon, menus and dialogs larger or smaller. 100% follows your system's display scaling. Slide zoom is separate."),
             |ui, app| {
                 let current = (app.ui.ui_scale * 100.0).round() as u16;
+                // SIZEGUARD.1: a size too large for this screen is greyed out, and a new size is
+                // on trial until the user keeps it (`SlideApp::size_trial_box`).
+                let native = ui.ctx().native_pixels_per_point().unwrap_or(1.0);
+                let monitor = app.screen.pixels();
+                let now = ui.input(|i| i.time);
                 craft_ui::ComboBox::from_id_salt("interface_size")
                     .width(220.0)
                     .selected_text(format!("{current}%"))
                     .show_ui(ui, |ui| {
                         for pct in INTERFACE_SIZES {
-                            if ui.selectable_label(current == pct, format!("{pct}%")).clicked() {
-                                app.ui.ui_scale = f32::from(pct) / 100.0;
+                            let scale = f32::from(pct) / 100.0;
+                            let fits = krub_icons::ui_size::fits(scale, native, monitor);
+                            let item = ui.add_enabled_ui(fits, |ui| ui.selectable_label(current == pct, format!("{pct}%"))).inner;
+                            let item = item.on_disabled_hover_text(tl!("Too large for this screen"));
+                            if item.clicked() && current != pct {
+                                app.size_trial = Some(krub_icons::ui_size::Pending::start(app.size_trial, app.ui.ui_scale, now));
+                                app.ui.ui_scale = scale;
                             }
                         }
                     })

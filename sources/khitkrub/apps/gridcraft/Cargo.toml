@@ -45,6 +45,10 @@ getrandom = "0.4"
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
 arboard = { workspace = true, features = ["image-data", "wayland-data-control"] }
+# Wayland's clipboard through the data-control protocol: image formats (JPEG, WebP, GIF, BMP)
+# that arboard doesn't read. Already in Cargo.lock through arboard's `wayland-data-control`
+# feature, at this version.
+wl-clipboard-rs = "0.9"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 # Blocks on the start-up DirectX 12 adapter probe (`graphics.rs`); already in the tree via eframe.

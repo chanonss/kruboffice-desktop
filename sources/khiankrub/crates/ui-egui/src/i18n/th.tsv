@@ -346,6 +346,7 @@
 	Move with Text	ย้ายไปกับข้อความ
 	Multilevel List	รายการหลายระดับ
 	Multiple Pages	หลายหน้า
+	Facing Pages with Cover	หน้าคู่พร้อมปก
 	Print Preview	ตัวอย่างก่อนพิมพ์
 	Open Print Preview	เปิดตัวอย่างก่อนพิมพ์
 	Close Preview	ปิดตัวอย่าง
@@ -644,6 +645,7 @@ template	Blank document	เอกสารเปล่า
 template	External letter	หนังสือภายนอก
 template	Letter	จดหมาย
 template	Official memo	บันทึกข้อความ
+template	Project report (RMUTK)	รูปเล่มโครงงาน (มทร.กรุงเทพ)
 template	Report	รายงาน
 template	Résumé	ประวัติย่อ
 template	Studio handbook (sample)	คู่มือสตูดิโอ (ตัวอย่าง)
@@ -670,6 +672,7 @@ template	Temple accounts, form 3: balance report	บัญชีวัด แบ
 	Take every document off this list. The files stay where they are.	นำเอกสารทั้งหมดออกจากรายการนี้ ตัวไฟล์ยังอยู่ที่เดิม
 	KhianKrub doesn't remember the documents you open. Turn it on in File › Options › Advanced.	เขียนครับไม่ได้จดจำเอกสารที่คุณเปิด เปิดใช้ได้ที่ ไฟล์ › ตัวเลือก › ขั้นสูง
 	Remove from list	นำออกจากรายการ
+	Take every file off this list. The files stay on Google Drive.	นำไฟล์ทั้งหมดออกจากรายการนี้ ตัวไฟล์ยังอยู่ใน Google Drive
 	Remember recently opened documents	จดจำเอกสารที่เปิดล่าสุด
 	Off, File › Home and Open list no documents, and the list is cleared.	เมื่อปิด หน้าแรกและหน้าเปิดในเมนูไฟล์จะไม่แสดงเอกสาร และรายการจะถูกล้าง
 	Check for\nUpdates	ตรวจหา\nการอัปเดต
@@ -865,6 +868,8 @@ template	Temple accounts, form 3: balance report	บัญชีวัด แบ
 	Clear	ล้าง
 	Clear All	ล้างทั้งหมด
 	Click level to modify:	คลิกระดับที่จะปรับ:
+	Include level number from:	ใส่เลขระดับจาก:
+	Restart list after:	เริ่มนับใหม่หลัง:
 	Col #:	คอลัมน์ที่:
 	Color:	สี:
 	Column	คอลัมน์
@@ -1210,7 +1215,7 @@ template	Temple accounts, form 3: balance report	บัญชีวัด แบ
 	Visual effects	เอฟเฟกต์ภาพ
 	Whole document	ทั้งเอกสาร
 	Whole page	ทั้งหน้า
-	Whole words	ทั้งคำ
+	Whole words	ทั้งคำ (รองรับภาษาไทย)
 	Widow/Orphan control	ป้องกันบรรทัดเดียวค้างหน้า
 	Width and spacing	ความกว้างและระยะห่าง
 	With:	ด้วย:
@@ -2372,3 +2377,124 @@ pane tile	AutoFit	พอดีอัตโนมัติ
 	Check for updates	ตรวจหาเวอร์ชันใหม่
 	{count} words	{count} คำ
 	Dictionaries for other languages	พจนานุกรมภาษาอื่น
+# Mail merge (MAILMERGE.1, 2026-12-08)
+	Address Block	บล็อกที่อยู่
+	Back to\nTemplate	กลับไป\nแม่แบบ
+	Back to Template	กลับไปแม่แบบ
+	Edit Recipient List	แก้ไขรายชื่อผู้รับ
+	Finish & Merge	เสร็จสิ้นและผสาน
+	Greeting Line	คำขึ้นต้น
+	Highlight Merge Fields	เน้นสีเขตข้อมูลผสาน
+	Insert Merge Field	แทรกเขตข้อมูลผสาน
+	(not matched)	(ไม่ได้จับคู่)
+	Add Condition	เพิ่มเงื่อนไข
+	Add Field	เพิ่มเขตข้อมูล
+	Add to Document	เพิ่มลงในเอกสาร
+	Address	ที่อยู่
+	Address labels	ป้ายที่อยู่
+	Ascending	น้อยไปมาก
+	City	อำเภอ/เขต
+	Column:	คอลัมน์:
+	Company	หน่วยงาน
+	Compare to	เทียบกับ
+	Comparison	การเปรียบเทียบ
+	Country	ประเทศ
+	Courtesy Title	คำนำหน้าชื่อ
+	Delivery address:	ที่อยู่ผู้รับ:
+	Envelope size:	ขนาดซอง:
+	Equals:	เท่ากับ:
+	Field name	ชื่อเขตข้อมูล
+	Field:	เขตข้อมูล:
+	Fields:	เขตข้อมูล:
+	Filter and Sort	กรองและเรียงลำดับ
+	Find:	ค้นหา:
+	First Name	ชื่อ
+	Full page of the same label	ป้ายเดียวกันเต็มหน้า
+	If…Then…Else	ถ้า…แล้ว…มิฉะนั้น
+	Insert one text or another, depending on a field's value.	แทรกข้อความอย่างใดอย่างหนึ่ง ตามค่าของเขตข้อมูล
+	Last Name	นามสกุล
+	Leave a recipient out of the merge when a field has this value.	ข้ามผู้รับคนนั้น เมื่อเขตข้อมูลมีค่านี้
+	New Document	เอกสารใหม่
+	New Entry	เพิ่มรายชื่อ
+	No errors found: every merge field is in the recipient list.	ไม่พบข้อผิดพลาด: เขตข้อมูลผสานทุกช่องมีอยู่ในรายชื่อผู้รับ
+	Omit	ไม่ต้องใส่
+	One label per recipient	ผู้รับละหนึ่งป้าย
+	Otherwise insert:	มิฉะนั้นแทรก:
+	Postal Code	รหัสไปรษณีย์
+	Recipient List	รายชื่อผู้รับ
+	Recipients: {count}	ผู้รับ: {count} คน
+	Remove field	ลบเขตข้อมูล
+	Remove recipient	ลบผู้รับ
+	Return address:	ที่อยู่ผู้ส่ง:
+	Row:	แถว:
+	Single label	ป้ายเดียว
+	Skip Record If	ข้ามระเบียนถ้า
+	Sort by	เรียงตาม
+	State	จังหวัด
+	The recipient-list field that fills each part of an address block and greeting line.	เขตข้อมูลในรายชื่อผู้รับ ที่ใช้เติมแต่ละส่วนของบล็อกที่อยู่และคำขึ้นต้น
+	Then by	จากนั้นตาม
+	Then insert:	แล้วแทรก:
+	Type the recipients, or load them from a file.	พิมพ์รายชื่อผู้รับ หรือโหลดจากไฟล์ (CSV หรือ Excel)
+	Use an Existing List…	ใช้รายชื่อจากไฟล์…
+	{kind}, {columns} × {rows}, {size} ({paper})	{kind}, {columns} × {rows}, {size} ({paper})
+	{name}   {height} × {width} in	{name}   {height} × {width} นิ้ว
+	Choose the sheet that holds the recipients.	เลือกแผ่นงานที่มีรายชื่อผู้รับ
+	First row of data contains column headers	แถวแรกเป็นหัวคอลัมน์
+	{count} of {total} recipients will be merged.	จะผสาน {count} จาก {total} รายชื่อ
+	Add at least one field.	เพิ่มเขตข้อมูลอย่างน้อยหนึ่งช่อง
+	Every field needs a name.	ทุกเขตข้อมูลต้องมีชื่อ
+	Field names must be different.	ชื่อเขตข้อมูลต้องไม่ซ้ำกัน
+	Type at least one recipient.	พิมพ์ผู้รับอย่างน้อยหนึ่งคน
+	Letters	จดหมาย
+	Directory	ไดเรกทอรี
+	Type a New List…	พิมพ์รายชื่อใหม่…
+	These merge fields aren't in the recipient list:	เขตข้อมูลผสานเหล่านี้ไม่มีในรายชื่อผู้รับ:
+	Select recipients first to match their fields.	เลือกผู้รับก่อน แล้วจึงจับคู่เขตข้อมูล
+	Keep this interface size?	ใช้ขนาดเมนูนี้ต่อไหม
+	The interface goes back to its previous size in {seconds} seconds.	จะกลับเป็นขนาดเดิมเองใน {seconds} วินาที
+	Keep this size	ใช้ขนาดนี้
+	Go back	กลับเป็นขนาดเดิม
+	Ctrl+Alt+0 (Cmd+Option+0 on a Mac) puts the interface size back to Auto at any time.	กด Ctrl+Alt+0 (บน Mac กด Cmd+Option+0) ได้ทุกเมื่อ เพื่อคืนขนาดเมนูเป็นอัตโนมัติ
+	Too large for this screen	ใหญ่เกินจอนี้
+	Align Top	จัดชิดบน
+	Align Middle	จัดกึ่งกลางแนวตั้ง
+	Align Bottom	จัดชิดล่าง
+	Distribute Horizontally	กระจายแนวนอน
+	Distribute Vertically	กระจายแนวตั้ง
+	Align to Page	จัดแนวตามหน้ากระดาษ
+	Align to Margin	จัดแนวตามระยะขอบ
+	Align Selected Objects	จัดแนววัตถุที่เลือก
+	Compress	บีบอัด
+	Compress Pictures	บีบอัดรูปภาพ
+	Compress Pictures…	บีบอัดรูปภาพ…
+	Compression options	ตัวเลือกการบีบอัด
+	Apply only to this picture	ใช้กับรูปภาพนี้เท่านั้น
+	Delete cropped areas of pictures	ลบส่วนที่ถูกครอบตัดของรูปภาพ
+	Resolution	ความละเอียด
+	HD (330 ppi): good quality for high-definition displays	HD (330 ppi): คุณภาพดีสำหรับหน้าจอความละเอียดสูง
+	Print (220 ppi): excellent quality on most printers and screens	พิมพ์ (220 ppi): คุณภาพดีเยี่ยมสำหรับเครื่องพิมพ์และหน้าจอทั่วไป
+	Web (150 ppi): good for web pages and projectors	เว็บ (150 ppi): เหมาะสำหรับหน้าเว็บและโปรเจ็กเตอร์
+	E-mail (96 ppi): minimise document size for sharing	อีเมล (96 ppi): ลดขนาดไฟล์ให้เล็กที่สุดสำหรับแชร์
+	Pictures are already at or below that resolution	รูปภาพมีความละเอียดไม่เกินที่เลือกอยู่แล้ว
+	Compressed {n} picture(s): {before} KB → {after} KB	บีบอัดรูปภาพแล้ว {n} รูป: {before} KB → {after} KB
+	Default paper size	ขนาดกระดาษเริ่มต้น
+	Applies to new blank documents. Open documents, files and templates keep their own paper.	ใช้กับเอกสารเปล่าที่สร้างใหม่เท่านั้น เอกสารที่เปิดอยู่ ไฟล์ และแม่แบบยังคงใช้กระดาษเดิมของตัวเอง
+	Use KhianKrub's default paper size (A4)	กลับไปใช้ขนาดกระดาษเริ่มต้นของเขียนครับ (A4)
+	Default margins	ระยะขอบเริ่มต้น
+	Top {top}, bottom {bottom}, left {left}, right {right}	บน {top} ล่าง {bottom} ซ้าย {left} ขวา {right}
+	Use KhianKrub's default margins (2.54 cm all round)	กลับไปใช้ระยะขอบเริ่มต้นของเขียนครับ (2.54 ซม. ทุกด้าน)
+	Don't replace inside these words (exceptions)	ไม่แทนที่ในคำเหล่านี้ (คำยกเว้น)
+	Don't find inside these words (exceptions)	ไม่ค้นหาในคำเหล่านี้ (คำยกเว้น)
+	Type a word and press Enter…	พิมพ์คำแล้วกด Enter…
+	Matches of “{text}” inside these words are skipped.	ถ้า “{text}” อยู่ในคำเหล่านี้ จะข้ามไป
+	Words in the document that contain “{text}”	คำในเอกสารที่มี “{text}” อยู่ข้างใน
+	{count} places	{count} แห่ง
+	Excepted	ยกเว้นแล้ว
+	Except	ยกเว้น
+	All done. Replaced {count}, skipped {skipped} inside exception words.	เสร็จแล้ว แทนที่ {count} แห่ง · ข้าม {skipped} แห่งที่อยู่ในคำยกเว้น
+	All done. We made {count} replacements.	เสร็จแล้ว แทนที่ {count} แห่ง
+	Expand All	ขยายทั้งหมด
+	Collapse All	ยุบทั้งหมด
+	Right at margin	ขวาชิดขอบ
+	Right margin	ขอบขวา
+	Text after this tab ends on the right margin, wherever the margin is.	ข้อความหลังแท็บนี้จะจบที่ขอบขวาพอดีเสมอ แม้เปลี่ยนขอบกระดาษ

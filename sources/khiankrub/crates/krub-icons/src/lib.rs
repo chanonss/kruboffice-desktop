@@ -7,6 +7,7 @@
 use egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, vec2};
 
 pub mod about;
+pub mod book_pages;
 pub mod chart_icons;
 pub mod chart_pane;
 pub mod chrome;
@@ -33,6 +34,7 @@ pub mod tab_keys;
 pub mod tabler;
 pub mod tabler_colour;
 mod thai;
+pub mod ui_size;
 mod word;
 
 /// Balanced gold distinguishes prominent details from softer background surfaces.

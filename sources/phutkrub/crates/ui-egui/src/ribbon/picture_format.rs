@@ -299,7 +299,7 @@ fn paint_recolor(p: &egui::Painter, r: Rect, id: &str, sc: &deckcraft_color::Col
 
 /// Compress Pictures options, as in PowerPoint's dialog: resolution, apply to this picture or
 /// all, delete cropped areas. The choices last for the session.
-fn compress_menu(app: &mut SlideApp, ui: &mut Ui) {
+pub(crate) fn compress_menu(app: &mut SlideApp, ui: &mut Ui) {
     let id = egui::Id::unique("compress_pictures_opts");
     let (mut ppi, mut only_selected, mut delete_cropped): (u32, bool, bool) = ui.data_mut(|d| d.get_temp(id).unwrap_or((220, true, true)));
     ui.label(egui::RichText::new(tl!("Compression options")).strong());
@@ -308,10 +308,10 @@ fn compress_menu(app: &mut SlideApp, ui: &mut Ui) {
     ui.separator();
     ui.label(egui::RichText::new(tl!("Resolution")).strong());
     for (v, label) in [
-        (330, "HD (330 ppi): good quality for high-definition displays"),
-        (220, "Print (220 ppi): excellent quality on most printers and screens"),
-        (150, "Web (150 ppi): good for web pages and projectors"),
-        (96, "E-mail (96 ppi): minimise document size for sharing"),
+        (330, tl!("HD (330 ppi): good quality for high-definition displays")),
+        (220, tl!("Print (220 ppi): excellent quality on most printers and screens")),
+        (150, tl!("Web (150 ppi): good for web pages and projectors")),
+        (96, tl!("E-mail (96 ppi): minimise document size for sharing")),
     ] {
         ui.radio_value(&mut ppi, v, label);
     }
@@ -323,8 +323,11 @@ fn compress_menu(app: &mut SlideApp, ui: &mut Ui) {
             Ok(r) => {
                 let kb = |v: &Value| v.as_u64().unwrap_or(0) / 1024;
                 let msg = match r["pictures"].as_u64().unwrap_or(0) {
-                    0 => "Pictures are already at or below that resolution".to_string(),
-                    n => format!("Compressed {n} picture(s): {} KB → {} KB", kb(&r["before"]), kb(&r["after"])),
+                    0 => tl!("Pictures are already at or below that resolution").to_string(),
+                    n => crate::i18n::fmt(
+                        tl!("Compressed {n} picture(s): {before} KB → {after} KB"),
+                        &[("n", &n.to_string()), ("before", &kb(&r["before"]).to_string()), ("after", &kb(&r["after"]).to_string())],
+                    ),
                 };
                 app.set_status(msg);
             }

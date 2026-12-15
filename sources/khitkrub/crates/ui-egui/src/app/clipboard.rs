@@ -39,6 +39,15 @@ impl SheetApp {
         } else {
             self.cut_text = None;
         }
+        if text.is_empty() {
+            if let Some(image) = self.services.paste_image.as_mut().and_then(|read| read()) {
+                self.paste_picture(image);
+                return;
+            }
+            if self.paste_html_picture() {
+                return;
+            }
+        }
         let html = self.services.paste_html.as_mut().and_then(|read| read());
         let params = match html {
             Some(html) => json!({"text": text, "html": html}),
@@ -55,11 +64,32 @@ impl SheetApp {
         match self.system_clipboard_text() {
             Some(text) if self.session.clipboard.is_none() || self.clipboard_text_at_copy.as_ref() != Some(&text) => self.paste_external(text),
             Some(_) => self.run_or_alert("edit.paste", json!({})),
-            None => match self.services.paste_image.as_mut().and_then(|read| read()) {
-                Some(image) => self.paste_picture(image),
-                None => self.run_or_alert("edit.paste", json!({})),
-            },
+            None => {
+                if let Some(image) = self.services.paste_image.as_mut().and_then(|read| read()) {
+                    self.paste_picture(image);
+                } else if !self.paste_html_picture() {
+                    self.run_or_alert("edit.paste", json!({}));
+                }
+            }
         }
+    }
+
+    /// Paste a picture from the system clipboard's HTML (`<img src="data:image/...;base64,...">`)
+    /// when no plain text or raw image was offered (for example, copying an image from a document
+    /// on Linux X11).
+    fn paste_html_picture(&mut self) -> bool {
+        let Some(html) = self.services.paste_html.as_mut().and_then(|read| read()) else { return false };
+        let Some((mime, bytes)) = html_data_image(&html) else { return false };
+        let Ok(img) = image::load_from_memory(&bytes) else { return false };
+        if check_picture_size(img.width(), img.height()).is_err() {
+            return false;
+        }
+        if matches!(mime.as_str(), "image/png" | "image/jpeg") {
+            self.run_or_alert("insert.picture", json!({"base64": gridcraft_engine::io::base64_encode(&bytes), "mime": mime}));
+        } else {
+            self.paste_picture(img.into_rgba8());
+        }
+        true
     }
 
     /// Paste a picture from the system clipboard (a screenshot, an image copied in a browser) as
@@ -129,4 +159,23 @@ fn encode_png(image: &image::RgbaImage) -> Result<Vec<u8>, String> {
         .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
         .map_err(|e| format!("The picture on the clipboard can't be pasted: {e}"))?;
     Ok(png)
+}
+
+/// Extract the MIME type and decoded bytes from an `<img src="data:image/...;base64,...">` in
+/// clipboard HTML.
+fn html_data_image(html: &str) -> Option<(String, Vec<u8>)> {
+    let lower = html.to_ascii_lowercase();
+    let needle = "data:image/";
+    let first = lower.find(needle)?;
+    let quote = html[..first].bytes().rev().find(|b| *b == b'"' || *b == b'\'')?;
+    let rest = &html[first..];
+    let end = rest.find(quote as char)?;
+    let url = &rest[..end];
+    let (header, b64) = url.split_once(";base64,")?;
+    let mime = header.strip_prefix("data:")?.trim().to_ascii_lowercase();
+    if !matches!(mime.as_str(), "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/bmp") {
+        return None;
+    }
+    let bytes = gridcraft_engine::io::base64_decode(b64)?;
+    (!bytes.is_empty()).then_some((mime, bytes))
 }

@@ -109,6 +109,95 @@ pub(crate) fn wildcard(text: &str, pat: &str) -> bool {
     state[p.len() / 64] & (1 << (p.len() % 64)) != 0
 }
 
+/// Exception words (REPLEX.1): a list of strings, or one string of words separated by commas or
+/// spaces.
+fn except_param(p: &Json) -> Vec<String> {
+    match p.get("except") {
+        Some(Json::Array(a)) => krub_thai_find::parse_list(&a.iter().filter_map(Json::as_str).collect::<Vec<_>>().join("\n")),
+        Some(Json::String(t)) => krub_thai_find::parse_list(t),
+        _ => Vec::new(),
+    }
+}
+
+/// The exception words and whole words of a Find or Replace (REPLEX.1). Whole words use the
+/// dictionary word breaker, so Thai words without spaces between them have boundaries too.
+fn thai_rules(p: &Json, case: bool) -> krub_thai_find::Rules {
+    krub_thai_find::Rules { except: except_param(p), match_case: case, thai_whole_word: bool_param(p, "wholeWord").unwrap_or(false) }
+}
+
+/// The places of `what` in `text` (byte ranges, not overlapping, as Replace takes them).
+fn occurrences(text: &str, what: &str, case: bool) -> Vec<std::ops::Range<usize>> {
+    if what.is_empty() {
+        return Vec::new();
+    }
+    let folded = !case && folds_in_place(text) && folds_in_place(what);
+    let (h, w) = if folded { (text.to_lowercase(), what.to_lowercase()) } else { (text.to_string(), what.to_string()) };
+    h.match_indices(&w).map(|(i, m)| i..i + m.len()).collect()
+}
+
+/// The places of `what` in `text` the rules keep, and how many lie inside an exception word.
+fn guarded(text: &str, what: &str, case: bool, rules: &krub_thai_find::Rules) -> (Vec<std::ops::Range<usize>>, usize) {
+    let checker = krub_thai_find::Checker::new(text, rules);
+    let mut kept = Vec::new();
+    let mut skipped = 0usize;
+    for r in occurrences(text, what, case) {
+        match checker.verdict(r.clone()) {
+            krub_thai_find::Verdict::Keep => kept.push(r),
+            krub_thai_find::Verdict::Except => skipped += 1,
+            krub_thai_find::Verdict::NotWord => {}
+        }
+    }
+    (kept, skipped)
+}
+
+/// Whether the rules apply to this search: plain text (no wildcards), part of a cell.
+fn guards(what: &str, whole_cell: bool, rules: &krub_thai_find::Rules) -> bool {
+    rules.active() && !whole_cell && !what.contains(['*', '?'])
+}
+
+/// [`matches`], with exception words and whole words.
+fn matches_guarded(hay: &str, what: &str, case: bool, whole: bool, rules: &krub_thai_find::Rules) -> bool {
+    if guards(what, whole, rules) { !guarded(hay, what, case, rules).0.is_empty() } else { matches(hay, what, case, whole) }
+}
+
+/// `text` with the kept places replaced by `with`, or `None` once it passes `limit` bytes.
+fn replace_ranges(text: &str, ranges: &[std::ops::Range<usize>], with: &str, limit: usize) -> Option<String> {
+    let mut out = String::new();
+    let mut i = 0;
+    for r in ranges {
+        if out.len() + r.start.saturating_sub(i) + with.len() > limit {
+            return None;
+        }
+        out.push_str(text.get(i..r.start).unwrap_or(""));
+        out.push_str(with);
+        i = r.end;
+    }
+    let rest = text.get(i..).unwrap_or("");
+    if out.len() + rest.len() > limit {
+        return None;
+    }
+    out.push_str(rest);
+    Some(out)
+}
+
+/// The words of the active sheet (or the workbook) that contain `what` but are not it, most
+/// frequent first: the exception words a Replace All would change inside (REPLEX.1).
+pub(super) fn containing_words(s: &mut Session, p: &Json) -> Result<Json> {
+    let what = str_param(p, "what").unwrap_or("").to_string();
+    let case = bool_param(p, "matchCase").unwrap_or(false);
+    let limit = p.get("limit").and_then(Json::as_u64).unwrap_or(20).min(200) as usize;
+    let workbook = str_param(p, "within") == Some("workbook");
+    let d = s.doc()?;
+    let sheets: Vec<usize> = if workbook { (0..d.wb.sheets.len()).collect() } else { vec![d.wb.active_sheet()] };
+    let mut texts: Vec<String> = Vec::new();
+    for si in sheets {
+        let Some(sh) = d.wb.sheet(si) else { continue };
+        texts.extend(sh.cells.iter().filter(|(_, cell)| cell.formula.is_none()).map(|(c, _)| sh.input_text(c)));
+    }
+    let words = krub_thai_find::containing_words(texts.iter().map(String::as_str), &what, case, limit);
+    Ok(json!({"words": words.iter().map(|c| json!({"word": c.word, "count": c.count})).collect::<Vec<_>>()}))
+}
+
 pub(super) fn find(s: &mut Session, p: &Json) -> Result<Json> {
     let what = str_param(p, "what").unwrap_or("").to_string();
     if what.is_empty() {
@@ -122,6 +211,7 @@ pub(super) fn find(s: &mut Session, p: &Json) -> Result<Json> {
     let workbook = str_param(p, "within") == Some("workbook");
     // `selection`: only the selected cells of the active sheet, as Excel searches a selected range.
     let in_selection = str_param(p, "within") == Some("selection");
+    let rules = thai_rules(p, case);
     s.last_find = Some(p.clone());
     let d = s.doc()?;
     let sheets: Vec<usize> = if workbook { (0..d.wb.sheets.len()).collect() } else { vec![d.wb.active_sheet()] };
@@ -138,7 +228,7 @@ pub(super) fn find(s: &mut Session, p: &Json) -> Result<Json> {
                 } else {
                     cell.input_text()
                 };
-                matches(&text, &what, case, whole).then_some((c, text))
+                matches_guarded(&text, &what, case, whole, &rules).then_some((c, text))
             })
             .collect();
         if by_cols {
@@ -192,7 +282,12 @@ pub(super) fn replace(s: &mut Session, p: &Json) -> Result<Json> {
     let workbook = str_param(p, "within") == Some("workbook");
     let selection = (str_param(p, "within") == Some("selection")).then(|| s.doc().map(|d| d.selection.clone())).transpose()?;
     let active = s.doc()?.selection.active;
+    let rules = thai_rules(p, case);
+    let guard = guards(&what, whole, &rules);
     let mut skipped = 0usize;
+    let mut except_skipped = 0usize;
+    // Places replaced (a cell can hold several), for the message when exception words skipped some.
+    let mut places = 0usize;
     let n = edit(s, |cx| {
         let sheets: Vec<usize> = if workbook { (0..cx.wb.sheets.len()).collect() } else { vec![cx.wb.active_sheet()] };
         let mut n = 0;
@@ -208,10 +303,22 @@ pub(super) fn replace(s: &mut Session, p: &Json) -> Result<Json> {
                 if (!all && c != active) || selection.as_ref().is_some_and(|sel| !sel.contains(c)) {
                     continue;
                 }
-                if !matches(&text, &what, case, whole) {
+                let kept = if guard {
+                    let (kept, n) = guarded(&text, &what, case, &rules);
+                    except_skipped += n;
+                    if kept.is_empty() {
+                        continue;
+                    }
+                    places += kept.len();
+                    Some(kept)
+                } else if !matches(&text, &what, case, whole) {
                     continue;
-                }
-                let new = if whole {
+                } else {
+                    None
+                };
+                let new = if let Some(kept) = &kept {
+                    replace_ranges(&text, kept, with, REPLACE_CELL_MAX_BYTES)
+                } else if whole {
                     (with.len() <= REPLACE_CELL_MAX_BYTES).then(|| with.to_string())
                 } else if case {
                     replace_cs_within(&text, &what, with, REPLACE_CELL_MAX_BYTES)
@@ -270,10 +377,17 @@ pub(super) fn replace(s: &mut Session, p: &Json) -> Result<Json> {
         }
         Ok(n)
     })?;
+    let mut out = json!({"replaced": n});
     if skipped > 0 {
-        return Ok(json!({"replaced": n, "skipped": skipped}));
+        out["skipped"] = json!(skipped);
     }
-    Ok(json!({"replaced": n}))
+    if except_skipped > 0 {
+        out["exceptSkipped"] = json!(except_skipped);
+    }
+    if guard {
+        out["places"] = json!(places);
+    }
+    Ok(out)
 }
 
 /// Whether case-folding `s` maps every char to exactly one char of the same UTF-8 length, so

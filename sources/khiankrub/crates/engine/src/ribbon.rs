@@ -14,13 +14,15 @@ use serde_json::Value;
 use crate::Registry;
 
 /// The ribbon's tabs in their default order. `File` opens Backstage: it is always first and
-/// isn't part of the customizable list. KrubOffice has no Mailings or Help tab (owner, 2026-12-03):
-/// About, Check for Updates and Commands are on the File page; a saved layout naming them drops them.
+/// isn't part of the customizable list. KrubOffice has no Help tab (owner, 2026-12-03): About,
+/// Check for Updates and Commands are on the File page; a saved layout naming it drops it.
+/// Mailings came back shown (MAILMERGE.1, owner 2026-12-08): users asked for mail merge.
 #[cfg(not(target_arch = "wasm32"))]
-pub const TABS: [&str; 11] = ["File", "Home", "Insert", "Draw", "Design", "Layout", "References", "Review", "View", "Developer", "Zotero"];
+pub const TABS: [&str; 12] =
+    ["File", "Home", "Insert", "Draw", "Design", "Layout", "References", "Mailings", "Review", "View", "Developer", "Zotero"];
 // Zotero requires its native desktop bridge.
 #[cfg(target_arch = "wasm32")]
-pub const TABS: [&str; 10] = ["File", "Home", "Insert", "Draw", "Design", "Layout", "References", "Review", "View", "Developer"];
+pub const TABS: [&str; 11] = ["File", "Home", "Insert", "Draw", "Design", "Layout", "References", "Mailings", "Review", "View", "Developer"];
 /// Tabs that come up with the selection; custom tabs can't take their names.
 pub const CONTEXTUAL_TABS: [&str; 8] =
     ["Table Design", "Table Layout", "Picture Format", "Shape Format", "Equation", "Chart Design", "SmartArt Design", "Header & Footer"];
@@ -496,7 +498,7 @@ mod tests {
         let mut l = RibbonLayout::default();
         l.new_tab(None, None).unwrap();
         l.add(&reg, "New Tab", "New Group", "format.italic", None).unwrap();
-        l.set_hidden("Developer", true).unwrap();
+        l.set_hidden("Mailings", true).unwrap();
         l.qat_add(&reg, "edit.repeat", None).unwrap();
         let back: RibbonLayout = serde_json::from_str(&serde_json::to_string(&l).unwrap()).unwrap();
         assert_eq!(back, l);

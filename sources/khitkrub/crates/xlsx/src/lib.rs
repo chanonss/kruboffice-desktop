@@ -6,8 +6,10 @@
 //!
 //! Reading is lenient: unsupported or broken optional parts are skipped and reported in
 //! [`ReadReport::warnings`]; only a missing/invalid package or workbook part is an error. Hostile
-//! input is bounded: decompressed parts are capped at 512 MB (1 GB per package), cells outside
-//! Excel's grid are dropped and XML nesting is limited.
+//! input is bounded: decompressed parts are capped at 512 MB (1 GB per package), except that a
+//! larger worksheet or shared-strings part is read as a stream, row by row, up to 16 GB (with a
+//! cap on cells and strings instead); cells outside Excel's grid are dropped and XML nesting is
+//! limited.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
 
@@ -35,6 +37,7 @@ mod styles;
 mod tables;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
+mod text_encoding;
 mod theme;
 mod write;
 mod xls;
@@ -48,10 +51,11 @@ use gridcraft_core::DateSystem;
 use gridcraft_model::Workbook;
 
 pub use crypto::{DecryptError, check_encryption, decrypt};
-pub use csv::{MAX_CSV_BYTES, decode_text, read_csv, read_csv_with_report, write_csv, write_csv_limited};
+pub use csv::{MAX_CSV_BYTES, read_csv, read_csv_with_report, write_csv, write_csv_limited};
 pub use ods::read_ods;
 pub use package::MAX_PART;
 pub use passthrough::rebase_links;
+pub use text_encoding::{TextEncoding, decode_text, decode_text_with};
 pub use xls::{read_xls, read_xls_with};
 pub use xlsb::read_xlsb;
 
@@ -72,6 +76,8 @@ pub enum IoError {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ReadReport {
     pub warnings: Vec<String>,
+    /// A CSV/TSV/TXT read in a legacy code page (not UTF-8/UTF-16): which one (KhitKrub ENC.1).
+    pub encoding: Option<TextEncoding>,
 }
 
 impl ReadReport {
@@ -234,11 +240,20 @@ pub struct CsvOptions {
     /// Refuse (with [`IoError::TooLarge`], while reading) a file whose used range, from its first to
     /// its last non-empty cell, would pass this many cells; `None` for no limit.
     pub max_used_cells: Option<u64>,
+    /// The text encoding; [`TextEncoding::Auto`] guesses (UTF-8, then Thai Windows-874, then Western).
+    pub encoding: TextEncoding,
 }
 
 impl Default for CsvOptions {
     fn default() -> Self {
-        CsvOptions { delimiter: b',', quote: b'"', date_system: DateSystem::D1900, parse_values: true, max_used_cells: None }
+        CsvOptions {
+            delimiter: b',',
+            quote: b'"',
+            date_system: DateSystem::D1900,
+            parse_values: true,
+            max_used_cells: None,
+            encoding: TextEncoding::Auto,
+        }
     }
 }
 

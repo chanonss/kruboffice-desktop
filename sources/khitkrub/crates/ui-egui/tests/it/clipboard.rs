@@ -559,3 +559,32 @@ fn ribbon_paste_prefers_clipboard_text_over_a_picture() {
     assert_eq!(value_at(&h, "D2"), Some(Value::from("words")));
     assert!(pictures(&h).is_empty());
 }
+
+#[test]
+fn paste_event_with_empty_text_pastes_clipboard_image() {
+    let (_, mut services) = system_clipboard("");
+    services.paste_image = Some(Box::new(|| Some(image::RgbaImage::from_pixel(3, 4, image::Rgba([255, 0, 0, 255])))));
+    let mut h = harness(services);
+    h.state_mut().run("selection.set", json!({"cell": "C4"})).unwrap();
+    h.input_mut().events.push(Event::Paste(String::new()));
+    h.run_steps(2);
+    assert_eq!(pictures(&h), vec![("C4".to_string(), 3.0, 4.0, "image/png".to_string())]);
+}
+
+#[test]
+fn ribbon_and_shortcut_paste_extract_html_data_image() {
+    let mut png = Vec::new();
+    image::RgbaImage::from_pixel(6, 5, image::Rgba([0, 128, 0, 255])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+    let b64 = gridcraft_engine::io::base64_encode(&png);
+    let html = format!("<p><img src=\"data:image/png;base64,{b64}\"></p>");
+    let (_, mut services) = system_clipboard("");
+    services.paste_html = Some(Box::new(move || Some(html.clone())));
+    let mut h = harness(services);
+    h.state_mut().run("selection.set", json!({"cell": "E3"})).unwrap();
+    click_paste(&mut h);
+    assert_eq!(pictures(&h), vec![("E3".to_string(), 6.0, 5.0, "image/png".to_string())]);
+    h.state_mut().run("selection.set", json!({"cell": "F4"})).unwrap();
+    h.input_mut().events.push(Event::Paste(String::new()));
+    h.run_steps(2);
+    assert_eq!(pictures(&h), vec![("E3".to_string(), 6.0, 5.0, "image/png".to_string()), ("F4".to_string(), 6.0, 5.0, "image/png".to_string()),]);
+}

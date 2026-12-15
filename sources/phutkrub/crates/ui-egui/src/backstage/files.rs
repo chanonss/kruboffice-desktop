@@ -160,8 +160,19 @@ pub fn split_path(path: &str) -> (String, String) {
     (name, folder)
 }
 
+/// Clear all at the end of the Recent heading while the list has presentations (as KhianKrub's and
+/// KhitKrub's File › Home). The files themselves are untouched.
+fn clear_all(app: &mut SlideApp, ui: &mut Ui) {
+    if !app.ui.recent.is_empty()
+        && ui.button(tl!("Clear all")).on_hover_text(tl!("Take every presentation off this list. The files stay where they are.")).clicked()
+    {
+        app.clear_recent();
+    }
+}
+
 /// Recent presentations whose name matches `query`, newest first, at most `limit`. Opening one is
-/// the user's explicit choice.
+/// the user's explicit choice. Each row has an ✕ (shown while pointed at) and a right-click menu
+/// to take it off the list; neither touches the file itself.
 fn recent_list(app: &mut SlideApp, ui: &mut Ui, query: &str, limit: usize) {
     let t = Tokens::get(ui.ctx());
     if app.ui.recent.is_empty() {
@@ -204,21 +215,42 @@ fn recent_list(app: &mut SlideApp, ui: &mut Ui, query: &str, limit: usize) {
         } else {
             resp.on_hover_text(&path)
         };
-        // Remove from the list: a real labelled widget on top of the row, with a code-drawn icon
-        // (a text glyph would need a font that has it).
-        let x = ui.allocate_rect(
-            Rect::from_min_max(pos2(visible_right - 32.0, rect.top() + 5.0), pos2(visible_right, rect.bottom() - 5.0)),
-            Sense::click(),
-        );
-        x.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tl!("Remove from Recent")));
-        if x.hovered() {
-            ui.painter().rect_filled(x.rect, CornerRadius::same(3), t.hover);
+        // Remove from the list, while the row is pointed at: a real labelled widget on top of the
+        // row, with a code-drawn icon (a text glyph would need a font that has it).
+        let mut remove = false;
+        if ui.rect_contains_pointer(rect) {
+            let x_rect = Rect::from_min_max(pos2(visible_right - 32.0, rect.top() + 5.0), pos2(visible_right, rect.bottom() - 5.0));
+            let x = ui.interact(x_rect, resp.id.with("remove"), Sense::click());
+            x.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tl!("Remove from list")));
+            if x.hovered() {
+                ui.painter().rect_filled(x.rect, CornerRadius::same(3), t.pressed);
+            }
+            icons::paint(ui.painter(), Rect::from_center_size(x.rect.center(), vec2(14.0, 14.0)), Icon::Close, t.text_dim, false);
+            remove = x.on_hover_text(tl!("Remove from list")).clicked();
         }
-        icons::paint(ui.painter(), Rect::from_center_size(x.rect.center(), vec2(14.0, 14.0)), Icon::Close, t.text_dim, false);
-        if x.on_hover_text(tl!("Remove from Recent")).clicked() {
+        let mut open = !remove && resp.clicked();
+        let mut clear = false;
+        resp.context_menu(|ui| {
+            if ui.button(tl!("Open")).clicked() {
+                open = true;
+                ui.close();
+            }
+            if ui.button(tl!("Remove from list")).clicked() {
+                remove = true;
+                ui.close();
+            }
+            ui.separator();
+            if ui.button(tl!("Clear all")).clicked() {
+                clear = true;
+                ui.close();
+            }
+        });
+        if remove {
             app.forget_recent(&path);
-        }
-        if resp.clicked() {
+        } else if clear {
+            app.clear_recent();
+            return;
+        } else if open {
             app.open_path_in_background(&path);
         }
     }
@@ -311,6 +343,7 @@ pub(super) fn home(app: &mut SlideApp, ui: &mut Ui, bs: &mut Backstage, out: &mu
         ui.label(RichText::new(tl!("Recent")).font(theme::bold(16.0)).color(t.text));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             search(ui, &mut bs.query, "Search for a file", 280.0);
+            clear_all(app, ui);
         });
     });
     ui.add_space(6.0);
@@ -356,7 +389,12 @@ pub(super) fn new_page(app: &mut SlideApp, ui: &mut Ui, bs: &mut Backstage) {
 pub(super) fn open_page(app: &mut SlideApp, ui: &mut Ui, bs: &mut Backstage) {
     super::drive::open_places(app, ui);
     ui.add_space(22.0);
-    heading(ui, tl!("Recent"));
+    let t = Tokens::get(ui.ctx());
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(tl!("Recent")).font(theme::bold(16.0)).color(t.text));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| clear_all(app, ui));
+    });
+    ui.add_space(8.0);
     let q = bs.query.clone();
     recent_list(app, ui, &q, usize::MAX);
 }

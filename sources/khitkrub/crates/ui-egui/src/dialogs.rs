@@ -494,6 +494,29 @@ impl Dialog {
                     values,
                 )
             }
+            "textEncoding" => {
+                // The file rides along in the values, like the password prompt's, and goes back to
+                // `file.open` with the chosen encoding (KhitKrub ENC.1).
+                let values = app.reopen_text.as_ref().map(|(source, _)| source.clone()).unwrap_or_else(|| json!({}));
+                Dialog::form(
+                    "textEncoding",
+                    "Text Encoding",
+                    "file.open",
+                    vec![
+                        Note(app.ui.language.tr("Open the file again, reading its text in:").to_string()),
+                        Choice {
+                            key: "encoding",
+                            label: "Encoding:",
+                            options: vec![
+                                ("windows-874", "Thai (Windows-874, TIS-620)"),
+                                ("utf-8", "Unicode (UTF-8)"),
+                                ("windows-1252", "Western (Windows-1252)"),
+                            ],
+                        },
+                    ],
+                    values,
+                )
+            }
             "unprotectSheet" => Dialog::form(
                 "unprotectSheet",
                 "Unprotect Sheet",
@@ -953,6 +976,7 @@ impl Dialog {
             }
             "find" => {
                 let mut d = Dialog::custom("find", "Find and Replace", json!({"what": "", "with": "", "within": "sheet", "lookIn": "formulas"}));
+                remember_last_find(app, &mut d);
                 d.tab = if p("replace").as_bool() == Some(true) { "Replace".into() } else { "Find".into() };
                 d
             }
@@ -1137,6 +1161,18 @@ impl Dialog {
         };
         ref_edit::record_home(app, &mut d);
         Some(d)
+    }
+}
+
+/// The last search comes back in Find and Replace, as in Excel, with its exception words and
+/// Whole words (REPLEX.1).
+fn remember_last_find(app: &SheetApp, d: &mut Dialog) {
+    if let Some(last) = &app.session.last_find {
+        for key in ["except", "wholeWord", "what", "with"] {
+            if let Some(v) = last.get(key) {
+                d.values.insert(key.into(), v.clone());
+            }
+        }
     }
 }
 

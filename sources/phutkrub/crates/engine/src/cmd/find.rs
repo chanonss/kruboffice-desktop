@@ -16,7 +16,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Find",
             ["Home", "Editing"],
             None,
-            "{text, matchCase?: bool, wholeWords?: bool} → [{slide, shape (null = notes), cell?: [row, col], para, start, end}] (char offsets in the paragraph)",
+            "{text, matchCase?: bool, wholeWords?: bool (Thai words too, by the dictionary word breaker), except?: [string] | string (matches inside these words are skipped)} → [{slide, shape (null = notes), cell?: [row, col], para, start, end}] (char offsets in the paragraph)",
             has_doc,
             find
         ),
@@ -25,9 +25,18 @@ pub fn specs() -> Vec<CommandSpec> {
             "Replace",
             ["Home", "Editing"],
             None,
-            "{text, with, matchCase?, wholeWords?, at?: a text.find match (replace just that one; default: replace all)} → {replaced}",
+            "{text, with, matchCase?, wholeWords?, except?, at?: a text.find match (replace just that one; default: replace all)} → {replaced, skipped (inside exception words)}",
             has_doc,
             replace
+        ),
+        cmd!(
+            query "text.containingWords",
+            "Words Containing Find What",
+            ["Home", "Editing"],
+            None,
+            "{text, matchCase?, limit?: 20} → {words: [{word, count}]} (words of the presentation that contain `text` but are not it, for exception words, REPLEX.1)",
+            has_doc,
+            containing_words
         ),
     ]
 }
@@ -70,7 +79,19 @@ fn bodies(slide: &mut Slide, f: &mut dyn FnMut(Loc, &mut TextBody)) {
 struct Opts {
     pat: Vec<char>,
     case: bool,
+    /// Whole words by the characters around a match (Find what without Thai).
     whole: bool,
+    /// Exception words, and whole words by the Thai dictionary word breaker (REPLEX.1).
+    rules: krub_thai_find::Rules,
+}
+
+/// Exception words: a list of strings, or one string of words separated by commas or spaces.
+fn except_param(p: &Value) -> Vec<String> {
+    match p.get("except") {
+        Some(Value::Array(a)) => krub_thai_find::parse_list(&a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("\n")),
+        Some(Value::String(t)) => krub_thai_find::parse_list(t),
+        _ => Vec::new(),
+    }
 }
 
 impl Opts {
@@ -79,7 +100,13 @@ impl Opts {
         if pat.is_empty() {
             return Err(bad(cmd, "missing `text`"));
         }
-        Ok(Opts { pat, case: bool_or(p, "matchCase", false), whole: bool_or(p, "wholeWords", false) })
+        let case = bool_or(p, "matchCase", false);
+        let whole = bool_or(p, "wholeWords", false);
+        // Between two Thai letters the character test never sees a boundary: Thai Find what uses
+        // the dictionary word breaker instead.
+        let thai = krub_thai_find::wants_thai_whole_word(&pat.iter().collect::<String>(), whole);
+        let rules = krub_thai_find::Rules { except: except_param(p), match_case: case, thai_whole_word: thai };
+        Ok(Opts { pat, case, whole: whole && !thai, rules })
     }
     fn eq(&self, a: char, b: char) -> bool {
         a == b || (!self.case && a.to_lowercase().eq(b.to_lowercase()))
@@ -110,6 +137,50 @@ fn para_chars(p: &Paragraph) -> Vec<char> {
 
 /// Matches that lie wholly in plain text runs (never inside a field, equation or break).
 fn para_matches(p: &Paragraph, o: &Opts) -> Vec<(usize, usize)> {
+    para_matches_counted(p, o).0
+}
+
+/// [`para_matches`] kept by the exception words and Thai whole words, and how many lie inside an
+/// exception word.
+fn para_matches_counted(p: &Paragraph, o: &Opts) -> (Vec<(usize, usize)>, usize) {
+    let all = plain_matches(p, o);
+    if !o.rules.active() || all.is_empty() {
+        return (all, 0);
+    }
+    let text: String = para_chars(p).into_iter().collect();
+    // Char offsets to byte offsets.
+    let bytes: Vec<usize> = text.char_indices().map(|(i, _)| i).chain(std::iter::once(text.len())).collect();
+    let checker = krub_thai_find::Checker::new(&text, &o.rules);
+    let mut kept = Vec::new();
+    let mut skipped = 0usize;
+    for (a, b) in all {
+        let (Some(&x), Some(&y)) = (bytes.get(a), bytes.get(b)) else { continue };
+        match checker.verdict(x..y) {
+            krub_thai_find::Verdict::Keep => kept.push((a, b)),
+            krub_thai_find::Verdict::Except => skipped += 1,
+            krub_thai_find::Verdict::NotWord => {}
+        }
+    }
+    (kept, skipped)
+}
+
+/// The words of the presentation (slides, tables, notes) that contain `text` but are not it, most
+/// frequent first: the exception words a Replace All would change inside (REPLEX.1).
+fn containing_words(s: &mut Session, p: &Value) -> Result<Value> {
+    let text = str_param(p, "text").unwrap_or("").to_string();
+    let case = bool_or(p, "matchCase", false);
+    let limit = p.get("limit").and_then(Value::as_u64).unwrap_or(20).min(200) as usize;
+    let st = s.doc()?;
+    let mut texts: Vec<String> = Vec::new();
+    for sl in &st.doc.slides {
+        let mut sl = (**sl).clone();
+        bodies(&mut sl, &mut |_, t| texts.extend(t.paragraphs.iter().map(|para| para_chars(para).into_iter().collect::<String>())));
+    }
+    let words = krub_thai_find::containing_words(texts.iter().map(String::as_str), &text, case, limit);
+    Ok(json!({"words": words.iter().map(|c| json!({"word": c.word, "count": c.count})).collect::<Vec<_>>()}))
+}
+
+fn plain_matches(p: &Paragraph, o: &Opts) -> Vec<(usize, usize)> {
     let mut spans = vec![];
     let mut off = 0;
     for r in &p.runs {
@@ -167,6 +238,7 @@ fn replace(s: &mut Session, p: &Value) -> Result<Value> {
         Ok((n("slide")?, Loc { shape: v.get("shape").and_then(Value::as_u64), cell }, n("para")?, n("start")?))
     });
     let at = at.transpose()?;
+    let mut skipped = 0usize;
     let count = s.edit(|doc, _| {
         let mut count = 0;
         for (i, slp) in doc.slides.iter_mut().enumerate() {
@@ -183,7 +255,9 @@ fn replace(s: &mut Session, p: &Value) -> Result<Value> {
                     if at.is_some_and(|a| a.2 != pi) {
                         continue;
                     }
-                    for (a, b) in para_matches(para, &o).into_iter().rev() {
+                    let (found, n) = para_matches_counted(para, &o);
+                    skipped += n;
+                    for (a, b) in found.into_iter().rev() {
                         if at.is_some_and(|x| x.3 != a) {
                             continue;
                         }
@@ -202,7 +276,7 @@ fn replace(s: &mut Session, p: &Value) -> Result<Value> {
         }
         Ok(count)
     })?;
-    Ok(json!({"replaced": count}))
+    Ok(json!({"replaced": count, "skipped": skipped}))
 }
 
 #[cfg(test)]
@@ -211,7 +285,7 @@ mod tests {
     use deckcraft_model::{Run, RunProps};
 
     fn opts(t: &str, case: bool, whole: bool) -> Opts {
-        Opts { pat: t.chars().collect(), case, whole }
+        Opts { pat: t.chars().collect(), case, whole, rules: krub_thai_find::Rules::default() }
     }
 
     #[test]
@@ -264,5 +338,27 @@ mod tests {
         assert_eq!(para_chars(&p).iter().collect::<String>(), "Hola world");
         assert_eq!(p.runs[0].text, "Hola");
         assert_eq!(p.runs[0].props, bold);
+    }
+
+    #[test]
+    fn thai_exception_words_and_whole_words() {
+        // REPLEX.1 (feedback row 46): replacing ข้า with ฉัน must leave ข้าพเจ้า and ข้าว whole.
+        let p = Paragraph {
+            runs: vec![text_run("ข้าพเจ้าขอรับรองว่า ข้า กินข้าวแล้ว ข้าจะไปตลาด")], ..Default::default()
+        };
+        let o = Opts::from(&json!({"text": "ข้า", "except": ["ข้าพเจ้า", "ข้าว"]}), "text.find").unwrap();
+        let (kept, skipped) = para_matches_counted(&p, &o);
+        assert_eq!((kept.len(), skipped), (2, 2));
+        let o = Opts::from(&json!({"text": "ข้า", "wholeWords": true}), "text.find").unwrap();
+        assert_eq!(para_matches(&p, &o).len(), 2);
+        let mut q = p.clone();
+        for (a, b) in para_matches(&q.clone(), &o).into_iter().rev() {
+            splice(&mut q, a, b, "ฉัน");
+        }
+        assert_eq!(q.text(), "ข้าพเจ้าขอรับรองว่า ฉัน กินข้าวแล้ว ฉันจะไปตลาด");
+        // Latin whole words keep the character test.
+        let o = Opts::from(&json!({"text": "cat", "wholeWords": true}), "text.find").unwrap();
+        let p = Paragraph { runs: vec![text_run("cat category")], ..Default::default() };
+        assert_eq!(para_matches(&p, &o), vec![(0, 3)]);
     }
 }

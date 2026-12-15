@@ -33,6 +33,7 @@ pub mod tab_keys;
 pub mod tabler;
 pub mod tabler_colour;
 mod thai;
+pub mod ui_size;
 mod word;
 
 /// Balanced gold distinguishes prominent details from softer background surfaces.

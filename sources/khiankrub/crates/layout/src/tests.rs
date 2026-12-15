@@ -880,6 +880,30 @@ fn right_tab_aligns_text_end() {
 }
 
 #[test]
+fn right_margin_tab_follows_the_margin() {
+    use wordcraft_doc::props::{TabLeader, TabStop};
+    let mut d = Document::from_text("Chapter 1\t12");
+    d.format_paragraphs(&Pos::body(0, 0), &Pos::body(0, 0), &|p| {
+        p.tabs = Some(vec![TabStop::margin(TabLeader::Dot)]);
+        p.indent_right = Some(36.0);
+    })
+    .unwrap();
+    let right = |d: &Document| d.last_section.page_w - d.last_section.margin_right;
+    let end = lay(&d).caret(&Pos::body(0, 12)).unwrap().x;
+    assert!((end - right(&d)).abs() < 1.0, "on the margin, not the right indent: {end} vs {}", right(&d));
+    // Narrower margins: the stop moves with them.
+    d.last_section.margin_right = 36.0;
+    let end = lay(&d).caret(&Pos::body(0, 12)).unwrap().x;
+    assert!((end - right(&d)).abs() < 1.0, "follows the margin: {end} vs {}", right(&d));
+    // Two columns: it ends on the first column's right edge.
+    d.last_section.columns.count = 2;
+    let s = &d.last_section;
+    let col_right = s.margin_left + (s.page_w - s.margin_left - s.margin_right - s.columns.space) / 2.0;
+    let end = lay(&d).caret(&Pos::body(0, 12)).unwrap().x;
+    assert!((end - col_right).abs() < 1.0, "the column's edge: {end} vs {col_right}");
+}
+
+#[test]
 fn lists_get_labels_and_indent() {
     let mut d = Document::from_text("one\ntwo\nthree");
     let id = d.numbering.add_list(wordcraft_doc::ListKind::Numbered);
@@ -6307,6 +6331,29 @@ fn an_empty_continuous_section_mark_takes_no_room() {
     assert_eq!(new_page[1].0, 1, "a next-page section starts a page: {new_page:?}");
 }
 
+/// With paragraph marks shown (Show/Hide ¶), an empty paragraph that only carries a continuous
+/// section break keeps its line, as Word shows it: the "Section Break (Continuous)" mark has a
+/// line of its own and the next section's (two-column) text starts below it. Without the
+/// line the mark ran across the first line of the two-column section after it.
+#[test]
+fn a_continuous_section_mark_keeps_its_line_with_marks_shown() {
+    use wordcraft_doc::section::{SectionProps, SectionStart};
+    let mut d = Document::from_text("Pa\n\nPb\nPc");
+    d.para_mut(StoryRef::Body, &Path::top(1)).unwrap().section =
+        Some(Box::new(SectionProps { start: SectionStart::Continuous, ..Default::default() }));
+    d.last_section.start = SectionStart::Continuous;
+    d.last_section.columns.count = 2;
+    let tops = |show_marks: bool| {
+        let l = layout(&d, &mut LayoutCache::new(), &LayoutOptions { show_marks, ..LayoutOptions::default() });
+        [0, 1, 2, 3].map(|i| (l.caret(&Pos::body(i, 0)).unwrap().top * 10.0).round() / 10.0)
+    };
+    let hidden = tops(false);
+    let line = hidden[1] - hidden[0];
+    assert_eq!(hidden[2], hidden[1], "marks hidden: Pb where the mark is, taking no room: {hidden:?}");
+    let shown = tops(true);
+    assert!((shown[2] - shown[1] - line).abs() < 0.15, "marks shown: Pb a line below the mark: {shown:?}");
+}
+
 /// A floating object positioned relative to its paragraph is measured from the paragraph's start
 /// above its space before, measured in Word for Windows (`plan/word` R22, 10 cases: 0, 10 and 20
 /// pt before, offsets 0 and −7.2 pt; the previous paragraph's space after still counts). The SARP
@@ -8195,4 +8242,74 @@ fn paragraph_border_lines_meet_in_square_corners() {
     assert!((left.3 - (bottom.1 + 1.5)).abs() < 0.01, "{lines:?}");
     let first = lay(&d).pages[0].items.iter().find_map(|i| if let Placed::Lines { y, .. } = i { Some(*y) } else { None }).unwrap();
     assert!((left.1 - (first - 0.5)).abs() < 0.01, "{lines:?} {first}");
+}
+
+#[test]
+fn wrapped_thai_line_end_can_be_selected_by_drag() {
+    // Thai wraps between words with no trailing space: dragging to the right edge of a wrapped
+    // line must reach `l.stop` so the line's last character is included in the selection, while
+    // Up/Down arrow navigation still lands strictly on the target line.
+    let thai = "ภาษาไทยไม่มีช่องว่างระหว่างคำดังนั้นการตัดบรรทัดจะเกิดระหว่างคำโดยไม่มีช่องว่างท้ายบรรทัดเลย".repeat(4);
+    let d = Document::from_text(&thai);
+    let l = lay(&d);
+    let (px, py, para) = l.pages[0]
+        .items
+        .iter()
+        .find_map(|it| match it {
+            Placed::Lines { x, y, para, .. } => Some((*x, *y, para)),
+            _ => None,
+        })
+        .unwrap();
+    assert!(para.lines.len() >= 3, "need at least 3 wrapped lines, got {}", para.lines.len());
+    let l0 = &para.lines[0];
+    let l1 = &para.lines[1];
+    assert_eq!(l0.end, para::LineEnd::Wrap);
+    assert_eq!(l1.end, para::LineEnd::Wrap);
+    assert_ne!(para.clusters[l0.c1 - 1].kind, para::ClKind::Space);
+    assert_ne!(para.clusters[l1.c1 - 1].kind, para::ClKind::Space);
+
+    // Dragging past the end of line 0 reaches `l0.stop` and highlights the entire line 0 (only).
+    let hit0 = l.hit(0, px + l0.right + 20.0, py + l0.top + l0.height / 2.0, StoryRef::Body).unwrap();
+    assert_eq!(hit0.off, l0.stop, "line 0 drag end must include the last cluster");
+    let rects0 = l.selection_rects(&d, &Pos::body(0, 0), &hit0, 0);
+    assert_eq!(rects0.len(), 1, "only line 0 is highlighted: {rects0:?}");
+    let end_x0 = *l0.xs.last().unwrap();
+    assert!((rects0[0].1.x + rects0[0].1.w - (px + end_x0)).abs() < 0.01, "highlight must cover line 0's last cluster");
+
+    // Dragging down to the end of line 1 reaches `l1.stop` and highlights both lines completely.
+    let hit1 = l.hit(0, px + l1.right + 20.0, py + l1.top + l1.height / 2.0, StoryRef::Body).unwrap();
+    assert_eq!(hit1.off, l1.stop, "line 1 drag end must include the last cluster");
+    let rects1 = l.selection_rects(&d, &Pos::body(0, 0), &hit1, 0);
+    assert_eq!(rects1.len(), 2, "lines 0 and 1 are highlighted: {rects1:?}");
+    let end_x1 = *l1.xs.last().unwrap();
+    assert!((rects1[1].1.x + rects1[1].1.w - (px + end_x1)).abs() < 0.01, "highlight must cover line 1's last cluster");
+
+    // Up arrow from line 2 with goal_x past the right edge of line 1 must land strictly on line 1,
+    // then line 0 (never bouncing back to the start of the line below).
+    let l2 = &para.lines[2];
+    let (up1, gx) = l.vertical(&Pos::body(0, l2.start), Some(px + l1.right + 50.0), -1, 0).unwrap();
+    assert_eq!(para.line_of(up1.off), 1, "first Up lands on line 1");
+    let (up0, _) = l.vertical(&up1, Some(gx), -1, 0).unwrap();
+    assert_eq!(para.line_of(up0.off), 0, "second Up lands on line 0");
+}
+
+#[test]
+fn wrapped_line_with_trailing_space_stops_before_space() {
+    let eng = "The quick brown fox jumps over the lazy dog. ".repeat(6);
+    let d = Document::from_text(&eng);
+    let l = lay(&d);
+    let (px, py, para) = l.pages[0]
+        .items
+        .iter()
+        .find_map(|it| match it {
+            Placed::Lines { x, y, para, .. } => Some((*x, *y, para)),
+            _ => None,
+        })
+        .unwrap();
+    assert!(para.lines.len() >= 2);
+    let l0 = &para.lines[0];
+    assert_eq!(l0.end, para::LineEnd::Wrap);
+    assert_eq!(para.clusters[l0.c1 - 1].kind, para::ClKind::Space);
+    let hit0 = l.hit(0, px + l0.right + 20.0, py + l0.top + l0.height / 2.0, StoryRef::Body).unwrap();
+    assert_eq!(hit0.off, para.clusters[l0.c1 - 1].start, "stops before the trailing wrap space, after the last visible char");
 }

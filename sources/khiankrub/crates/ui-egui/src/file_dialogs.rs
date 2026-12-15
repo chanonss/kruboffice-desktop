@@ -665,6 +665,74 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Desktop (#240 on #94): Use an Existing List… asks the host's file dialog for a recipient
+    /// list and, once the answer arrives, loads it as the mail-merge recipients, not as a document.
+    #[test]
+    fn a_recipient_list_picked_later_loads_recipients() {
+        let dir = scratch("recipients");
+        let csv = dir.join("people.csv");
+        std::fs::write(&csv, "First Name,City\nAda,London\nAlan,Wilmslow\n").unwrap();
+        let (mut a, shown) = async_app();
+        typed(&mut a);
+        a.run("ui.openRecipientList", json!({})).unwrap();
+        assert_eq!(shown.borrow()[0].0, FileDialogRequest::Open { purpose: "recipients".into() });
+        assert!(a.file_dialog_open());
+        answer(&shown, Some(&csv.to_string_lossy()));
+        a.poll_file_dialog().unwrap().unwrap();
+        assert_eq!(a.session.merge.headers, vec!["First Name", "City"]);
+        assert_eq!(a.session.merge.rows.len(), 2);
+        assert!(body_text(&a).contains(UNSAVED), "the document stays open");
+        // Cancelling loads nothing.
+        a.run("ui.openRecipientList", json!({})).unwrap();
+        answer(&shown, None);
+        assert_eq!(a.poll_file_dialog().unwrap().unwrap(), json!({"cancelled": true}));
+        assert_eq!(a.session.merge.rows.len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A workbook with several sheets (#334) shows Select Table; its answer loads that sheet.
+    #[test]
+    fn a_workbook_with_several_sheets_asks_which_one() {
+        use std::io::Write;
+        let dir = scratch("workbook");
+        let book = dir.join("people.ods");
+        let table = |name: &str, cells: &[&str]| {
+            let cells: String = cells
+                .iter()
+                .map(|c| {
+                    format!(
+                        r#"<table:table-row><table:table-cell office:value-type="string"><text:p>{c}</text:p></table:table-cell></table:table-row>"#
+                    )
+                })
+                .collect();
+            format!(r#"<table:table table:name="{name}">{cells}</table:table>"#)
+        };
+        let content = format!(
+            r#"<office:document-content xmlns:office="o" xmlns:table="t" xmlns:text="x"><office:body><office:spreadsheet>{}{}</office:spreadsheet></office:body></office:document-content>"#,
+            table("Notes", &["n"]),
+            table("Guests", &["Name", "Ada", "Alan"])
+        );
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for (name, body) in [("mimetype", "application/vnd.oasis.opendocument.spreadsheet"), ("content.xml", content.as_str())] {
+            z.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            z.write_all(body.as_bytes()).unwrap();
+        }
+        std::fs::write(&book, z.finish().unwrap().into_inner()).unwrap();
+        let (mut a, shown) = async_app();
+        a.run("ui.openRecipientList", json!({})).unwrap();
+        answer(&shown, Some(&book.to_string_lossy()));
+        a.poll_file_dialog().unwrap().unwrap();
+        let Some(crate::dialogs::Dialog::SelectTable { sheets, params, headers: true, .. }) = &a.dialog else { panic!("Select Table expected") };
+        assert_eq!(sheets, &["Notes", "Guests"]);
+        assert!(a.session.merge.headers.is_empty(), "nothing loads before a sheet is chosen");
+        let mut p = params.clone();
+        p["sheet"] = json!(2);
+        a.load_recipients(p).unwrap();
+        assert_eq!(a.session.merge.headers, vec!["Name"]);
+        assert_eq!(a.session.merge.rows.len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn load_system_fonts_runs_hook_when_present() {
         use std::cell::Cell;

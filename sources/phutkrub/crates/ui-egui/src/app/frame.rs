@@ -2,10 +2,46 @@ use super::{SlideApp, json, media, monotonic_secs, theme};
 use crate::i18n;
 
 impl SlideApp {
+    /// "Keep this interface size?" over everything while a size picked in Options is on trial
+    /// (SIZEGUARD.1): Keep ends the trial, anything else (Go back, Escape, 15 seconds) goes back.
+    pub(crate) fn size_trial_box(&mut self, ctx: &egui::Context) {
+        let Some(trial) = self.size_trial else { return };
+        // Picked the size it started from again: nothing to keep.
+        if (trial.previous - self.ui.ui_scale).abs() < 1e-3 {
+            self.size_trial = None;
+            return;
+        }
+        let texts = krub_icons::ui_size::Texts {
+            title: crate::tl!("Keep this interface size?"),
+            body: crate::tl!("The interface goes back to its previous size in {seconds} seconds."),
+            keep: crate::tl!("Keep this size"),
+            revert: crate::tl!("Go back"),
+            hint: crate::tl!("Ctrl+Alt+0 (Cmd+Option+0 on a Mac) puts the interface size back to 100% at any time."),
+            accent: theme::Tokens::get(ctx).band,
+        };
+        match krub_icons::ui_size::confirm(ctx, &trial, &texts) {
+            Some(krub_icons::ui_size::Answer::Keep) => self.size_trial = None,
+            Some(krub_icons::ui_size::Answer::Revert) => {
+                self.ui.ui_scale = trial.previous;
+                self.size_trial = None;
+            }
+            None => {}
+        }
+    }
+
     /// Style, fonts and zoom setup. Runs in a real UI pass, not from `run_logic`, because
     /// `set_fonts`/`set_visuals` only take effect for the pass that lays out the UI.
     pub(super) fn ui_setup(&mut self, ctx: &egui::Context) -> bool {
-        let scale = self.ui.ui_scale.clamp(0.5, 3.0);
+        // SIZEGUARD.1 (owner, 2026-12-08): Ctrl+Alt+0 (⌘⌥0) puts the size back to 100 % from
+        // anywhere, and a chosen size is never so large that the window loses its room on the
+        // screen. The screen is read before the zoom changes.
+        let monitor = self.screen.update(ctx);
+        if krub_icons::ui_size::reset_shortcut_pressed(ctx) {
+            self.ui.ui_scale = 1.0;
+            self.size_trial = None;
+        }
+        let native = ctx.native_pixels_per_point().unwrap_or(1.0);
+        let scale = krub_icons::ui_size::clamp_zoom(self.ui.ui_scale.clamp(0.5, 3.0), native, monitor);
         if (ctx.zoom_factor() - scale).abs() > 1e-3 {
             ctx.set_zoom_factor(scale);
         }

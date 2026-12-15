@@ -773,3 +773,27 @@ fn find_and_replace_within_the_selection() {
     let all = s.execute("edit.find", json!({"what": "pear", "all": true})).unwrap();
     assert_eq!(all["count"], 3, "A1, A3 and A4 on the whole sheet");
 }
+
+#[test]
+fn replace_thai_with_exception_words() {
+    // REPLEX.1 (feedback row 46): replacing ข้า with ฉัน must leave ข้าพเจ้า and ข้าว whole.
+    let mut s = Session::new();
+    s.new_workbook();
+    let doc = "ข้าพเจ้าขอรับรองว่า ข้า กินข้าวแล้ว ข้าจะไปตลาด";
+    s.execute("range.setValues", json!({"range": "A1", "values": [[doc], ["ข้าวผัด"], ["ข้า"]]})).unwrap();
+    let r = s.execute("edit.findContainingWords", json!({"what": "ข้า"})).unwrap();
+    let words: Vec<&str> = r["words"].as_array().unwrap().iter().filter_map(|w| w["word"].as_str()).collect();
+    assert!(words.contains(&"ข้าพเจ้า") && words.iter().any(|w| w.starts_with("ข้าว")), "{words:?}");
+    // A cell with only exception words doesn't count as found.
+    let r = s.execute("edit.find", json!({"what": "ข้า", "all": true, "except": ["ข้าพเจ้า", "ข้าว", "ข้าวผัด"]})).unwrap();
+    assert_eq!(r["count"], 2);
+    let r = s.execute("edit.replace", json!({"what": "ข้า", "with": "ฉัน", "except": "ข้าพเจ้า, ข้าว"})).unwrap();
+    assert_eq!((r["replaced"].as_u64(), r["exceptSkipped"].as_u64(), r["places"].as_u64()), (Some(2), Some(3), Some(3)));
+    assert_eq!(s.execute("cell.get", json!({"cell": "A1"})).unwrap()["value"], json!("ข้าพเจ้าขอรับรองว่า ฉัน กินข้าวแล้ว ฉันจะไปตลาด"));
+    assert_eq!(s.execute("cell.get", json!({"cell": "A2"})).unwrap()["value"], json!("ข้าวผัด"));
+    assert_eq!(s.execute("cell.get", json!({"cell": "A3"})).unwrap()["value"], json!("ฉัน"));
+    // Whole words by the Thai word breaker, without exception words.
+    s.execute("range.setValues", json!({"range": "A1", "values": [[doc]]})).unwrap();
+    s.execute("edit.replace", json!({"what": "ข้า", "with": "ฉัน", "wholeWord": true})).unwrap();
+    assert_eq!(s.execute("cell.get", json!({"cell": "A1"})).unwrap()["value"], json!("ข้าพเจ้าขอรับรองว่า ฉัน กินข้าวแล้ว ฉันจะไปตลาด"));
+}

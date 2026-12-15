@@ -55,8 +55,12 @@ pub struct Ctx<'a> {
 /// The most worksheets read from one workbook (as the XLS reader allows).
 const MAX_SHEETS: usize = 4096;
 /// The most shared strings read from one workbook (as the XLS reader allows): each is an
-/// `Arc<str>` of its own, so a hundred million tiny `<si/>` would ask for gigabytes.
-const MAX_STRINGS: usize = 4_000_000;
+/// `Arc<str>` of its own, so a hundred million tiny `<si/>` would ask for gigabytes. The web
+/// build's 4 GB address space keeps a lower cap than the desktop app.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const MAX_STRINGS: usize = 16_000_000;
+#[cfg(target_arch = "wasm32")]
+pub(crate) const MAX_STRINGS: usize = 4_000_000;
 
 /// Sheet names taken while reading, compared as `Workbook::sheet_index` compares them (ASCII case
 /// folded), with the next `(n)` suffix to try for each base, so renaming duplicates stays linear.
@@ -167,14 +171,18 @@ fn read_shared_strings(cx: &mut Ctx<'_>, wb_rels: &[Rel]) -> Result<(), IoError>
     // Shared strings, streamed item by item. Phonetic (furigana) runs are kept next to the text
     // they annotate, so an open + save does not delete them.
     if let Some(r) = find_rel(wb_rels, "sharedStrings").cloned() {
-        match cx.pkg.read(&r.target)? {
-            Some(b) => {
+        // Too large to hold whole: inflated and parsed item by item instead.
+        let streamed = cx.pkg.needs_stream(&r.target);
+        let bytes = if streamed { None } else { cx.pkg.read(&r.target)? };
+        match (streamed, bytes) {
+            (false, None) => cx.warn(format!("missing part {}", r.target)),
+            (_, b) => {
                 let mut sst = Vec::new();
                 let mut sst_rich = std::collections::HashMap::new();
                 let palette = cx.palette.clone();
                 let mut phonetics = Vec::new();
                 let mut dropped = 0usize;
-                let res = xml::parse_streaming(&b, &["si"], &mut |si| {
+                let mut each = |si: El| {
                     if sst.len() >= MAX_STRINGS {
                         return Err(IoError::TooLarge(format!("the workbook has more than {MAX_STRINGS} shared strings")));
                     }
@@ -190,7 +198,16 @@ fn read_shared_strings(cx: &mut Ctx<'_>, wb_rels: &[Rel]) -> Result<(), IoError>
                     }
                     sst.push(Arc::from(text));
                     Ok(())
-                });
+                };
+                let res = match b {
+                    Some(b) => xml::parse_streaming(&b, &["si"], &mut each),
+                    None => {
+                        let (res, used) =
+                            cx.pkg.streamer().read(&r.target, |input| xml::parse_streaming_read(input, &["si"], &mut each, crate::package::MAX_PART));
+                        cx.pkg.charge_streamed(used);
+                        res.and_then(|found| found.ok_or_else(|| IoError::Format(format!("missing part {}", r.target))))
+                    }
+                };
                 match res {
                     Ok(_) => {}
                     Err(IoError::TooLarge(m)) => return Err(IoError::TooLarge(m)),
@@ -203,7 +220,6 @@ fn read_shared_strings(cx: &mut Ctx<'_>, wb_rels: &[Rel]) -> Result<(), IoError>
                 cx.sst_rich = sst_rich;
                 cx.keep_phonetics(phonetics);
             }
-            None => cx.warn(format!("missing part {}", r.target)),
         }
     }
 

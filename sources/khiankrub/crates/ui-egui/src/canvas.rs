@@ -144,7 +144,7 @@ pub struct CanvasState {
     /// The selected balloon shows a reply field.
     pub(crate) balloon_reply: bool,
     /// The selected balloon's height last frame (screen points), for its click area.
-    balloon_h: f32,
+    pub(crate) balloon_h: f32,
     /// Screen rects of the comment balloons last frame (for the control channel and tests).
     pub balloon_rects: Vec<(u32, Rect)>,
     /// Screen rects of the comment markers last frame: a narrow window shows them at the page's
@@ -530,6 +530,50 @@ fn place_pages(sizes: &[(f32, f32)], markup: f32, scale: f32, cols: usize, min_c
     (rects, vec2(content_w, y.max(avail.y)), most)
 }
 
+/// Book Pages (BOOKVIEW.1): the first page (the cover) alone in the right-hand slot of its row,
+/// then the rest in facing pairs (2–3, 4–5…), as a printed book opens. Each row is centred as a
+/// pair, so the cover sits right above the right-hand pages; pages of different heights are
+/// centred on their row. Returns what [`place_pages`] returns.
+fn place_book_pages(sizes: &[(f32, f32)], markup: f32, scale: f32, avail: egui::Vec2) -> (Vec<Rect>, egui::Vec2, usize) {
+    let scale = if scale.is_finite() { scale.clamp(0.01, 10.0) } else { PX_PER_PT };
+    let markup = if markup.is_finite() { markup.clamp(0.0, 10_000.0) } else { 0.0 };
+    let avail = vec2(if avail.x.is_finite() { avail.x.max(0.0) } else { 0.0 }, if avail.y.is_finite() { avail.y.max(0.0) } else { 0.0 });
+    let sizes: Vec<(f32, f32)> = sizes.iter().map(|&(w, h)| (sane_dim(w, 1e5), sane_dim(h, 1e6))).collect();
+    let slot = |w: f32| (w + markup) * scale;
+    // Rows: the cover, then pairs. Each row has an empty left slot as wide as `lead` (the cover's
+    // missing partner, as wide as the cover), its width and its height on screen.
+    let mut rows: Vec<(std::ops::Range<usize>, f32, f32, f32)> = Vec::new();
+    if let Some(&(w, h)) = sizes.first() {
+        let lead = slot(w) + GAP;
+        rows.push((0..1, lead, lead + slot(w), h * scale));
+    }
+    let mut i = 1;
+    while i < sizes.len() {
+        let end = (i + 2).min(sizes.len());
+        let row = sizes.get(i..end).unwrap_or_default();
+        let w = row.iter().map(|&(pw, _)| slot(pw)).sum::<f32>() + GAP * (row.len().saturating_sub(1)) as f32;
+        let h = row.iter().map(|&(_, ph)| ph * scale).fold(0.0f32, f32::max);
+        rows.push((i..end, 0.0, w, h));
+        i = end;
+    }
+    let widest = rows.iter().map(|r| r.2).fold(0.0f32, f32::max);
+    let content_w = (widest + 2.0 * GAP).max(avail.x);
+    let mut rects = Vec::with_capacity(sizes.len());
+    let mut y = GAP;
+    for (range, lead, row_w, row_h) in &rows {
+        // A lone last page stays on the left, as the left-hand page of its spread.
+        let pair_w = if range.len() == 1 && *lead == 0.0 { 2.0 * row_w + GAP } else { *row_w };
+        let mut x = (content_w - pair_w) / 2.0 + lead;
+        for &(w, ph) in sizes.get(range.clone()).unwrap_or_default() {
+            rects.push(Rect::from_min_size(pos2(x, y + (row_h - ph * scale) / 2.0), vec2(w * scale, ph * scale)));
+            x += slot(w) + GAP;
+        }
+        y += row_h + GAP;
+    }
+    let most = if sizes.len() > 1 { 2 } else { 1 };
+    (rects, vec2(content_w, y.max(avail.y)), most)
+}
+
 /// Reading columns use readable text at the user's chosen zoom. The window holds roughly 3–5
 /// narrow, full-height columns, and a resize reflows the text, not just the paper scale.
 fn reading_size(avail: egui::Vec2, scale: f32, requested: Option<f32>) -> (f32, f32) {
@@ -691,7 +735,9 @@ pub fn geometry(app: &WordApp, l: &DocLayout, avail: egui::Vec2) -> Geometry {
     let minw = l.pages.iter().map(|p| sane_dim(p.w, 1e5)).fold(f32::INFINITY, f32::min).min(maxw - markup).max(1.0) + markup;
     let cap = columns_for(avail.x, minw * scale, l.pages.len(), min_cols, auto);
     let sizes: Vec<(f32, f32)> = l.pages.iter().map(|p| (p.w, p.h)).collect();
-    let (mut rects, mut size, cols) = place_pages(&sizes, markup, scale, cap, min_cols, avail);
+    let book = v.multi_page && v.book_pages && min_cols == 2;
+    let (mut rects, mut size, cols) =
+        if book { place_book_pages(&sizes, markup, scale, avail) } else { place_pages(&sizes, markup, scale, cap, min_cols, avail) };
     let mut bands: Vec<(f32, f32)> = rects.iter().map(|r| (0.0, r.height())).collect();
     if hide_white_space {
         let bodies: Vec<(f32, f32)> = l.pages.iter().map(|p| (p.body.y, p.body.bottom())).collect();
@@ -3113,6 +3159,11 @@ fn horizontal_ruler(
             t.ruler,
             Stroke::new(1.0, c),
         ));
+        // Indent markers snap to the ruler's own ticks, so a drag lands on round numbers in the
+        // ruler's unit: 0.25 cm on a centimetre ruler, 1/16 inch on an inch ruler (feedback:
+        // 1/16-inch steps gave 0.16, 0.32, 0.48 cm… on a centimetre ruler).
+        let snap = if div >= 8 { unit / div as f32 / 2.0 } else { unit / div.max(1) as f32 };
+        let snap_to = move |pt: f32| (pt / snap).round() * snap;
         // Tab stops: drawn and registered before the indent markers' drags, which win where they overlap.
         let step = unit / div as f32 / 2.0;
         let ruler = crate::ruler_tabs::Ruler { bar, text, width: w, step, rtl, x_of: &px, dist_at: &dist_at };
@@ -3129,7 +3180,7 @@ fn horizontal_ruler(
             && let Some(pp) = r.interact_pointer_pos()
         {
             let pt = dist_at(pp.x).clamp(-col_x, (w - 18.0).max(-col_x));
-            let snapped = (pt / 4.5).round() * 4.5;
+            let snapped = snap_to(pt);
             if !r.drag_started() {
                 app.session.join_next_undo();
             }
@@ -3140,11 +3191,12 @@ fn horizontal_ruler(
         if r.dragged()
             && let Some(pp) = r.interact_pointer_pos()
         {
-            let pt = dist_at(pp.x) - rp.indent_left;
+            // Snapped where it lands on the ruler, so the first line starts on a tick.
+            let pt = snap_to(dist_at(pp.x)) - rp.indent_left;
             if !r.drag_started() {
                 app.session.join_next_undo();
             }
-            let _ = app.run("para.indents", json!({"firstLine": (pt / 4.5).round() * 4.5}));
+            let _ = app.run("para.indents", json!({"firstLine": pt}));
         }
         let rr = Rect::from_center_size(pos2(right, bar.max.y - 3.0), vec2(12.0, 12.0));
         let r = ui.interact(rr, ui.id().with("ruler_right"), Sense::click_and_drag());
@@ -3155,7 +3207,7 @@ fn horizontal_ruler(
             if !r.drag_started() {
                 app.session.join_next_undo();
             }
-            let _ = app.run("para.indents", json!({"right": (pt / 4.5).round() * 4.5}));
+            let _ = app.run("para.indents", json!({"right": snap_to(pt)}));
         }
     }
 }
@@ -3698,6 +3750,7 @@ fn context_menu(app: &mut WordApp, ui: &mut Ui) {
     if picture {
         item(ui, app, "Change Picture…", "ui.changePicture", json!({}));
         item(ui, app, "Save as Picture…", "ui.savePicture", json!({}));
+        context_submenu(ui, "compress-pictures", tl!("Compress Pictures…"), |ui| crate::object_pane::compress_menu(app, ui));
         item(ui, app, "Reset Picture", "picture.reset", json!({}));
         item(ui, app, "Size and Crop…", "ui.tab", json!({"tab": "Picture Format"}));
         item(ui, app, "Crop", "ui.crop", json!({}));
@@ -4598,6 +4651,74 @@ mod tests {
         }
     }
 
+    #[test]
+    fn new_comment_opens_and_focuses_balloon_ready_to_type() {
+        let mut a = WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::new()), Default::default());
+        a.run("text.insert", json!({"text": "Some selected text"})).unwrap();
+        a.run("select.text", json!({"text": "selected"})).unwrap();
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1700.0, 900.0)).build_ui_state(
+            |ui, app: &mut WordApp| {
+                let ctx = ui.ctx().clone();
+                app.logic(&ctx);
+                app.ui(ui);
+            },
+            a,
+        );
+        for _ in 0..4 {
+            h.step();
+        }
+        // Even with the right side panel collapsed, New Comment opens and focuses the balloon.
+        crate::panes::set_right_collapsed(&h.ctx, true);
+        h.step();
+        let id = h.state_mut().run("review.newComment", json!({})).unwrap()["id"].as_u64().unwrap() as u32;
+        for _ in 0..4 {
+            h.step();
+        }
+        assert!(!h.state().session.view.comments_pane, "balloon mode keeps comments_pane off");
+        assert_eq!(h.state().canvas.balloon, Some(id), "new comment balloon is selected immediately");
+        assert!(h.state().canvas.balloon_rects.iter().any(|(i, _)| *i == id), "balloon is shown beside the page");
+        h.event(egui::Event::Text("Hello comment".into()));
+        h.step();
+        let ctx = h.ctx.clone();
+        deselect_balloon(h.state_mut(), &ctx);
+        let list = h.state_mut().session.run("review.comments", &json!({})).unwrap();
+        assert_eq!(list[0]["text"], "Hello comment", "typing went straight into the new comment balloon");
+    }
+
+    #[test]
+    fn new_comment_without_balloons_uncollapses_and_focuses_comments_pane() {
+        let mut a = WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::new()), Default::default());
+        a.run("text.insert", json!({"text": "Some selected text"})).unwrap();
+        a.run("select.text", json!({"text": "selected"})).unwrap();
+        a.run("view.commentsPane", json!({"value": true})).unwrap();
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_ui_state(
+            |ui, app: &mut WordApp| {
+                let ctx = ui.ctx().clone();
+                app.logic(&ctx);
+                app.ui(ui);
+            },
+            a,
+        );
+        for _ in 0..4 {
+            h.step();
+        }
+        crate::panes::set_right_collapsed(&h.ctx, true);
+        h.step();
+        assert!(crate::panes::right_collapsed(&h.ctx));
+        let id = h.state_mut().run("review.newComment", json!({})).unwrap()["id"].as_u64().unwrap() as u32;
+        for _ in 0..4 {
+            h.step();
+        }
+        assert!(!crate::panes::right_collapsed(&h.ctx), "right panel uncollapses for the new comment");
+        assert_eq!(crate::panes::right_active(&h.ctx), Some("comments"), "right panel shows Comments");
+        h.event(egui::Event::Text("Pane comment".into()));
+        h.step();
+        let ctx = h.ctx.clone();
+        crate::panes::commit_comment(h.state_mut(), &ctx, id);
+        let list = h.state_mut().session.run("review.comments", &json!({})).unwrap();
+        assert_eq!(list[0]["text"], "Pane comment", "typing went straight into the Comments pane editor");
+    }
+
     /// A typed character is laid out and painted in the frame that delivers the key, not the next
     /// one: keys are handled before the canvas takes the layout it paints.
     #[test]
@@ -4955,6 +5076,30 @@ mod tests {
         }
         let text = h.state().session.doc.plain_text(StoryRef::Body);
         assert_eq!(text.matches("Fresh heading").count(), 2, "the Update button rebuilds the table: {text}");
+    }
+
+    /// A table of contents made in Word (a range field: the RMUTK report template, a thesis from
+    /// Word) gets the gold frame and tab too (owner, 2026-12-15: it showed only on tables inserted
+    /// in KhianKrub).
+    #[test]
+    fn a_word_table_of_contents_gets_the_frame() {
+        let doc = wordcraft_engine::sample::docx_template("rmutk-project").expect("the template");
+        let mut a = WordApp::new(wordcraft_engine::Session::new(doc), Default::default());
+        let (start, end) = wordcraft_engine::cmd::references::toc_blocks(&a.session).expect("its TOC");
+        a.run("caret.set", json!({"pos": Pos::body((start + end) / 2, 1)})).unwrap();
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_ui_state(
+            |ui, app: &mut WordApp| {
+                let ctx = ui.ctx().clone();
+                app.logic(&ctx);
+                app.ui(ui);
+            },
+            a,
+        );
+        for _ in 0..6 {
+            h.step();
+        }
+        assert_eq!(crate::toc_frame::shown_range(h.state()).map(|(_, _, k)| k), Some(crate::toc_frame::Kind::Contents));
+        assert!(h.state().canvas.toc_tab.is_some(), "the tab shows on a table of contents from Word");
     }
 
     /// The same gold frame and tab on a table of tables, with its own words and commands.
@@ -5717,6 +5862,30 @@ mod tests {
 
     /// Issue #123: zoomed out, pages sit side by side in rows when the width allows; at 100% a
     /// letter page in an ordinary window stays one per row.
+    /// BOOKVIEW.1: the cover alone on the right, then facing spreads 2–3, 4–5; a lone last page on the left.
+    #[test]
+    fn book_pages_put_the_cover_alone_on_the_right() {
+        let p = (612.0, 792.0);
+        let scale = 0.25;
+        let (rects, size, most) = place_book_pages(&[p, p, p, p], 0.0, scale, vec2(1000.0, 600.0));
+        assert_eq!((rects.len(), most), (4, 2));
+        let mid = size.x / 2.0;
+        assert!(rects[0].left() > mid, "cover in the right-hand slot: {rects:?}");
+        assert!((rects[0].left() - rects[2].left()).abs() < 1e-3, "cover above the right-hand pages");
+        assert!(rects[1].right() < mid && rects[2].left() > mid, "pages 2 and 3 face each other");
+        assert_eq!(rects[1].top(), rects[2].top());
+        assert!(rects[1].top() > rects[0].bottom());
+        assert!((rects[3].left() - rects[1].left()).abs() < 1e-3, "lone page 4 is a left-hand page");
+        let (one, _, most) = place_book_pages(&[p], 0.0, scale, vec2(1000.0, 600.0));
+        assert_eq!((one.len(), most), (1, 1));
+        assert!(one[0].left() > 500.0);
+        assert_eq!(place_book_pages(&[], 0.0, scale, vec2(1000.0, 600.0)).0.len(), 0);
+        for scale in [f32::NAN, 0.0, -1.0, 1e9] {
+            let (rects, size, _) = place_book_pages(&[(f32::NAN, f32::INFINITY), (-1.0, 0.0), (1e30, 1e30)], f32::NAN, scale, vec2(f32::NAN, -1.0));
+            assert!(size.is_finite() && rects.iter().all(|r| r.min.is_finite() && r.max.is_finite()), "{scale}");
+        }
+    }
+
     #[test]
     fn pages_flow_into_rows_when_they_fit() {
         let letter = 612.0 * PX_PER_PT;

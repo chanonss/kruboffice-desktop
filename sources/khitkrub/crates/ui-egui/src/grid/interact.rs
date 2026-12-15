@@ -436,6 +436,13 @@ fn handle_press(app: &mut SheetApp, input: &InteractionInput<'_>) {
         }
         return;
     }
+    // Page Break Preview: the printed pages' blue outline sets the print area when dragged.
+    if resp.drag_started_by(egui::PointerButton::Primary)
+        && let Some((edge, orig)) = super::print_area_drag::hit(app, geo, sh, p)
+    {
+        app.grid.drag = Drag::PrintArea { edge, orig, to: None };
+        return;
+    }
     // Freeze handles sit on the header edges (and the corner's edges when nothing is frozen).
     if freeze_cols.contains(p) || freeze_rows.contains(p) {
         app.grid.drag = Drag::Freeze { cols: freeze_cols.contains(p), to: None };
@@ -705,7 +712,7 @@ fn handle_dragging(app: &mut SheetApp, input: &InteractionInput<'_>) {
     // spent on the drag, so the grid's Esc doesn't also drop a pending copy or Format Painter.
     // Esc during a drag of a chart's values outline drops it: the chart keeps its data, whatever
     // modifiers are held (egui ends the drag on any Esc, so the release must not apply it).
-    if matches!(app.grid.drag, Drag::ChartData { .. }) && spend_escape(&input.context) {
+    if matches!(app.grid.drag, Drag::ChartData { .. } | Drag::PrintArea { .. }) && spend_escape(&input.context) {
         app.grid.drag = Drag::None;
     }
     if matches!(app.grid.drag, Drag::ResizeCol { .. } | Drag::ResizeRow { .. }) && spend_escape(&input.context) {
@@ -789,6 +796,10 @@ fn handle_dragging(app: &mut SheetApp, input: &InteractionInput<'_>) {
             Drag::Freeze { cols, .. } => {
                 app.grid.drag = Drag::Freeze { cols, to: Some(freeze_boundary(geo, sh, p, cols)) };
             }
+            Drag::PrintArea { edge, orig, .. } => {
+                app.grid.drag = Drag::PrintArea { edge, orig, to: Some(super::print_area_drag::target(geo, sh, orig, edge, p)) };
+                scroll_by(app, auto);
+            }
             Drag::Fill { menu, .. } => {
                 let src = sel.current();
                 let target = fill_target(src, pc);
@@ -861,6 +872,11 @@ fn handle_release(app: &mut SheetApp, input: &InteractionInput<'_>) {
                         Ok(_) => set_fill_tag(app, src, t),
                         Err(e) => app.message = Some(("KhitKrub".into(), crate::clean_error(&e))),
                     }
+                }
+            }
+            Drag::PrintArea { orig, to: Some(to), .. } => {
+                if to != orig {
+                    app.run_or_alert("pageLayout.printArea", json!({"range": to.a1()}));
                 }
             }
             Drag::Freeze { cols, to: Some(to) } => {

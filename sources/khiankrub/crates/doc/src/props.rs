@@ -536,6 +536,11 @@ pub enum TabAlign {
     Bar,
     /// Clears an inherited stop at this position.
     Clear,
+    /// A right-aligned stop that always sits on the right edge of the text column (the right page
+    /// margin, or the column's or cell's right edge), whatever the margins, paper or columns. Its
+    /// `pos` is [`MARGIN_TAB_POS`], a placeholder; layout puts it at the column's width. Saved to
+    /// `.docx` as Word's alignment tab (`w:ptab`, right, relative to the margin).
+    RightMargin,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
@@ -565,6 +570,10 @@ impl TabLeader {
 /// tolerance, and the Tabs dialog and the ruler merge and detect no-ops with it.
 pub const TAB_POS_EPS: f32 = 0.5;
 
+/// The stored `pos` of a [`TabAlign::RightMargin`] stop: the far end of the ±1584 pt range, so it
+/// sorts after every positioned stop and a paragraph holds at most one.
+pub const MARGIN_TAB_POS: f32 = 1584.0;
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TabStop {
     /// Points from the paragraph's left indent origin (the text column's left edge).
@@ -573,6 +582,28 @@ pub struct TabStop {
     pub align: TabAlign,
     #[serde(default)]
     pub leader: TabLeader,
+}
+
+impl TabStop {
+    /// A right-margin stop ([`TabAlign::RightMargin`]) with this leader.
+    pub fn margin(leader: TabLeader) -> TabStop {
+        TabStop { pos: MARGIN_TAB_POS, align: TabAlign::RightMargin, leader }
+    }
+
+    pub fn is_margin(&self) -> bool {
+        self.align == TabAlign::RightMargin
+    }
+
+    /// The stop as layout uses it in a text column `width` points wide: a right-margin stop
+    /// becomes a right stop on the column's right edge; others are unchanged.
+    pub fn placed(self, width: f32) -> TabStop {
+        if self.is_margin() {
+            let pos = if width.is_finite() { width.clamp(0.0, MARGIN_TAB_POS) } else { MARGIN_TAB_POS };
+            TabStop { pos, align: TabAlign::Right, leader: self.leader }
+        } else {
+            self
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]

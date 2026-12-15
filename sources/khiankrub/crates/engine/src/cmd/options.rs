@@ -22,7 +22,7 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("file.options", "Options", "File", options)
             .params(
-                r#"{"pane"?: "general|display|proofing|save|language|accessibility|advanced|agents", "author"?: string, "initials"?: string, "units"?: "inches|centimeters|millimeters|points|picas|auto" (auto: centimetres), "region"?: string (a locale tag like pl-PL, saved: the paper File › New starts on and the decimal separator; auto: the system's), "typingReplacesSelection"?: bool, "insertKeyOvertype"?: bool, "overtype"?: bool, "marks"?: {"tabs"?: bool, "spaces"?: bool, "paragraphs"?: bool, "hidden"?: bool}, "checkSpelling"?: bool, "markGrammar"?: bool, "ignoreUppercase"?: bool, "ignoreNumbers"?: bool, "ignoreInternet"?: bool, "dictionariesFolder"?: string (a folder of Hunspell .aff/.dic files searched first, saved; auto: the system locations only), "saveFolder"?: string (the folder a new document's Save As opens in, saved; auto: the folder last used), "stampUnit"?: string (the unit name Insert › Stamp writes, saved; auto: none), "stampPlace"?: "topRight|bottomRight|bottomLeft|auto" (where Insert › Stamp puts a built-in stamp, saved; auto: the stamp's own place), "stampInk"?: "blue|red|black|auto" (the built-in stamps' ink, saved; auto: blue), "addWords"?: [string], "removeWords"?: [string], "defaultFont"?: string (the font new documents are written in, saved; auto: KhianKrub's TH Sarabun New), "defaultFontSize"?: points 1–1638 | "auto" (body text size of new documents, saved; auto: 16)} — with any setting it changes them and opens nothing; without, it opens File › Options (at `pane`). Returns the settings."#,
+                r#"{"pane"?: "general|display|proofing|save|language|accessibility|advanced|agents", "author"?: string, "initials"?: string, "units"?: "inches|centimeters|millimeters|points|picas|auto" (auto: centimetres), "region"?: string (a locale tag like pl-PL, saved: the paper File › New starts on and the decimal separator; auto: the system's), "typingReplacesSelection"?: bool, "insertKeyOvertype"?: bool, "overtype"?: bool, "marks"?: {"tabs"?: bool, "spaces"?: bool, "paragraphs"?: bool, "hidden"?: bool}, "checkSpelling"?: bool, "markGrammar"?: bool, "ignoreUppercase"?: bool, "ignoreNumbers"?: bool, "ignoreInternet"?: bool, "dictionariesFolder"?: string (a folder of Hunspell .aff/.dic files searched first, saved; auto: the system locations only), "saveFolder"?: string (the folder a new document's Save As opens in, saved; auto: the folder last used), "stampUnit"?: string (the unit name Insert › Stamp writes, saved; auto: none), "stampPlace"?: "topRight|bottomRight|bottomLeft|auto" (where Insert › Stamp puts a built-in stamp, saved; auto: the stamp's own place), "stampInk"?: "blue|red|black|auto" (the built-in stamps' ink, saved; auto: blue), "addWords"?: [string], "removeWords"?: [string], "defaultFont"?: string (the font new documents are written in, saved; auto: KhianKrub's TH Sarabun New), "defaultFontSize"?: points 1–1638 | "auto" (body text size of new documents, saved; auto: 16), "defaultPaper"?: string (a paper size name from Layout › Size, e.g. A4 or Letter: the paper new documents start on, saved; auto: KhianKrub's A4), "defaultMargins"?: {"top"?, "bottom"?, "left"?, "right"?: points 0–1584} | "auto" (new documents' margins, saved; sides left out keep their current value; auto: 72 pt = 2.54 cm all round)} — with any setting it changes them and opens nothing; without, it opens File › Options (at `pane`). Returns the settings."#,
             )
             .pure(),
         CommandSpec::new("text.overtype", "Overtype", "File › Options › Advanced", |s, v| {
@@ -160,6 +160,35 @@ fn options(s: &mut Session, v: &Value) -> CmdResult {
                 .ok_or_else(|| CmdError::Params("`defaultFontSize` must be 1 to 1638 points, or auto".into()))?,
         )),
     };
+    let default_paper = match v.get("defaultPaper") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(n)) if n.trim().eq_ignore_ascii_case("auto") => Some(None),
+        Some(Value::String(n)) => Some(Some(
+            crate::session::default_paper(n)
+                .ok_or_else(|| CmdError::Params("`defaultPaper` must be a paper size name (A4, Letter…), or auto".into()))?
+                .0
+                .to_string(),
+        )),
+        Some(_) => return Err(CmdError::Params("`defaultPaper` must be a paper size name (A4, Letter…), or auto".into())),
+    };
+    let default_margins = match v.get("defaultMargins") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(n)) if n.trim().eq_ignore_ascii_case("auto") => Some(None),
+        Some(Value::Object(o)) => {
+            let bad = || CmdError::Params("`defaultMargins` must be {top, bottom, left, right} in points (0 to 1584), or auto".into());
+            let mut m = new_document_margins(s);
+            for (i, k) in ["top", "bottom", "left", "right"].into_iter().enumerate() {
+                if let Some(x) = o.get(k) {
+                    let x = x.as_f64().filter(|x| x.is_finite()).ok_or_else(bad)?;
+                    if let Some(slot) = m.get_mut(i) {
+                        *slot = x as f32;
+                    }
+                }
+            }
+            Some(Some(crate::session::default_margins(m).ok_or_else(bad)?))
+        }
+        Some(_) => return Err(CmdError::Params("`defaultMargins` must be {top, bottom, left, right} in points (0 to 1584), or auto".into())),
+    };
     // Insert › Stamp's unit name (STAMP.1): `auto` or an empty name forgets it.
     let stamp_unit = match v.get("stampUnit") {
         None | Some(Value::Null) => None,
@@ -196,6 +225,8 @@ fn options(s: &mut Session, v: &Value) -> CmdResult {
         || !remove.is_empty()
         || default_font.is_some()
         || default_font_size.is_some()
+        || default_paper.is_some()
+        || default_margins.is_some()
         || stamp_unit.is_some()
         || stamp_place.is_some()
         || stamp_ink.is_some();
@@ -233,6 +264,12 @@ fn options(s: &mut Session, v: &Value) -> CmdResult {
     }
     if let Some(size) = default_font_size {
         s.prefs.default_font_size = size;
+    }
+    if let Some(p) = default_paper {
+        s.prefs.default_paper = p;
+    }
+    if let Some(m) = default_margins {
+        s.prefs.default_margins = m;
     }
     for (f, b) in flag_values {
         *f(&mut s.prefs) = b;
@@ -296,6 +333,15 @@ pub fn current(s: &Session) -> Value {
         "defaultFont": new_document_font(s).0,
         "defaultFontSize": new_document_font(s).1,
         "defaultFontChosen": pr.user_default_font().0.is_some(),
+        "defaultPaper": new_document_paper(s).0,
+        "defaultPaperChosen": pr.user_default_paper().is_some(),
+        "defaultMargins": {
+            "top": new_document_margins(s)[0],
+            "bottom": new_document_margins(s)[1],
+            "left": new_document_margins(s)[2],
+            "right": new_document_margins(s)[3],
+        },
+        "defaultMarginsChosen": pr.user_default_margins().is_some(),
         "dictionaries": wordcraft_proof::installed_dictionaries()
             .into_iter()
             .map(|(lang, dic)| json!({"language": lang.code(), "file": dic.map(|d| d.to_string_lossy().into_owned())}))
@@ -350,4 +396,19 @@ pub fn new_document_font(s: &Session) -> (String, f32) {
     let (font, size) = s.prefs.user_default_font();
     let (base_font, base_size) = if s.thai_defaults { (wordcraft_doc::styles::THAI_FONT, 16.0) } else { (wordcraft_doc::styles::BODY_FONT, 12.0) };
     (font.unwrap_or(base_font).to_string(), size.unwrap_or(base_size))
+}
+
+/// The widest a default margin may be, points.
+pub use crate::session::MAX_DEFAULT_MARGIN;
+
+/// The paper a new blank document starts on (name, width, height in points): the user's choice,
+/// else KhianKrub's A4 (or the region's paper in a session without the Thai defaults).
+pub fn new_document_paper(s: &Session) -> (&'static str, f32, f32) {
+    s.prefs.user_default_paper().unwrap_or_else(|| if s.thai_defaults { ("A4", 595.28, 841.89) } else { s.region().paper() })
+}
+
+/// The margins a new blank document starts with (top, bottom, left, right in points): the
+/// user's choice, else 72 pt (2.54 cm) all round.
+pub fn new_document_margins(s: &Session) -> [f32; 4] {
+    s.prefs.user_default_margins().unwrap_or([72.0; 4])
 }

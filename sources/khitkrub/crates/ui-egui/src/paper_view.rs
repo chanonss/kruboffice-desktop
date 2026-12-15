@@ -948,9 +948,11 @@ pub fn ribbon_tab(app: &mut SheetApp, ui: &mut egui::Ui) {
     });
 }
 
+/// A group separator as tall as the one-line ribbon (feedback 2026-12-14: the old 72 px one made
+/// this tab taller than the ribbon, so its controls slid under the formula bar).
 fn sep(ui: &mut egui::Ui) {
     let t = Tokens::get(ui.ctx());
-    let (r, _) = ui.allocate_exact_size(vec2(13.0, 72.0), egui::Sense::hover());
+    let (r, _) = ui.allocate_exact_size(vec2(13.0, crate::ribbon_layout::CONTENT_H), egui::Sense::hover());
     ui.painter().line_segment([pos2(r.center().x, r.top() + 6.0), pos2(r.center().x, r.bottom() - 6.0)], Stroke::new(1.0, t.separator));
 }
 

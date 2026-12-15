@@ -1828,8 +1828,12 @@ fn next_tab(x: f32, tabs: &[TabStop], default_tab: f32, hanging_at: Option<f32>)
 
 fn break_lines(pl: &mut ParaLayout, env: &ParaEnv, mark_style: u32, level: Option<&Level>) {
     let suffix = level.map(|l| l.suffix);
-    let rp = pl.rp.clone();
+    let mut rp = pl.rp.clone();
     let width = env.width.max(12.0);
+    // A right-margin stop sits on the column's right edge, whatever its margins or width.
+    for t in rp.tabs.iter_mut() {
+        *t = t.placed(width);
+    }
     let base_right = (width - rp.indent_right).max(1.0);
     let default_tab = env.doc.settings.default_tab;
     let first_left = rp.indent_left + rp.indent_first;
@@ -2872,8 +2876,11 @@ impl ParaLayout {
         let mut v: Vec<usize> = (l.c0..l.c1).filter_map(|k| self.clusters.get(k).map(|c| c.start)).collect();
         let last_break =
             l.c1 > l.c0 && self.clusters.get(l.c1 - 1).is_some_and(|c| matches!(c.kind, ClKind::LineBreak | ClKind::PageBreak | ClKind::ColumnBreak));
-        let wrapped = l.c1 > l.c0 && l.end == LineEnd::Wrap && self.lines.get(li + 1).is_some();
-        if !last_break && !wrapped || l.c1 == l.c0 {
+        let trailing_space = l.c1 > l.c0
+            && l.end == LineEnd::Wrap
+            && self.lines.get(li + 1).is_some()
+            && self.clusters.get(l.c1 - 1).is_some_and(|c| c.kind == ClKind::Space);
+        if !last_break && !trailing_space || l.c1 == l.c0 {
             v.push(l.stop);
         }
         v
@@ -2881,10 +2888,29 @@ impl ParaLayout {
 
     /// Byte offset closest to x on line `li`.
     pub fn off_at_x(&self, li: usize, x: f32) -> usize {
+        self.off_at_x_inner(li, x, false)
+    }
+
+    /// Byte offset closest to x that stays strictly on line `li` (so `line_of` maps it back to
+    /// `li` rather than the next wrapped line). Used by vertical (Up/Down) caret navigation so
+    /// moving up to the far right of a wrapped line without a trailing space never bounces back
+    /// to the start of the line below.
+    pub fn off_at_x_on_line(&self, li: usize, x: f32) -> usize {
+        self.off_at_x_inner(li, x, true)
+    }
+
+    fn off_at_x_inner(&self, li: usize, x: f32, stay_on_line: bool) -> usize {
         let Some(l) = self.lines.get(li) else { return self.text_len };
+        let wrapped = l.c1 > l.c0 && l.end == LineEnd::Wrap && self.lines.get(li + 1).is_some();
+        let skip_end = l.c1 > l.c0
+            && (self.clusters.get(l.c1 - 1).is_some_and(|c| matches!(c.kind, ClKind::LineBreak | ClKind::PageBreak | ClKind::ColumnBreak))
+                || (wrapped && (stay_on_line || self.clusters.get(l.c1 - 1).is_some_and(|c| c.kind == ClKind::Space))));
         if !l.vis.is_empty() {
             let mut best = (l.start, f32::MAX);
             for off in self.line_offsets(li) {
+                if skip_end && off == l.stop && l.c1 > l.c0 {
+                    continue;
+                }
                 let d = self.x_of(li, off).map_or(f32::MAX, |cx| (cx - x).abs());
                 if d < best.1 {
                     best = (off, d);
@@ -2898,14 +2924,8 @@ impl ParaLayout {
             let Some(cx) = l.xs.get(k - l.c0) else { break };
             let off = if k < l.c1 { self.clusters.get(k).map(|c| c.start).unwrap_or(l.stop) } else { l.stop };
             // Don't place the caret after a line-ending break or wrap-trailing space on a wrapped line.
-            if k == l.c1 && k > l.c0 {
-                let lastc = self.clusters.get(k - 1);
-                if lastc.is_some_and(|c| matches!(c.kind, ClKind::LineBreak | ClKind::PageBreak | ClKind::ColumnBreak)) {
-                    continue;
-                }
-                if l.end == LineEnd::Wrap && self.lines.get(li + 1).is_some() {
-                    continue;
-                }
+            if k == l.c1 && skip_end {
+                continue;
             }
             let d = (cx - x).abs();
             if d < bestd {

@@ -48,6 +48,10 @@ pub struct TabsForm {
     /// The row whose position was last edited in place: it wins a merge in [`TabsForm::normalize`].
     #[serde(skip)]
     last_edit: Option<usize>,
+    /// Where the right margin is (points from the column's left edge): a right-margin stop turned
+    /// into another kind starts there.
+    #[serde(skip)]
+    margin_at: f32,
 }
 
 impl TabsForm {
@@ -59,6 +63,7 @@ impl TabsForm {
         let stops: Vec<TabStop> = rp.tabs.iter().copied().filter(|t| t.align != TabAlign::Clear && t.pos.is_finite()).take(64).collect();
         let first = stops.first().copied();
         let default_tab = s.doc.settings.default_tab / k;
+        let margin_at = wordcraft_engine::cmd::page::sect(s).text_width();
         Some(TabsForm {
             basis: stops.clone(),
             stops,
@@ -68,6 +73,7 @@ impl TabsForm {
             clear_all: false,
             selected: first.map(|_| 0),
             last_edit: None,
+            margin_at: if margin_at.is_finite() { margin_at.clamp(0.0, 1584.0) } else { 468.0 },
         })
     }
 
@@ -76,7 +82,7 @@ impl TabsForm {
     pub fn new_stop(&mut self) {
         let step = if self.default_tab.is_finite() && self.default_tab > 0.0 { self.default_tab * unit().pt_per_unit() } else { 36.0 };
         let taken = |p: f32| self.stops.iter().any(|t| (t.pos - p).abs() < SAME_POS) || self.cleared.iter().any(|c| (c - p).abs() < SAME_POS);
-        let last = self.stops.iter().map(|t| t.pos).fold(0.0f32, f32::max);
+        let last = self.stops.iter().filter(|t| !t.is_margin()).map(|t| t.pos).fold(0.0f32, f32::max);
         let mut p = (last / step).floor() * step + step;
         while taken(p) && p <= 1584.0 {
             p += step;
@@ -106,9 +112,27 @@ impl TabsForm {
     }
 
     /// The list edits a stop's alignment in place; the fields follow when it is the selected row.
+    /// A stop turned into a right-margin stop moves to the margin (replacing any other there); a
+    /// right-margin stop turned into another kind starts at the margin's current position.
     pub fn set_align(&mut self, i: usize, align: TabAlign) {
-        if let Some(t) = self.stops.get_mut(i) {
-            t.align = align;
+        let Some(t) = self.stops.get(i).copied() else { return };
+        if t.align == align {
+            return;
+        }
+        if align == TabAlign::RightMargin {
+            if let Some(s) = self.stops.get_mut(i) {
+                *s = TabStop::margin(s.leader);
+            }
+            self.last_edit = Some(i);
+        } else if t.is_margin() {
+            let pos = self.margin_at;
+            if let Some(s) = self.stops.get_mut(i) {
+                *s = TabStop { pos, align, leader: s.leader };
+            }
+            self.cleared.retain(|c| (c - pos).abs() >= SAME_POS);
+            self.last_edit = Some(i);
+        } else if let Some(s) = self.stops.get_mut(i) {
+            s.align = align;
         }
     }
 
@@ -210,7 +234,7 @@ pub fn tabs(app: &mut WordApp, ui: &mut Ui, f: &mut TabsForm) -> bool {
             egui::Frame::new().stroke(Stroke::new(1.0, Tokens::get(ui.ctx()).input_border)).inner_margin(4.0).show(ui, |ui| {
                 // A fixed width: the scroll area fills it (rows and scrollbar at its edge)
                 // without growing the dialog.
-                ui.set_width(278.0);
+                ui.set_width(296.0);
                 ui.set_min_height(96.0);
                 let mut remove = None;
                 let mut row_active = false;
@@ -223,26 +247,60 @@ pub fn tabs(app: &mut WordApp, ui: &mut Ui, f: &mut TabsForm) -> bool {
                             let row = ui.horizontal(|ui| {
                                 // Position, edited in place: the interface unit by default, any
                                 // unit spelled out, either decimal separator (`.measure`).
-                                let mut pv = t.pos / k;
-                                let r = ui.add_sized(
-                                    vec2(58.0, 18.0),
-                                    crate::numfield::NumField::new(&mut pv).speed(0.05).range(-1584.0 / k..=1584.0 / k).measure(u).max_decimals(2),
-                                );
-                                if r.changed() {
-                                    f.set_pos(i, pv * k);
-                                }
-                                if r.has_focus() || r.dragged() {
-                                    row_active = true;
-                                    if f.selected != Some(i) {
+                                if t.is_margin() {
+                                    // A right-margin stop has no position to type: it follows
+                                    // the margin. Drawn at the position field's size, so the row
+                                    // and the dialog keep their width.
+                                    let tok = Tokens::get(ui.ctx());
+                                    let h = ui.spacing().interact_size.y.max(18.0);
+                                    let (rect, r) = ui.allocate_exact_size(vec2(58.0, h), Sense::click());
+                                    if ui.is_rect_visible(rect) {
+                                        let p = ui.painter();
+                                        p.rect(
+                                            rect,
+                                            4.0,
+                                            tok.accent.gamma_multiply(0.12),
+                                            Stroke::new(1.0, tok.accent.gamma_multiply(0.6)),
+                                            egui::StrokeKind::Inside,
+                                        );
+                                        let font = egui::TextStyle::Body.resolve(ui.style());
+                                        let galley = p.layout_no_wrap(tl!("Right margin").to_string(), font, tok.accent);
+                                        let at = rect.center() - galley.size() / 2.0;
+                                        p.with_clip_rect(rect.shrink(1.0)).galley(at, galley, tok.accent);
+                                    }
+                                    if r.clicked() {
                                         pick = Some(i);
+                                    }
+                                    r.on_hover_text(tl!("Text after this tab ends on the right margin, wherever the margin is."));
+                                } else {
+                                    let mut pv = t.pos / k;
+                                    let r = ui.add_sized(
+                                        vec2(58.0, 18.0),
+                                        crate::numfield::NumField::new(&mut pv)
+                                            .speed(0.05)
+                                            .range(-1584.0 / k..=1584.0 / k)
+                                            .measure(u)
+                                            .max_decimals(2),
+                                    );
+                                    if r.changed() {
+                                        f.set_pos(i, pv * k);
+                                    }
+                                    if r.has_focus() || r.dragged() {
+                                        row_active = true;
+                                        if f.selected != Some(i) {
+                                            pick = Some(i);
+                                        }
                                     }
                                 }
                                 // Alignment, picked in place.
                                 let mut a = t.align;
-                                egui::ComboBox::from_id_salt("tab_align").width(86.0).selected_text(tl!(crate::ruler_tabs::kind_label(a))).show_ui(
+                                egui::ComboBox::from_id_salt("tab_align").width(100.0).selected_text(tl!(crate::ruler_tabs::kind_label(a))).show_ui(
                                     ui,
                                     |ui| {
                                         for v in crate::ruler_tabs::KINDS {
+                                            if v == TabAlign::RightMargin {
+                                                ui.separator();
+                                            }
                                             ui.steady_value(&mut a, v, tl!(crate::ruler_tabs::kind_label(v)));
                                         }
                                     },
@@ -310,7 +368,17 @@ pub fn tabs(app: &mut WordApp, ui: &mut Ui, f: &mut TabsForm) -> bool {
                 {
                     // `1,5 cm; 3 cm` where the comma is the decimal separator.
                     let sep = if crate::options::decimal() == ',' { "; " } else { ", " };
-                    f.cleared.iter().map(|p| u.format_with(*p, crate::options::decimal())).collect::<Vec<_>>().join(sep)
+                    f.cleared
+                        .iter()
+                        .map(|p| {
+                            if (p - wordcraft_doc::props::MARGIN_TAB_POS).abs() < SAME_POS {
+                                tl!("Right margin").to_string()
+                            } else {
+                                u.format_with(*p, crate::options::decimal())
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join(sep)
                 }
             };
             ui.label(egui::RichText::new(list).weak());
@@ -863,6 +931,32 @@ mod tests {
         assert!(f.params().is_none());
         f.clear_all();
         assert_eq!(f.params(), Some(json!({"clearAll": true})));
+    }
+
+    /// Picking "Right at margin" moves the row to the margin (one per paragraph, after the
+    /// positioned stops); picking another kind again starts it at the margin's position.
+    #[test]
+    fn tabs_right_at_margin_row() {
+        use wordcraft_doc::props::MARGIN_TAB_POS;
+        let mut app = app_with("a\tb");
+        let _ = app.run("para.tabs", json!({"set": [{"pos": 72.0, "align": "right", "leader": "dot"}, {"pos": 36.0}]}));
+        let mut f = TabsForm::read(&app).unwrap_or_else(|| panic!("form"));
+        f.set_align(1, TabAlign::RightMargin);
+        f.normalize();
+        assert_eq!(f.stops.last().copied(), Some(TabStop::margin(TabLeader::Dot)), "keeps its leader and sorts last");
+        // New still counts from the positioned stops, not the placeholder.
+        f.new_stop();
+        assert_eq!(f.stops.iter().filter(|t| !t.is_margin()).map(|t| t.pos).collect::<Vec<_>>(), vec![36.0, 72.0]);
+        let _ = app.run("para.tabs", f.params().unwrap_or_default());
+        let tabs = app.session.doc.para_at(&app.session.sel.focus).and_then(|p| p.props.tabs.clone()).unwrap_or_default();
+        assert_eq!(tabs.last().map(|t| (t.pos, t.align)), Some((MARGIN_TAB_POS, TabAlign::RightMargin)));
+        assert!(!tabs.iter().any(|t| t.align == TabAlign::Right), "the old right stop was replaced");
+        // Back to a plain right stop: it starts on the margin's current position (6.5 in).
+        let mut f = TabsForm::read(&app).unwrap_or_else(|| panic!("form"));
+        let i = f.stops.iter().position(|t| t.is_margin()).unwrap_or_else(|| panic!("margin row"));
+        f.set_align(i, TabAlign::Right);
+        f.normalize();
+        assert!(f.stops.iter().any(|t| t.align == TabAlign::Right && (t.pos - 468.0).abs() < 0.01), "{:?}", f.stops);
     }
 
     /// The list is an inline-edit table: changing a row's position or alignment stages the

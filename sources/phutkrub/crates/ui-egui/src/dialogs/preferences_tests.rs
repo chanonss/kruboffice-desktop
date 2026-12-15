@@ -123,6 +123,13 @@ fn options_cancel_puts_the_appearance_and_scale_back() {
     let scale_in_dialog = h.state().ui.ui_scale;
     assert!((scale_in_dialog - 1.25).abs() < 1e-3, "the size applies as it is chosen: {scale_in_dialog}");
 
+    // SIZEGUARD.1: the new size is on trial first; Esc answers that box (back to the old size)
+    // and only the next Esc reaches the dialog.
+    assert!(h.state().size_trial.is_some(), "the new size waits for Keep");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    assert!(h.state().size_trial.is_none() && (h.state().ui.ui_scale - scale_before).abs() < 1e-3, "Esc goes back to the old size");
+    assert!(h.state().dialog.is_some(), "the dialog is still open");
     h.key_press(egui::Key::Escape);
     h.run_steps(2);
     assert_eq!(dark(h.state()), dark_before, "Esc restores the appearance");

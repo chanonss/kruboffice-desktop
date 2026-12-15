@@ -199,8 +199,8 @@ fn right_dock(app: &mut WordApp, ui: &mut Ui) {
     for id in open.iter().copied().filter(|id| !prev_open.contains(id)) {
         if TOOLS.contains(&id) {
             active = id;
-            // Insert › Stamp shows the panel if it was hidden.
-            if id == "stamps" {
+            // Insert › Stamp and Show Comments show the panel if it was hidden.
+            if matches!(id, "stamps" | "comments") {
                 set_right_collapsed(&ctx, false);
             }
         } else if id == "styles" {
@@ -212,6 +212,11 @@ fn right_dock(app: &mut WordApp, ui: &mut Ui) {
     // Save as Stamp… (STAMP.4) brings the Stamp pane to the front, the panel shown.
     if app.stamp_save_focus && open.contains(&"stamps") {
         active = "stamps";
+        set_right_collapsed(&ctx, false);
+    }
+    // New Comment (when balloons aren't shown) brings the Comments pane to the front, the panel shown.
+    if app.comment_focus.is_some() && open.contains(&"comments") {
+        active = "comments";
         set_right_collapsed(&ctx, false);
     }
     if !open.contains(&active) || (OBJECT_PANES.contains(&active) && active != auto && !matches!(auto, "page")) {
@@ -475,6 +480,7 @@ fn nav(app: &mut WordApp, ui: &mut Ui) {
             let _ = app.session.run("edit.find", &json!({"text": q}));
         } else {
             app.session.find.results.clear();
+            app.session.find.results_for = None;
         }
     }
     ui.add_space(4.0);
@@ -497,7 +503,8 @@ fn nav(app: &mut WordApp, ui: &mut Ui) {
         "pages" => page_thumbnails(app, ui),
         "objects" => navigation_objects(app, ui),
         "results" => {
-            let results = app.session.find.results.clone();
+            // Searched again after an edit, so deleted text never lingers here.
+            let results = app.session.find_results().to_vec();
             ui.label(egui::RichText::new(format!("{} results", results.len())).small().weak());
             for (a, b) in results.iter().take(500) {
                 let Some(p) = app.session.doc.para_at(a) else { continue };
@@ -560,8 +567,46 @@ fn nav(app: &mut WordApp, ui: &mut Ui) {
             if items.is_empty() {
                 ui.label(egui::RichText::new(tl!("Create an interactive outline of your document.\n\nIt's a great way to keep track of where you are or quickly move your content around.\n\nTo get started, go to the Home tab and apply Heading styles to the headings in your document.")).weak());
             }
+            // Headings fold like Word's: a triangle before each heading with subheadings hides
+            // or shows them. Remembered per open document for this run, by heading key.
+            let fold_id = egui::Id::new(("nav_collapsed", app.session.document_id()));
+            let mut collapsed: std::collections::HashSet<String> = ui.data(|d| d.get_temp(fold_id)).unwrap_or_default();
+            let keys = heading_keys(&items);
+            let levels: Vec<u8> = items.iter().map(|(_, lv, _)| *lv).collect();
+            let visible = visible_headings(&levels, &keys, &collapsed);
+            // The caret's heading folded away: mark its nearest visible parent, as Word does.
+            let current = current.map(|c| (0..=c).rev().find(|&j| visible.get(j) == Some(&true)).unwrap_or(c));
+            let mut changed = false;
             for (i, (path, lv, txt)) in items.into_iter().enumerate() {
-                if nav_heading(ui, lv, &txt, current == Some(i)).clicked() {
+                if visible.get(i) != Some(&true) {
+                    continue;
+                }
+                let has_children = levels.get(i + 1).is_some_and(|&next| next > lv);
+                let key = keys.get(i).cloned().unwrap_or_default();
+                let fold = has_children.then(|| collapsed.contains(&key));
+                let (resp, toggled) = nav_heading(ui, lv, &txt, current == Some(i), fold);
+                if toggled {
+                    if !collapsed.remove(&key) {
+                        collapsed.insert(key.clone());
+                    }
+                    changed = true;
+                }
+                resp.context_menu(|ui| {
+                    if ui.button(tl!("Expand All")).clicked() {
+                        collapsed.clear();
+                        changed = true;
+                        ui.close();
+                    }
+                    if ui.button(tl!("Collapse All")).clicked() {
+                        collapsed = (0..levels.len())
+                            .filter(|&j| levels.get(j + 1).zip(levels.get(j)).is_some_and(|(n, l)| n > l))
+                            .filter_map(|j| keys.get(j).cloned())
+                            .collect();
+                        changed = true;
+                        ui.close();
+                    }
+                });
+                if resp.clicked() {
                     let _ = app.run("caret.set", json!({"pos": Pos { story: StoryRef::Body, path, off: 0 }}));
                     // Align the chosen heading's page immediately against this pane, rather
                     // than the indeterminate minimum movement from scroll_to_rect.
@@ -570,8 +615,44 @@ fn nav(app: &mut WordApp, ui: &mut Ui) {
                     app.canvas.want_focus = true;
                 }
             }
+            if changed {
+                ui.data_mut(|d| d.insert_temp(fold_id, collapsed));
+            }
         }
     });
+}
+
+/// A key for each heading that survives edits elsewhere: its level, text and which repeat of
+/// that text it is, so folding stays put while the document changes around it.
+fn heading_keys(items: &[(wordcraft_doc::Path, u8, String)]) -> Vec<String> {
+    let mut seen: std::collections::HashMap<(u8, &str), usize> = std::collections::HashMap::new();
+    items
+        .iter()
+        .map(|(_, lv, txt)| {
+            let n = seen.entry((*lv, txt.as_str())).or_insert(0);
+            *n += 1;
+            format!("{lv}\u{1}{txt}\u{1}{n}")
+        })
+        .collect()
+}
+
+/// Which headings show: a heading hides while any heading above it at a lower level (its
+/// parent, grandparent…) is folded.
+fn visible_headings(levels: &[u8], keys: &[String], collapsed: &std::collections::HashSet<String>) -> Vec<bool> {
+    let mut out = Vec::with_capacity(levels.len());
+    // The level of the folded heading currently hiding what follows, if any.
+    let mut hidden_under: Option<u8> = None;
+    for (i, &lv) in levels.iter().enumerate() {
+        if hidden_under.is_some_and(|h| lv <= h) {
+            hidden_under = None;
+        }
+        let show = hidden_under.is_none();
+        out.push(show);
+        if show && keys.get(i).is_some_and(|k| collapsed.contains(k)) {
+            hidden_under = Some(lv);
+        }
+    }
+    out
 }
 
 /// Navigate to body tables, pictures, drawings and bookmarks using their document positions.
@@ -798,19 +879,45 @@ fn thumbnail(
 
 /// Constrain each heading to the available pane width so long document text cannot
 /// enlarge the panel. The full heading stays accessible on hover.
-fn nav_heading(ui: &mut Ui, level: u8, text: &str, selected: bool) -> egui::Response {
+/// `fold` is `Some(collapsed)` for a heading with subheadings: a triangle before it folds them
+/// (Word's navigation pane). Returns the heading's response and whether the triangle was clicked.
+fn nav_heading(ui: &mut Ui, level: u8, text: &str, selected: bool, fold: Option<bool>) -> (egui::Response, bool) {
     ui.horizontal(|ui| {
         ui.add_space(level as f32 * 14.0);
+        // The triangle sits snug against its heading.
+        ui.spacing_mut().item_spacing.x = 2.0;
+        // The triangle's column is always reserved, so headings of one level line up.
+        let h = ui.spacing().interact_size.y;
+        let (rect, tri) = ui.allocate_exact_size(vec2(12.0, h), if fold.is_some() { egui::Sense::click() } else { egui::Sense::hover() });
+        let mut toggled = false;
+        if let Some(folded) = fold {
+            let label = if folded { tl!("Expand") } else { tl!("Collapse") };
+            tri.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+            let t = Tokens::get(ui.ctx());
+            let color = if tri.hovered() { t.text } else { t.text_dim };
+            let c = rect.center();
+            let pts = if folded {
+                // ▸ folded: points right.
+                vec![c + vec2(-2.5, -4.5), c + vec2(3.5, 0.0), c + vec2(-2.5, 4.5)]
+            } else {
+                // ▾ open: points down.
+                vec![c + vec2(-4.5, -2.5), c + vec2(4.5, -2.5), c + vec2(0.0, 3.5)]
+            };
+            ui.painter().add(egui::Shape::convex_polygon(pts, color, Stroke::NONE));
+            toggled = tri.on_hover_text(label).clicked();
+        }
         let label = egui::RichText::new(text).font(if level == 0 { semibold(12.5) } else { regular(12.5) });
-        ui.steady_scope(selected, |ui| {
-            ui.add_sized(
-                vec2(ui.available_width(), ui.spacing().interact_size.y),
-                // The trailing grow atom takes the spare width, so the text starts flush left
-                // under its parent instead of centred, as in Word (#1199).
-                egui::Button::selectable(selected, (label, egui::Atom::grow())).truncate(),
-            )
-        })
-        .on_hover_text(text)
+        let resp = ui
+            .steady_scope(selected, |ui| {
+                ui.add_sized(
+                    vec2(ui.available_width(), ui.spacing().interact_size.y),
+                    // The trailing grow atom takes the spare width, so the text starts flush left
+                    // under its parent instead of centred, as in Word (#1199).
+                    egui::Button::selectable(selected, (label, egui::Atom::grow())).truncate(),
+                )
+            })
+            .on_hover_text(text);
+        (resp, toggled)
     })
     .inner
 }
@@ -1019,7 +1126,11 @@ fn comments(app: &mut WordApp, ui: &mut Ui) {
                     }
                 });
                 // Editable comment text (one undo step per edit, like the balloons).
-                comment_editor(app, ui, id as u32, None, false);
+                let focus = app.comment_focus == Some(id as u32);
+                if focus {
+                    app.comment_focus = None;
+                }
+                comment_editor(app, ui, id as u32, None, focus);
                 let open_key = egui::Id::new(("comment_reply_open", id));
                 let mut replying = ui.data(|d| d.get_temp::<bool>(open_key)).unwrap_or(false);
                 ui.horizontal(|ui| {
@@ -1499,7 +1610,7 @@ mod navigation_tests {
                 let result = egui::Panel::left("navigation_test")
                     .default_size(width)
                     .resizable(true)
-                    .show(ui, |ui| egui::ScrollArea::vertical().show(ui, |ui| nav_heading(ui, level, &text, true)).inner);
+                    .show(ui, |ui| egui::ScrollArea::vertical().show(ui, |ui| nav_heading(ui, level, &text, true, None).0).inner);
                 panel_rect = result.response.rect;
                 heading_rect = result.inner.rect;
             });
@@ -1543,6 +1654,60 @@ mod navigation_tests {
         assert!(h.query_by_label("1. Intro").is_some(), "the heading is listed with its number");
     }
 
+    /// Headings fold like Word's navigation pane: a heading's triangle hides its subheadings,
+    /// and only headings with subheadings get one.
+    #[test]
+    fn headings_collapse_and_expand() {
+        let levels = [0u8, 1, 2, 1, 0, 1];
+        let items: Vec<(wordcraft_doc::Path, u8, String)> =
+            levels.iter().enumerate().map(|(i, &lv)| (wordcraft_doc::Path::default(), lv, format!("H{i}"))).collect();
+        let keys = heading_keys(&items);
+        let mut folded = std::collections::HashSet::new();
+        assert_eq!(visible_headings(&levels, &keys, &folded), vec![true; 6]);
+        folded.insert(keys[1].clone());
+        assert_eq!(visible_headings(&levels, &keys, &folded), vec![true, true, false, true, true, true], "only H1's child hides");
+        folded.insert(keys[0].clone());
+        assert_eq!(visible_headings(&levels, &keys, &folded), vec![true, false, false, false, true, true], "the whole chapter folds");
+        // The same text twice keeps separate keys.
+        let twice = vec![(wordcraft_doc::Path::default(), 0, "A".to_string()), (wordcraft_doc::Path::default(), 0, "A".to_string())];
+        let k = heading_keys(&twice);
+        assert_ne!(k[0], k[1]);
+    }
+
+    /// Clicking a chapter's triangle in the app hides its subheadings and shows them again.
+    #[test]
+    fn navigation_triangle_folds_subheadings() {
+        use egui_kittest::kittest::Queryable;
+        let mut a = crate::WordApp::new(
+            wordcraft_engine::Session::new(wordcraft_doc::Document::from_text("Chapter\nSection\nBody")),
+            crate::Services::default(),
+        );
+        a.run("select.text", json!({"text": "Chapter"})).unwrap();
+        a.run("styles.apply", json!({"style": "Heading 1"})).unwrap();
+        a.run("select.text", json!({"text": "Section"})).unwrap();
+        a.run("styles.apply", json!({"style": "Heading 2"})).unwrap();
+        a.run("view.navigationPane", json!({"value": true})).unwrap();
+        let mut h = egui_kittest::Harness::builder().with_size(vec2(1200.0, 800.0)).build_ui_state(
+            |ui, app: &mut crate::WordApp| {
+                let ctx = ui.ctx().clone();
+                app.logic(&ctx);
+                app.ui(ui);
+            },
+            a,
+        );
+        h.run_steps(4);
+        h.get_by_label("Headings").click();
+        h.run_steps(4);
+        assert!(h.query_by_label("Section").is_some(), "subheading listed");
+        h.get_by_label("Collapse").click();
+        h.run_steps(4);
+        assert!(h.query_by_label("Section").is_none(), "subheading folded away");
+        assert!(h.query_by_label("Chapter").is_some(), "chapter stays");
+        h.get_by_label("Expand").click();
+        h.run_steps(4);
+        assert!(h.query_by_label("Section").is_some(), "subheading back");
+    }
+
     /// Word lists headings flush left, each level indented under its parent (#1199).
     #[test]
     fn headings_align_left_and_indent_by_level() {
@@ -1552,7 +1717,7 @@ mod navigation_tests {
             let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(900.0, 600.0));
             let mut panel_left = 0.0;
             let output = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| {
-                let result = egui::Panel::left("navigation_test").default_size(260.0).show(ui, |ui| nav_heading(ui, level, "Kilns", false));
+                let result = egui::Panel::left("navigation_test").default_size(260.0).show(ui, |ui| nav_heading(ui, level, "Kilns", false, None));
                 panel_left = result.response.rect.min.x;
             });
             let x = output

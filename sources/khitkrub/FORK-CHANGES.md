@@ -6,6 +6,12 @@ Thai-speaking audience and called **คิดครับ · KhitKrub**. It foll
 the original, newest first. The original's own progress notes are in `ROADMAP.md` and `docs/`; they are not
 edited here. Each entry matches commits on the `my-changes` branch.
 
+## 2026-12-08
+
+### Thai CSV files from Thai programs (user report, owner "Go", 2026-12-08)
+- A CSV/TSV/TXT that isn't UTF-8 opens as Thai Windows-874 (TIS-620) when its bytes read as Thai, as files saved by Thai accounting programs (Express) do; before, Thai showed as Latin letters (`¹éÓÂÒ`). Other legacy files keep the original's Windows-1252/1256 guess (`crates/xlsx/src/text_encoding.rs`).
+- The info bar then says how the file was read, with Change Encoding… to open it again as Thai, UTF-8 or Western. `file.open`, `data.getData` and `data.fromTextCsv` take `encoding`.
+
 ## 2026-12-03
 
 ### Dropdown, a list without formulas (owner, 2026-12-03)

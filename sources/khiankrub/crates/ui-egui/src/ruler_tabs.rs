@@ -5,7 +5,7 @@
 use egui::{Painter, Rect, Sense, Shape, Stroke, Ui, pos2, vec2};
 use serde_json::{Value, json};
 use wordcraft_doc::Pos;
-use wordcraft_doc::props::{TAB_POS_EPS, TabAlign, TabLeader, TabStop};
+use wordcraft_doc::props::{MARGIN_TAB_POS, TAB_POS_EPS, TabAlign, TabLeader, TabStop};
 
 use crate::WordApp;
 use crate::theme::Tokens;
@@ -13,8 +13,9 @@ use crate::theme::Tokens;
 /// How far (screen points) past the ruler's edge the pointer takes a dragged stop off it.
 const DROP_OFF: f32 = 18.0;
 
-/// The kinds of stop the corner selector cycles through (and the Tabs dialog lists), in Word's order.
-pub(crate) const KINDS: [TabAlign; 5] = [TabAlign::Left, TabAlign::Center, TabAlign::Right, TabAlign::Decimal, TabAlign::Bar];
+/// The kinds of stop the corner selector cycles through (and the Tabs dialog lists), in Word's
+/// order, then KhianKrub's right-margin stop.
+pub(crate) const KINDS: [TabAlign; 6] = [TabAlign::Left, TabAlign::Center, TabAlign::Right, TabAlign::Decimal, TabAlign::Bar, TabAlign::RightMargin];
 
 /// A tab stop being placed or dragged on the ruler.
 #[derive(Clone, Debug, PartialEq)]
@@ -50,6 +51,7 @@ pub(crate) fn kind_label(k: TabAlign) -> &'static str {
         TabAlign::Decimal => "Decimal",
         TabAlign::Bar => "Bar",
         TabAlign::Clear => "Clear",
+        TabAlign::RightMargin => "Right at margin",
     }
 }
 
@@ -72,7 +74,7 @@ pub(crate) fn release_params(d: &TabDrag) -> Option<Value> {
         (None, true) => None,
         (None, false) => Some(json!({ "set": stop })),
         (Some(from), true) => Some(json!({ "clear": [from] })),
-        (Some(from), false) if (from - d.at).abs() < TAB_POS_EPS => None,
+        (Some(from), false) if (from - d.at).abs() < TAB_POS_EPS || d.align == TabAlign::RightMargin => None,
         (Some(from), false) => Some(json!({ "clear": [from], "set": stop })),
     }
 }
@@ -107,7 +109,23 @@ pub(crate) fn draw_tab_glyph(p: &Painter, x: f32, base: f32, kind: TabAlign, rtl
         TabAlign::Bar => {
             stem(base - 7.0);
         }
+        TabAlign::RightMargin => {
+            // A right stop with a bar at its stem: it stands on the margin.
+            stem(base - 5.0);
+            along(-foot, 0.0);
+            let bar = x + foot * 0.6;
+            p.line_segment([pos2(bar, base - 7.0), pos2(bar, base)], stroke);
+        }
         TabAlign::Clear => {}
+    }
+}
+
+/// A stop's kind and where it is, for tooltips: a right-margin stop just names itself.
+fn stop_text(align: TabAlign, pos: f32, units: wordcraft_geom::Unit, decimal: char) -> String {
+    if align == TabAlign::RightMargin {
+        tl!(kind_label(align)).to_string()
+    } else {
+        format!("{} {}", tl!(kind_label(align)), units.format_with(pos, decimal))
     }
 }
 
@@ -131,7 +149,7 @@ pub(crate) fn selector(app: &mut WordApp, ui: &Ui, corner: Rect) {
     // Centre the glyph on its box: Left's foot runs right of its stem, Right's left.
     let nudge = match kind {
         TabAlign::Left => -2.0,
-        TabAlign::Right => 2.0,
+        TabAlign::Right | TabAlign::RightMargin => 2.0,
         _ => 0.0,
     };
     draw_tab_glyph(&p, b.center().x + nudge, b.max.y - 4.0, kind, false, Stroke::new(1.5, t.text));
@@ -173,7 +191,10 @@ pub(crate) fn stops(app: &mut WordApp, ui: &Ui, hp: &Painter, g: &Ruler<'_>, tab
     // and indent markers, and only the primary button places stops.
     let add = ui.interact(g.text.shrink2(vec2(4.0, 0.0)), ui.id().with("ruler_tab_add"), Sense::click_and_drag());
     let kind = app.canvas.tab_kind;
-    let placing = |x: f32| TabDrag { from: None, para: para.clone(), align: kind, leader: TabLeader::None, at: snap(x), off: false };
+    // A right-margin stop goes on the margin wherever the ruler is clicked, and stays there.
+    let at_of = |align: TabAlign, x: f32| if align == TabAlign::RightMargin { MARGIN_TAB_POS } else { snap(x) };
+    let x_at = |align: TabAlign, pos: f32| (g.x_of)(if align == TabAlign::RightMargin { g.width } else { pos });
+    let placing = |x: f32| TabDrag { from: None, para: para.clone(), align: kind, leader: TabLeader::None, at: at_of(kind, x), off: false };
     if add.clicked()
         && let Some(pp) = add.interact_pointer_pos()
         && let Some(params) = release_params(&placing(pp.x))
@@ -188,7 +209,7 @@ pub(crate) fn stops(app: &mut WordApp, ui: &Ui, hp: &Painter, g: &Ruler<'_>, tab
     let dragging = app.canvas.tab_drag.as_ref().and_then(|d| d.from);
     let mut open_dialog = false;
     for (i, tab) in tabs.iter().enumerate() {
-        let x = (g.x_of)(tab.pos);
+        let x = x_at(tab.align, tab.pos);
         let r =
             ui.interact(Rect::from_center_size(pos2(x, g.bar.max.y - 4.0), vec2(9.0, 10.0)), ui.id().with(("ruler_tab", i)), Sense::click_and_drag());
         let starts = r.drag_started_by(egui::PointerButton::Primary);
@@ -202,7 +223,7 @@ pub(crate) fn stops(app: &mut WordApp, ui: &Ui, hp: &Painter, g: &Ruler<'_>, tab
         }
         open_dialog |= r.double_clicked();
         if !starts && app.canvas.tab_drag.is_none() {
-            r.on_hover_text(format!("{} {}", tl!(kind_label(tab.align)), units.format_with(tab.pos, decimal)));
+            r.on_hover_text(stop_text(tab.align, tab.pos, units, decimal));
         }
     }
 
@@ -214,14 +235,14 @@ pub(crate) fn stops(app: &mut WordApp, ui: &Ui, hp: &Painter, g: &Ruler<'_>, tab
             app.canvas.tab_drag = None;
         } else if down {
             if let Some(pp) = ui.input(|i| i.pointer.interact_pos()) {
-                d.at = snap(pp.x);
+                d.at = at_of(d.align, pp.x);
                 d.off = dropped_off(pp.y, g.bar);
             }
             app.canvas.tab_drag = Some(d.clone());
             let label = if d.off {
                 tl!("Clear").to_string()
             } else {
-                let x = (g.x_of)(d.at);
+                let x = x_at(d.align, d.at);
                 draw_tab_glyph(hp, x, base, d.align, g.rtl, stroke);
                 // A guide down the page shows where text will line up.
                 if let Some(area) = app.canvas.canvas_rect {
@@ -229,7 +250,7 @@ pub(crate) fn stops(app: &mut WordApp, ui: &Ui, hp: &Painter, g: &Ruler<'_>, tab
                         ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, ui.id().with("ruler_tab_guide"))).with_clip_rect(area);
                     guide.extend(Shape::dashed_line(&[pos2(x, area.min.y), pos2(x, area.max.y)], Stroke::new(1.0, t.text_dim), 3.0, 3.0));
                 }
-                format!("{} {}", tl!(kind_label(d.align)), units.format_with(d.at, decimal))
+                stop_text(d.align, d.at, units, decimal)
             };
             egui::Tooltip::always_open(ui.ctx().clone(), ui.layer_id(), ui.id().with("ruler_tab_tip"), egui::PopupAnchor::Pointer).show(|ui| {
                 ui.label(label);
@@ -256,13 +277,13 @@ mod tests {
     fn the_selector_cycles_through_the_kinds_both_ways() {
         let mut k = TabAlign::Left;
         let mut seen = Vec::new();
-        for _ in 0..5 {
+        for _ in 0..KINDS.len() {
             seen.push(k);
             k = next_kind(k, false);
         }
         assert_eq!(seen, KINDS);
         assert_eq!(k, TabAlign::Left, "it wraps around");
-        assert_eq!(next_kind(TabAlign::Left, true), TabAlign::Bar);
+        assert_eq!(next_kind(TabAlign::Left, true), TabAlign::RightMargin);
         assert_eq!(next_kind(TabAlign::Clear, false), TabAlign::Center, "a stray kind restarts the cycle");
     }
 

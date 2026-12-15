@@ -443,6 +443,10 @@ fn write_sheet_printing<'a>(s: &mut String, sheet: &'a Sheet, rels: &mut Rels, o
     {
         let _ = write!(s, " paperSize=\"{id}\"");
     }
+    // A custom size has no paper id: its sides go in `paperHeight`/`paperWidth` (schema order).
+    if let Some((w, h)) = gridcraft_model::custom_paper_mm(&p.paper) {
+        let _ = write!(s, " paperHeight=\"{h}mm\" paperWidth=\"{w}mm\"");
+    }
     if p.scale != 100 && (10..=400).contains(&p.scale) {
         let _ = write!(s, " scale=\"{}\"", p.scale);
     }

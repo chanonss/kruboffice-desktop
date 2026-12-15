@@ -831,3 +831,25 @@ fn a_chosen_save_folder_is_offered_for_new_workbooks() {
     assert_eq!(asked[1], book.to_string_lossy(), "a saved workbook: its own folder");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// RECENT.1: a recent workbook comes off File › Home's list with its ✕ (shown while the row is
+/// pointed at; the right-click menu has the same items), and Clear all empties it, as in KhianKrub and PhutKrub.
+/// The files themselves are never touched.
+#[test]
+fn recent_workbooks_come_off_the_list_one_or_all() {
+    let mut h = harness(Services::default());
+    h.state_mut().ui.language = Language::En;
+    h.state_mut().ui.recent = vec!["/khitkrub-tests/a.xlsx".into(), "/khitkrub-tests/b.xlsx".into(), "/khitkrub-tests/c.xlsx".into()];
+    h.run_steps(2);
+    h.get_by_label("File").click();
+    h.run_steps(3);
+    assert!(h.query_by_label("Remove from list").is_none(), "the ✕ shows only while a row is pointed at");
+    h.get_by_label("b.xlsx").hover();
+    h.run_steps(2);
+    h.get_by_label("Remove from list").click();
+    h.run_steps(2);
+    assert_eq!(h.state().ui.recent, ["/khitkrub-tests/a.xlsx", "/khitkrub-tests/c.xlsx"]);
+    h.get_by_label("Clear all").click();
+    h.run_steps(2);
+    assert!(h.state().ui.recent.is_empty());
+}

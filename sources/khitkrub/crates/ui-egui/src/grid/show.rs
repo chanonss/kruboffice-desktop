@@ -820,26 +820,55 @@ fn paint_print_marks(app: &mut SheetApp, p: &Painter, geo: &Geo, sh: &Sheet) {
 }
 
 /// Fills [`GridState::pages`] for the active sheet when it is out of date: the printed pages as
-/// printing lays them out.
+/// printing lays them out, each shown whole (owner, 2026-12-08: an empty sheet showed one tiny
+/// "Page 1" cell in a grey sheet; a page is the paper's worth of cells, not just the used ones).
 fn update_pages(app: &mut SheetApp, sh: &Sheet) {
     let Some(d) = app.session.active() else { return };
     let key = (d.uid, d.revision, d.wb.active_sheet());
     if app.grid.pages.as_ref().is_none_or(|(k, _)| *k != key) {
-        let pages: Vec<(RangeRef, u32)> = app
-            .session
-            .run("file.printPreview", json!({}))
-            .ok()
-            .and_then(|v| {
-                v["pageList"].as_array().map(|a| {
-                    a.iter()
-                        .filter(|pg| pg["sheet"].as_str() == Some(sh.name.as_str()))
-                        .filter_map(|pg| Some((RangeRef::parse(pg["range"].as_str()?)?, pg["page"].as_u64()? as u32)))
-                        .collect()
-                })
-            })
-            .unwrap_or_default();
+        let printed = preview_pages(app, sh, json!({}));
+        // A print area or Fit To prints exactly what it says (and Fit To's scale depends on it), so
+        // those pages stay as they are. Otherwise the same pages, laid out from the same first cell
+        // over a range well past the data, so each reaches the paper's edge.
+        let whole = if sh.print.print_area.is_some() || sh.print.fit_to.is_some() || printed.is_empty() {
+            Vec::new()
+        } else {
+            let area = printed.iter().skip(1).fold(printed[0].0, |a, (r, _)| a.union(r));
+            let end = gridcraft_engine::core::CellRef::new(
+                area.end.row.saturating_add(PAGE_PAD_ROWS).min(gridcraft_engine::core::MAX_ROWS - 1),
+                area.end.col.saturating_add(PAGE_PAD_COLS).min(gridcraft_engine::core::MAX_COLS - 1),
+            );
+            let wide = RangeRef::new(area.start, end).a1();
+            preview_pages(app, sh, json!({"range": wide}))
+                .into_iter()
+                .filter(|(r, _)| r.intersects(&area))
+                .map(|(r, n)| (r, printed.iter().find(|(p, _)| p.start == r.start).map_or(n, |(_, n)| *n)))
+                .collect()
+        };
+        let pages = if whole.len() == printed.len() { whole } else { printed };
         app.grid.pages = Some((key, pages));
     }
+}
+
+/// Rows and columns laid out past the printed cells so the last page of Page Break Preview is
+/// whole: more than a page holds at the smallest scale anyone prints at.
+const PAGE_PAD_ROWS: u32 = 400;
+const PAGE_PAD_COLS: u32 = 80;
+
+/// The active sheet's pages from `file.printPreview` with `params`: range and page number.
+fn preview_pages(app: &mut SheetApp, sh: &Sheet, params: serde_json::Value) -> Vec<(RangeRef, u32)> {
+    app.session
+        .run("file.printPreview", params)
+        .ok()
+        .and_then(|v| {
+            v["pageList"].as_array().map(|a| {
+                a.iter()
+                    .filter(|pg| pg["sheet"].as_str() == Some(sh.name.as_str()))
+                    .filter_map(|pg| Some((RangeRef::parse(pg["range"].as_str()?)?, pg["page"].as_u64()? as u32)))
+                    .collect()
+            })
+        })
+        .unwrap_or_default()
 }
 
 /// Whether Normal view shows where pages break: after the workbook's page setup was changed,
@@ -977,6 +1006,7 @@ fn paint_pages(app: &mut SheetApp, p: &Painter, geo: &Geo, sh: &Sheet) {
         );
     }
     p.rect_stroke(pr, 0.0, Stroke::new(3.0, blue), StrokeKind::Outside);
+    super::print_area_drag::paint_target(app, p, geo, sh);
 }
 
 #[cfg(test)]
@@ -1247,5 +1277,47 @@ mod trace_arrow_tests {
         assert_eq!(top.first().copied(), Some(link(&app, &geo, "A1", "A2")));
         let (_, further) = lines_in(&mut app, colour, vec2(0.0, 20.0 * 1500.0));
         assert!((30..=60).contains(&further.len()), "{}", further.len());
+    }
+}
+
+#[cfg(test)]
+mod page_break_preview_tests {
+    use super::*;
+
+    fn app() -> SheetApp {
+        let mut s = gridcraft_engine::Session::new();
+        s.new_workbook();
+        SheetApp::new(s, Default::default())
+    }
+
+    fn pages(app: &mut SheetApp) -> Vec<(RangeRef, u32)> {
+        let sh = app.session.active().unwrap().wb.active().unwrap().clone();
+        update_pages(app, &sh);
+        app.grid.pages.as_ref().unwrap().1.clone()
+    }
+
+    /// Owner, 2026-12-08: an empty sheet (and a small table) showed one tiny "Page 1" over the
+    /// used cells; the page is the paper's worth of cells.
+    #[test]
+    fn page_break_preview_shows_whole_pages() {
+        let mut app = app();
+        let empty = pages(&mut app);
+        assert_eq!(empty.len(), 1);
+        assert_eq!(empty[0].0.start, gridcraft_engine::core::CellRef::new(0, 0));
+        assert!(empty[0].0.end.row > 20 && empty[0].0.end.col > 3, "{:?}", empty[0].0.a1());
+        app.run("range.setValues", json!({"range": "A1:G7", "values": vec![vec![8; 7]; 7]})).unwrap();
+        let small = pages(&mut app);
+        assert_eq!(small.len(), 1);
+        assert_eq!(small[0].1, 1);
+        assert_eq!(small[0].0, empty[0].0, "the same whole page");
+        // Two pages down: both whole, numbered as printing numbers them.
+        app.run("cell.set", json!({"cell": "A100", "input": "x"})).unwrap();
+        let two = pages(&mut app);
+        assert!(two.len() >= 2, "{two:?}");
+        assert_eq!(two.iter().map(|(_, n)| *n).collect::<Vec<_>>(), (1..=two.len() as u32).collect::<Vec<_>>());
+        // A print area prints just that.
+        app.run("pageLayout.printArea", json!({"range": "B2:C3"})).unwrap();
+        let area = pages(&mut app);
+        assert_eq!(area.iter().map(|(r, _)| r.a1()).collect::<Vec<_>>(), ["B2:C3"]);
     }
 }

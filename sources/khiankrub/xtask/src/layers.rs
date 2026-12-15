@@ -53,6 +53,8 @@ pub const TABLE: &[(&str, Class)] = &[
     ("krub-chart-format", Class::Layer(0)),
     // QR codes (QR.1), shared by the three KrubOffice apps; no egui.
     ("krub-qr", Class::Layer(0)),
+    // Thai-safe Find and Replace (REPLEX.1), shared by the three KrubOffice apps; no egui.
+    ("krub-thai-find", Class::Layer(0)),
     ("krub-icons", Class::Layer(6)),
     ("ui-egui", Class::Layer(6)),
     ("testkit", Class::Testkit),

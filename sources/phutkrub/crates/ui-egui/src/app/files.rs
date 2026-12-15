@@ -176,6 +176,12 @@ impl SlideApp {
         self.recent_checked.remove(path);
     }
 
+    /// File › Home and Open › Clear all: empty the Recent list; no file is touched.
+    pub fn clear_recent(&mut self) {
+        self.ui.recent.clear();
+        self.recent_checked.clear();
+    }
+
     /// File › Close and Ctrl+W: closes the active presentation, asking first when it has unsaved
     /// changes (Save, Don't Save, Cancel), as PowerPoint does.
     pub fn close_presentation(&mut self) {

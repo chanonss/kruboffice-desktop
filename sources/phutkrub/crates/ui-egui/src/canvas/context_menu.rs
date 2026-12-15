@@ -256,6 +256,9 @@ fn shape_items(app: &mut SlideApp, ui: &mut egui::Ui) {
         }
         ui.close();
     }
+    if picture {
+        ui.menu_button(tl!("Compress Pictures…"), |ui| crate::ribbon::picture_format::compress_menu(app, ui));
+    }
     if ui.button(tl!("Link…")).clicked() {
         app.dialog = Some(crate::dialogs::Dialog::new("hyperlink"));
         ui.close();

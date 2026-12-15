@@ -88,6 +88,14 @@ fn ribbon_groups_fit_on_one_line() {
         h.state_mut().selected_object = Some(ObjRef::new(kind, id));
         found.extend(tall(&mut h, tab));
     }
+    // Header & Footer: editing the first page's header in Page Layout view.
+    let mut s = Session::new();
+    s.new_workbook();
+    let mut h = harness(s);
+    crate::paper_view::start_editing(h.state_mut());
+    h.run_steps(3);
+    assert!(h.state().grid.hf_edit.is_some(), "the header/footer edit did not start");
+    found.extend(tall(&mut h, crate::paper_view::TAB));
     found.sort();
     found.dedup();
     assert!(found.is_empty(), "groups taller than the line: {found:#?}");

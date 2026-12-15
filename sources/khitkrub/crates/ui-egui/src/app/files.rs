@@ -3,12 +3,26 @@ use super::{Json, Notice, NoticeKind, OpenWindow, SheetApp, clean_error, json};
 impl SheetApp {
     pub fn open_path(&mut self, path: &str) {
         match self.run("file.open", json!({"path": path})) {
-            Ok(r) => self.after_open(Some(path), &r),
+            Ok(r) => {
+                self.after_open(Some(path), &r);
+                self.note_text_encoding(json!({"path": path}), &r);
+            }
             // A password-protected workbook: ask for the password; the dialog opens it.
             Err(e) if e.contains(gridcraft_engine::io::PASSWORD_REQUIRED) => self.open_dialog("openPassword", json!({"path": path})),
             Err(e) => self.message = Some(("KhitKrub".into(), clean_error(&e))),
         }
         self.after_engine();
+    }
+
+    /// File › Home and Open: take one workbook off the Recent list (its ✕ or right-click › Remove
+    /// from list). The file itself is untouched.
+    pub fn forget_recent(&mut self, path: &str) {
+        self.ui.recent.retain(|p| p != path);
+    }
+
+    /// File › Home and Open › Clear all: empty the Recent list; no file is touched.
+    pub fn clear_recent(&mut self) {
+        self.ui.recent.clear();
     }
 
     /// What follows a successful `file.open`: the workbook shows (not the Backstage), the Recent
@@ -71,6 +85,55 @@ impl SheetApp {
         }
     }
 
+    /// After a CSV/TSV/TXT opened in a legacy code page (`file.open`'s `encoding`): the info bar
+    /// says which one and offers Change Encoding…, which opens the file again in another one
+    /// (`textEncoding` dialog). `source` is what `file.open` read the file from.
+    pub fn note_text_encoding(&mut self, source: Json, r: &Json) {
+        let Some(encoding) = r.get("encoding").and_then(Json::as_str) else {
+            self.reopen_text = None;
+            return;
+        };
+        let Some(uid) = self.session.active().map(|d| d.uid) else { return };
+        let mut source = source;
+        source["encoding"] = json!(encoding);
+        self.reopen_text = Some((source, uid));
+        let lang = self.ui.language;
+        let name = match encoding {
+            "windows-874" => lang.tr("Thai (Windows-874, TIS-620)"),
+            _ => lang.tr("Western (Windows-1252)"),
+        };
+        let text = lang.tr_fill(
+            "This file isn't Unicode (UTF-8): it was read as {encoding}. If the letters look wrong, change the encoding.",
+            &[("encoding", name)],
+        );
+        let action = Some((lang.tr("Change Encoding…").to_string(), "textEncoding".to_string()));
+        match self.notice.as_mut() {
+            Some(n) if n.action.is_none() => {
+                n.text = format!("{text}  {}", n.text);
+                n.action = action;
+            }
+            Some(_) => {}
+            None => self.notice = Some(Notice { text, kind: NoticeKind::Info, action }),
+        }
+    }
+
+    /// After Change Encoding… opened the file again (`textEncoding` dialog): the copy read in the
+    /// old encoding goes, unless it was edited since, and the info bar speaks for the new one.
+    pub(crate) fn after_reopen_text(&mut self, values: &serde_json::Map<String, Json>, r: &Json) {
+        if let Some((_, old)) = self.reopen_text.take()
+            && let Some(i) = self.session.document_index(old)
+            && self.session.documents().get(i).is_some_and(|doc| !doc.is_dirty())
+        {
+            self.session.close_document(i);
+        }
+        self.show_open_warnings(r);
+        let mut source = Json::Object(values.clone());
+        if let Some(m) = source.as_object_mut() {
+            m.remove("encoding");
+        }
+        self.note_text_encoding(source, r);
+    }
+
     /// The open windows in order, for the Switch Windows lists.
     pub fn open_windows(&self) -> Vec<OpenWindow> {
         let active = self.session.active_window();
@@ -109,6 +172,7 @@ impl SheetApp {
                 self.backstage = None;
                 self.leave_web_start_screen();
                 self.show_open_warnings(&r);
+                self.note_text_encoding(json!({"name": name, "base64": &b64}), &r);
                 self.session.active().map(|d| d.uid)
             }
             Err(e) if e.contains(gridcraft_engine::io::PASSWORD_REQUIRED) => {

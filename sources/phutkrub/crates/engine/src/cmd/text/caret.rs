@@ -38,7 +38,32 @@ pub(super) struct CellText {
 
 pub(super) fn insert(s: &mut Session, p: &Value) -> Result<Value> {
     let text = str_param(p, "text").ok_or_else(|| bad("text.insert", "missing `text`"))?.to_string();
+    if let Some(marks) = thai_retype(s, &text)? {
+        return insert_text(s, &marks, None);
+    }
     insert_text(s, &text, None)
+}
+
+/// A Thai vowel, tone mark or sign typed on a consonant that already has one of its kind
+/// replaces it (THAIMARK.1, [`crate::thai_marks`]): selects the marks there and returns what to
+/// type over them. Typing over a selection is left alone.
+fn thai_retype(s: &mut Session, text: &str) -> Result<Option<String>> {
+    let st = s.doc()?;
+    let Some(t) = st.selection.text.clone() else { return Ok(None) };
+    if t.anchor != t.caret {
+        return Ok(None);
+    }
+    let (para, at) = t.caret;
+    let Some(before) = body_of(st, &t).and_then(|b| b.paragraphs.get(para)).map(|p| p.text().chars().take(at).collect::<String>()) else {
+        return Ok(None);
+    };
+    let Some(r) = crate::thai_marks::retype(&before, text) else { return Ok(None) };
+    s.select(|_, sel| {
+        if let Some(x) = sel.text.as_mut() {
+            x.anchor = (para, at.saturating_sub(r.chars));
+        }
+    })?;
+    Ok(Some(r.text))
 }
 
 pub(crate) fn delete_dir(s: &mut Session, dir: &str) -> Result<Value> {

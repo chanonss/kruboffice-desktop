@@ -264,7 +264,14 @@ pub(super) fn drive_list(app: &mut SlideApp, ui: &mut Ui) {
         .and_then(|r| (r.drafts)(&app.ui.language))
         .map_or_else(Vec::new, |d| d.into_iter().map(|d| d.id).collect());
     let width = ui.available_width().min(700.0);
-    ui.label(RichText::new("Google Drive").font(theme::bold(16.0)).color(t.text));
+    // Clear all at the heading's end, as the Recent list's.
+    let mut clear_all = false;
+    ui.allocate_ui_with_layout(vec2(width, 24.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        ui.label(RichText::new("Google Drive").font(theme::bold(16.0)).color(t.text));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            clear_all = ui.button(tl!("Clear all")).on_hover_text(tl!("Take every file off this list. The files stay on Google Drive.")).clicked();
+        });
+    });
     ui.label(
         RichText::new(tl!("Files you opened or saved on Google Drive in this browser. Saving goes back to the file on Drive."))
             .font(theme::font(12.0))
@@ -275,6 +282,7 @@ pub(super) fn drive_list(app: &mut SlideApp, ui: &mut Ui) {
         Drive(String, Option<String>),
         Draft(String),
         Forget(String),
+        ForgetAll,
     }
     let mut todo = None;
     for f in &files {
@@ -325,17 +333,40 @@ pub(super) fn drive_list(app: &mut SlideApp, ui: &mut Ui) {
                 ui.close();
             }
             ui.separator();
-            if ui.button(tl!("Remove from this list")).clicked() {
+            if ui.button(tl!("Remove from list")).clicked() {
                 *todo = Some(Do::Forget(f.id.clone()));
                 ui.close();
             }
+            ui.separator();
+            if ui.button(tl!("Clear all")).clicked() {
+                *todo = Some(Do::ForgetAll);
+                ui.close();
+            }
         };
+        // The ✕ at the row's end, while the row is pointed at.
+        let mut remove = false;
+        if ui.rect_contains_pointer(r) {
+            let x_rect = Rect::from_center_size(pos2(r.max.x - 20.0, r.center().y), vec2(26.0, 26.0));
+            let x = ui.interact(x_rect, resp.id.with("remove"), Sense::click());
+            x.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tl!("Remove from list")));
+            if x.hovered() {
+                ui.painter().rect_filled(x_rect, 4.0, t.pressed);
+            }
+            icons::paint(ui.painter(), Rect::from_center_size(x_rect.center(), vec2(14.0, 14.0)), Icon::Close, t.text_dim, false);
+            remove = x.on_hover_text(tl!("Remove from list")).clicked();
+        }
         resp.context_menu(|ui| menu(ui, &mut todo));
         if unsaved.is_some() {
             egui::Popup::menu(&resp).align(egui::RectAlign::BOTTOM_START).show(|ui| menu(ui, &mut todo));
         } else if resp.clicked() {
             todo = Some(Do::Drive(f.id.clone(), None));
         }
+        if remove {
+            todo = Some(Do::Forget(f.id.clone()));
+        }
+    }
+    if clear_all {
+        todo = Some(Do::ForgetAll);
     }
     ui.add_space(20.0);
     match todo {
@@ -350,6 +381,13 @@ pub(super) fn drive_list(app: &mut SlideApp, ui: &mut Ui) {
         Some(Do::Forget(id)) => {
             if let Some(drive) = &app.services.google_drive {
                 (drive.forget_recent)(id);
+            }
+        }
+        Some(Do::ForgetAll) => {
+            if let Some(drive) = &app.services.google_drive {
+                for f in files {
+                    (drive.forget_recent)(f.id);
+                }
             }
         }
         None => {}

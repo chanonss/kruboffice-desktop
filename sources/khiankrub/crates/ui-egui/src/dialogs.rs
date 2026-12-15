@@ -33,6 +33,14 @@ pub struct FindExtra {
     pub more: bool,
     /// Special ▾ inserts into Replace with (it last had the focus), not Find what.
     pub to_replace: bool,
+    /// Exception words (REPLEX.1): matches inside them are skipped.
+    pub except: Vec<String>,
+    /// The exception word being typed.
+    pub except_input: String,
+    /// Words of the document that contain Find what, for the query, Match case and document
+    /// revision they were read for.
+    #[serde(skip)]
+    pub suggest: Option<(String, bool, u64, Vec<(String, usize)>)>,
 }
 
 /// The tabs of the Find and Replace dialog (#712).
@@ -799,6 +807,15 @@ pub fn rule_params(d: &Dialog) -> Option<Value> {
 
 /// The fields a new recipient list starts with.
 pub const NEW_LIST_FIELDS: [&str; 5] = ["First Name", "Last Name", "Address", "City", "Postal Code"];
+/// The same in a Thai interface (MAILMERGE.1): Thai field names, which Address Block and
+/// Greeting Line also understand.
+pub const NEW_LIST_FIELDS_TH: [&str; 5] = ["คำนำหน้า", "ชื่อ", "นามสกุล", "ที่อยู่", "รหัสไปรษณีย์"];
+
+/// The fields a new recipient list starts with, in the interface's language.
+pub fn new_list_fields() -> Vec<String> {
+    let fields = if crate::i18n::current().code() == "th" { NEW_LIST_FIELDS_TH } else { NEW_LIST_FIELDS };
+    fields.iter().map(|f| f.to_string()).collect()
+}
 
 /// A typed recipient list ready for `mailings.recipients`: field names trimmed, blank rows
 /// dropped. An error says what to fix.
@@ -1070,6 +1087,9 @@ impl Dialog {
                         || app.session.find.ignore_punct
                         || app.session.find.ignore_space,
                     to_replace: false,
+                    except: app.session.find.except.clone(),
+                    except_input: String::new(),
+                    suggest: None,
                 },
                 tab: match name {
                     "replace" => FindTab::Replace,
@@ -1198,7 +1218,7 @@ impl Dialog {
                         filter: RecipientFilter::from_session(m),
                     }
                 } else {
-                    let fields: Vec<String> = NEW_LIST_FIELDS.iter().map(|f| f.to_string()).collect();
+                    let fields = new_list_fields();
                     let rows = vec![vec![String::new(); fields.len()]];
                     Dialog::RecipientList { fields, rows, message: String::new(), filter: RecipientFilter::default() }
                 }
@@ -2131,6 +2151,96 @@ fn body(app: &mut WordApp, ui: &mut Ui, d: &mut Dialog) -> bool {
                     extra.to_replace = false;
                 }
             });
+            // Exception words (REPLEX.1): Thai has no spaces between words, so replacing ข้า would
+            // also change ข้าพเจ้า and ข้าว. Matches inside these words are skipped.
+            let mut enter_in_except = false;
+            let title =
+                if replace_mode { tl!("Don't replace inside these words (exceptions)") } else { tl!("Don't find inside these words (exceptions)") };
+            krub_icons::dialog::section(ui, title, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    let mut remove = None;
+                    for (k, w) in extra.except.iter().enumerate() {
+                        let chip = egui::Button::new(format!("{w}  ×"))
+                            .small()
+                            .corner_radius(10.0)
+                            .fill(ui.visuals().selection.bg_fill.gamma_multiply(0.35));
+                        if ui.add(chip).on_hover_text(tl!("Remove")).clicked() {
+                            remove = Some(k);
+                        }
+                    }
+                    if let Some(k) = remove {
+                        extra.except.remove(k);
+                    }
+                    let r = ui.add(
+                        egui::TextEdit::singleline(&mut extra.except_input)
+                            .id(egui::Id::new("find_except"))
+                            .hint_text(tl!("Type a word and press Enter…"))
+                            .desired_width(180.0),
+                    );
+                    let entered = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    // A pasted list (commas, spaces, new lines) goes in at once.
+                    let pasted = extra.except_input.contains([',', ';', '\n']);
+                    if entered || pasted {
+                        enter_in_except = entered;
+                        for w in krub_thai_find::parse_list(&extra.except_input) {
+                            if !extra.except.contains(&w) && extra.except.len() < krub_thai_find::MAX_EXCEPT {
+                                extra.except.push(w);
+                            }
+                        }
+                        extra.except_input.clear();
+                        if entered {
+                            r.request_focus();
+                        }
+                    }
+                });
+                if !extra.except.is_empty() && !query.is_empty() {
+                    let hint = crate::i18n::fmt(tl!("Matches of “{text}” inside these words are skipped."), &[("text", query.as_str())]);
+                    ui.label(egui::RichText::new(hint).small().weak());
+                }
+                // The words of the document that contain Find what, to add with one click.
+                if replace_mode && !query.trim().is_empty() && !*regex && !extra.wildcards {
+                    let rev = app.session.rev();
+                    let stale = extra.suggest.as_ref().is_none_or(|(q, c, r, _)| q != query || c != match_case || *r != rev);
+                    if stale {
+                        let list = app
+                            .run("edit.findContainingWords", json!({"text": query, "matchCase": *match_case, "limit": 6}))
+                            .ok()
+                            .and_then(|v| v["words"].as_array().cloned())
+                            .unwrap_or_default()
+                            .iter()
+                            .filter_map(|w| Some((w["word"].as_str()?.to_string(), w["count"].as_u64().unwrap_or(0) as usize)))
+                            .collect();
+                        extra.suggest = Some((query.clone(), *match_case, rev, list));
+                    }
+                    if let Some((_, _, _, list)) = &extra.suggest
+                        && !list.is_empty()
+                    {
+                        ui.add_space(4.0);
+                        let head = crate::i18n::fmt(tl!("Words in the document that contain “{text}”"), &[("text", query.as_str())]);
+                        ui.label(egui::RichText::new(head).small());
+                        let mut add = None;
+                        egui::Grid::new("find_except_suggest").num_columns(3).spacing([12.0, 2.0]).show(ui, |ui| {
+                            for (w, n) in list {
+                                ui.label(w.as_str());
+                                ui.label(egui::RichText::new(crate::i18n::fmt(tl!("{count} places"), &[("count", &n.to_string())])).small().weak());
+                                if extra.except.contains(w) {
+                                    ui.label(
+                                        egui::RichText::new(format!("✓ {}", tl!("Excepted")))
+                                            .small()
+                                            .color(egui::Color32::from_rgb(0x2D, 0x7A, 0x3E)),
+                                    );
+                                } else if ui.small_button(format!("+ {}", tl!("Except"))).clicked() {
+                                    add = Some(w.clone());
+                                }
+                                ui.end_row();
+                            }
+                        });
+                        if let Some(w) = add {
+                            extra.except.push(w);
+                        }
+                    }
+                }
+            });
             krub_icons::dialog::section(ui, tl!("Search Options"), |ui| {
                 // Word greys out Match case and the word options with wildcards (they always match case).
                 let plain = !extra.wildcards;
@@ -2171,6 +2281,7 @@ fn body(app: &mut WordApp, ui: &mut Ui, d: &mut Dialog) -> bool {
                 "matchSuffix": extra.suffix,
                 "ignorePunct": extra.ignore_punct,
                 "ignoreSpace": extra.ignore_space,
+                "except": extra.except,
             });
             if !message.is_empty() {
                 ui.label(egui::RichText::new(message.as_str()).weak());
@@ -2193,7 +2304,7 @@ fn body(app: &mut WordApp, ui: &mut Ui, d: &mut Dialog) -> bool {
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let next = ui.add(crate::widgets::primary_button(ui, tl!("Find Next")));
-                    if next.clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    if next.clicked() || (!enter_in_except && ui.input(|i| i.key_pressed(egui::Key::Enter))) {
                         // One step per click: `edit.find` would select a match itself, and the step after it skip one.
                         match app.run("edit.findNext", opts.clone()) {
                             Ok(r) => *message = format!("Match {} of {}", r["index"].as_u64().unwrap_or(0) + 1, r["count"]),
@@ -2209,7 +2320,16 @@ fn body(app: &mut WordApp, ui: &mut Ui, d: &mut Dialog) -> bool {
                         }
                         if ui.button(tl!("Replace All")).clicked() {
                             match app.run("edit.replaceAll", opts.clone()) {
-                                Ok(r) => *message = format!("All done. We made {} replacements.", r["replaced"]),
+                                Ok(r) if r["skipped"].as_u64().unwrap_or(0) > 0 => {
+                                    *message = crate::i18n::fmt(
+                                        tl!("All done. Replaced {count}, skipped {skipped} inside exception words."),
+                                        &[("count", &r["replaced"].to_string()), ("skipped", &r["skipped"].to_string())],
+                                    )
+                                }
+                                Ok(r) => {
+                                    *message =
+                                        crate::i18n::fmt(tl!("All done. We made {count} replacements."), &[("count", &r["replaced"].to_string())])
+                                }
                                 Err(e) => *message = e,
                             }
                         }
@@ -3349,46 +3469,63 @@ fn recipient_list(
     let can_remove = fields.len() > 1;
     let mut remove_row = None;
     let mut x_w = X_W;
-    egui::ScrollArea::horizontal().id_salt("recipients_h").max_width(720.0).show(ui, |ui| {
-        ui.vertical(|ui| {
-            ui.horizontal(|ui| {
-                ui.allocate_exact_size(vec2(NUM_W, ROW_H - 4.0), Sense::hover());
-                for (i, f) in fields.iter_mut().enumerate() {
-                    ui.add_sized([CELL_W, ROW_H - 4.0], egui::TextEdit::singleline(f).font(egui::TextStyle::Button).hint_text(tl!("Field name")));
-                    let x = ui.add_enabled(can_remove, egui::Button::new("×").small().min_size(vec2(X_W, X_W))).on_hover_text(tl!("Remove field"));
-                    x_w = x.rect.width();
-                    if x.clicked() {
-                        remove_field = Some(i);
+    // MAILMERGE.1: the sideways scroll bar always shows, so fields past the edge can be found.
+    let scroll_to_new = egui::Id::new("recipients_new_field");
+    let new_field = ui.data_mut(|d| d.remove_temp::<bool>(scroll_to_new)).unwrap_or(false);
+    let last_field = fields.len().saturating_sub(1);
+    egui::ScrollArea::horizontal()
+        .id_salt("recipients_h")
+        .max_width(720.0)
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+        .show(ui, |ui| {
+            ui.vertical(|ui| {
+                ui.horizontal(|ui| {
+                    ui.allocate_exact_size(vec2(NUM_W, ROW_H - 4.0), Sense::hover());
+                    for (i, f) in fields.iter_mut().enumerate() {
+                        let name = ui.add_sized(
+                            [CELL_W, ROW_H - 4.0],
+                            egui::TextEdit::singleline(f).font(egui::TextStyle::Button).hint_text(tl!("Field name")),
+                        );
+                        // Add Field: the new field comes into view, ready to be named.
+                        if new_field && i == last_field {
+                            name.scroll_to_me(None);
+                            name.request_focus();
+                        }
+                        let x =
+                            ui.add_enabled(can_remove, egui::Button::new("×").small().min_size(vec2(X_W, X_W))).on_hover_text(tl!("Remove field"));
+                        x_w = x.rect.width();
+                        if x.clicked() {
+                            remove_field = Some(i);
+                        }
                     }
-                }
-            });
-            ui.separator();
-            egui::ScrollArea::vertical().id_salt("recipients_v").max_height(260.0).show_rows(ui, ROW_H, rows.len(), |ui, range| {
-                for r in range {
-                    let Some(row) = rows.get_mut(r) else { continue };
-                    ui.horizontal(|ui| {
-                        // The record's number in the merge, a dash when the filter leaves it out.
-                        let (num, kept) = match order.as_ref().map(|o| o.get(r).copied().flatten()) {
-                            None => ((r + 1).to_string(), true),
-                            Some(Some(k)) => (k.to_string(), true),
-                            Some(None) => ("–".to_string(), false),
-                        };
-                        let num = egui::RichText::new(num).weak();
-                        let (rect, _) = ui.allocate_exact_size(vec2(NUM_W, ROW_H - 4.0), Sense::hover());
-                        ui.put(rect, egui::Label::new(if kept { num } else { num.strikethrough() }));
-                        for c in row.iter_mut() {
-                            ui.add_sized([CELL_W, ROW_H - 4.0], egui::TextEdit::singleline(c));
-                            // Under the field's remove button.
-                            ui.allocate_exact_size(vec2(x_w, X_W), Sense::hover());
-                        }
-                        if ui.add(egui::Button::new("×").small().min_size(vec2(X_W, X_W))).on_hover_text(tl!("Remove recipient")).clicked() {
-                            remove_row = Some(r);
-                        }
-                    });
-                }
+                });
+                ui.separator();
+                egui::ScrollArea::vertical().id_salt("recipients_v").max_height(260.0).show_rows(ui, ROW_H, rows.len(), |ui, range| {
+                    for r in range {
+                        let Some(row) = rows.get_mut(r) else { continue };
+                        ui.horizontal(|ui| {
+                            // The record's number in the merge, a dash when the filter leaves it out.
+                            let (num, kept) = match order.as_ref().map(|o| o.get(r).copied().flatten()) {
+                                None => ((r + 1).to_string(), true),
+                                Some(Some(k)) => (k.to_string(), true),
+                                Some(None) => ("–".to_string(), false),
+                            };
+                            let num = egui::RichText::new(num).weak();
+                            let (rect, _) = ui.allocate_exact_size(vec2(NUM_W, ROW_H - 4.0), Sense::hover());
+                            ui.put(rect, egui::Label::new(if kept { num } else { num.strikethrough() }));
+                            for c in row.iter_mut() {
+                                ui.add_sized([CELL_W, ROW_H - 4.0], egui::TextEdit::singleline(c));
+                                // Under the field's remove button.
+                                ui.allocate_exact_size(vec2(x_w, X_W), Sense::hover());
+                            }
+                            if ui.add(egui::Button::new("×").small().min_size(vec2(X_W, X_W))).on_hover_text(tl!("Remove recipient")).clicked() {
+                                remove_row = Some(r);
+                            }
+                        });
+                    }
+                });
             });
         });
-    });
     if let Some(i) = remove_field.filter(|_| fields.len() > 1) {
         fields.remove(i);
         for r in rows.iter_mut() {
@@ -3405,6 +3542,7 @@ fn recipient_list(
             rows.push(vec![String::new(); fields.len()]);
         }
         if ui.button(tl!("Add Field")).clicked() {
+            ui.data_mut(|d| d.insert_temp(scroll_to_new, true));
             fields.push(String::new());
             for r in rows.iter_mut() {
                 r.push(String::new());

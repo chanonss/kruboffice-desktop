@@ -11,6 +11,7 @@ workspace = true
 [dependencies]
 krub-chart-format = { path = "../krub-chart-format" }
 krub-qr = { path = "../krub-qr" }
+krub-thai-find = { path = "../krub-thai-find" }
 gridcraft-core = { workspace = true }
 gridcraft-numfmt = { workspace = true }
 gridcraft-formula = { workspace = true }

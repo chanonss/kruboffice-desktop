@@ -21,7 +21,7 @@ fn blend(fg: [u8; 4]) -> Rgb {
 /// The effective look of a cell: own style, table style, conditional formats.
 pub(super) struct Look {
     pub(super) style: Style,
-    fill: Option<Rgb>,
+    pub(super) fill: Option<Rgb>,
     pub(super) cf: Option<crate::cf::CfLook>,
 }
 

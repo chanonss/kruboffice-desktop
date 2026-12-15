@@ -237,45 +237,52 @@ pub fn show(app: &mut SheetApp, ui: &mut Ui) {
         .frame(egui::Frame::NONE.fill(nav_bg).inner_margin(egui::Margin { left: 0, right: 0, top: 18, bottom: 12 }))
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            if cfg!(target_os = "macos") {
-                let (_, drag) = ui.allocate_exact_size(vec2(NAV_W, 28.0), Sense::click_and_drag());
-                if drag.drag_started() {
-                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+            // The column scrolls when the window is shorter than it (SIZEGUARD.1: at a large
+            // interface size the foot covered Options, so the size could not be set back).
+            krub_icons::ui_size::nav_column(ui, "backstage", |ui, part| {
+                if part == krub_icons::ui_size::NavPart::Bottom {
+                    if nav_item(ui, Icon::Info, lang.tr("About"), bs.page == Page::Account, true, nav_text, nav_sel).clicked() {
+                        app.open_dialog("about", json!({}));
+                    }
+                    return;
                 }
-            }
-            for page in [Page::Home, Page::New, Page::Open, Page::Info, Page::Recover] {
-                let enabled = has_doc || page != Page::Info;
-                if nav_item(ui, page.icon(), lang.tr(page.label()), bs.page == page, enabled, nav_text, nav_sel).clicked() {
-                    out.page = Some(page);
+                if cfg!(target_os = "macos") {
+                    let (_, drag) = ui.allocate_exact_size(vec2(NAV_W, 28.0), Sense::click_and_drag());
+                    if drag.drag_started() {
+                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                    }
                 }
-            }
-            if !web && nav_item(ui, Icon::Save, lang.tr("Save"), false, has_doc, nav_text, nav_sel).clicked() {
-                save(app, &mut out);
-            }
-            for page in [Page::SaveAs, Page::Print, Page::Export] {
-                let label = if web && page == Page::SaveAs { "Save" } else { page.label() };
-                if nav_item(ui, page.icon(), lang.tr(label), bs.page == page, has_doc, nav_text, nav_sel).clicked() {
-                    out.page = Some(page);
+                for page in [Page::Home, Page::New, Page::Open, Page::Info, Page::Recover] {
+                    let enabled = has_doc || page != Page::Info;
+                    if nav_item(ui, page.icon(), lang.tr(page.label()), bs.page == page, enabled, nav_text, nav_sel).clicked() {
+                        out.page = Some(page);
+                    }
                 }
-            }
-            if !web && nav_item(ui, Icon::Close, lang.tr("Close"), false, has_doc, nav_text, nav_sel).clicked() && app.commit_edit(0, 0, false, false)
-            {
-                let before = app.session.active_window();
-                app.run_or_alert("file.close", json!({}));
-                if app.session.active_window() != before {
+                if !web && nav_item(ui, Icon::Save, lang.tr("Save"), false, has_doc, nav_text, nav_sel).clicked() {
+                    save(app, &mut out);
+                }
+                for page in [Page::SaveAs, Page::Print, Page::Export] {
+                    let label = if web && page == Page::SaveAs { "Save" } else { page.label() };
+                    if nav_item(ui, page.icon(), lang.tr(label), bs.page == page, has_doc, nav_text, nav_sel).clicked() {
+                        out.page = Some(page);
+                    }
+                }
+                if !web
+                    && nav_item(ui, Icon::Close, lang.tr("Close"), false, has_doc, nav_text, nav_sel).clicked()
+                    && app.commit_edit(0, 0, false, false)
+                {
+                    let before = app.session.active_window();
+                    app.run_or_alert("file.close", json!({}));
+                    if app.session.active_window() != before {
+                        out.close = true;
+                    }
+                }
+                if nav_item(ui, Icon::Settings, lang.tr("Options"), bs.page == Page::Options, true, nav_text, nav_sel).clicked() {
+                    out.page = Some(Page::Options);
+                }
+                nav_separator(ui, nav_text);
+                if nav_item(ui, Icon::Back, lang.tr("Back"), false, true, nav_text, nav_sel).clicked() {
                     out.close = true;
-                }
-            }
-            if nav_item(ui, Icon::Settings, lang.tr("Options"), bs.page == Page::Options, true, nav_text, nav_sel).clicked() {
-                out.page = Some(Page::Options);
-            }
-            nav_separator(ui, nav_text);
-            if nav_item(ui, Icon::Back, lang.tr("Back"), false, true, nav_text, nav_sel).clicked() {
-                out.close = true;
-            }
-            ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                if nav_item(ui, Icon::Info, lang.tr("About"), bs.page == Page::Account, true, nav_text, nav_sel).clicked() {
-                    app.open_dialog("about", json!({}));
                 }
             });
         });
@@ -548,8 +555,33 @@ fn split_path(path: &str) -> (String, String) {
 /// Width of the column that tells when a recent workbook was last changed.
 const MODIFIED_W: f32 = 150.0;
 
+/// The Recent heading, with Clear all at its end while the list has workbooks (as KhianKrub's and
+/// PhutKrub's File › Home).
+fn recent_heading(app: &mut SheetApp, ui: &mut Ui) {
+    let t = Tokens::get(ui.ctx());
+    let lang = app.ui.language;
+    let width = ui.available_width().min(CONTENT_W);
+    ui.add_space(6.0);
+    ui.allocate_ui_with_layout(vec2(width, 22.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        ui.label(RichText::new(lang.tr("Recent")).font(theme::ui_bold(15.0)).color(t.text));
+        if !app.ui.recent.is_empty() {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .button(lang.tr("Clear all"))
+                    .on_hover_text(lang.tr("Take every workbook off this list. The files stay where they are."))
+                    .clicked()
+                {
+                    app.clear_recent();
+                }
+            });
+        }
+    });
+    ui.add_space(8.0);
+}
+
 /// Recent workbooks, newest first, each with when it was last changed. Opening one is the user's
-/// explicit choice.
+/// explicit choice. Each row has an ✕ (shown while pointed at) and a right-click menu to take it
+/// off the list; neither touches the file itself.
 fn recent_list(app: &mut SheetApp, ui: &mut Ui, bs: &mut Backstage, out: &mut Outcome, limit: usize) {
     let t = Tokens::get(ui.ctx());
     let lang = app.ui.language;
@@ -595,8 +627,42 @@ fn recent_list(app: &mut SheetApp, ui: &mut Ui, bs: &mut Backstage, out: &mut Ou
             };
             p.text(pos2(rect.right() - modified_w, rect.center().y), Align2::LEFT_CENTER, words, theme::ui_font(12.0), color);
         }
+        // The ✕ at the row's end, while the row is pointed at.
+        let mut remove = false;
+        if ui.rect_contains_pointer(rect) {
+            let x_rect = Rect::from_center_size(pos2(rect.right() - 18.0, rect.center().y), vec2(26.0, 26.0));
+            let x = ui.interact(x_rect, resp.id.with("remove"), Sense::click());
+            x.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, lang.tr("Remove from list")));
+            if x.hovered() {
+                ui.painter().rect_filled(x_rect, 4.0, t.pressed);
+            }
+            icons::paint(ui.painter(), Rect::from_center_size(x_rect.center(), vec2(14.0, 14.0)), Icon::Close, t.text_dim);
+            remove = x.on_hover_text(lang.tr("Remove from list")).clicked();
+        }
         let resp = resp.on_hover_text(&path);
-        if resp.clicked() {
+        let mut open = !remove && resp.clicked();
+        let mut clear = false;
+        resp.context_menu(|ui| {
+            if ui.button(lang.tr("Open")).clicked() {
+                open = true;
+                ui.close();
+            }
+            if ui.button(lang.tr("Remove from list")).clicked() {
+                remove = true;
+                ui.close();
+            }
+            ui.separator();
+            if ui.button(lang.tr("Clear all")).clicked() {
+                clear = true;
+                ui.close();
+            }
+        });
+        if remove {
+            app.forget_recent(&path);
+        } else if clear {
+            app.clear_recent();
+            return;
+        } else if open {
             app.open_path(&path);
             if app.session.active().and_then(|d| d.path.as_deref()) == Some(path.as_str()) {
                 out.close = true;
@@ -736,7 +802,7 @@ fn home(app: &mut SheetApp, ui: &mut Ui, bs: &mut Backstage, out: &mut Outcome) 
     section(ui, lang, "New");
     new_tiles(app, ui, out);
     ui.add_space(22.0);
-    section(ui, lang, "Recent");
+    recent_heading(app, ui);
     recent_list(app, ui, bs, out, 8);
     if app.ui.recent.len() > 8 {
         ui.add_space(6.0);
@@ -751,14 +817,13 @@ fn new_page(app: &mut SheetApp, ui: &mut Ui, out: &mut Outcome) {
 }
 
 fn open_page(app: &mut SheetApp, ui: &mut Ui, bs: &mut Backstage, out: &mut Outcome) {
-    let lang = app.ui.language;
     let before = app.session.active().map(|d| d.uid);
     drive::open_places(app, ui);
     if app.session.active().map(|d| d.uid) != before {
         out.close = true;
     }
     ui.add_space(22.0);
-    section(ui, lang, "Recent");
+    recent_heading(app, ui);
     recent_list(app, ui, bs, out, usize::MAX);
 }
 

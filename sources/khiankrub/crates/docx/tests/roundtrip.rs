@@ -2795,3 +2795,31 @@ fn shape_transparency_and_dash_round_trip() {
     assert!((got.line_transparency - 25.0).abs() < 0.01, "{}", got.line_transparency);
     assert_eq!(got.dash, wordcraft_doc::connector::LineDash::DashDot);
 }
+
+/// A right-margin stop is saved as Word's alignment tab (`w:ptab` right at the margin) on the tab
+/// that reaches it, and reads back as the stop.
+#[test]
+fn right_margin_tab_saves_as_alignment_tab() {
+    let mut doc = Document::from_text("Name\tChapter 1\t12\nSign\t15 Dec");
+    for i in 0..2 {
+        let stops = if i == 0 {
+            vec![TabStop { pos: 72.0, align: TabAlign::Left, leader: TabLeader::None }, TabStop::margin(TabLeader::Dot)]
+        } else {
+            vec![TabStop::margin(TabLeader::None)]
+        };
+        doc.format_paragraphs(&wordcraft_doc::Pos::body(i, 0), &wordcraft_doc::Pos::body(i, 0), &|p| p.tabs = Some(stops.clone())).unwrap();
+    }
+    let bytes = wordcraft_docx::write(&doc).expect("write");
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
+    let mut xml = String::new();
+    std::io::Read::read_to_string(&mut z.by_name("word/document.xml").unwrap(), &mut xml).unwrap();
+    assert_eq!(xml.matches("<w:ptab ").count(), 2, "one alignment tab per paragraph: {xml}");
+    assert!(xml.contains(r#"<w:ptab w:relativeTo="margin" w:alignment="right" w:leader="dot"/>"#));
+    assert!(xml.contains(r#"<w:tab w:val="left" w:pos="1440"/>"#), "the positioned stop stays");
+    assert!(!xml.contains("w:pos=\"31680\""), "no placeholder position is written");
+    let r = wordcraft_docx::read(&bytes).expect("read");
+    let tabs = |i: usize| r.para_at(&wordcraft_doc::Pos::body(i, 0)).and_then(|p| p.props.tabs.clone()).unwrap_or_default();
+    assert_eq!(tabs(0), vec![TabStop { pos: 72.0, align: TabAlign::Left, leader: TabLeader::None }, TabStop::margin(TabLeader::Dot)]);
+    assert_eq!(tabs(1), vec![TabStop::margin(TabLeader::None)]);
+    assert_eq!(r.para_at(&wordcraft_doc::Pos::body(0, 0)).map(|p| p.plain_text()), Some("Name\tChapter 1\t12".to_string()));
+}

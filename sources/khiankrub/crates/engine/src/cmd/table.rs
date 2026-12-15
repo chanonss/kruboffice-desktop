@@ -125,22 +125,41 @@ pub fn specs() -> Vec<CommandSpec> {
             })
         })),
         t(CommandSpec::new("table.distributeRows", "Distribute Rows", "Table Layout › Cell Size", |s, _| {
-            // Like Word: only the selected rows; with one row (or just the caret), every row.
+            // Like Word: only the selected rows; with one row (or just the caret), every row. The
+            // rows share the height they take now, so the table stays as tall as it was (a row
+            // whose text needs more room still grows, as in Word).
             let cells = selected_cells(s);
-            with_table(s, |t| {
+            let laid = laid_row_heights(s);
+            let mut picked: (Vec<usize>, f32) = (Vec::new(), 0.0);
+            let out = with_table(s, |t| {
                 let mut rows: Vec<usize> = cells.iter().map(|&(r, _)| r).filter(|&r| r < t.rows.len()).collect();
                 rows.sort_unstable();
                 rows.dedup();
                 if rows.len() < 2 {
                     rows = (0..t.rows.len()).collect();
                 }
-                let h = rows.iter().filter_map(|&r| t.rows.get(r).and_then(|row| row.props.height)).fold(0.0f32, f32::max).max(18.0);
-                for &r in &rows {
-                    if let Some(row) = t.rows.get_mut(r) {
-                        row.props.height = Some(h);
-                    }
-                }
-            })
+                let now = |r: usize| {
+                    let set = t.rows.get(r).and_then(|row| row.props.height);
+                    laid.get(&r).copied().filter(|h| h.is_finite() && *h > 0.0).or(set).unwrap_or(18.0)
+                };
+                let total: f32 = rows.iter().map(|&r| now(r)).sum();
+                let h = (total / rows.len().max(1) as f32).clamp(1.0, 1584.0);
+                set_row_heights(t, &rows, h);
+                picked = (rows, h);
+            })?;
+            // A laid-out row is a little taller than its height (its borders): take that back so
+            // the table ends up exactly as tall as before. Rows whose text keeps them taller
+            // don't count.
+            let (rows, h) = picked;
+            s.touch();
+            let after = laid_row_heights(s);
+            let extra: Vec<f32> = rows.iter().filter_map(|r| after.get(r)).map(|a| a - h).filter(|e| (0.0..3.0).contains(e)).collect();
+            if extra.is_empty() {
+                return Ok(out);
+            }
+            let e = extra.iter().sum::<f32>() / extra.len() as f32;
+            let h2 = (h - e).clamp(1.0, 1584.0);
+            with_table(s, |t| set_row_heights(t, &rows, h2))
         })),
         t(CommandSpec::new("table.columnWidth", "Table Column Width", "Table Layout › Cell Size", |s, v| {
             let w = p::req_f32(v, "width")?.clamp(6.0, 1584.0);
@@ -641,9 +660,46 @@ fn cell(s: &Session) -> Result<(Path, usize, usize), CmdError> {
     s.sel.focus.path.cell().ok_or_else(|| CmdError::Disabled("the cursor isn't in a table".into()))
 }
 
-fn with_table(s: &mut Session, f: impl Fn(&mut Table)) -> CmdResult {
+/// How tall each row of the caret's table is laid out now, by row index. A row's height is its
+/// shortest cell (a vertically merged cell spans several rows); a cell split over pages counts
+/// all its pieces.
+fn laid_row_heights(s: &mut Session) -> std::collections::HashMap<usize, f32> {
+    let mut rows = std::collections::HashMap::new();
+    let Ok((tp, _, _)) = cell(s) else { return rows };
+    let story = s.sel.focus.story;
+    let layout = s.layout();
+    let mut cells: std::collections::HashMap<(usize, usize), f32> = std::collections::HashMap::new();
+    for it in layout.pages.iter().flat_map(|pg| pg.items.iter()) {
+        if let wordcraft_layout::Placed::Cell { rect, covered: false, table, row, cell, story: st, .. } = it
+            && *table == tp
+            && *st == story
+        {
+            *cells.entry((*row, *cell)).or_insert(0.0) += rect.h;
+        }
+    }
+    for ((r, _), h) in cells {
+        let e = rows.entry(r).or_insert(h);
+        *e = e.min(h);
+    }
+    rows
+}
+
+/// Give `rows` the height `h` (at least; an exact row stays exact).
+fn set_row_heights(t: &mut Table, rows: &[usize], h: f32) {
+    for &r in rows {
+        if let Some(row) = t.rows.get_mut(r) {
+            row.props.height = Some(h);
+            if row.props.height_rule == HeightRule::Auto {
+                row.props.height_rule = HeightRule::AtLeast;
+            }
+        }
+    }
+}
+
+fn with_table(s: &mut Session, f: impl FnMut(&mut Table)) -> CmdResult {
     let (tp, _, _) = cell(s)?;
     let t = s.doc.table_mut(s.sel.focus.story, &tp)?;
+    let mut f = f;
     f(t);
     touch_cells(s, &tp)?;
     sel_result(s)

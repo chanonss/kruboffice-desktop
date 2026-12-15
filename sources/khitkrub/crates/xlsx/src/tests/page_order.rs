@@ -109,3 +109,28 @@ fn first_page_number_is_read_and_written_back() {
     let xml = sheet_xml(&write_xlsx(&wb).unwrap());
     assert!(xml.contains(r#"firstPageNumber="1""#) && xml.contains(r#"useFirstPageNumber="1""#), "{xml}");
 }
+
+/// A custom paper size (Page Setup › Paper › Custom size) is written as `paperHeight`/`paperWidth`
+/// and read back; a file's custom size in other units reads too, and a hostile one is ignored.
+#[test]
+fn a_custom_paper_size_round_trips() {
+    let mut wb = Workbook::new();
+    wb.sheet_mut(0).unwrap().print.paper = gridcraft_model::custom_paper_name(100.0, 150.5);
+    let bytes = write_xlsx(&wb).unwrap();
+    let xml = sheet_xml(&bytes);
+    assert!(page_setup(&xml).contains(r#"paperHeight="150.5mm" paperWidth="100mm""#), "{xml}");
+    assert!(!page_setup(&xml).contains("paperSize"), "{xml}");
+    let (back, _) = read_xlsx(&bytes).unwrap();
+    assert_eq!(back.sheet(0).unwrap().print.paper, "Custom 100x150.5mm");
+    let body = r#"<sheetData/><pageSetup paperHeight="15cm" paperWidth="4in" orientation="portrait"/>"#;
+    let (wb, _) = read_xlsx(&minimal(body, &[], "", "")).unwrap();
+    assert_eq!(wb.sheet(0).unwrap().print.paper, "Custom 101.6x150mm");
+    for body in [
+        r#"<sheetData/><pageSetup paperHeight="99999mm" paperWidth="100mm"/>"#,
+        r#"<sheetData/><pageSetup paperHeight="abc" paperWidth="100mm"/>"#,
+        r#"<sheetData/><pageSetup paperHeight="150mm"/>"#,
+    ] {
+        let (wb, _) = read_xlsx(&minimal(body, &[], "", "")).unwrap();
+        assert!(gridcraft_model::custom_paper_mm(&wb.sheet(0).unwrap().print.paper).is_none(), "{body}");
+    }
+}

@@ -12,7 +12,7 @@ use egui::{Color32, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 use gridcraft_engine::cmd::print::{
     HfContext, codes_to_fields, expand_header_footer, fields_to_codes, join_header_footer, paper_size, split_header_footer,
 };
-use gridcraft_engine::model::PageOrder;
+use gridcraft_engine::model::{PageOrder, custom_paper_name};
 use serde_json::{Map, Value as Json, json};
 
 use super::ref_edit::{RefLabel, ref_edit};
@@ -440,15 +440,26 @@ fn page(ui: &mut egui::Ui, d: &mut Dialog) {
             ui.horizontal(|ui| {
                 let l = ui.label(lang.tr("Paper Size"));
                 let cur = get_str(d, "paper").to_string();
-                let r = craft_ui::ComboBox::from_id_salt("pageSetup.paper").selected_text(lang.tr(&cur)).width(170.0).show_ui(ui, |ui| {
+                let custom = gridcraft_engine::model::custom_paper_mm(&cur);
+                let shown = if custom.is_some() { lang.tr("Custom Size") } else { lang.tr(&cur) };
+                let r = craft_ui::ComboBox::from_id_salt("pageSetup.paper").selected_text(shown).width(170.0).show_ui(ui, |ui| {
                     for name in PAPERS {
                         if ui.selectable_label(cur.eq_ignore_ascii_case(name), lang.tr(name)).clicked() {
                             d.values.insert("paper".into(), json!(name));
                         }
                     }
+                    ui.separator();
+                    // A size of one's own (owner, 2026-12-08): starts from the paper chosen now.
+                    if ui.selectable_label(custom.is_some(), lang.tr("Custom Size")).clicked() && custom.is_none() {
+                        let (w, h) = paper_size(&cur);
+                        d.values.insert("paper".into(), json!(custom_paper_name(w / 72.0 * 25.4, h / 72.0 * 25.4)));
+                    }
                 });
                 r.response.labelled_by(l.id);
             });
+            if let Some((w_mm, h_mm)) = gridcraft_engine::model::custom_paper_mm(get_str(d, "paper")) {
+                custom_paper_fields(ui, d, w_mm, h_mm);
+            }
             let (w, h) = paper_size(get_str(d, "paper"));
             let size = lang
                 .tr("Width {w} cm × height {h} cm")
@@ -498,6 +509,26 @@ fn page(ui: &mut egui::Ui, d: &mut Dialog) {
         }
         ui.label(egui::RichText::new(lang.tr("Page Setup|empty = automatic")).small().weak());
     });
+}
+
+/// Width and height boxes for a custom paper size, in centimetres; a change renames the paper.
+fn custom_paper_fields(ui: &mut egui::Ui, d: &mut Dialog, w_mm: f32, h_mm: f32) {
+    let lang = crate::i18n::current(ui.ctx());
+    let (lo, hi) = gridcraft_engine::model::CUSTOM_PAPER_MM;
+    let range = f64::from(lo) / 10.0..=f64::from(hi) / 10.0;
+    let mut sides = [f64::from(w_mm) / 10.0, f64::from(h_mm) / 10.0];
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        for (side, label) in sides.iter_mut().zip(["Paper width", "Paper height"]) {
+            let l = ui.label(lang.tr(label));
+            let drag =
+                egui::DragValue::new(side).range(range.clone()).speed(0.05).min_decimals(1).max_decimals(2).suffix(format!(" {}", lang.tr("cm")));
+            changed |= ui.add(drag).labelled_by(l.id).changed();
+        }
+    });
+    if changed {
+        d.values.insert("paper".into(), json!(custom_paper_name((sides[0] * 10.0) as f32, (sides[1] * 10.0) as f32)));
+    }
 }
 
 /// A choice of orientation drawn as a small page, upright or on its side.

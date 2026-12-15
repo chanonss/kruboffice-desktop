@@ -53,6 +53,8 @@ impl SlideApp {
             session,
             services,
             ui: UiState::default(),
+            size_trial: None,
+            screen: krub_icons::ui_size::Screen::default(),
             textures: textures::Textures::default(),
             control_rx: None,
             squiggles: Default::default(),
@@ -330,6 +332,8 @@ impl SlideApp {
         // Fonts pinned or unpinned in a font list last frame, and the list for this frame's.
         krub_icons::fonts::sync(&ctx, &mut self.ui.pinned_fonts);
         self.watch_fonts();
+        // Before the frame, so its Escape goes back instead of closing File as well.
+        self.size_trial_box(&ctx);
         self.ui_inner(ui);
         // The last writer (all panels, dialogs, the custom producer and deferred child windows)
         // has run. Observe the actual custom descriptor for this pass, then reconcile the reset

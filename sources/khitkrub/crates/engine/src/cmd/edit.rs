@@ -28,7 +28,7 @@ use fill::{auto_fill, fill_dir, fill_series, flash_fill};
 #[cfg(test)]
 use find::replace_ci;
 pub(crate) use find::wildcard;
-use find::{find, replace};
+use find::{containing_words, find, replace};
 pub(super) use go_to::go_to;
 pub use go_to::go_to_names;
 use go_to::go_to_special;
@@ -152,15 +152,24 @@ pub fn specs() -> Vec<CommandSpec> {
             fill_series
         ),
         cmd!("edit.flashFill", "Flash Fill", ["Home", "Editing", "Fill"], Some("Ctrl+E"), "{range?}", has_doc, flash_fill),
-        cmd!(noundo "edit.find", "Find…", ["Home", "Editing", "Find & Select"], Some("Cmd+F"), "{what, matchCase?, wholeCell?, lookIn?: formulas|values, byColumns?, all?: bool, within?: sheet|workbook|selection} (selection: only the selected cells; Find Next keeps them selected and moves the active cell)", has_doc, find),
+        cmd!(noundo "edit.find", "Find…", ["Home", "Editing", "Find & Select"], Some("Cmd+F"), "{what, matchCase?, wholeCell?, wholeWord?, except?: [string] | string, lookIn?: formulas|values, byColumns?, all?: bool, within?: sheet|workbook|selection} (except: places inside these words don't count; selection: only the selected cells; Find Next keeps them selected and moves the active cell)", has_doc, find),
         cmd!(
             "edit.replace",
             "Replace…",
             ["Home", "Editing", "Find & Select"],
             Some("Ctrl+H"),
-            "{what, with, matchCase?, wholeCell?, all?: true, within?: sheet|workbook|selection} → {replaced, skipped?} (in a Python cell the code is edited; skipped counts Python cells whose code would no longer fit)",
+            "{what, with, matchCase?, wholeCell?, wholeWord?, except?: [string] | string, all?: true, within?: sheet|workbook|selection} → {replaced (cells), skipped?, exceptSkipped?, places? (with except or wholeWord: places replaced)} (in a Python cell the code is edited; skipped counts Python cells whose code would no longer fit; exceptSkipped counts places inside exception words; wholeWord uses the Thai dictionary word breaker)",
             has_doc,
             replace
+        ),
+        cmd!(
+            noundo "edit.findContainingWords",
+            "Words Containing Find What",
+            ["Home", "Editing", "Find & Select"],
+            None,
+            "{what, matchCase?, limit?: 20, within?: sheet|workbook} → {words: [{word, count}]} (words of the cells that contain `what` but are not it, for exception words, REPLEX.1)",
+            has_doc,
+            containing_words
         ),
         cmd!(
             "edit.formatPainter",

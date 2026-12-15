@@ -253,7 +253,81 @@ pub fn first_start(xml: &[u8], local_name: &str) -> Option<El> {
 /// tree.
 pub fn parse_streaming(xml: &[u8], split: &[&str], cb: &mut dyn FnMut(El) -> Result<(), IoError>) -> Result<El, IoError> {
     let data = to_utf8(xml);
-    let mut reader = Reader::from_reader(data.as_ref());
+    parse_streaming_from(Reader::from_reader(data.as_ref()), split, cb, None)
+}
+
+/// [`parse_streaming`] reading the part from `input` as it is inflated, so a part far larger
+/// than the package's per-part limit never has to be held in memory whole (#KHIT big sheets).
+///
+/// What stays in memory is bounded instead: any stretch of the part that is not a finished
+/// `split` element (the tree around the rows, or one endless row) may be at most `max_unsplit`
+/// bytes, the same bound the per-part limit gave before. UTF-16 parts are not streamed (a
+/// spreadsheet writer never makes a large one): they are refused as too large.
+pub fn parse_streaming_read(
+    input: &mut dyn std::io::Read,
+    split: &[&str],
+    cb: &mut dyn FnMut(El) -> Result<(), IoError>,
+    max_unsplit: u64,
+) -> Result<El, IoError> {
+    use std::io::BufRead as _;
+    let fence = std::rc::Rc::new(FenceState { pos: Cell::new(0), until: Cell::new(max_unsplit), tripped: Cell::new(false) });
+    let mut input = std::io::BufReader::with_capacity(1 << 16, Fence { inner: input, state: fence.clone() });
+    let head = input.fill_buf().map_err(|e| fence_error(&fence, IoError::Zip(e.to_string()), max_unsplit))?;
+    let utf16 = head.starts_with(&[0xFF, 0xFE])
+        || head.starts_with(&[0xFE, 0xFF])
+        || (head.len() >= 4 && ((head[1] == 0 && head[3] == 0 && head[0] != 0) || (head[0] == 0 && head[2] == 0 && head[1] != 0)));
+    if utf16 {
+        return Err(IoError::TooLarge("a UTF-16 part too large to read whole".into()));
+    }
+    if head.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        input.consume(3);
+    }
+    let on_emit = |at: u64| fence.until.set(at.saturating_add(max_unsplit));
+    parse_streaming_from(Reader::from_reader(input), split, cb, Some(&on_emit)).map_err(|e| fence_error(&fence, e, max_unsplit))
+}
+
+use std::cell::Cell;
+
+/// How far a streamed part may be read: up to `until`, which moves on as each `split` element
+/// is handed out.
+struct FenceState {
+    pos: Cell<u64>,
+    until: Cell<u64>,
+    tripped: Cell<bool>,
+}
+
+/// A reader that stops with an error at its [`FenceState::until`], so not even one XML event
+/// (an endless text node) can make the parser buffer more than the allowance.
+struct Fence<'r> {
+    inner: &'r mut dyn std::io::Read,
+    state: std::rc::Rc<FenceState>,
+}
+
+impl std::io::Read for Fence<'_> {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        let st = &self.state;
+        let room = st.until.get().saturating_sub(st.pos.get());
+        if room == 0 {
+            st.tripped.set(true);
+            return Err(std::io::Error::other("streamed part over its allowance"));
+        }
+        let want = out.len().min(usize::try_from(room).unwrap_or(usize::MAX));
+        let n = self.inner.read(out.get_mut(..want).unwrap_or_default())?;
+        st.pos.set(st.pos.get().saturating_add(n as u64));
+        Ok(n)
+    }
+}
+
+fn fence_error(fence: &FenceState, e: IoError, max: u64) -> IoError {
+    if fence.tripped.get() { IoError::TooLarge(format!("one stretch of a streamed part is longer than {} MB", max >> 20)) } else { e }
+}
+
+fn parse_streaming_from<R: std::io::BufRead>(
+    mut reader: Reader<R>,
+    split: &[&str],
+    cb: &mut dyn FnMut(El) -> Result<(), IoError>,
+    on_emit: Option<&dyn Fn(u64)>,
+) -> Result<El, IoError> {
     {
         let cfg = reader.config_mut();
         cfg.check_end_names = false;
@@ -280,7 +354,7 @@ pub fn parse_streaming(xml: &[u8], split: &[&str], cb: &mut dyn FnMut(El) -> Res
         cb: &mut dyn FnMut(El) -> Result<(), IoError>,
         kept: &mut usize,
         kept_at_start: Option<usize>,
-    ) -> Result<(), IoError> {
+    ) -> Result<bool, IoError> {
         let shallow = stack.len() <= 2;
         match stack.last_mut() {
             Some(parent) => {
@@ -290,6 +364,7 @@ pub fn parse_streaming(xml: &[u8], split: &[&str], cb: &mut dyn FnMut(El) -> Res
                     if let Some(k) = kept_at_start {
                         *kept = k;
                     }
+                    return Ok(true);
                 } else {
                     *kept = kept.saturating_add(1);
                     if *kept > MAX_XML_NODES {
@@ -304,9 +379,17 @@ pub fn parse_streaming(xml: &[u8], split: &[&str], cb: &mut dyn FnMut(El) -> Res
                 }
             }
         }
-        Ok(())
+        Ok(false)
     }
+    // Set when a `split` element has just been handed out: a streamed read may then go on.
+    let mut emitted = false;
     loop {
+        if emitted {
+            emitted = false;
+            if let Some(f) = on_emit {
+                f(reader.buffer_position());
+            }
+        }
         let ev = reader.read_event_into(&mut buf).map_err(|e| IoError::Xml(format!("{e} at byte {}", reader.buffer_position())))?;
         match ev {
             Event::Start(e) => {
@@ -318,12 +401,12 @@ pub fn parse_streaming(xml: &[u8], split: &[&str], cb: &mut dyn FnMut(El) -> Res
             }
             Event::Empty(e) => {
                 let el = start_el(&e);
-                finish(&mut stack, &mut root, el, split, cb, &mut kept, None)?;
+                emitted |= finish(&mut stack, &mut root, el, split, cb, &mut kept, None)?;
             }
             Event::End(_) => {
                 if let Some(el) = stack.pop() {
                     let at_start = kept_at_start.pop();
-                    finish(&mut stack, &mut root, el, split, cb, &mut kept, at_start)?;
+                    emitted |= finish(&mut stack, &mut root, el, split, cb, &mut kept, at_start)?;
                 }
             }
             Event::Text(t) => {
@@ -760,5 +843,34 @@ mod shared_xstring_parity {
             assert_eq!(decode_xstring(encoded), decoded);
         }
         assert_eq!(encode_xstring("\r\n\t\0"), "_x000D_\n\t_x0000_");
+    }
+
+    #[test]
+    fn streamed_parts_hand_out_rows_and_bound_what_stays() {
+        let rows: String = (1..=5000).map(|r| format!(r#"<row r="{r}"><c r="A{r}"><v>{r}</v></c></row>"#)).collect();
+        let part = format!("\u{FEFF}<worksheet><sheetData>{rows}</sheetData><pageMargins left=\"0.5\"/></worksheet>");
+        let mut seen = 0u32;
+        // The whole part is far longer than the allowance; each stretch between rows is not.
+        let root = parse_streaming_read(
+            &mut part.as_bytes(),
+            &["row"],
+            &mut |row| {
+                seen += 1;
+                assert_eq!(row.attr_u32("r"), Some(seen));
+                Ok(())
+            },
+            1024,
+        )
+        .unwrap();
+        assert_eq!(seen, 5000);
+        assert_eq!(root.child("pageMargins").and_then(|m| m.attr_f64("left")), Some(0.5));
+        assert!(root.child("sheetData").is_some_and(|d| d.children.is_empty()));
+        // One endless text node, or one endless row, is refused before it is buffered whole.
+        let endless = format!("<worksheet><sheetData><row r=\"1\"><c><v>{}</v></c></row></sheetData></worksheet>", "9".repeat(1 << 20));
+        let res = parse_streaming_read(&mut endless.as_bytes(), &["row"], &mut |_| Ok(()), 64 << 10);
+        assert!(matches!(res, Err(IoError::TooLarge(_))), "{res:?}");
+        // UTF-16 is not streamed.
+        let utf16: Vec<u8> = [0xFF, 0xFE].into_iter().chain("<a/>".encode_utf16().flat_map(u16::to_le_bytes)).collect();
+        assert!(matches!(parse_streaming_read(&mut utf16.as_slice(), &["row"], &mut |_| Ok(()), 1024), Err(IoError::TooLarge(_))));
     }
 }

@@ -133,8 +133,8 @@ pub struct ViewState {
     #[serde(default = "on")]
     pub table_gridlines: bool,
     /// View › Show › Text Boundaries: a thin grey outline around each page's text area, inside the
-    /// margins (on screen only; on by default in this fork).
-    #[serde(default = "on")]
+    /// margins (on screen only; off by default since owner, 2026-12-07).
+    #[serde(default)]
     pub text_boundaries: bool,
     /// Header & Footer › Show Document Text: the body text shows (dimmed) while a header or
     /// footer is edited; off hides it (on screen only).
@@ -159,6 +159,10 @@ pub struct ViewState {
     #[serde(default)]
     pub alt_text_pane: bool,
     pub multi_page: bool,
+    /// Book Pages (BOOKVIEW.1): with [`multi_page`](Self::multi_page), the first page (the cover)
+    /// stands alone on the right and the pages after it pair up as facing spreads (2–3, 4–5…).
+    #[serde(default)]
+    pub book_pages: bool,
     /// One Page or Page Width was chosen last: keep one page per row when a typed or wheel zoom replaces the fit mode.
     #[serde(default)]
     pub single_column: bool,
@@ -242,7 +246,8 @@ impl Default for ViewState {
             ruler_vertical: true,
             gridlines: false,
             table_gridlines: true,
-            text_boundaries: true,
+            // Hidden by default in KhianKrub (owner, 2026-12-07); View › Text Boundaries shows them.
+            text_boundaries: false,
             hf_document_text: true,
             nav_pane: false,
             styles_pane: false,
@@ -253,6 +258,7 @@ impl Default for ViewState {
             accessibility_pane: false,
             alt_text_pane: false,
             multi_page: false,
+            book_pages: false,
             single_column: false,
             fit: String::new(),
             web_width: 800.0,
@@ -294,9 +300,17 @@ pub struct FindState {
     pub match_suffix: bool,
     pub ignore_punct: bool,
     pub ignore_space: bool,
+    /// Exception words (REPLEX.1): a match inside one of them is skipped, so replacing ข้า
+    /// leaves ข้าพเจ้า and ข้าว whole.
+    pub except: Vec<String>,
     /// Matches from the last search: (start, end).
     #[serde(skip)]
     pub results: Vec<(Pos, Pos)>,
+    /// What `results` were found in: the document, its revision, the story searched, and
+    /// whether only the selection was searched. An edit since then makes them stale (a deleted
+    /// match would linger in Navigation › Results); see [`Session::find_results`].
+    #[serde(skip)]
+    pub results_for: Option<(u64, u64, StoryRef, bool)>,
     pub current: usize,
     /// Reading Highlight: mark every match of `query` in the body.
     pub highlight: bool,
@@ -589,6 +603,40 @@ pub struct Prefs {
     pub default_font: Option<String>,
     /// The body text size of new blank documents, points; `None` is KhianKrub's own (16 pt).
     pub default_font_size: Option<f32>,
+    /// The paper new blank documents start on (File › Options › General), by its name in
+    /// [`wordcraft_geom::PAPER_SIZES`]; `None` is KhianKrub's own (A4). Read back through
+    /// [`Prefs::user_default_paper`], so an unknown saved name is not used.
+    pub default_paper: Option<String>,
+    /// The margins of new blank documents, points: top, bottom, left, right; `None` is
+    /// KhianKrub's own (2.54 cm all round). Read back through [`Prefs::user_default_margins`].
+    #[serde(deserialize_with = "lenient_margins")]
+    pub default_margins: Option<[f32; 4]>,
+}
+
+/// The widest margin a default margin may be, points (22 inches, as Page Setup).
+pub const MAX_DEFAULT_MARGIN: f32 = 1584.0;
+
+/// The narrowest a new document's text may be, points: a default margin that leaves less on its
+/// paper is not used.
+const MIN_TEXT_PT: f32 = 72.0;
+
+/// A saved `defaultMargins`: four margins, else none (a damaged value is dropped, not an error
+/// that would lose every other preference).
+fn lenient_margins<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<[f32; 4]>, D::Error> {
+    let v = <serde_json::Value as serde::Deserialize>::deserialize(d)?;
+    Ok(serde_json::from_value::<[f32; 4]>(v).ok().filter(|m| default_margins(*m).is_some()))
+}
+
+/// The paper size named `name` (any case, trimmed): its name, width and height in points.
+pub fn default_paper(name: &str) -> Option<(&'static str, f32, f32)> {
+    let name = name.trim();
+    wordcraft_geom::PAPER_SIZES.iter().find(|(n, _, _)| n.eq_ignore_ascii_case(name)).copied()
+}
+
+/// `m` (top, bottom, left, right) when each is a margin: 0 to [`MAX_DEFAULT_MARGIN`] points,
+/// rounded to a hundredth of a point.
+pub fn default_margins(m: [f32; 4]) -> Option<[f32; 4]> {
+    m.iter().all(|v| (0.0..=MAX_DEFAULT_MARGIN).contains(v)).then(|| m.map(|v| (v * 100.0).round() / 100.0))
 }
 
 /// The longest font name a default font may have (the limit a Word file's font name holds).
@@ -609,6 +657,47 @@ impl Prefs {
     /// The user's default font and size for new documents, each when set and usable.
     pub fn user_default_font(&self) -> (Option<&str>, Option<f32>) {
         (self.default_font.as_deref().and_then(default_font_name), self.default_font_size.and_then(|v| default_font_size(f64::from(v))))
+    }
+
+    /// The user's default paper for new documents (name, width, height in points), when set and
+    /// a known size.
+    pub fn user_default_paper(&self) -> Option<(&'static str, f32, f32)> {
+        self.default_paper.as_deref().and_then(default_paper)
+    }
+
+    /// The user's default margins for new documents (top, bottom, left, right in points), when
+    /// set and usable.
+    pub fn user_default_margins(&self) -> Option<[f32; 4]> {
+        self.default_margins.and_then(default_margins)
+    }
+
+    /// Whether the user chose anything new blank documents start with (font, size, paper,
+    /// margins).
+    pub fn has_new_document_defaults(&self) -> bool {
+        let (font, size) = self.user_default_font();
+        font.is_some() || size.is_some() || self.user_default_paper().is_some() || self.user_default_margins().is_some()
+    }
+
+    /// Give `doc`, a new blank document, the user's defaults: font and size, then paper and
+    /// margins. Margins that would leave less than an inch of text on the paper are not used.
+    pub fn apply_new_document_defaults(&self, doc: &mut Document) {
+        let (font, size) = self.user_default_font();
+        doc.apply_user_default_font(font, size);
+        let sec = &mut doc.last_section;
+        if let Some((_, w, h)) = self.user_default_paper() {
+            let (w, h) = if sec.landscape { (h, w) } else { (w, h) };
+            sec.page_w = w;
+            sec.page_h = h;
+        }
+        if let Some([top, bottom, left, right]) = self.user_default_margins()
+            && sec.page_w - left - right >= MIN_TEXT_PT
+            && sec.page_h - top - bottom >= MIN_TEXT_PT
+        {
+            sec.margin_top = top;
+            sec.margin_bottom = bottom;
+            sec.margin_left = left;
+            sec.margin_right = right;
+        }
     }
 }
 
@@ -639,6 +728,8 @@ impl Default for Prefs {
             autocorrect: Default::default(),
             default_font: None,
             default_font_size: None,
+            default_paper: None,
+            default_margins: None,
         }
     }
 }
@@ -842,6 +933,31 @@ impl Session {
         self.find.highlights.as_ref().map(|(_, v)| v.as_slice()).unwrap_or(&[])
     }
 
+    /// The matches of the last search, searched again when the document has changed since, so
+    /// Navigation › Results follows edits as Word's does: a deleted match leaves the list and a
+    /// new one joins it. Matches found only within a selection are dropped instead, as that
+    /// selection no longer marks the same text.
+    pub fn find_results(&mut self) -> &[(Pos, Pos)] {
+        if let Some((doc, rev, story, scoped)) = self.find.results_for
+            && (doc != self.document_id || rev != self.rev)
+        {
+            if scoped || doc != self.document_id || self.find.query.is_empty() {
+                self.find.results.clear();
+                self.find.results_for = None;
+            } else {
+                self.find.results = crate::cmd::edit::search(self, story).unwrap_or_default();
+                self.find.results_for = Some((self.document_id, self.rev, story, false));
+            }
+            self.find.current = self.find.current.min(self.find.results.len().saturating_sub(1));
+        }
+        &self.find.results
+    }
+
+    /// Records that `find.results` were just found in `story` (`scoped`: within the selection).
+    pub(crate) fn stamp_find_results(&mut self, story: StoryRef, scoped: bool) {
+        self.find.results_for = Some((self.document_id, self.rev, story, scoped));
+    }
+
     /// Whether the markup area beside the page can show balloons: markup shown in Print Layout
     /// (not Read Mode or pages side by side), comments not listed in the Comments pane instead,
     /// and Track Changes Options not set to show every revision inline.
@@ -899,6 +1015,7 @@ impl Session {
             read_height: height,
             read_line_spacing: spacing.map(f32::from_bits),
             show_hidden: self.view.marks || self.prefs.marks.hidden,
+            show_marks: self.view.marks || self.prefs.marks.paragraphs,
             hide_deleted,
             deletions_in_balloons: deleted.1,
             proofing: self.view.proofing,
@@ -958,8 +1075,8 @@ impl Session {
         self.thai_defaults = on;
         if on && self.untouched_blank() {
             self.doc.apply_khiankrub_blank_defaults();
-            let (font, size) = self.prefs.user_default_font();
-            self.doc.apply_user_default_font(font, size);
+            let prefs = self.prefs.clone();
+            prefs.apply_new_document_defaults(&mut self.doc);
             self.rev = self.rev.wrapping_add(1);
             self.relayout();
         }
@@ -976,14 +1093,15 @@ impl Session {
             && self.doc.paragraph_count() <= 1
     }
 
-    /// Writes the untouched blank document in the user's default font and size, once saved
-    /// preferences are read back after it was made (the web reads them after the session starts).
-    /// No undo step, as [`Session::set_thai_defaults`]. Before the Thai defaults are on it does
-    /// nothing: turning them on applies the default font itself, after the Thai sizes.
+    /// Writes the untouched blank document in the user's default font and size, on the default
+    /// paper and margins, once saved preferences are read back after it was made (the web reads
+    /// them after the session starts). No undo step, as [`Session::set_thai_defaults`]. Before
+    /// the Thai defaults are on it does nothing: turning them on applies the defaults itself,
+    /// after the Thai sizes.
     pub fn apply_default_font_to_blank(&mut self) {
-        let (font, size) = self.prefs.user_default_font();
-        if self.thai_defaults && (font.is_some() || size.is_some()) && self.untouched_blank() {
-            self.doc.apply_user_default_font(font, size);
+        if self.thai_defaults && self.prefs.has_new_document_defaults() && self.untouched_blank() {
+            let prefs = self.prefs.clone();
+            prefs.apply_new_document_defaults(&mut self.doc);
             self.rev = self.rev.wrapping_add(1);
             self.relayout();
         }
@@ -1453,8 +1571,11 @@ impl Session {
                 }
                 // Outline view: collapsed headings follow edits; the caret stays where it shows.
                 crate::cmd::outline::after_command(self, &sel_before);
-                // Extra selected objects last until something else is edited or selected.
-                if !matches!(id, "select.addObject" | "arrange.ungroup") && (spec.mutates || self.sel != sel_before) {
+                // Extra selected objects last until something else is edited or selected (Align and
+                // Distribute keep them, as Word does, to line them up again).
+                if !matches!(id, "select.addObject" | "arrange.ungroup" | "arrange.align" | "arrange.distribute")
+                    && (spec.mutates || self.sel != sel_before)
+                {
                     self.also_selected.clear();
                 }
             }

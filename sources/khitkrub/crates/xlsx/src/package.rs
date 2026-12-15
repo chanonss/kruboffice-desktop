@@ -11,6 +11,12 @@ pub use craft_opc::{normalize, resolve, split_dir};
 pub const MAX_PART: u64 = 512 * 1024 * 1024;
 /// Largest total decompressed size read from one package.
 pub const MAX_TOTAL: u64 = 1024 * 1024 * 1024;
+/// Largest decompressed worksheet or shared-strings part read as a stream (row by row, never
+/// held whole): Excel's whole grid of short cells fits, while a zip bomb still ends after a
+/// bounded amount of inflating. Streamed bytes are counted apart from [`MAX_TOTAL`].
+pub const MAX_STREAMED_PART: u64 = 16 * 1024 * 1024 * 1024;
+/// Largest total of streamed parts read from one package.
+pub const MAX_STREAMED_TOTAL: u64 = 32 * 1024 * 1024 * 1024;
 /// Most entries accepted in the zip directory.
 pub const MAX_ENTRIES: usize = 200_000;
 
@@ -18,6 +24,11 @@ const LIMITS: craft_opc::Limits = craft_opc::Limits::new(MAX_ENTRIES, MAX_PART, 
 
 pub struct Package<'a> {
     opc: craft_opc::LazyPackage<'a>,
+    bytes: &'a [u8],
+    /// Bytes inflated by [`Package::stream`] so far.
+    streamed: u64,
+    /// Normalized names of the parts that declare more than [`MAX_PART`] unpacked bytes.
+    oversized: Vec<String>,
 }
 
 /// A relationship.
@@ -48,7 +59,8 @@ fn error(e: craft_opc::Error) -> IoError {
 
 impl<'a> Package<'a> {
     pub fn open(bytes: &'a [u8]) -> Result<Package<'a>, IoError> {
-        Ok(Package { opc: craft_opc::LazyPackage::open(bytes, &LIMITS).map_err(error)? })
+        let opc = craft_opc::LazyPackage::open(bytes, &LIMITS).map_err(error)?;
+        Ok(Package { opc, bytes, streamed: 0, oversized: oversized_parts(bytes) })
     }
 
     /// Every part's (normalized) name, sorted.
@@ -77,6 +89,24 @@ impl<'a> Package<'a> {
         self.opc.read_limited(part, maximum).map_err(error)
     }
 
+    /// Whether `part` declares more unpacked bytes than [`MAX_PART`], so it can only be read
+    /// with [`Package::stream`].
+    pub fn needs_stream(&self, part: &str) -> bool {
+        self.oversized.contains(&normalize(part))
+    }
+
+    /// What [`Stream::read`] needs to inflate one of this package's parts as a stream, kept
+    /// apart from the package so the reading callback may use the package (through the read
+    /// context) meanwhile. Pass what it read to [`Package::charge_streamed`].
+    pub fn streamer(&self) -> Stream<'a> {
+        Stream { bytes: self.bytes, allowance: MAX_STREAMED_PART.min(MAX_STREAMED_TOTAL.saturating_sub(self.streamed)) }
+    }
+
+    /// Counts `bytes` inflated by a [`Stream`] against [`MAX_STREAMED_TOTAL`].
+    pub fn charge_streamed(&mut self, bytes: u64) {
+        self.streamed = self.streamed.saturating_add(bytes);
+    }
+
     pub fn read_xml(&mut self, part: &str) -> Result<Option<El>, IoError> {
         match self.read(part)? {
             Some(b) => xml::parse(&b).map(Some).map_err(|e| prefix(part, e)),
@@ -102,6 +132,68 @@ impl<'a> Package<'a> {
 /// The first part whose declared unpacked size is over [`MAX_PART`], with that size.
 pub fn oversized_part(bytes: &[u8]) -> Option<(String, u64)> {
     craft_opc::declared_oversized(bytes, &LIMITS)
+}
+
+/// Normalized names of the parts declaring more than [`MAX_PART`] unpacked bytes.
+fn oversized_parts(bytes: &[u8]) -> Vec<String> {
+    let Ok(mut zip) = zip::ZipArchive::new(std::io::Cursor::new(bytes)) else { return Vec::new() };
+    (0..zip.len())
+        .filter_map(|i| {
+            let entry = zip.by_index_raw(i).ok()?;
+            if entry.size() > MAX_PART { Some(normalize(entry.name().ok()?.as_ref())) } else { None }
+        })
+        .collect()
+}
+
+/// Reads one part of a package as it is inflated: see [`Package::streamer`].
+pub struct Stream<'a> {
+    bytes: &'a [u8],
+    allowance: u64,
+}
+
+impl Stream<'_> {
+    /// Hands `part` to `f` as a reader that inflates it as it is read, for a part too large to
+    /// hold whole; `None` when it doesn't exist. The reader ends with an error past the
+    /// allowance ([`MAX_STREAMED_PART`], or what is left of [`MAX_STREAMED_TOTAL`]). Returns
+    /// `f`'s result with the bytes inflated.
+    pub fn read<T>(self, part: &str, f: impl FnOnce(&mut dyn std::io::Read) -> Result<T, IoError>) -> (Result<Option<T>, IoError>, u64) {
+        let mut zip = match zip::ZipArchive::new(std::io::Cursor::new(self.bytes)) {
+            Ok(z) => z,
+            Err(e) => return (Err(IoError::Zip(e.to_string())), 0),
+        };
+        let want = normalize(part);
+        let Some(index) = (0..zip.len()).find(|&i| zip.name_for_index(i).and_then(|n| n.ok()).is_some_and(|n| normalize(n.as_ref()) == want)) else {
+            return (Ok(None), 0);
+        };
+        let entry = match zip.by_index(index) {
+            Ok(e) => e,
+            Err(e) => return (Err(IoError::Zip(format!("{part}: {e}"))), 0),
+        };
+        let mut counted = Counted { inner: std::io::Read::take(entry, self.allowance.saturating_add(1)), read: 0, limit: self.allowance };
+        let out = f(&mut counted);
+        if counted.read > self.allowance {
+            return (Err(IoError::TooLarge(format!("{part} expands to more than {} GB, even read as a stream", self.allowance >> 30))), counted.read);
+        }
+        (out.map(Some), counted.read)
+    }
+}
+
+/// A reader that counts what it gave out, and fails once that passes `limit`.
+struct Counted<R> {
+    inner: R,
+    read: u64,
+    limit: u64,
+}
+
+impl<R: std::io::Read> std::io::Read for Counted<R> {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.inner.read(out)?;
+        self.read = self.read.saturating_add(n as u64);
+        if self.read > self.limit {
+            return Err(std::io::Error::other("part expands past its allowance"));
+        }
+        Ok(n)
+    }
 }
 
 fn prefix(part: &str, e: IoError) -> IoError {

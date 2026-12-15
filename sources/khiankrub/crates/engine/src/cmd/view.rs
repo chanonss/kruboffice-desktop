@@ -101,6 +101,13 @@ pub fn specs() -> Vec<CommandSpec> {
         .pure(),
         CommandSpec::new("view.onePage", "One Page", "View › Zoom", |s, _| zoom(s, &json!({"value": "onePage"}))).pure(),
         CommandSpec::new("view.multiplePages", "Multiple Pages", "View › Zoom", |s, _| zoom(s, &json!({"value": "multiplePages"}))).pure(),
+        // BOOKVIEW.1 (owner, 2026-12-15): like a printed book, the cover alone, then facing spreads.
+        CommandSpec::new("view.bookPages", "Book Pages", "View › Zoom", |s, _| {
+            let out = zoom(s, &json!({"value": "multiplePages"}))?;
+            s.view.book_pages = true;
+            Ok(out)
+        })
+        .pure(),
         CommandSpec::new("view.pageWidth", "Page Width", "View › Zoom", |s, _| zoom(s, &json!({"value": "pageWidth"}))).pure(),
         CommandSpec::new("view.darkMode", "Switch Modes", "View › Dark Mode", |s, v| toggle(s, v, |x| &mut x.dark_mode)).pure(),
         CommandSpec::new("view.stylesPane", "Styles Pane", "Home › Styles", |s, v| toggle(s, v, |x| &mut x.styles_pane)).pure(),
@@ -229,6 +236,7 @@ pub(crate) fn restore_zoom(s: &mut Session, z: Zoom) {
     s.view.zoom = z.percent.clamp(10, 500) as f32 / 100.0;
     s.view.fit = fit.into();
     s.view.multi_page = false;
+    s.view.book_pages = false;
     s.view.single_column = fit == "onePage" || fit == "pageWidth";
 }
 
@@ -237,6 +245,7 @@ fn zoom(s: &mut Session, v: &Value) -> CmdResult {
         Some(Value::String(f)) if ["pageWidth", "onePage", "multiplePages", "textWidth"].contains(&f.as_str()) => {
             s.view.fit = f.clone();
             s.view.multi_page = f == "multiplePages";
+            s.view.book_pages = false;
             s.view.single_column = f == "onePage" || f == "pageWidth";
         }
         Some(x) => {
@@ -247,6 +256,7 @@ fn zoom(s: &mut Session, v: &Value) -> CmdResult {
             s.view.zoom = pct / 100.0;
             s.view.fit.clear();
             s.view.multi_page = false;
+            s.view.book_pages = false;
         }
         None => {
             s.ui_requests.push(json!({"open": "zoom"}));

@@ -80,9 +80,7 @@ pub(crate) fn put(app: &WordApp, ctx: &egui::Context, text: &str, html: &str, rt
     if !(html.is_empty() && rtf.is_empty()) && app.services.set_clipboard_rich.as_ref().is_some_and(|f| f(text, html, rtf)) {
         return;
     }
-    if !text.is_empty() {
-        ctx.copy_text(text.to_string());
-    }
+    ctx.copy_text(text.to_string());
 }
 
 /// Put what Copy or Cut returned on the system clipboard (see [`put`]).
@@ -365,5 +363,41 @@ mod tests {
         b.run("edit.paste", json!({})).unwrap();
         assert_eq!(b.session.doc.media.len(), 1, "the picture pasted");
         assert!(!first_para(&b).contains("older text"));
+    }
+
+    #[test]
+    fn empty_text_paste_event_still_pastes_clipboard_picture() {
+        let mut a = app(Services {
+            clipboard_picture: Some(Box::new(|| Some(crate::paste_picture::ClipboardPicture::Pixels { width: 4, height: 4, rgba: vec![200; 64] }))),
+            ..Default::default()
+        });
+        a.run("edit.paste", json!({"text": ""})).unwrap();
+        assert_eq!(a.session.doc.media.len(), 1);
+    }
+
+    #[test]
+    fn copying_a_picture_clears_egui_text_when_rich_clipboard_is_unavailable() {
+        let mut a = app(Services { set_clipboard_rich: Some(Box::new(|_, _, _| false)), ..Default::default() });
+        let png = crate::paste_picture::png_from_rgba(4, 4, vec![200; 64]).unwrap();
+        a.run("insert.picture", json!({"data": wordcraft_engine::cmd::insert::base64_encode(&png)})).unwrap();
+        a.run("select.all", json!({})).unwrap();
+        let ctx = egui::Context::default();
+        let mut copied = Vec::new();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let ctx = ui.ctx();
+            let r = a.run("edit.copy", json!({})).unwrap();
+            put_result(&a, ctx, &r);
+            copied = ctx.output(|o| {
+                o.commands
+                    .iter()
+                    .filter_map(|c| match c {
+                        egui::OutputCommand::CopyText(t) => Some(t.clone()),
+                        _ => None,
+                    })
+                    .collect()
+            });
+        });
+        out.textures_delta.clear();
+        assert_eq!(copied, vec![String::new()]);
     }
 }

@@ -243,146 +243,176 @@ pub fn define_list(app: &mut WordApp, ui: &mut Ui, f: &mut ListForm) -> bool {
         ui.add_space(4.0);
         ui.label(egui::RichText::new(tl!(s)).font(semibold(12.5)));
     };
-    ui.horizontal_top(|ui| {
-        ui.vertical(|ui| {
-            ui.label(tl!("Click level to modify:"));
-            for i in 0..LEVELS {
-                if ui.steady_label(f.level == i, format!("{}", i + 1)).clicked() {
-                    f.level = i;
-                }
-            }
-        });
-        ui.vertical(|ui| {
-            ui.label(egui::RichText::new(tl!("Preview")).small().weak());
-            preview(ui, f);
-        });
-    });
-    let i = f.level.min(LEVELS - 1);
     let styles = f.styles.clone();
     let fams = app.previews.families();
     let font_preview = app.previews.font_preview_fn();
-    // Each level's number as this level shows it, for the grey chips in the number format box.
-    let chips: Vec<String> = (0..LEVELS).map(|j| f.level_number(i, j)).collect();
-    let Some(l) = f.levels.get_mut(i) else { return true };
-    let text_id = egui::Id::new(("mll_number_text", i));
-    heading(ui, "Number format");
-    egui::Grid::new("mll_number").num_columns(2).spacing(vec2(10.0, 6.0)).show(ui, |ui| {
-        ui.label(tl!("Enter formatting for number:"));
-        crate::number_text::show(ui, text_id, tl!("Number format"), &mut l.text, 260.0, |d| {
-            chips.get(usize::from(d) - 1).cloned().unwrap_or_default()
-        })
-        .on_hover_text(tl!("Grey boxes are level numbers; add one from Include level number from. Type anything around them, such as a dot or ข้อ."));
-        ui.end_row();
-        ui.label(tl!("Number style for this level:"));
-        let current = STYLES.iter().find(|(k, _)| *k == l.format).map(|(_, s)| *s).unwrap_or("");
-        egui::ComboBox::from_id_salt("mll_style").selected_text(style_label(current)).show_ui(ui, |ui| {
-            for (k, s) in STYLES {
-                if ui.steady_label(l.format == k, style_label(s)).clicked() {
-                    // A new style puts this level's number in the text if it had none (a bullet
-                    // its character).
-                    if k == "bullet" {
-                        l.text = "•".into();
-                    } else if l.format == "bullet" || !l.text.contains('%') {
-                        l.text = format!("%{}.", i + 1);
-                    }
-                    l.format = k.to_string();
-                }
-            }
-        });
-        ui.end_row();
-        if i > 0 {
-            ui.label(tl!("Include level number from:"));
-            egui::ComboBox::from_id_salt("mll_include").selected_text("").show_ui(ui, |ui| {
-                for k in 0..i {
-                    if ui.steady_label(false, crate::i18n::fmt(tl!("Level {n}"), &[("n", &(k + 1).to_string())])).clicked() {
-                        crate::number_text::insert_level_at_cursor(ui, text_id, &mut l.text, (k + 1) as u8);
+    // MLLDLG.1 (owner, 2026-12-08): two columns so the dialog fits a laptop screen without
+    // scrolling. Left: the levels as one row of buttons, the preview and Position (which the
+    // preview shows at once); right: Number format and Name.
+    let columns = ui.horizontal_top(|ui| {
+        ui.vertical(|ui| {
+            ui.set_width(320.0);
+            ui.label(tl!("Click level to modify:"));
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                for i in 0..LEVELS {
+                    let text = egui::RichText::new(format!("{}", i + 1)).size(14.0);
+                    let r = ui.scope(|ui| {
+                        ui.spacing_mut().button_padding = vec2(10.0, 4.0);
+                        ui.steady_label(f.level == i, text)
+                    });
+                    if r.inner.clicked() {
+                        f.level = i;
                     }
                 }
             });
-            ui.end_row();
-        }
-        ui.label(tl!("Start at:"));
-        ui.add(crate::numfield::NumField::new(&mut l.start).range(0..=32_767));
-        ui.end_row();
-        if i > 0 {
-            ui.checkbox(&mut l.restart, tl!("Restart list after:"));
-            ui.add_enabled_ui(l.restart, |ui| {
-                let shown = crate::i18n::fmt(tl!("Level {n}"), &[("n", &l.restart_after.clamp(1, i as u8).to_string())]);
-                egui::ComboBox::from_id_salt("mll_restart").selected_text(shown).show_ui(ui, |ui| {
-                    for k in 1..=i as u8 {
-                        ui.steady_value(&mut l.restart_after, k, crate::i18n::fmt(tl!("Level {n}"), &[("n", &k.to_string())]));
+            ui.add_space(4.0);
+            ui.label(egui::RichText::new(tl!("Preview")).small().weak());
+            preview(ui, f);
+            let i = f.level.min(LEVELS - 1);
+            let Some(l) = f.levels.get_mut(i) else { return };
+            heading(ui, "Position");
+            egui::Grid::new("mll_position").num_columns(2).spacing(vec2(10.0, 6.0)).show(ui, |ui| {
+                ui.label(tl!("Number alignment:"));
+                ui.horizontal(|ui| {
+                    for (v, s) in [("left", "Left"), ("center", "Center"), ("right", "Right")] {
+                        ui.radio_value(&mut l.align, v.to_string(), tl!(s));
                     }
                 });
+                ui.end_row();
+                ui.label(tl!("Aligned at:"));
+                ui.add(len(&mut l.aligned_at, unit));
+                ui.end_row();
+                ui.label(tl!("Text indent at:"));
+                ui.add(len(&mut l.indent_at, unit));
+                ui.end_row();
+                ui.label(tl!("Follow number with:"));
+                let follow = |k: &str| match k {
+                    "space" => tl!("Space"),
+                    "nothing" => tl!("Nothing"),
+                    _ => tl!("Tab character"),
+                };
+                egui::ComboBox::from_id_salt("mll_follow").selected_text(follow(&l.follow)).show_ui(ui, |ui| {
+                    for k in ["tab", "space", "nothing"] {
+                        ui.steady_value(&mut l.follow, k.to_string(), follow(k));
+                    }
+                });
+                ui.end_row();
+                ui.add_enabled(l.follow == "tab", egui::Checkbox::new(&mut l.tab_on, tl!("Add tab stop at:")));
+                ui.add_enabled(l.follow == "tab" && l.tab_on, len(&mut l.tab_at, unit));
+                ui.end_row();
             });
-            ui.end_row();
-        }
-        ui.label(tl!("Link level to style:"));
-        let shown = styles.iter().find(|(id, _)| *id == l.style).map(|(_, n)| n.clone()).unwrap_or_else(|| tl!("(no style)").to_string());
-        egui::ComboBox::from_id_salt("mll_link").selected_text(shown).show_ui(ui, |ui| {
-            ui.steady_value(&mut l.style, String::new(), tl!("(no style)"));
-            for (id, name) in &styles {
-                ui.steady_value(&mut l.style, id.clone(), name);
-            }
         });
-        ui.end_row();
-        ui.label(tl!("Font:"));
-        ui.horizontal(|ui| {
-            // The installed fonts, as in the ribbon's font box; empty follows the paragraph.
-            let shown = if l.font.is_empty() { tl!("(as the paragraph)").to_string() } else { l.font.clone() };
-            if let Some(pick) = crate::widgets::font_combo(ui, "mll_font", 170.0, &shown, &fams, Some(&*font_preview))
-                && pick != crate::widgets::ADD_FONT
-                && pick != crate::widgets::LOAD_SYSTEM_FONTS
-            {
-                l.font = if pick == tl!("(as the paragraph)") { String::new() } else { pick };
-            }
-            if !l.font.is_empty() && ui.small_button(tl!("Clear")).on_hover_text(tl!("Use the paragraph's font")).clicked() {
-                l.font.clear();
-            }
-            ui.checkbox(&mut l.bold, tl!("Bold"));
-            ui.checkbox(&mut l.italic, tl!("Italic"));
+        // A thin line between the columns, as tall as they are (a separator here would stretch
+        // to the window's height and make the dialog fill the screen).
+        ui.add_space(10.0);
+        let line_x = ui.cursor().left();
+        ui.add_space(12.0);
+        ui.vertical(|ui| {
+            let i = f.level.min(LEVELS - 1);
+            // Each level's number as this level shows it, for the grey chips in the number format box.
+            let chips: Vec<String> = (0..LEVELS).map(|j| f.level_number(i, j)).collect();
+            let Some(l) = f.levels.get_mut(i) else { return };
+            let text_id = egui::Id::new(("mll_number_text", i));
+            heading(ui, "Number format");
+            egui::Grid::new("mll_number").num_columns(2).spacing(vec2(10.0, 6.0)).show(ui, |ui| {
+                ui.label(tl!("Enter formatting for number:"));
+                crate::number_text::show(ui, text_id, tl!("Number format"), &mut l.text, 240.0, |d| {
+                    chips.get(usize::from(d) - 1).cloned().unwrap_or_default()
+                })
+                .on_hover_text(tl!(
+                    "Grey boxes are level numbers; add one from Include level number from. Type anything around them, such as a dot or ข้อ."
+                ));
+                ui.end_row();
+                ui.label(tl!("Number style for this level:"));
+                let current = STYLES.iter().find(|(k, _)| *k == l.format).map(|(_, s)| *s).unwrap_or("");
+                egui::ComboBox::from_id_salt("mll_style").selected_text(style_label(current)).show_ui(ui, |ui| {
+                    for (k, s) in STYLES {
+                        if ui.steady_label(l.format == k, style_label(s)).clicked() {
+                            // A new style puts this level's number in the text if it had none (a bullet
+                            // its character).
+                            if k == "bullet" {
+                                l.text = "•".into();
+                            } else if l.format == "bullet" || !l.text.contains('%') {
+                                l.text = format!("%{}.", i + 1);
+                            }
+                            l.format = k.to_string();
+                        }
+                    }
+                });
+                ui.end_row();
+                if i > 0 {
+                    ui.label(tl!("Include level number from:"));
+                    egui::ComboBox::from_id_salt("mll_include").selected_text("").show_ui(ui, |ui| {
+                        for k in 0..i {
+                            if ui.steady_label(false, crate::i18n::fmt(tl!("Level {n}"), &[("n", &(k + 1).to_string())])).clicked() {
+                                crate::number_text::insert_level_at_cursor(ui, text_id, &mut l.text, (k + 1) as u8);
+                            }
+                        }
+                    });
+                    ui.end_row();
+                }
+                ui.label(tl!("Start at:"));
+                ui.add(crate::numfield::NumField::new(&mut l.start).range(0..=32_767));
+                ui.end_row();
+                if i > 0 {
+                    ui.checkbox(&mut l.restart, tl!("Restart list after:"));
+                    ui.add_enabled_ui(l.restart, |ui| {
+                        let shown = crate::i18n::fmt(tl!("Level {n}"), &[("n", &l.restart_after.clamp(1, i as u8).to_string())]);
+                        egui::ComboBox::from_id_salt("mll_restart").selected_text(shown).show_ui(ui, |ui| {
+                            for k in 1..=i as u8 {
+                                ui.steady_value(&mut l.restart_after, k, crate::i18n::fmt(tl!("Level {n}"), &[("n", &k.to_string())]));
+                            }
+                        });
+                    });
+                    ui.end_row();
+                }
+                ui.label(tl!("Link level to style:"));
+                let shown = styles.iter().find(|(id, _)| *id == l.style).map(|(_, n)| n.clone()).unwrap_or_else(|| tl!("(no style)").to_string());
+                egui::ComboBox::from_id_salt("mll_link").selected_text(shown).show_ui(ui, |ui| {
+                    ui.steady_value(&mut l.style, String::new(), tl!("(no style)"));
+                    for (id, name) in &styles {
+                        ui.steady_value(&mut l.style, id.clone(), name);
+                    }
+                });
+                ui.end_row();
+                ui.label(tl!("Font:"));
+                ui.horizontal(|ui| {
+                    // The installed fonts, as in the ribbon's font box; empty follows the paragraph.
+                    let shown = if l.font.is_empty() { tl!("(as the paragraph)").to_string() } else { l.font.clone() };
+                    if let Some(pick) = crate::widgets::font_combo(ui, "mll_font", 170.0, &shown, &fams, Some(&*font_preview))
+                        && pick != crate::widgets::ADD_FONT
+                        && pick != crate::widgets::LOAD_SYSTEM_FONTS
+                    {
+                        l.font = if pick == tl!("(as the paragraph)") { String::new() } else { pick };
+                    }
+                    if !l.font.is_empty() && ui.small_button(tl!("Clear")).on_hover_text(tl!("Use the paragraph's font")).clicked() {
+                        l.font.clear();
+                    }
+                });
+                ui.end_row();
+                ui.label("");
+                ui.horizontal(|ui| {
+                    ui.checkbox(&mut l.bold, tl!("Bold"));
+                    ui.checkbox(&mut l.italic, tl!("Italic"));
+                });
+                ui.end_row();
+                ui.label("");
+                ui.checkbox(&mut l.legal, tl!("Legal style numbering"));
+                ui.end_row();
+            });
+            heading(ui, "Name");
+            ui.horizontal(|ui| {
+                ui.label(tl!("List name:"));
+                ui.add(egui::TextEdit::singleline(&mut f.name).desired_width(220.0).char_limit(MAX_LIST_NAME).hint_text(tl!("Optional")));
+            });
+            ui.add_enabled(!f.name.trim().is_empty(), egui::Checkbox::new(&mut f.save, tl!("Save in My Lists, for every document")));
         });
-        ui.end_row();
-        ui.label("");
-        ui.checkbox(&mut l.legal, tl!("Legal style numbering"));
-        ui.end_row();
+        line_x
     });
-    heading(ui, "Position");
-    egui::Grid::new("mll_position").num_columns(2).spacing(vec2(10.0, 6.0)).show(ui, |ui| {
-        ui.label(tl!("Number alignment:"));
-        ui.horizontal(|ui| {
-            for (v, s) in [("left", "Left"), ("center", "Center"), ("right", "Right")] {
-                ui.radio_value(&mut l.align, v.to_string(), tl!(s));
-            }
-        });
-        ui.end_row();
-        ui.label(tl!("Aligned at:"));
-        ui.add(len(&mut l.aligned_at, unit));
-        ui.end_row();
-        ui.label(tl!("Text indent at:"));
-        ui.add(len(&mut l.indent_at, unit));
-        ui.end_row();
-        ui.label(tl!("Follow number with:"));
-        let follow = |k: &str| match k {
-            "space" => tl!("Space"),
-            "nothing" => tl!("Nothing"),
-            _ => tl!("Tab character"),
-        };
-        egui::ComboBox::from_id_salt("mll_follow").selected_text(follow(&l.follow)).show_ui(ui, |ui| {
-            for k in ["tab", "space", "nothing"] {
-                ui.steady_value(&mut l.follow, k.to_string(), follow(k));
-            }
-        });
-        ui.end_row();
-        ui.add_enabled(l.follow == "tab", egui::Checkbox::new(&mut l.tab_on, tl!("Add tab stop at:")));
-        ui.add_enabled(l.follow == "tab" && l.tab_on, len(&mut l.tab_at, unit));
-        ui.end_row();
-    });
-    heading(ui, "Name");
-    ui.horizontal(|ui| {
-        ui.label(tl!("List name:"));
-        ui.add(egui::TextEdit::singleline(&mut f.name).desired_width(200.0).char_limit(MAX_LIST_NAME).hint_text(tl!("Optional")));
-    });
-    ui.add_enabled(!f.name.trim().is_empty(), egui::Checkbox::new(&mut f.save, tl!("Save in My Lists, for every document")));
+    let cols = columns.response.rect;
+    let stroke = ui.visuals().widgets.noninteractive.bg_stroke;
+    ui.painter().vline(columns.inner, cols.y_range(), stroke);
     let (ok, cancel) = buttons(ui, tl!("OK"));
     if ok {
         match app.run("list.define", f.params()) {
@@ -406,7 +436,7 @@ fn style_label(s: &str) -> String {
 fn preview(ui: &mut Ui, f: &ListForm) {
     let t = Tokens::get(ui.ctx());
     let row = 19.0;
-    let (rect, _) = ui.allocate_exact_size(vec2(300.0, row * LEVELS as f32 + 8.0), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(320.0, row * LEVELS as f32 + 8.0), Sense::hover());
     let p = ui.painter_at(rect);
     p.rect_filled(rect, 2.0, egui::Color32::WHITE);
     p.rect_stroke(rect, 2.0, egui::Stroke::new(1.0, t.border_strong), egui::StrokeKind::Inside);

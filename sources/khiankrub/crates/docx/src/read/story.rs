@@ -7,7 +7,7 @@ use wordcraft_doc::control::{ContentControl, ControlKind, ControlWrap};
 use wordcraft_doc::effects::{Glow, Shadow, ShapeEffects};
 use wordcraft_doc::graphic::{Embedded, Graphic, GraphicItem, GraphicKind};
 use wordcraft_doc::para::{AltText, Anchor, Float, FloatAlign, NoteKind, ShapeKind, Wrap, WrapText, cap_alt};
-use wordcraft_doc::props::{CharProps, NumChange, PropChange, Rgb, TextColor};
+use wordcraft_doc::props::{CharProps, NumChange, PropChange, Rgb, TabLeader, TabStop, TextColor};
 use wordcraft_doc::table::{Cell, MAX_COLS, MAX_ROWS, Row, Table};
 use wordcraft_doc::{Block, Blocks, InlineObject, Paragraph, PartKind, RevisionKind, Run, para_block};
 
@@ -139,6 +139,9 @@ struct PB {
     text: String,
     runs: Vec<Run>,
     objects: Vec<InlineObject>,
+    /// An alignment tab right at the margin (`w:ptab`) was read: the paragraph gets a
+    /// right-margin stop with this leader.
+    margin_tab: Option<TabLeader>,
 }
 
 impl PB {
@@ -406,6 +409,12 @@ impl Reader<'_> {
         if let Some(k) = mark_moves[1] {
             para.mark.ins = Some(self.move_revision(true, k, true));
         }
+        if let Some(leader) = pb.margin_tab {
+            let tabs = para.props.tabs.get_or_insert_with(Vec::new);
+            if !tabs.iter().any(|t| t.is_margin()) {
+                tabs.push(TabStop::margin(leader));
+            }
+        }
         para.text = pb.text;
         para.runs = pb.runs;
         para.objects = pb.objects;
@@ -628,7 +637,21 @@ impl Reader<'_> {
                     f.instr.push_str(&k.text());
                 }
             }
-            "w:tab" | "w:ptab" => self.emit_text(sc, pb, "\t", props),
+            "w:ptab" => {
+                // Right at the margin is KhianKrub's right-margin stop; other alignment tabs
+                // (centre, or relative to the indent) read as plain tabs.
+                if k.attr("w:alignment") == Some("right") && k.attr("w:relativeTo") != Some("indent") && pb.margin_tab.is_none() {
+                    pb.margin_tab = Some(match k.attr("w:leader") {
+                        Some("dot") => TabLeader::Dot,
+                        Some("hyphen") => TabLeader::Hyphen,
+                        Some("underscore") => TabLeader::Underscore,
+                        Some("middleDot") => TabLeader::MiddleDot,
+                        _ => TabLeader::None,
+                    });
+                }
+                self.emit_text(sc, pb, "\t", props)
+            }
+            "w:tab" => self.emit_text(sc, pb, "\t", props),
             "w:br" => {
                 if sc.fields.iter().any(|f| f.phase == Phase::Instr) {
                     return;

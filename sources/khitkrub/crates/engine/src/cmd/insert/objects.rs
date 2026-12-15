@@ -126,6 +126,124 @@ fn validate_cell_picture(data: &[u8]) -> Result<&'static str> {
     Ok(mime)
 }
 
+const COMPRESS_MAX_PIXELS: u64 = 64_000_000;
+const COMPRESS_MAX_DECODE_BYTES: u64 = 512 << 20;
+
+fn decode_for_compress(data: &[u8], format: image::ImageFormat) -> Option<image::DynamicImage> {
+    let (w, h) = image::ImageReader::with_format(std::io::Cursor::new(data), format).into_dimensions().ok()?;
+    if w == 0 || h == 0 || u64::from(w) * u64::from(h) > COMPRESS_MAX_PIXELS {
+        return None;
+    }
+    let mut reader = image::ImageReader::with_format(std::io::Cursor::new(data), format);
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(w);
+    limits.max_image_height = Some(h);
+    limits.max_alloc = Some(COMPRESS_MAX_DECODE_BYTES);
+    reader.limits(limits);
+    reader.decode().ok()
+}
+
+/// Downsample `data` for a picture shown `w_pt` × `h_pt` at `ppi`. Returns `None` if the format is
+/// not a raster we re-encode or the compressed result would not be smaller.
+fn pack_image(data: &[u8], w_pt: f64, h_pt: f64, ppi: f64) -> Option<(Vec<u8>, &'static str)> {
+    use image::ImageFormat as F;
+    let format = image::guess_format(data).ok()?;
+    if !matches!(format, F::Png | F::Jpeg | F::Bmp | F::Tiff | F::WebP) {
+        return None;
+    }
+    let mut img = decode_for_compress(data, format)?;
+    let (iw, ih) = (f64::from(img.width()), f64::from(img.height()));
+    if iw < 1.0 || ih < 1.0 {
+        return None;
+    }
+    let need_w = (w_pt.abs() / 72.0 * ppi).ceil().max(1.0);
+    let need_h = (h_pt.abs() / 72.0 * ppi).ceil().max(1.0);
+    let k = (need_w / iw).max(need_h / ih);
+    if k >= 1.0 {
+        return None;
+    }
+    let w = ((iw * k).round() as u32).max(1);
+    let h = ((ih * k).round() as u32).max(1);
+    img = img.resize_exact(w, h, image::imageops::FilterType::Lanczos3);
+    let alpha = img.color().has_alpha() && img.to_rgba8().pixels().any(|p| p.0[3] < 255);
+    let mut out = std::io::Cursor::new(Vec::new());
+    let mime = if format == F::Jpeg && !alpha {
+        let rgb = img.to_rgb8();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 85).encode_image(&rgb).ok()?;
+        "image/jpeg"
+    } else {
+        img.write_to(&mut out, F::Png).ok()?;
+        "image/png"
+    };
+    let bytes = out.into_inner();
+    if bytes.len() >= data.len() {
+        return None;
+    }
+    Some((bytes, mime))
+}
+
+pub(super) fn compress_pictures(s: &mut Session, p: &Json) -> Result<Json> {
+    let ppi = f64_param(p, "ppi").unwrap_or(220.0);
+    if !ppi.is_finite() || !(36.0..=1200.0).contains(&ppi) {
+        return Err(bad("picture.compress", "`ppi` must be between 36 and 1200 (Excel offers 330, 220, 150 and 96)"));
+    }
+    let all = bool_param(p, "all").unwrap_or(false);
+    let target_id = u32_param(p, "id");
+    let d = s.doc()?;
+    let active_sheet = d.wb.active_sheet();
+    let active_cell = d.selection.active;
+    if !all && target_id.is_none() && !d.wb.active().is_some_and(|sh| sh.cell_pictures.contains_key(&active_cell)) {
+        return Err(bad("picture.compress", "select a picture, or pass all: true"));
+    }
+    let sheet_count = d.wb.sheets.len();
+    edit(s, |cx| {
+        let mut before = 0usize;
+        let mut after = 0usize;
+        let mut count = 0usize;
+        let sheets: Vec<usize> = if all { (0..sheet_count).collect() } else { vec![active_sheet] };
+        for si in sheets {
+            let sh = cx.sheet_mut(si)?;
+            if sh.is_protected() {
+                if !all {
+                    return Err(EngineError::Other(PROTECTED.into()));
+                }
+                continue;
+            }
+            for im in &mut sh.images {
+                if !all && Some(im.id) != target_id {
+                    continue;
+                }
+                if let Some((bytes, mime)) = pack_image(&im.data, f64::from(im.anchor.width), f64::from(im.anchor.height), ppi) {
+                    before += im.data.len();
+                    after += bytes.len();
+                    im.data = std::sync::Arc::new(bytes);
+                    im.mime = mime.into();
+                    count += 1;
+                }
+            }
+            let cell_targets: Vec<CellRef> = if all {
+                sh.cell_pictures.keys().copied().collect()
+            } else if target_id.is_none() && sh.cell_pictures.contains_key(&active_cell) {
+                vec![active_cell]
+            } else {
+                Vec::new()
+            };
+            for c in cell_targets {
+                let Some(cp) = sh.cell_pictures.get(&c).cloned() else { continue };
+                let cw = f64::from(sh.col_width(c.col)).max(200.0);
+                let ch = f64::from(sh.row_height(c.row)).max(200.0);
+                if let Some((bytes, mime)) = pack_image(&cp.data, cw, ch, ppi) {
+                    before += cp.data.len();
+                    after += bytes.len();
+                    sh.cell_pictures.insert(c, std::sync::Arc::new(CellPicture { data: bytes, mime: mime.into(), alt: cp.alt.clone() }));
+                    count += 1;
+                }
+            }
+        }
+        Ok(json!({"pictures": count, "before": before, "after": after, "ppi": ppi}))
+    })
+}
+
 pub(super) fn insert_shape(s: &mut Session, p: &Json) -> Result<Json> {
     let kind = match str_param(p, "kind").unwrap_or("rectangle") {
         "roundedRectangle" => ShapeKind::RoundedRectangle,

@@ -4,7 +4,7 @@
 
 > **KhianKrub status — 2026-10-29:** UP12.2: justified and Thai-distributed lines ending in Shift+Enter extend to the margin unless w:doNotExpandShiftReturn is enabled; paragraph-final, page-break and column-break behavior stays unchanged.
 
-> **Last reviewed:** 2026-10-11 · **Last updated:** 2026-11-21 · **Change:** minor (section breaks: Backspace/Delete remove them; a Next Page break leaves an empty paragraph to type into; previously trivial: Shift+Delete cuts the selection on every platform, #1669; previously trivial: Select All then Delete removes a table the document starts with, #1198; previously trivial: Alt+numpad character codes, #961; previously trivial: Down and Up from a line start beside a table go into it, #1007; previously trivial: sample-text formulas on Enter, #1067; previously trivial: Track Changes: Accept All after a tracked delete from a paragraph end keeps the next paragraph; Reject All after typing into an empty paragraph keeps it (#864); previously minor: Correct TWo INitial CApitals, cAPS LOCK and table-cell capitals, #544; previously trivial: complex-script caret and Backspace, #604; Move Paragraph Up/Down, Promote/Demote, Go Back and Alt+X keys, #343) · **Target:** Microsoft Word (Microsoft 365) for Mac 16.113.4
+> **Last reviewed:** 2026-10-11 · **Last updated:** 2026-12-15 · **Change:** minor (Tab at a paragraph start indents and Backspace un-indents, Ctrl+Tab types a tab in table cells, TABINDENT.1; previously minor: Thai vowels, tone marks and signs replace instead of stacking, THAIMARK.1; previously minor: section breaks: Backspace/Delete remove them; a Next Page break leaves an empty paragraph to type into; previously trivial: Shift+Delete cuts the selection on every platform, #1669; previously trivial: Select All then Delete removes a table the document starts with, #1198; previously trivial: Alt+numpad character codes, #961; previously trivial: Down and Up from a line start beside a table go into it, #1007; previously trivial: sample-text formulas on Enter, #1067; previously trivial: Track Changes: Accept All after a tracked delete from a paragraph end keeps the next paragraph; Reject All after typing into an empty paragraph keeps it (#864); previously minor: Correct TWo INitial CApitals, cAPS LOCK and table-cell capitals, #544; previously trivial: complex-script caret and Backspace, #604; Move Paragraph Up/Down, Promote/Demote, Go Back and Alt+X keys, #343) · **Target:** Microsoft Word (Microsoft 365) for Mac 16.113.4
 
 What Word does when you type, observed black-box (same keystrokes typed into Word and
 WordCraft, results read back paragraph by paragraph) and pinned by tests in
@@ -38,6 +38,8 @@ formatting use the existing editing primitives. Tests: `sample_text_formulas_exp
 | `* ` Enter (nothing typed) | list cancelled, Normal paragraph | `enter_right_after_starting_a_list_cancels_it` |
 | Tab with one whole paragraph selected (either direction) | indents the paragraph without replacing its text; undo restores the indent. Partial selections receive a tab | `tab_with_a_whole_paragraph_selected_indents_it`, `tab_with_a_partial_selection_still_inserts_a_tab`, `tab_indents_a_reverse_selected_thai_paragraph_and_undo_restores_it` |
 | Tab / Shift+Tab at the start of an item | demote / promote | `shift_tab_and_tab_change_list_levels` |
+| Tab at the start of a paragraph that has text (not a list item, not a hanging indent, not already starting with a tab) | Word's "Set left- and first-indent with tabs and backspaces": the first Tab sets a first-line indent to the next tab stop (one default interval, 1.27 cm, or the paragraph's own stop), each further Tab moves the left indent on one interval; the ruler markers move with it. Backspace at the start then takes the first-line indent away first, then the paragraph's own left indent one interval at a time, before it joins paragraphs. An empty paragraph or mid-text still gets a tab character | `tab_at_the_start_of_a_typed_paragraph_indents_it_and_backspace_undoes_it`, `tab_in_an_empty_paragraph_or_mid_text_still_types_a_tab`, `tab_at_the_start_goes_to_the_paragraphs_own_tab_stop` |
+| Ctrl+Tab (macOS also Control+Tab, Option+Tab) | a tab character wherever the caret is, also in a table cell, where Tab moves to the next cell | `ctrl_tab_types_a_tab_in_a_table_cell_and_at_a_paragraph_start` |
 | Backspace at the start of an item | 1st: number removed, indent kept; 2nd: Normal paragraph — **not** joined to the one above | `backspace_at_the_start_of_an_item_removes_the_number_then_the_indent` |
 | Enter mid-item / at item start | splits the item / inserts an empty item above | `enter_in_the_middle_or_at_the_start_of_an_item` |
 | Shift+Enter in an item | line break inside the same item | `shift_enter_stays_inside_the_list_item` |
@@ -178,6 +180,13 @@ Word.
   standard behaviour, not yet compared against Word (#604,
   `myanmar_typing_steps_by_syllable_and_backspaces_by_sign`,
   `indic_and_khmer_backspace_removes_one_character`).
+- Thai (THAIMARK.1, 2026-12-09): a consonant holds one vowel above or below it and one mark on
+  top, a tone mark or a sign (์ ํ ๎), like Word's sequence checking with Type and replace.
+  Typing another of a kind replaces it (อิ then ี → อี, ก่ then ์ → ก์), the same one again
+  changes nothing, a tone typed before its vowel moves after it (ก่ then ิ → กิ่), and ็ and a
+  top mark replace each other. Backspace still
+  removes one mark. Not over a selection or in overtype (`thai_marks.rs`,
+  `thai_marks_replace_instead_of_stacking`).
 
 ## Known gaps
 
@@ -204,6 +213,7 @@ Word.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-09 | minor | THAIMARK.1: Thai vowels above/below, tone marks and signs typed on a consonant that has one already replace it instead of stacking |
 | 2026-11-21 | minor | Section breaks: Backspace/Delete next to one (or a selection across it) removes it, the text before joining the section after; a Next Page / Even / Odd Page break inserted before text leaves an empty paragraph with the caret at the top of the new page |
 | 2026-10-29 | minor | UP12.2: justified and Thai-distributed lines ending in Shift+Enter extend to the margin unless w:doNotExpandShiftReturn is enabled; paragraph-final, page-break and column-break behavior stays unchanged. |
 | 2026-10-29 | minor | UP12.1: paragraph Tab selection. Tab indents a fully selected paragraph rather than replacing its text; partial selections still insert a tab. Regression tests: tab_with_a_whole_paragraph_selected_indents_it and tab_with_a_partial_selection_still_inserts_a_tab. |

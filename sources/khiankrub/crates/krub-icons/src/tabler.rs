@@ -7469,6 +7469,10 @@ pub fn paint(p: &Painter, r: Rect, name: &str, ink: Color32, disabled: bool) -> 
     if crate::picture_menus::paint(p, r, name, ink, disabled) {
         return true;
     }
+    // Book Pages (BOOKVIEW.1): our own drawing in the Tabler style.
+    if crate::book_pages::paint(p, r, name, ink, disabled) {
+        return true;
+    }
     let Some(tabler) = tabler_name(name) else {
         return false;
     };

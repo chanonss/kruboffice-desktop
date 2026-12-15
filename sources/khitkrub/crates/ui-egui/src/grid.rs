@@ -34,6 +34,7 @@ mod interact;
 mod keyboard;
 pub(crate) use keyboard::hold_typing;
 mod menus;
+mod print_area_drag;
 mod quadrant;
 mod ref_drag;
 mod selection;
@@ -184,6 +185,13 @@ pub enum Drag {
         chart: u32,
         orig: RangeRef,
         corner: crate::objects::Handle,
+        to: Option<RangeRef>,
+    },
+    /// Page Break Preview: dragging one side of the printed pages' outline; `to` is the print
+    /// area the release sets.
+    PrintArea {
+        edge: print_area_drag::Edge,
+        orig: RangeRef,
         to: Option<RangeRef>,
     },
 }

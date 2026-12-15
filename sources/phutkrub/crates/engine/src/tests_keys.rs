@@ -581,3 +581,21 @@ fn format_painter_ignores_a_shift_press_that_leaves_the_selection() {
     assert!(s.painter.is_some(), "the painter stays armed");
     assert!(!bold_at(&mut s, (1, 0)));
 }
+
+/// THAIMARK.1 (owner, 2026-12-09): a second vowel above, tone mark or การันต์ on a consonant
+/// replaces the first instead of stacking, as in Word; Backspace then removes one mark.
+#[test]
+fn thai_marks_replace_instead_of_stacking() {
+    let (mut s, id) = editing("", (0, 0));
+    for c in "อิีืื่่้้".chars() {
+        s.type_text(&c.to_string()).unwrap();
+    }
+    assert_eq!(text(&mut s, id), "อื้");
+    assert_eq!(caret(&s), (0, 3));
+    press(&mut s, "Backspace", NONE);
+    assert_eq!(text(&mut s, id), "อื");
+    for c in " ก่ิ พิมพ์์".chars() {
+        s.type_text(&c.to_string()).unwrap();
+    }
+    assert_eq!(text(&mut s, id), "อื กิ่ พิมพ์");
+}

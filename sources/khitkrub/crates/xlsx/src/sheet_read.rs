@@ -135,7 +135,12 @@ fn settle_python_spills_past_budget(st: &RowState, sheet: &mut Sheet) {
 }
 
 /// The most cell elements read from one workbook, across its sheets: the reader's own cap.
-/// (`calc::eval::MAX_CELLS` has the same value but limits one array result, not a workbook.)
+/// A cell costs roughly 100 bytes once read, so the desktop app takes a full 1,048,576-row sheet
+/// some 60 columns wide; the web build's 4 GB address space keeps the old 16 million.
+/// (`calc::eval::MAX_CELLS` limits one array result, not a workbook.)
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const MAX_CELLS: u64 = 64_000_000;
+#[cfg(target_arch = "wasm32")]
 pub(crate) const MAX_CELLS: u64 = 16_000_000;
 /// Target and tooltip bytes kept for hyperlinks of one sheet, over all cells: the same URL is
 /// copied for every cell of its range, so length × cells must stay bounded whatever the file.
@@ -190,11 +195,10 @@ fn read_sheet_format(e: &El, sheet: &mut Sheet) {
 /// Reads the sheet part `part`, with the VML shape numbers of the form controls read into the
 /// model (pass-through keeps the other controls).
 pub fn read_sheet(cx: &mut Ctx<'_>, part: &str, name: &str) -> Result<(Sheet, crate::controls::ReadControls), IoError> {
-    let bytes = cx.pkg.read(part)?.ok_or_else(|| IoError::Format(format!("missing part {part}")))?;
     let rels = cx.pkg.rels(part)?;
     let mut sheet = Sheet::new(name);
     let mut st = RowState::default();
-    let res = xml::parse_streaming(&bytes, &["row"], &mut |row| read_row(cx, &mut sheet, &mut st, &row));
+    let res = read_rows(cx, part, &mut sheet, &mut st)?;
     let root = match res {
         Ok(r) => r,
         Err(IoError::TooLarge(m)) => return Err(IoError::TooLarge(m)),
@@ -207,7 +211,6 @@ pub fn read_sheet(cx: &mut Ctx<'_>, part: &str, name: &str) -> Result<(Sheet, cr
         cx.warn(format!("sheet \"{name}\": {} cells or rows outside the 1,048,576 × 16,384 grid were dropped", st.dropped));
     }
     settle_python_spills_past_budget(&st, &mut sheet);
-    drop(bytes);
 
     // Relationships by id: hyperlinks, drawings and tables each look one up.
     let mut rel_by_id: HashMap<&str, &Rel> = HashMap::with_capacity(rels.len());
@@ -276,8 +279,8 @@ pub fn read_sheet(cx: &mut Ctx<'_>, part: &str, name: &str) -> Result<(Sheet, cr
                 sheet.print.page_order = e.attr("pageOrder").and_then(PageOrder::parse).unwrap_or_default();
                 // The number counts only when `useFirstPageNumber` says so; otherwise it's Automatic.
                 sheet.print.first_page_number = e.flag("useFirstPageNumber", false).then(|| e.attr_u32("firstPageNumber")).flatten();
-                if let Some(p) = e.attr_u32("paperSize").and_then(paper_name) {
-                    sheet.print.paper = p.to_string();
+                if let Some(p) = paper_of(e) {
+                    sheet.print.paper = p;
                 }
                 if let Some(s) = e.attr_u32("scale") {
                     sheet.print.scale = s.clamp(10, 400) as u16;
@@ -372,6 +375,23 @@ pub fn read_sheet(cx: &mut Ctx<'_>, part: &str, name: &str) -> Result<(Sheet, cr
         }
     }
     Ok((sheet, read_controls))
+}
+
+/// Reads the rows of worksheet `part` into `sheet`; the outer result is a missing or unreadable
+/// part, the inner one is what parsing the rows gave (the tree around them).
+fn read_rows(cx: &mut Ctx<'_>, part: &str, sheet: &mut Sheet, st: &mut RowState) -> Result<Result<El, IoError>, IoError> {
+    if cx.pkg.needs_stream(part) {
+        // Too large to hold whole: inflated and parsed row by row, so only the rows read so far
+        // (as cells) are in memory. The cell cap still bounds the workbook.
+        let (res, used) = cx
+            .pkg
+            .streamer()
+            .read(part, |input| xml::parse_streaming_read(input, &["row"], &mut |row| read_row(cx, sheet, st, &row), crate::package::MAX_PART));
+        cx.pkg.charge_streamed(used);
+        return Ok(res.and_then(|r| r.ok_or_else(|| IoError::Format(format!("missing part {part}")))));
+    }
+    let bytes = cx.pkg.read(part)?.ok_or_else(|| IoError::Format(format!("missing part {part}")))?;
+    Ok(xml::parse_streaming(&bytes, &["row"], &mut |row| read_row(cx, sheet, st, &row)))
 }
 
 /// Buttons, scroll bars and spin buttons: the `<controls>` list (also inside
@@ -923,6 +943,33 @@ fn read_dropdowns(e: &El, sheet: &mut Sheet) {
             });
         }
     }
+}
+
+/// The paper a `pageSetup` names: a known `paperSize`, else a custom size from
+/// `paperWidth`/`paperHeight` when it is a sane one.
+fn paper_of(e: &crate::xml::El) -> Option<String> {
+    if let Some(p) = e.attr_u32("paperSize").and_then(paper_name) {
+        return Some(p.to_string());
+    }
+    let (w, h) = (e.attr("paperWidth").and_then(measure_mm)?, e.attr("paperHeight").and_then(measure_mm)?);
+    let (lo, hi) = gridcraft_model::CUSTOM_PAPER_MM;
+    [w, h].iter().all(|v| (lo..=hi).contains(v)).then(|| gridcraft_model::custom_paper_name(w, h))
+}
+
+/// An ECMA-376 universal measure (`210mm`, `21cm`, `8.5in`, `612pt`, `51pc`/`51pi`) in millimetres.
+fn measure_mm(v: &str) -> Option<f32> {
+    let v = v.trim();
+    let split = v.len().checked_sub(2)?;
+    let (num, unit) = (v.get(..split)?, v.get(split..)?);
+    let per = match unit {
+        "mm" => 1.0,
+        "cm" => 10.0,
+        "in" => 25.4,
+        "pt" => 25.4 / 72.0,
+        "pc" | "pi" => 25.4 / 6.0,
+        _ => return None,
+    };
+    num.trim().parse::<f32>().ok().map(|n| n * per).filter(|n| n.is_finite())
 }
 
 #[cfg(test)]

@@ -218,6 +218,17 @@ const COMMON_DIALOGS: &[(&str, &[&str])] = &[
     ("tableProperties", &["Row", "Column", "Cell"]),
     ("caption", &[]),
     ("crossReference", &[]),
+    // Mail merge (MAILMERGE.1), with a list loaded so each one draws.
+    ("newRecipientList", &["Filter and Sort"]),
+    ("recipientList", &["Filter and Sort"]),
+    ("insertMergeField", &[]),
+    ("findRecipient", &[]),
+    ("ruleIf", &[]),
+    ("ruleSkipIf", &[]),
+    ("matchFields", &[]),
+    ("checkErrors", &[]),
+    ("envelopes", &[]),
+    ("labels", &[]),
     ("toc", &[]),
     ("noteOptions", &[]),
     ("trackChangesOptions", &[]),
@@ -234,6 +245,7 @@ const OPTION_PANES: &[&str] = &["general", "display", "proofing", "save", "langu
 fn seen_in_common_dialogs() -> BTreeSet<(String, String)> {
     let mut h = window();
     h.state_mut().ui.language = "en".into();
+    let _ = h.state_mut().run("mailings.recipients", json!({"csv": "First Name,City\nAda,London"}));
     h.run_steps(4);
     record::start();
     for (name, tabs) in COMMON_DIALOGS {

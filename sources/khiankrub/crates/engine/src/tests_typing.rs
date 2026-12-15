@@ -1321,6 +1321,78 @@ fn tab_indents_a_reverse_selected_thai_paragraph_and_undo_restores_it() {
     assert_eq!(s.doc.para_at(&s.sel.focus).unwrap().props.indent_left, None);
 }
 
+/// Feedback (KhianKrub 0.24.0, Windows): Tab at the start of a typed paragraph must move the
+/// ruler's first-line marker with the text, by one default tab (1.27 cm), as in Word's "Set
+/// left- and first-indent with tabs and backspaces"; a second Tab moves the left indent; each
+/// Backspace takes one step back; undo restores it.
+#[test]
+fn tab_at_the_start_of_a_typed_paragraph_indents_it_and_backspace_undoes_it() {
+    let mut s = typed("ทดสอบ Hello");
+    run(&mut s, "caret.home", json!({}));
+    let at = Pos::body(0, 0);
+    let indents = |s: &Session| {
+        let p = s.doc.para_at(&at).unwrap();
+        (p.props.indent_left.unwrap_or(0.0), p.props.indent_first.unwrap_or(0.0))
+    };
+    run(&mut s, "text.tab", json!({}));
+    assert_eq!(paras(&s), vec![para("ทดสอบ Hello", None)], "no tab character");
+    assert_eq!(indents(&s), (0.0, 36.0), "first-line indent of one default tab");
+    assert_eq!(s.sel.focus.off, 0);
+    run(&mut s, "text.tab", json!({}));
+    assert_eq!(indents(&s), (36.0, 36.0), "the second Tab moves the left indent");
+    run(&mut s, "text.backspace", json!({}));
+    assert_eq!(indents(&s), (36.0, 0.0), "Backspace takes the first-line indent first");
+    run(&mut s, "text.backspace", json!({}));
+    assert_eq!(indents(&s), (0.0, 0.0), "then the left indent");
+    assert_eq!(paras(&s), vec![para("ทดสอบ Hello", None)]);
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(indents(&s), (36.0, 0.0));
+}
+
+#[test]
+fn tab_in_an_empty_paragraph_or_mid_text_still_types_a_tab() {
+    let mut s = typed("\tA");
+    assert_eq!(paras(&s), vec![para("\tA", None)], "an empty paragraph gets a tab character");
+    let mut s2 = typed("AB");
+    run(&mut s2, "caret.left", json!({}));
+    run(&mut s2, "text.tab", json!({}));
+    assert_eq!(paras(&s2), vec![para("A\tB", None)]);
+    run(&mut s, "caret.home", json!({}));
+    run(&mut s, "text.tab", json!({}));
+    assert_eq!(paras(&s), vec![para("\t\tA", None)], "a paragraph that starts with a tab keeps typing tabs");
+}
+
+#[test]
+fn tab_at_the_start_goes_to_the_paragraphs_own_tab_stop() {
+    let mut s = typed("Hello");
+    s.doc.para_mut(StoryRef::Body, &wordcraft_doc::Path::top(0)).unwrap().props.tabs = Some(vec![wordcraft_doc::props::TabStop {
+        pos: 20.0,
+        align: wordcraft_doc::props::TabAlign::Left,
+        leader: wordcraft_doc::props::TabLeader::None,
+    }]);
+    run(&mut s, "caret.home", json!({}));
+    run(&mut s, "text.tab", json!({}));
+    assert_eq!(s.doc.para_at(&Pos::body(0, 0)).unwrap().props.indent_first, Some(20.0));
+}
+
+/// Feedback: Ctrl+Tab types a tab character in a table cell (Tab moves to the next cell), as in
+/// Word; it also types one at the start of a paragraph, where Tab indents.
+#[test]
+fn ctrl_tab_types_a_tab_in_a_table_cell_and_at_a_paragraph_start() {
+    let mut s = s();
+    run(&mut s, "insert.table", json!({"rows": 1, "cols": 2}));
+    let cell = s.sel.focus.clone();
+    run(&mut s, "text.insertTab", json!({}));
+    run(&mut s, "text.insert", json!({"text": "ย่อหน้า"}));
+    assert_eq!(s.sel.focus.path, cell.path, "still in the first cell");
+    assert_eq!(s.doc.para_at(&cell).unwrap().plain_text(), "\tย่อหน้า");
+    let mut s = typed("Hello");
+    run(&mut s, "caret.home", json!({}));
+    run(&mut s, "text.insertTab", json!({}));
+    assert_eq!(paras(&s), vec![para("\tHello", None)]);
+    assert_eq!(s.registry.get("text.insertTab").map(|c| c.shortcut), Some("Mod+Tab / Ctrl+Tab / Alt+Tab"));
+}
+
 #[test]
 fn delete_empty_paragraph_preserves_following_heading() {
     let mut s = Session::new(wordcraft_doc::Document::from_text("\nHeading"));
@@ -1546,4 +1618,26 @@ fn pasted_floating_pictures_step_clear_of_the_original() {
     let before = picture_offsets(&s);
     run(&mut s, "edit.paste", json!({}));
     assert_eq!(picture_offsets(&s), before, "an inline picture pasted over itself stays as it was");
+}
+
+/// THAIMARK.1 (Chanon, 2026-12-09): a second vowel above, tone mark or การันต์ on a consonant
+/// replaces the first instead of stacking, as in Word; Backspace then removes one mark.
+#[test]
+fn thai_marks_replace_instead_of_stacking() {
+    let mut d = s();
+    typ(&mut d, "อิีืื");
+    assert_eq!(paras(&d)[0].0, "อื");
+    typ(&mut d, "่่้้");
+    assert_eq!(paras(&d)[0].0, "อื้");
+    typ(&mut d, "\u{8}");
+    assert_eq!(paras(&d)[0].0, "อื");
+    typ(&mut d, "\u{8}");
+    assert_eq!(paras(&d)[0].0, "อ");
+    typ(&mut d, " พิมพ์์ ก่ิ");
+    assert_eq!(paras(&d)[0].0, "อ พิมพ์ กิ่");
+    // One undo step per keystroke still takes the replaced vowel back.
+    let mut d = s();
+    typ(&mut d, "กิ ");
+    typ(&mut d, "\u{8}ี");
+    assert_eq!(paras(&d)[0].0, "กี");
 }

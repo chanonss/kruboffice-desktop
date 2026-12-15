@@ -314,6 +314,12 @@ impl SheetApp {
                 };
                 match percent {
                     Some(v) => {
+                        // `"confirm": true` (File › Options, SIZEGUARD.1): the new size is on
+                        // trial until the user keeps it, and goes back after 15 seconds.
+                        if p.get("confirm").and_then(Json::as_bool) == Some(true) && v != self.ui.interface_scale {
+                            let now = self.frame_time;
+                            self.size_trial = Some(krub_icons::ui_size::Pending::start(self.size_trial, self.ui.interface_scale, now));
+                        }
                         self.ui.interface_scale = v;
                         Ok(json!({"percent": v}))
                     }

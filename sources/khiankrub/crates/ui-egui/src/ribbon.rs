@@ -545,6 +545,9 @@ pub(crate) fn line_keys(tab: &str) -> &'static [&'static str] {
             "outline.firstLineOnly",
             "outline.close",
         ],
+        "Mailings" => {
+            &["mailings.start", "mailings.recipients", "mailings.insertField", "mailings.preview", "mailings.finish", "mailings.backToTemplate"]
+        }
         "Review" => &[
             "review.spelling",
             "review.thesaurus",
@@ -582,6 +585,8 @@ pub(crate) fn line_keys(tab: &str) -> &'static [&'static str] {
             "view.zoomIn",
             "view.onePage",
             "view.multiplePages",
+            // BOOKVIEW.1 (owner, 2026-12-15): the cover alone, then facing spreads.
+            "view.bookPages",
             "view.pageWidth",
             "view.darkMode",
         ],
@@ -621,6 +626,7 @@ fn draw_tab_body(app: &mut WordApp, ui: &mut Ui) {
         "Design" => design(app, ui),
         "Layout" => layout(app, ui),
         "References" => references(app, ui),
+        "Mailings" => mailings(app, ui),
         "Review" => review(app, ui),
         "View" => view(app, ui),
         "Developer" => developer(app, ui),
@@ -665,9 +671,12 @@ pub fn show_body(app: &mut WordApp, ui: &mut Ui) {
             let view_w = (ui.available_width() - side - 8.0).max(0.0);
             let tray_id = egui::Id::new("ribbon_line_tray");
             let last_tray: Tray = ui.data(|d| d.get_temp(tray_id)).unwrap_or_default();
+            // SIZEGUARD.1 (owner, 2026-12-08): a line wider than the window shows a thin scroll
+            // bar and scrolls with the mouse wheel too, not only with the edge chevrons.
+            ui.style_mut().always_scroll_the_only_direction = true;
             let scroll = egui::ScrollArea::horizontal()
                 .max_width(view_w)
-                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
                 .show(ui, |ui| {
                     let ribbon_row = egui::UiBuilder::new()
                         .layout(egui::Layout::left_to_right(egui::Align::Center).with_cross_align(egui::Align::Min))
@@ -2724,7 +2733,7 @@ fn layout(app: &mut WordApp, ui: &mut Ui) {
             });
             ui.add_space(crate::widgets::ROW_GAP);
             crate::widgets::row(ui, |ui| {
-                small(ui, app, "align", None, "Align", "arrange.align", json!({}), false);
+                align_menu(ui, app, None);
                 group_menu(ui, app, None);
                 rotate_menu(ui, app, None);
             });
@@ -2781,6 +2790,84 @@ pub(crate) fn rotate_items(ui: &mut Ui, app: &mut WordApp) {
     mi_picture(ui, app, "Rotate Left 90°", "pm_rotate_left", "arrange.rotate", json!({"direction": "left"}));
     mi_picture(ui, app, "Flip Vertical", "pm_flip_vertical", "arrange.rotate", json!({"direction": "flipVertical"}));
     mi_picture(ui, app, "Flip Horizontal", "pm_flip_horizontal", "arrange.rotate", json!({"direction": "flipHorizontal"}));
+}
+
+/// Arrange › Align: Word's menu (owner, 2026-12-08), shared by the Layout ribbon and the
+/// Picture pane.
+fn align_menu(ui: &mut Ui, app: &mut WordApp, label: Option<&str>) {
+    menu_button(ui, app, "align", label, "Align", false, "arrange.align", align_items);
+}
+
+/// What Align lines objects up with, as Word's menu remembers it: the page or the margins for
+/// one object, and each other for several unless the page or margins were chosen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct AlignTo {
+    page: bool,
+    not_selected: bool,
+}
+
+impl AlignTo {
+    fn id() -> egui::Id {
+        egui::Id::new("arrange_align_to")
+    }
+    pub(crate) fn get(ctx: &egui::Context) -> Self {
+        ctx.data(|d| d.get_temp::<AlignTo>(Self::id()).unwrap_or_default())
+    }
+    fn set(self, ctx: &egui::Context) {
+        ctx.data_mut(|d| d.insert_temp(Self::id(), self));
+    }
+    /// The `to` of `arrange.align` with `picks` objects picked.
+    pub(crate) fn effective(self, picks: usize) -> &'static str {
+        if picks >= 2 && !self.not_selected {
+            "selected"
+        } else if self.page {
+            "page"
+        } else {
+            "margin"
+        }
+    }
+}
+
+/// A menu item with a check mark that changes a setting, not the document.
+fn check_item(ui: &mut Ui, label: &str, checked: bool, enabled: bool) -> bool {
+    let mark = egui::RichText::new("✓");
+    let mark = if checked { mark } else { mark.color(egui::Color32::TRANSPARENT) };
+    ui.add_enabled(enabled, egui::Button::new((mark, tl!(label))).selected(checked).min_size(vec2(200.0, 0.0))).clicked()
+}
+
+/// Align's menu: left, centre, right; top, middle, bottom; distribute; and what to align to.
+pub(crate) fn align_items(ui: &mut Ui, app: &mut WordApp) {
+    let picks = wordcraft_engine::cmd::objects::picked_objects(&app.session).len().max(1);
+    let mode = AlignTo::get(ui.ctx());
+    let to = mode.effective(picks);
+    for (label, icon, value) in
+        [("Align Left", "align-obj-left", "left"), ("Align Center", "align-obj-center", "center"), ("Align Right", "align-obj-right", "right")]
+    {
+        mi_icon(ui, app, label, icon, "arrange.align", json!({"value": value, "to": to}));
+    }
+    ui.separator();
+    for (label, icon, value) in
+        [("Align Top", "align-obj-top", "top"), ("Align Middle", "align-obj-middle", "middle"), ("Align Bottom", "align-obj-bottom", "bottom")]
+    {
+        mi_icon(ui, app, label, icon, "arrange.align", json!({"value": value, "to": to}));
+    }
+    ui.separator();
+    // Between three or more picked objects, or across the page or margins.
+    let can_distribute = if to == "selected" { picks >= 3 } else { true };
+    ui.add_enabled_ui(can_distribute, |ui| {
+        mi_icon(ui, app, "Distribute Horizontally", "distribute-h", "arrange.distribute", json!({"direction": "horizontal", "to": to}));
+        mi_icon(ui, app, "Distribute Vertically", "distribute-v", "arrange.distribute", json!({"direction": "vertical", "to": to}));
+    });
+    ui.separator();
+    if check_item(ui, "Align to Page", to == "page", true) {
+        AlignTo { page: true, not_selected: true }.set(ui.ctx());
+    }
+    if check_item(ui, "Align to Margin", to == "margin", true) {
+        AlignTo { page: false, not_selected: true }.set(ui.ctx());
+    }
+    if check_item(ui, "Align Selected Objects", to == "selected", picks >= 2) {
+        AlignTo { not_selected: false, ..mode }.set(ui.ctx());
+    }
 }
 
 /// Size › Rotation: the selected object's exact angle (a drag of the field is one undo step).
@@ -2897,6 +2984,68 @@ fn references(app: &mut WordApp, ui: &mut Ui) {
             );
             small(ui, app, "update", Some("Update Table"), "Update Table", "references.updateAuthorities", json!({}), false);
         });
+    });
+}
+
+fn mailings(app: &mut WordApp, ui: &mut Ui) {
+    group(ui, "Create", app, |ui, app| {
+        big(ui, app, "envelope", "Envelopes", "mailings.envelopes", json!({}), false);
+        big(ui, app, "labels", "Labels", "mailings.labels", json!({}), false);
+    });
+    group(ui, "Start Mail Merge", app, |ui, app| {
+        // The kinds of merge document the engine makes, the current one checked.
+        menu_button(ui, app, "mailMerge", Some("Start Mail\nMerge"), "Start Mail Merge", true, "mailings.start", |ui, app| {
+            let kind = app.session.merge.kind.clone();
+            for (label, k) in [
+                ("Letters", "letters"),
+                ("E-mail Messages", "emails"),
+                ("Envelopes", "envelopes"),
+                ("Labels", "labels"),
+                ("Directory", "directory"),
+                ("Normal Word Document", "normal"),
+            ] {
+                let current = kind == k || (k == "normal" && kind.is_empty());
+                mi_check(ui, app, label, current, "mailings.start", json!({"kind": k}));
+            }
+        });
+        // The command needs data, so the button offers the two ways to give it (#240).
+        menu_button(ui, app, "recipients", Some("Select\nRecipients"), "Select Recipients", true, "mailings.recipients", |ui, app| {
+            mi(ui, app, "Type a New List…", "ui.dialog", json!({"name": "newRecipientList"}));
+            mi(ui, app, "Use an Existing List…", "ui.openRecipientList", json!({}));
+        });
+        big(ui, app, "editRecipients", "Edit\nRecipient List", "mailings.editRecipients", json!({}), false);
+    });
+    group(ui, "Write & Insert Fields", app, |ui, app| {
+        big(ui, app, "highlightFields", "Highlight\nMerge Fields", "mailings.highlightFields", json!({}), false);
+        big(ui, app, "addressBlock", "Address\nBlock", "mailings.addressBlock", json!({}), false);
+        big(ui, app, "greetingLine", "Greeting\nLine", "mailings.greetingLine", json!({}), false);
+        big(ui, app, "mergeField", "Insert Merge\nField", "mailings.insertField", json!({}), false);
+        stack(ui, |ui| {
+            // The merge rules the engine knows; If and Skip Record If ask for their condition.
+            menu_button(ui, app, "rules", Some("Rules"), "Rules", false, "mailings.rules", |ui, app| {
+                mi(ui, app, "If…Then…Else…", "mailings.rules", json!({"rule": "IF"}));
+                mi(ui, app, "Merge Record #", "mailings.rules", json!({"rule": "MERGEREC"}));
+                mi(ui, app, "Next Record", "mailings.rules", json!({"rule": "NEXT"}));
+                mi(ui, app, "Skip Record If…", "mailings.rules", json!({"rule": "SKIPIF"}));
+            });
+            small(ui, app, "matchFields", Some("Match Fields"), "Match Fields", "mailings.matchFields", json!({}), false);
+        });
+    });
+    group(ui, "Preview Results", app, |ui, app| {
+        big(ui, app, "preview", "Preview\nResults", "mailings.preview", json!({}), false);
+        stack(ui, |ui| {
+            crate::widgets::row(ui, |ui| {
+                small(ui, app, "previous", None, "Previous Record", "mailings.previous", json!({}), false);
+                small(ui, app, "next", None, "Next Record", "mailings.next", json!({}), false);
+            });
+            small(ui, app, "find", Some("Find Recipient"), "Find Recipient", "mailings.findRecipient", json!({}), false);
+            small(ui, app, "checkErrors", Some("Check for Errors"), "Check for Errors", "mailings.checkErrors", json!({}), false);
+        });
+    });
+    group(ui, "Finish", app, |ui, app| {
+        big(ui, app, "finish", "Finish &\nMerge", "mailings.finish", json!({}), false);
+        // MAILMERGE.1: the merged result replaced the letter; this brings the letter back.
+        big(ui, app, "undo", "Back to\nTemplate", "mailings.backToTemplate", json!({}), false);
     });
 }
 
@@ -3113,7 +3262,26 @@ fn view(app: &mut WordApp, ui: &mut Ui) {
             });
             crate::widgets::hrow(ui, |ui| {
                 small(ui, app, "onePage", Some("One Page"), "One Page", "view.onePage", json!({}), v.fit == "onePage");
-                small(ui, app, "multiplePages", Some("Multiple Pages"), "Multiple Pages", "view.multiplePages", json!({}), v.multi_page);
+                small(
+                    ui,
+                    app,
+                    "multiplePages",
+                    Some("Multiple Pages"),
+                    "Multiple Pages",
+                    "view.multiplePages",
+                    json!({}),
+                    v.multi_page && !v.book_pages,
+                );
+                small(
+                    ui,
+                    app,
+                    "bookPages",
+                    Some("Facing Pages with Cover"),
+                    "Facing Pages with Cover",
+                    "view.bookPages",
+                    json!({}),
+                    v.multi_page && v.book_pages,
+                );
             });
         });
         big_toggle(ui, app, "pageWidth", "Page\nWidth", "view.pageWidth", v.fit == "pageWidth");
@@ -3508,6 +3676,9 @@ mod tests {
         assert!(h.query_by_label("Comments").is_some(), "the file name's menu has Comments");
         h.key_press(egui::Key::Escape);
         h.run_steps(2);
+        h.state_mut().ui.tab = "Help".into();
+        h.run_steps(4);
+        assert!(h.query_by_label_contains("Discord").is_none(), "the Help tab has no Discord button");
         h.state_mut().ui.backstage = true;
         h.run_steps(4);
         assert!(h.query_by_label_contains("Discord").is_none(), "File has no Discord item");
@@ -3535,17 +3706,17 @@ mod tests {
         assert!(ruler.min.y > 100.0, "in the tray, under the line: {ruler:?}");
         assert!((gridlines.center().y - ruler.center().y).abs() < 1.0 || gridlines.min.y > ruler.max.y, "Show's buttons together");
         assert!(boundaries.min.y >= ruler.min.y - 0.5);
-        assert!(h.state().session.view.text_boundaries, "on by default");
+        assert!(!h.state().session.view.text_boundaries, "off by default");
         h.key_press(egui::Key::Escape);
         h.run_steps(3);
         let at = highest(&h, "Text Boundaries").center();
         click_at(&mut h, at);
         h.run_steps(3);
-        assert!(!h.state().session.view.text_boundaries, "the line's button turns it off");
+        assert!(h.state().session.view.text_boundaries, "the line's button turns it on");
         let at = highest(&h, "Text Boundaries").center();
         click_at(&mut h, at);
         h.run_steps(3);
-        assert!(h.state().session.view.text_boundaries, "and on again");
+        assert!(!h.state().session.view.text_boundaries, "and off again");
     }
 
     /// Table Styles (the gallery in the right panel's Table pane): "More" opens a panel of every style in groups, with New,

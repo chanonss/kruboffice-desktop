@@ -21,7 +21,7 @@ mod galleries;
 mod home;
 mod insert;
 mod masters;
-mod picture_format;
+pub(crate) mod picture_format;
 mod playback;
 mod review;
 mod shape_format;
@@ -348,12 +348,15 @@ pub fn show(app: &mut SlideApp, ui: &mut Ui) {
         // scroll area plus edge chevrons keeps every group reachable at the default 1440 px
         // window, including Home's Editing group (Replace Fonts…). The bar is hidden; the
         // chevrons are the visible overflow control and are accessible buttons of their own.
+        // SIZEGUARD.1 (owner, 2026-12-08): a line wider than the window shows a thin scroll bar
+        // and scrolls with the mouse wheel too, not only with the chevrons.
+        sui.style_mut().always_scroll_the_only_direction = true;
         let mut area = egui::ScrollArea::horizontal().id_salt(("ribbon_scroll", tab.as_str()));
         if let Some(offset) = requested {
             area = area.horizontal_scroll_offset(offset);
         }
         let scroll =
-            area.scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).auto_shrink([false, false]).show(&mut sui, |ui| {
+            area.scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded).auto_shrink([false, false]).show(&mut sui, |ui| {
                 ui.set_min_height(RIBBON_H);
                 // One line, every control on its middle (owner, 2026-12-06, as KhitKrub): egui
                 // centres a row's controls in a row as tall as `interact_size.y` when it starts,

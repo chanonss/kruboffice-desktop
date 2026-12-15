@@ -76,6 +76,8 @@ pub(super) fn page_layout(app: &mut SheetApp, ui: &mut Ui) {
                 act(app, "pageLayout.size", json!({"paper": p}));
             }
         }
+        ui.separator();
+        menu_items(app, ui, &[("Custom Size…", "dialog:pageSetup", json!({"tab": "Page"}))]);
     });
     let pa = big_button(ui, Icon::PrintArea, "Print\nArea", "Print Area", true);
     anchor_keytip(app, ui, &pa, &["pageLayout.printArea"]);

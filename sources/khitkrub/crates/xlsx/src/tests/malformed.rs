@@ -363,7 +363,7 @@ fn sheet_count_is_capped_and_duplicate_names_are_renamed() {
 fn too_many_shared_strings_are_refused() {
     let sst = |n: usize| format!(r#"<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">{}</sst>"#, "<si/>".repeat(n));
     let rels = r#"<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/>"#;
-    let big = sst(4_000_001);
+    let big = sst(crate::read::MAX_STRINGS + 1);
     assert!(matches!(read_xlsx(&minimal("<sheetData/>", &[("xl/sharedStrings.xml", &big)], rels, "")), Err(IoError::TooLarge(_))));
     let small = sst(3);
     assert!(read_xlsx(&minimal("<sheetData/>", &[("xl/sharedStrings.xml", &small)], rels, "")).is_ok());

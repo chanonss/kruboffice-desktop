@@ -183,6 +183,33 @@ fn read_clipboard<T>(
     read(clipboard.as_mut()?).ok()
 }
 
+/// Read a picture from the Wayland clipboard when `arboard` (PNG only) finds none.
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+fn read_wayland_image() -> Option<image::RgbaImage> {
+    use std::io::Read;
+    use wl_clipboard_rs::paste::{ClipboardType, MimeType, Seat, get_contents, get_mime_types_ordered};
+
+    const MAX_BYTES: u64 = 64 * 1024 * 1024;
+    const MIMES: [&str; 6] = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/x-bmp"];
+    if std::env::var_os("WAYLAND_DISPLAY").is_none() {
+        return None;
+    }
+    let offered = get_mime_types_ordered(ClipboardType::Regular, Seat::Unspecified).ok()?;
+    let mime = MIMES.into_iter().find(|m| offered.iter().any(|o| o == m))?;
+    let (pipe, _) = get_contents(ClipboardType::Regular, Seat::Unspecified, MimeType::Specific(mime)).ok()?;
+    let mut bytes = Vec::new();
+    pipe.take(MAX_BYTES.saturating_add(1)).read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64 > MAX_BYTES {
+        return None;
+    }
+    image::load_from_memory(&bytes).ok().map(image::DynamicImage::into_rgba8)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+fn read_wayland_image() -> Option<image::RgbaImage> {
+    None
+}
+
 /// Remember `picked`'s folder for the next save dialog of a new workbook.
 fn remember_folder(last: &RefCell<Option<std::path::PathBuf>>, picked: &std::path::Path) {
     if let Some(dir) = picked.parent().filter(|d| !d.as_os_str().is_empty()) {
@@ -209,8 +236,13 @@ fn services() -> Services {
         paste_html: Some(Box::new(move || read_clipboard(&html_clipboard, |clipboard| clipboard.get().html()))),
         paste_text: Some(Box::new(move || read_clipboard(&text_clipboard, |clipboard| clipboard.get_text()))),
         paste_image: Some(Box::new(move || {
-            let image = read_clipboard(&image_clipboard, |clipboard| clipboard.get_image())?;
-            image::RgbaImage::from_raw(u32::try_from(image.width).ok()?, u32::try_from(image.height).ok()?, image.bytes.into_owned())
+            if let Some(image) = read_clipboard(&image_clipboard, |clipboard| clipboard.get_image())
+                && let (Ok(w), Ok(h)) = (u32::try_from(image.width), u32::try_from(image.height))
+                && let Some(rgba) = image::RgbaImage::from_raw(w, h, image.bytes.into_owned())
+            {
+                return Some(rgba);
+            }
+            read_wayland_image()
         })),
         pick_open: Some(Box::new(move || {
             rfd::FileDialog::new()

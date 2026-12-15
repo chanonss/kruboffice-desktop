@@ -152,6 +152,10 @@ pub struct LayoutOptions {
     /// Transient read-only line-spacing override; ignored by print/export views.
     pub read_line_spacing: Option<f32>,
     pub show_hidden: bool,
+    /// Paragraph marks are shown (Show/Hide ¶, or ¶ always on): an empty paragraph that only
+    /// carries a continuous section break then gets its own line, as in Word, so its "Section
+    /// Break (Continuous)" mark doesn't run into the text of the section after it.
+    pub show_marks: bool,
     /// Final text ("No Markup"): tracked deletions take no space and draw nothing.
     pub hide_deleted: bool,
     /// Show revisions in balloons: tracked deletions in the body take no space and draw nothing
@@ -2168,7 +2172,7 @@ fn layout_pass(
     ctx.mirror = doc.settings.mirror_margins && !reflow;
     ctx.quiet_marks = sections
         .windows(2)
-        .filter(|w| w[1].1.start == SectionStart::Continuous)
+        .filter(|w| !opts.show_marks && w[1].1.start == SectionStart::Continuous)
         .map(|w| w[0].0)
         .filter(|end| doc.body.get(*end).and_then(|b| b.as_para()).is_some_and(|p| p.text.is_empty()))
         .collect();
@@ -3267,7 +3271,8 @@ fn para_notes(doc: &Document, p: &Paragraph, pl: &ParaLayout) -> Vec<(usize, u32
 
 /// Place a body paragraph. An empty paragraph that only carries a section break before a
 /// continuous section takes no room (Word for Windows: the text after it follows right on, and
-/// columns balanced above it don't count it).
+/// columns balanced above it don't count it), unless paragraph marks are shown: then it keeps its
+/// line, as Word shows it, so the break's mark has a line of its own.
 fn place_para(ctx: &mut Ctx, pb: &mut PageBuilder, p: &Paragraph, block: usize, body_top: f32) {
     if !pb.web && ctx.quiet_marks.binary_search(&block).is_ok() {
         // Its (empty) line stays where the text ended, even at the bottom of a full column.

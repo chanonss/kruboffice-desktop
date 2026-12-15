@@ -118,12 +118,12 @@ fn color(ui: &mut Ui, app: &mut WordApp, theme: &[wordcraft_doc::Rgb], value: Op
     }
 }
 
-/// What KhianKrub stores for a shape: everything but vertical align.
-const SHAPE_CAPS: krub_icons::shape_pane::Caps = krub_icons::shape_pane::Caps { align_vertical: false, ..krub_icons::shape_pane::Caps::ALL };
+/// What KhianKrub stores for a shape: everything (vertical align since 2026-12-08).
+const SHAPE_CAPS: krub_icons::shape_pane::Caps = krub_icons::shape_pane::Caps::ALL;
 
 /// The shared sections (Area, Line, Effect, Position and Size) from `krub_icons::shape_pane`,
 /// drawn with KhianKrub's colour boxes, number boxes, buttons and Shadow menu; their edits run
-/// KhianKrub's commands. KhianKrub aligns left, centre or right only.
+/// KhianKrub's commands. Align follows the Align menu's choice of page, margins or each other.
 fn shared_sections(app: &mut WordApp, ui: &mut Ui, theme: &[wordcraft_doc::Rgb], now: &ShapeNow) {
     use krub_icons::shape_pane::{self as sp, Dash, Edit, Values};
     use wordcraft_doc::connector::LineDash;
@@ -206,11 +206,12 @@ fn shared_sections(app: &mut WordApp, ui: &mut Ui, theme: &[wordcraft_doc::Rgb],
             Edit::CornerRadius(r) => ("shape.cornerRadius", json!({"radius": r * k})),
             Edit::FlipVertical => ("arrange.rotate", json!({"direction": "flipVertical"})),
             Edit::FlipHorizontal => ("arrange.rotate", json!({"direction": "flipHorizontal"})),
-            Edit::Align(edge) if matches!(edge, "left" | "center" | "right") => ("arrange.align", json!({"value": edge})),
+            Edit::Align(edge) => {
+                let picks = wordcraft_engine::cmd::objects::picked_objects(&app.session).len().max(1);
+                ("arrange.align", json!({"value": edge, "to": crate::ribbon::AlignTo::get(ui.ctx()).effective(picks)}))
+            }
             // The stacking order among the floating objects (owner, 2026-11-28).
             Edit::Order(op) => (order_command(op), json!({})),
-            // Vertical alignment: not offered (`caps`).
-            Edit::Align(_) => continue,
         };
         let _ = app.run(id, params);
     }
@@ -557,7 +558,8 @@ fn order_command(op: &str) -> &'static str {
     }
 }
 
-/// Picture › Arrange in two even columns: Position, Wrap Text, Rotate and Align, then Group and
+/// Picture › Arrange in two even columns: Position, Wrap Text, Rotate and Align (Word's menu,
+/// owner 2026-12-08), then Group and
 /// Lock (owner, 2026-11-22; Lock 2026-11-23), then the stacking order under its name, as the
 /// Shape pane has it (owner, 2026-11-28).
 fn arrange(app: &mut WordApp, ui: &mut Ui) {
@@ -566,7 +568,7 @@ fn arrange(app: &mut WordApp, ui: &mut Ui) {
         wide(ui, app, "position", "Position", "arrange.position", w);
         wide_menu(ui, app, "wrapText", "Wrap Text", "arrange.wrapText", w, wrap_items);
         wide_menu(ui, app, "rotate", "Rotate", "arrange.rotate", w, rotate_items);
-        wide(ui, app, "align", "Align", "arrange.align", w);
+        wide_menu(ui, app, "align", "Align", "arrange.align", w, crate::ribbon::align_items);
         wide_menu(ui, app, "group", "Group", "arrange.group", w, |ui, app| {
             mi(ui, app, "Group", "arrange.group", json!({}));
             mi(ui, app, "Ungroup", "arrange.ungroup", json!({}));
@@ -685,6 +687,49 @@ fn picture_adjust(app: &mut WordApp, ui: &mut Ui) {
         tile(ui, app, "picChange", "Change Picture", "ui.changePicture", w);
         tile(ui, app, "picReset", "Reset Picture", "picture.reset", w);
     });
+    ui.add_space(GAP);
+    let full = ui.available_width();
+    tile_menu(ui, app, "compress-pictures", "Compress Pictures", "picture.compress", full, |ui, app| compress_menu(app, ui));
+}
+
+/// Compress Pictures options, matching Word/PowerPoint: target resolution, selected picture or
+/// all pictures in the document, and delete cropped areas. Choices persist for the session.
+pub(crate) fn compress_menu(app: &mut WordApp, ui: &mut Ui) {
+    let id = egui::Id::new("compress_pictures_opts");
+    let (mut ppi, mut only_selected, mut delete_cropped): (u32, bool, bool) = ui.data_mut(|d| d.get_temp(id).unwrap_or((220, true, true)));
+    ui.label(egui::RichText::new(tl!("Compression options")).strong());
+    ui.checkbox(&mut only_selected, tl!("Apply only to this picture"));
+    ui.checkbox(&mut delete_cropped, tl!("Delete cropped areas of pictures"));
+    ui.separator();
+    ui.label(egui::RichText::new(tl!("Resolution")).strong());
+    for (v, label) in [
+        (330, tl!("HD (330 ppi): good quality for high-definition displays")),
+        (220, tl!("Print (220 ppi): excellent quality on most printers and screens")),
+        (150, tl!("Web (150 ppi): good for web pages and projectors")),
+        (96, tl!("E-mail (96 ppi): minimise document size for sharing")),
+    ] {
+        ui.radio_value(&mut ppi, v, label);
+    }
+    ui.data_mut(|d| d.insert_temp(id, (ppi, only_selected, delete_cropped)));
+    ui.separator();
+    if ui.button(tl!("Compress")).clicked() {
+        let p = json!({"ppi": ppi, "deleteCropped": delete_cropped, "all": !only_selected});
+        match app.run("picture.compress", p) {
+            Ok(r) => {
+                let kb = |v: &serde_json::Value| v.as_u64().unwrap_or(0) / 1024;
+                let msg = match r["pictures"].as_u64().unwrap_or(0) {
+                    0 => tl!("Pictures are already at or below that resolution").to_string(),
+                    n => crate::i18n::fmt(
+                        tl!("Compressed {n} picture(s): {before} KB → {after} KB"),
+                        &[("n", &n.to_string()), ("before", &kb(&r["before"]).to_string()), ("after", &kb(&r["after"]).to_string())],
+                    ),
+                };
+                app.status(msg);
+            }
+            Err(e) => app.status(e),
+        }
+        ui.close();
+    }
 }
 
 /// Picture › Size: width and height (`picture.size` keeps the aspect ratio) and rotation, side by
