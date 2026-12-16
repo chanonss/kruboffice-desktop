@@ -1,0 +1,46 @@
+diff --git a/src/platform_impl/windows/dark_mode.rs b/src/platform_impl/windows/dark_mode.rs
+index 366e44c..61090ac 100644
+--- a/src/platform_impl/windows/dark_mode.rs
++++ b/src/platform_impl/windows/dark_mode.rs
+@@ -15,7 +15,7 @@ use crate::window::Theme;
+ 
+ use super::util;
+ 
+-static WIN10_BUILD_VERSION: Lazy<Option<u32>> = Lazy::new(|| {
++pub(crate) static WIN10_BUILD_VERSION: Lazy<Option<u32>> = Lazy::new(|| {
+     type RtlGetVersion = unsafe extern "system" fn(*mut OSVERSIONINFOW) -> NTSTATUS;
+     let handle = get_function!("ntdll.dll", RtlGetVersion);
+ 
+diff --git a/src/platform_impl/windows/event_loop.rs b/src/platform_impl/windows/event_loop.rs
+index 6d60c1c..4a71c40 100644
+--- a/src/platform_impl/windows/event_loop.rs
++++ b/src/platform_impl/windows/event_loop.rs
+@@ -2321,9 +2321,18 @@ unsafe fn public_window_callback_inner(
+                     .adjust_rect(window, conservative_rect)
+                     .unwrap_or(conservative_rect);
+ 
++                // KrubOffice DPIFLICK.1: on Windows 11 (build 22000 and later) the system already
++                // keeps the window where the cursor holds it, and the corrections below misfire on
++                // 24H2: they push the window back onto the old monitor, which changes the DPI
++                // again, and the window flickers and bounces while it is dragged across the seam
++                // (winit #4041, fix proposed in #4119). There the window goes where Windows
++                // suggests, at the size computed above. Windows 10 keeps winit's corrections.
++                let windows_11 =
++                    super::dark_mode::WIN10_BUILD_VERSION.is_some_and(|build| build >= 22000);
++
+                 // If we're dragging the window, offset the window so that the cursor's
+                 // relative horizontal position in the title bar is preserved.
+-                if dragging_window {
++                if dragging_window && !windows_11 {
+                     let bias = {
+                         let cursor_pos = {
+                             let mut pos = unsafe { mem::zeroed() };
+@@ -2349,7 +2358,7 @@ unsafe fn public_window_callback_inner(
+                 let new_dpi_monitor = unsafe { MonitorFromWindow(window, MONITOR_DEFAULTTONULL) };
+                 let conservative_rect_monitor =
+                     unsafe { MonitorFromRect(&conservative_rect, MONITOR_DEFAULTTONULL) };
+-                new_outer_rect = if conservative_rect_monitor == new_dpi_monitor {
++                new_outer_rect = if windows_11 || conservative_rect_monitor == new_dpi_monitor {
+                     conservative_rect
+                 } else {
+                     let get_monitor_rect = |monitor| {
