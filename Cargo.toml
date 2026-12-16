@@ -52,3 +52,8 @@ indexing_slicing = "deny"
 [profile.release]
 lto = "thin"
 codegen-units = 4
+
+[patch.crates-io]
+# winit 0.30.13 with DPIFLICK.1: no flicker when the window is dragged between monitors with
+# different Scale settings on Windows 11 (vendor/winit/README.krub.md).
+winit = { path = "vendor/winit" }
