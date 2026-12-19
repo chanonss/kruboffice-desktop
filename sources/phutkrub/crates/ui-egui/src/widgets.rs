@@ -209,6 +209,20 @@ pub fn small_button(ui: &mut Ui, icon: Icon, label: &str, enabled: bool, selecte
     small_button_ex(ui, icon, label, enabled, selected, false).0
 }
 
+thread_local! {
+    static OWN_TIP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Run `f`, which draws a button whose caller adds its own tooltip: the button leaves out the
+/// tooltip with its name, so the two don't show one above the other (owner, 2026-12-16: "Double
+/// label" on Pictures and Photo Album in the one-line ribbon).
+pub fn own_tip<R>(f: impl FnOnce() -> R) -> R {
+    let before = OWN_TIP.replace(true);
+    let r = f();
+    OWN_TIP.set(before);
+    r
+}
+
 /// Draw a small named button, optionally with a separately named options chevron, and return
 /// both click targets.
 pub fn small_button_ex(ui: &mut Ui, icon: Icon, label: &str, enabled: bool, selected: bool, split: bool) -> (Response, Option<Response>) {
@@ -336,7 +350,7 @@ fn small_button_painted(
         chevron(&painter, pos2(rect.max.x - 6.0, rect.center().y), 2.8, t.text_dim);
     }
     let main = if split { main_resp } else { resp };
-    let main = if label.is_empty() { main } else { main.on_hover_text(name) };
+    let main = if label.is_empty() || OWN_TIP.get() { main } else { main.on_hover_text(name) };
     (main, arrow_resp)
 }
 

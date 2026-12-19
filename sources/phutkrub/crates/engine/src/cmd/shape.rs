@@ -24,7 +24,7 @@ pub use appearance::quick_style_for;
 use appearance::{adjust, change, effects, fill, line, picture_props, quick_style, smooth_corners};
 pub use freeform::freeform_path;
 use freeform::{connect, freeform, ink_to_shape, sites};
-use picture::{crop, media_options, picture_adjust, picture_change, picture_reset};
+use picture::{crop, crop_mode, media_options, picture_adjust, picture_change, picture_reset};
 use size::{clamp_pos, clamp_side, flip, rotate, size_position};
 
 pub fn specs() -> Vec<CommandSpec> {
@@ -152,9 +152,18 @@ pub fn specs() -> Vec<CommandSpec> {
             "Crop",
             ["Picture Format", "Size"],
             None,
-            "{left?: fraction 0..1, top?: fraction 0..1, right?: fraction 0..1, bottom?: fraction 0..1, ids?}",
+            "{left?: fraction 0..1, top?: fraction 0..1, right?: fraction 0..1, bottom?: fraction 0..1, keepSize?: bool (the picture keeps its size and place; the box changes), ids?}",
             has_selection,
             crop
+        ),
+        cmd!(
+            noundo "picture.cropMode",
+            "Crop Mode",
+            ["Picture Format", "Size"],
+            None,
+            "{on?: bool (default: toggle), id?} — black crop handles on one selected picture: drag a side to crop it, drag the picture to move it under the crop; Esc, Enter or a click elsewhere ends it",
+            has_selection,
+            crop_mode
         ),
         cmd!(
             "picture.adjust",

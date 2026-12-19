@@ -20,6 +20,9 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("list.define", "Define New Multilevel List", "Home › Paragraph › Multilevel List", define).params(
             r#"{"levels": [{"format"?: "decimal|lowerLetter|upperLetter|lowerRoman|upperRoman|decimalZero|ordinal|cardinalText|thaiNumbers|thaiLetters|thaiCounting|bullet|none", "text"?: "%1.%2." (%n = level n's number; the bullet character for bullet), "start"?: n, "restartAfter"?: 0-8 (0 = never; omit = the level above), "style"?: paragraph style linked to the level | null, "align"?: "left|center|right", "alignedAt"?: pt, "indentAt"?: pt, "follow"?: "tab|space|nothing", "tabAt"?: pt | null, "font"?: string | null, "bold"?: bool, "italic"?: bool (false: as the paragraph), "size"?: pt | null, "underline"?: bool, "color"?: "RRGGBB" | null, "legal"?: bool}, …] (index = level, up to 9; fields left out keep the base list's), "num"?: list id to change in place (default: a new list), "apply"?: bool (default true: number the selected paragraphs), "name"?: string}"#,
         ),
+        CommandSpec::new("list.levelStyle", "Number Style of This Level", "Home › Paragraph › Multilevel List", level_style).params(
+            r#"{"style"?: "joined" (1.1.1, the numbers above carried along) | "parenThaiLetters" ((ก)) | "parenDecimal" ((1)) | "thaiLetterDot" (ก.) | "thaiLetterParen" (ก)) | "decimalDot" (1.), "digits"?: "thai" | "arabic" (every level of the list)}"#,
+        ),
         CommandSpec::new("list.get", "List Definition", "Home › Paragraph › Multilevel List", get)
             .params(r#"{"num"?: list id (default: the caret's list)} → {"num", "levels": [as list.define]}"#)
             .pure(),
@@ -270,6 +273,62 @@ pub fn define_bullet(s: &mut Session, v: &Value) -> CmdResult {
             pp.style = Some("ListParagraph".into());
         }
     })
+}
+
+/// The caret's list and level, from its own numbering or its style's.
+fn caret_list_level(s: &Session) -> Option<NumRef> {
+    let para = s.doc.para_at(&s.sel.focus)?;
+    para.props.numbering.or_else(|| s.doc.styles.resolve_para(&para.props).numbering).filter(|n| n.num != 0)
+}
+
+/// Whether list `num` counts in Thai digits: its first numbered level does.
+fn thai_digits(levels: &[Level]) -> bool {
+    levels.iter().find(|l| matches!(l.format, NumFormat::Decimal | NumFormat::ThaiNumbers)).is_some_and(|l| l.format == NumFormat::ThaiNumbers)
+}
+
+/// Number Style of This Level: change the number of the caret's level ("style") or the digits
+/// of the whole list ("digits") without the Define dialog. Changes the list in place, like
+/// Define does, so every item at that level follows.
+fn level_style(s: &mut Session, v: &Value) -> CmdResult {
+    let at = caret_list_level(s).ok_or_else(|| CmdError::Failed("not in a list".into()))?;
+    let levels = levels_of(s, at.num).ok_or_else(|| CmdError::Failed("bad list".into()))?;
+    let lv = usize::from(at.level).min(LEVELS - 1);
+    let mut given = vec![Value::Null; LEVELS];
+    if let Some(style) = p::str(v, "style") {
+        let digits = if thai_digits(&levels) { NumFormat::ThaiNumbers } else { NumFormat::Decimal };
+        let n = lv + 1;
+        let (format, text) = match style {
+            "joined" => (digits, wordcraft_doc::numbering::joined_text(lv)),
+            "parenThaiLetters" => (NumFormat::ThaiLetters, format!("(%{n})")),
+            "parenDecimal" => (digits, format!("(%{n})")),
+            "thaiLetterDot" => (NumFormat::ThaiLetters, format!("%{n}.")),
+            "thaiLetterParen" => (NumFormat::ThaiLetters, format!("%{n})")),
+            "decimalDot" => (digits, format!("%{n}.")),
+            _ => return Err(CmdError::Params("unknown style".into())),
+        };
+        if let Some(g) = given.get_mut(lv) {
+            *g = json!({"format": format.ooxml(), "text": text});
+        }
+    }
+    if let Some(d) = p::str(v, "digits") {
+        let (from, to) = match d {
+            "thai" => (NumFormat::Decimal, NumFormat::ThaiNumbers),
+            "arabic" => (NumFormat::ThaiNumbers, NumFormat::Decimal),
+            _ => return Err(CmdError::Params("digits must be thai or arabic".into())),
+        };
+        for (i, l) in levels.iter().enumerate() {
+            let Some(g) = given.get_mut(i) else { continue };
+            let current = g.get("format").and_then(Value::as_str).map(NumFormat::from_ooxml).unwrap_or(l.format);
+            if current == from {
+                let text = g.get("text").and_then(Value::as_str).unwrap_or(&l.text).to_string();
+                *g = json!({"format": to.ooxml(), "text": text});
+            }
+        }
+    }
+    if given.iter().all(Value::is_null) {
+        return Err(CmdError::Params("give `style` or `digits`".into()));
+    }
+    define(s, &json!({"num": at.num, "apply": false, "levels": given}))
 }
 
 fn get(s: &mut Session, v: &Value) -> CmdResult {

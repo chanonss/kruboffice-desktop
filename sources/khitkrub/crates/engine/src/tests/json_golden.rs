@@ -36,8 +36,9 @@ fn open(s: &mut Session, name: &str, bytes: &[u8]) {
 
 /// A workbook with text, numbers, a formula, a style, a number format, a second sheet and a macro.
 fn book() -> Session {
-    // In the font the golden file was written with (new workbooks' default changed since).
+    // In the font and paper the golden file was written with (new workbooks' defaults changed since).
     let mut s = Session::new();
+    s.prefs.default_paper = "Letter".into();
     s.prefs.default_font = "Sarabun".into();
     s.prefs.default_font_size = 11.0;
     s.prefs.default_font_chosen = true;

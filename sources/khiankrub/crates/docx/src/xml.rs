@@ -50,7 +50,13 @@ pub const NAMESPACES: &[(&str, &str)] = &[
     ("cx6", "http://schemas.microsoft.com/office/drawing/2016/5/12/chartex"),
     ("cx7", "http://schemas.microsoft.com/office/drawing/2016/5/13/chartex"),
     ("cx8", "http://schemas.microsoft.com/office/drawing/2016/5/14/chartex"),
+    // KhianKrub's own markup, which Word ignores (`mc:Ignorable`): only `kk:leader` on a tab,
+    // for leaders Word has no value for.
+    ("kk", KK_NS),
 ];
+
+/// The namespace of KhianKrub's own (ignorable) markup.
+pub const KK_NS: &str = "urn:kruboffice:khiankrub:2026";
 
 /// The `a:ext` URI under which a drawing is marked decorative ([MS-ODRAWXML]), and the
 /// namespace of its `adec:decorative` element.
@@ -551,7 +557,7 @@ impl W {
 /// `xmlns:` declarations for the body-part namespaces, plus `mc:Ignorable`.
 pub fn body_ns() -> Vec<(String, String)> {
     let mut v: Vec<(String, String)> = NAMESPACES.iter().map(|(p, u)| (format!("xmlns:{p}"), (*u).to_string())).collect();
-    v.push(("mc:Ignorable".into(), "w14 w15 wp14".into()));
+    v.push(("mc:Ignorable".into(), "w14 w15 wp14 kk".into()));
     v
 }
 

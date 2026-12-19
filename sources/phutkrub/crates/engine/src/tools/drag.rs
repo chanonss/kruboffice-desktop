@@ -161,6 +161,7 @@ impl Session {
                     Ok(())
                 })?;
             }
+            Drag::Crop { id, handle, orig, crop, start } => return self.drag_crop(id, handle, orig, crop, start, p),
             Drag::Marquee { start, .. } => {
                 self.tool.marquee = Some(Rect::from_points(start, p));
             }

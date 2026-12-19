@@ -194,6 +194,7 @@ pub fn leader(name: &str) -> TabLeader {
         "hyphen" => TabLeader::Hyphen,
         "underscore" => TabLeader::Underscore,
         "middleDot" => TabLeader::MiddleDot,
+        "middleLine" => TabLeader::MiddleLine,
         _ => TabLeader::Dot,
     }
 }

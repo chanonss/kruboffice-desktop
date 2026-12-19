@@ -136,6 +136,13 @@
 	Create a PDF Document	สร้างเอกสาร PDF
 	Crop	ครอบตัด
 	Crop to Shape	ครอบตัดเป็นรูปร่าง
+	Crop Mode	โหมดครอบตัด
+	Crop 10% each side	ครอบตัดด้านละ 10%
+	Crop 20% each side	ครอบตัดด้านละ 20%
+	Reset Crop	ล้างการครอบตัด
+	Crop options	ตัวเลือกการครอบตัด
+	Crop: drag the black handles to cut off any side	ครอบตัด: ลากขีดสีดำเพื่อตัดภาพออกทีละด้าน
+	Crop by dragging the sides	ครอบตัดโดยลากขอบภาพ
 	Custom\nShow	นำเสนอ\nแบบกำหนดเอง
 	Customize Colors…	กำหนดสีเอง…
 	Customize Fonts…	กำหนดฟอนต์เอง…

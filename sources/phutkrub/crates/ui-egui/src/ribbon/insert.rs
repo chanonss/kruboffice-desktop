@@ -10,7 +10,7 @@ use crate::widgets::rows;
 /// Photo Album is a split button: the main click starts a new album, the arrow edits one.
 fn photo_album_button(app: &mut SlideApp, ui: &mut Ui) {
     let en = enabled(app, "insert.photoAlbum");
-    let (main, arrow) = big_button_ex(ui, Icon::Picture, tl!("Photo\nAlbum"), en, true, false);
+    let (main, arrow) = crate::widgets::own_tip(|| big_button_ex(ui, Icon::Picture, tl!("Photo\nAlbum"), en, true, false));
     let _ = main.clone().on_hover_text(tip("insert.photoAlbum", "Photo Album…"));
     main.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, en, tl!("Photo Album…")));
     if let Some(a) = &arrow {
@@ -61,7 +61,7 @@ pub(super) fn insert(app: &mut SlideApp, ui: &mut Ui) {
     group(ui, |ui| {
         big(app, ui, Icon::Picture, tl!("Pictures"), "app.insertPictureDialog", json!({}));
         photo_album_button(app, ui);
-        let r = big_button(ui, Icon::Screenshot, tl!("Screenshot"), false);
+        let r = crate::widgets::own_tip(|| big_button(ui, Icon::Screenshot, tl!("Screenshot"), false));
         let _ = r.on_hover_text(tl!("Screenshot (not available yet)"));
     });
     group(ui, |ui| {
@@ -95,7 +95,8 @@ pub(super) fn insert(app: &mut SlideApp, ui: &mut Ui) {
         egui::Popup::menu(&r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).width(300.0).show(|ui| zoom_menu(app, ui));
         big(app, ui, Icon::Link, tl!("Link"), "app.dialog", json!({"id": "hyperlink"}));
         // QR Code (QR.1): a link as a QR code picture, inserted or saved.
-        let r = big_button(ui, Icon::QrCode, tl!("QR\nCode"), enabled(app, "insert.qrCode")).on_hover_text(tl!(crate::dialogs::qr::TIP));
+        let r = crate::widgets::own_tip(|| big_button(ui, Icon::QrCode, tl!("QR\nCode"), enabled(app, "insert.qrCode")))
+            .on_hover_text(tl!(crate::dialogs::qr::TIP));
         if r.clicked() {
             run(app, "app.dialog", json!({"id": "qrCode"}));
         }

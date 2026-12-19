@@ -133,7 +133,7 @@ pub(super) fn shape_format(app: &mut SlideApp, ui: &mut Ui) {
             smooth_corners_row(app, ui);
         });
         let can_merge = enabled(app, "shape.merge");
-        let r = big_button(ui, Icon::MergeShapes, tl!("Merge\nShapes"), can_merge).on_hover_text(tl!("Merge Shapes"));
+        let r = crate::widgets::own_tip(|| big_button(ui, Icon::MergeShapes, tl!("Merge\nShapes"), can_merge)).on_hover_text(tl!("Merge Shapes"));
         egui::Popup::menu(&r).show(|ui| {
             for (op, label) in deckcraft_engine::cmd::merge::OPS {
                 if ui.button(label).clicked() {

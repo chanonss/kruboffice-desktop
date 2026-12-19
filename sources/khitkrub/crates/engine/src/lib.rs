@@ -441,6 +441,9 @@ pub struct Prefs {
     #[serde(default = "no")]
     pub default_font_chosen: bool,
     pub sheets_in_new_workbook: usize,
+    /// The paper new workbooks, added sheets and opened text files (CSV and the like) start on
+    /// (Options › General › New workbooks). Blank or unknown (older preferences): A4.
+    pub default_paper: String,
     pub r1c1: bool,
     /// Words added with Add to Dictionary.
     pub user_dictionary: Vec<String>,
@@ -457,6 +460,10 @@ pub struct Prefs {
 fn no() -> bool {
     false
 }
+
+/// The paper new sheets start on unless Options chose another: A4, the size used in Thailand
+/// (KhitKrub feedback 2026-12-16; GridCraft started on Letter).
+pub const DEFAULT_PAPER: &str = "A4";
 
 /// The longest font name a default font may have (the limit a spreadsheet file holds).
 pub const MAX_DEFAULT_FONT_CHARS: usize = 255;
@@ -477,6 +484,24 @@ impl Prefs {
         (name, size)
     }
 
+    /// The paper new sheets start on (Options › General › New workbooks): the chosen size when
+    /// it is one KhitKrub knows, else [`DEFAULT_PAPER`]. Saved preferences are read back from a
+    /// file or the browser, so anything else is not used.
+    pub fn new_sheet_paper(&self) -> String {
+        default_paper_name(&self.default_paper).unwrap_or(DEFAULT_PAPER).to_string()
+    }
+
+    /// Puts every sheet of `wb` on the default paper: for a new workbook, or a file that carries
+    /// no page setup of its own (CSV, text, HTML, SYLK).
+    pub fn apply_default_paper(&self, wb: &mut Workbook) {
+        let paper = self.new_sheet_paper();
+        for sh in &mut wb.sheets {
+            if sh.print.paper != paper {
+                Arc::make_mut(sh).print.paper = paper.clone();
+            }
+        }
+    }
+
     /// Starts `wb` in the default font: the theme's body and heading fonts and the Normal style,
     /// so cells, new styles and the saved file's Normal font all follow it; its sheets' rows fit
     /// that size.
@@ -493,6 +518,13 @@ impl Prefs {
             Arc::make_mut(sh).default_row_height = height;
         }
     }
+}
+
+/// `name` trimmed, when it names a paper size the Page Setup knows (`A4`, `Letter`,
+/// `Custom 210x297mm`…).
+pub fn default_paper_name(name: &str) -> Option<&str> {
+    let name = name.trim();
+    (!name.is_empty() && name.chars().count() <= 64 && cmd::print::known_paper(name).is_some()).then_some(name)
 }
 
 /// `name` trimmed, when it can name a default font.
@@ -535,6 +567,7 @@ impl Default for Prefs {
             default_font_size: gridcraft_model::NEW_WORKBOOK_FONT_SIZE,
             default_font_chosen: true,
             sheets_in_new_workbook: 1,
+            default_paper: DEFAULT_PAPER.into(),
             r1c1: false,
             user_dictionary: vec![],
             formula_bar: true,
@@ -728,6 +761,7 @@ impl Session {
             wb.sheets.push(Arc::new(gridcraft_model::Sheet::new(name)));
         }
         self.prefs.apply_default_font(&mut wb);
+        self.prefs.apply_default_paper(&mut wb);
         self.add_document(DocState::new(wb, None, format!("Book{n}"), Trust::Local))
     }
 

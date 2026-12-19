@@ -339,7 +339,7 @@ fn border_pen(app: &mut WordApp, ui: &mut Ui) {
         });
         ui.add_space(GAP - ui.spacing().item_spacing.y);
         let on = app.canvas.table_tool == Some(crate::table_pen::TableTool::Paint);
-        let w = ui.available_width().floor();
+        let w = ((ui.available_width() - GAP) / 2.0).floor();
         crate::widgets::pane_button(ui, app, "borderPainter", "Border Painter", "table.borderPainter", Some(json!({})), on, false, w);
     });
 }

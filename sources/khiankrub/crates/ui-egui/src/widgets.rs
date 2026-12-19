@@ -1351,168 +1351,160 @@ fn combo_impl(
     let mut s: ComboSearch = if search { ui.data_mut(|d| d.get_temp(search_id)).unwrap_or_default() } else { ComboSearch::default() };
     let mut focused = false;
     let t = Tokens::get(ui.ctx());
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-        // The field and its arrow share one outline: rounded on the outside, square where they
-        // meet. The field's frame takes the widget visuals' radius in every state.
-        let r = ui.visuals().widgets.inactive.corner_radius;
-        let w = &mut ui.visuals_mut().widgets;
-        for v in [&mut w.noninteractive, &mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
-            v.corner_radius.ne = 0;
-            v.corner_radius.se = 0;
-        }
-        // Up/Down move the list's highlight: take them before the text field moves its cursor.
-        let mut step = 0i32;
-        if s.open && ui.memory(|m| m.has_focus(te_id)) {
-            ui.input_mut(|i| {
-                if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown) {
-                    step += 1;
-                }
-                if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp) {
-                    step -= 1;
-                }
-            });
-        }
-        // A font that isn't installed: room at the field's right end for the warning mark.
-        let mark = shown_as.filter(|_| !current.is_empty());
-        let right = if mark.is_some() { 18 } else { 4 };
-        // While nobody types in it, a name too long for the field ends in "…" (owner, 2026-11-25,
-        // `ui-experiments/font-box-ellipsis-2026-11-25/`) instead of being cut at the edge; the
-        // field keeps the full text, so a click edits it as before.
-        let room = width - 16.0 - 4.0 - f32::from(right);
-        let shorten = !ui.memory(|m| m.has_focus(te_id)) && elided_name(ui, &text, room).is_some();
-        let mut te = egui::TextEdit::singleline(&mut text).id(te_id).desired_width(width - 16.0).font(regular(12.0)).margin(egui::Margin {
-            left: 4,
-            right,
-            top: 3,
-            bottom: 3,
+    let h = if line(ui).is_some() { line_button().0 } else { SMALL_H };
+    let (frame_rect, _) = ui.allocate_exact_size(vec2(width, h), Sense::hover());
+    note_kept_end(ui, frame_rect.max.x);
+    let bg_slot = ui.painter().add(egui::Shape::Noop);
+    // Up/Down move the list's highlight: take them before the text field moves its cursor.
+    let mut step = 0i32;
+    if s.open && ui.memory(|m| m.has_focus(te_id)) {
+        ui.input_mut(|i| {
+            if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown) {
+                step += 1;
+            }
+            if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp) {
+                step -= 1;
+            }
         });
-        if shorten {
-            te = te.text_color(egui::Color32::TRANSPARENT);
+    }
+    let arrow_w = 22.0;
+    let mark = shown_as.filter(|_| !current.is_empty());
+    let right_pad = if mark.is_some() { 18.0 } else { 4.0 };
+    let text_rect = Rect::from_min_max(pos2(frame_rect.left() + 8.0, frame_rect.top()), pos2(frame_rect.right() - arrow_w, frame_rect.bottom()));
+    let room = (text_rect.width() - right_pad).max(1.0);
+    let shorten = !ui.memory(|m| m.has_focus(te_id)) && elided_name(ui, &text, room).is_some();
+    let mut te = egui::TextEdit::singleline(&mut text)
+        .id(te_id)
+        .frame(egui::Frame::NONE)
+        .desired_width(text_rect.width())
+        .font(regular(13.0))
+        .vertical_align(egui::Align::Center)
+        .margin(egui::Margin::ZERO);
+    if shorten {
+        te = te.text_color(egui::Color32::TRANSPARENT);
+    }
+    let mut field_ui = ui.new_child(egui::UiBuilder::new().max_rect(text_rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
+    let resp = field_ui.add_sized(vec2(text_rect.width(), h - 4.0), te);
+    let resp = if shorten && let Some(galley) = elided_name(ui, &text, room) {
+        let color = if ui.is_enabled() { t.text } else { t.text_disabled };
+        ui.painter().galley(pos2(text_rect.left(), frame_rect.center().y - galley.size().y / 2.0), galley, color);
+        if mark.is_none() { resp.on_hover_text(text.clone()) } else { resp }
+    } else {
+        resp
+    };
+    let resp = match mark {
+        Some(shown) => {
+            paint_font_warning(ui.painter(), Rect::from_center_size(pos2(text_rect.right() - 8.0, frame_rect.center().y), vec2(12.0, 12.0)));
+            let note = missing_font_tip(current, shown);
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, note.as_str()));
+            resp.on_hover_text(note)
         }
-        // The arrow's box is painted here, under the field, once its size is known.
-        let arrow_bg = ui.painter().add(egui::Shape::Noop);
-        let resp = ui.add(te);
-        let resp = if shorten && let Some(galley) = elided_name(ui, &text, room) {
-            let color = if ui.is_enabled() { t.text } else { t.text_disabled };
-            ui.painter().galley(pos2(resp.rect.left() + 4.0, resp.rect.center().y - galley.size().y / 2.0), galley, color);
-            // The full name when the pointer rests on it (a missing font's note names it too).
-            if mark.is_none() { resp.on_hover_text(text.clone()) } else { resp }
-        } else {
-            resp
-        };
-        let resp = match mark {
-            Some(shown) => {
-                paint_font_warning(ui.painter(), Rect::from_center_size(pos2(resp.rect.right() - 9.0, resp.rect.center().y), vec2(12.0, 12.0)));
-                let note = missing_font_tip(current, shown);
-                resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, note.as_str()));
-                resp.on_hover_text(note)
-            }
-            None => resp,
-        };
-        keytip_badge(ui, resp.rect, "combo", id);
-        focused = resp.has_focus();
-        let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-        let mut reveal = step != 0;
-        if search && resp.changed() {
-            s.open = true;
-            s.highlight = 0;
-            reveal = true;
+        None => resp,
+    };
+    keytip_badge(ui, frame_rect, "combo", id);
+    focused = resp.has_focus();
+    let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+    let mut reveal = step != 0;
+    if search && resp.changed() {
+        s.open = true;
+        s.highlight = 0;
+        reveal = true;
+    }
+    let mut regain_focus = false;
+    if s.open {
+        if s.query != text || s.items_len != items.len() {
+            s.matches = std::sync::Arc::new(font_matches(&text, items));
+            s.query = text.clone();
+            s.items_len = items.len();
         }
-        let mut regain_focus = false;
-        if s.open {
-            if s.query != text || s.items_len != items.len() {
-                s.matches = std::sync::Arc::new(font_matches(&text, items));
-                s.query = text.clone();
-                s.items_len = items.len();
-            }
-            let last = s.matches.len().saturating_sub(1);
-            s.highlight = match step {
-                1.. => s.highlight.saturating_add(1),
-                0 => s.highlight,
-                _ => s.highlight.saturating_sub(1),
-            }
-            .min(last);
-            if enter {
-                let picked = s.matches.get(s.highlight).and_then(|&i| items.get(i));
-                out = Some(match picked {
-                    Some(name) if !text.trim().is_empty() => name.clone(),
-                    _ => text.clone(),
-                });
+        let last = s.matches.len().saturating_sub(1);
+        s.highlight = match step {
+            1.. => s.highlight.saturating_add(1),
+            0 => s.highlight,
+            _ => s.highlight.saturating_sub(1),
+        }
+        .min(last);
+        if enter {
+            let picked = s.matches.get(s.highlight).and_then(|&i| items.get(i));
+            out = Some(match picked {
+                Some(name) if !text.trim().is_empty() => name.clone(),
+                _ => text.clone(),
+            });
+            s.open = false;
+        } else if ui.input(|i| i.key_pressed(egui::Key::Escape) || i.key_pressed(egui::Key::Tab)) {
+            s.open = false;
+        } else if !focused {
+            let over = ui.input(|i| i.pointer.latest_pos()).is_some_and(|p| s.popup.is_some_and(|r| r.contains(p)));
+            if over {
+                regain_focus = true;
+            } else {
                 s.open = false;
-            } else if ui.input(|i| i.key_pressed(egui::Key::Escape) || i.key_pressed(egui::Key::Tab)) {
-                s.open = false;
-            } else if !focused {
-                // A click in the list takes focus from the field: keep the list, give focus back.
-                let over = ui.input(|i| i.pointer.latest_pos()).is_some_and(|p| s.popup.is_some_and(|r| r.contains(p)));
-                if over {
-                    regain_focus = true;
-                } else {
-                    s.open = false;
-                }
             }
-        } else if enter {
-            out = Some(text.clone());
         }
-        let (ar, aresp) = ui.allocate_exact_size(vec2(16.0, resp.rect.height()), Sense::click());
-        note_kept_end(ui, ar.max.x);
-        // It reaches one border width under the field, so the field's right border is the only line
-        // between them: two borders side by side read as a double-width divider.
-        let ar_radius = CornerRadius { nw: 0, sw: 0, ne: r.ne, se: r.se };
-        let under = Rect::from_min_max(pos2(ar.min.x - ARROW_BORDER, ar.min.y), ar.max);
-        let fill = if aresp.hovered() { t.hover } else { t.input };
-        let arrow_box = egui::epaint::RectShape::new(under, ar_radius, fill, Stroke::new(ARROW_BORDER, t.input_border), egui::StrokeKind::Inside);
-        ui.painter().set(arrow_bg, arrow_box);
-        icons::paint(ui.painter(), Rect::from_center_size(ar.center(), vec2(DROPDOWN, DROPDOWN)), "dropdown", t.icon, t.accent);
-        // The list drops from the box's left edge, as in Word, not from the arrow (#535).
-        // A font list stays open while fonts are pinned in it; a pick closes it.
-        let close = if search { egui::PopupCloseBehavior::CloseOnClickOutside } else { egui::PopupCloseBehavior::CloseOnClick };
-        egui::Popup::menu(&aresp).anchor(resp.rect.union(ar)).close_behavior(close).show(|ui| {
-            let picked = if search { font_list(ui, width, current, items, preview) } else { combo_list(ui, width, current, items, preview) };
-            if let Some(v) = picked {
-                out = Some(v);
+    } else if enter {
+        out = Some(text.clone());
+    }
+    let ar = Rect::from_min_max(pos2(frame_rect.right() - arrow_w, frame_rect.top()), frame_rect.max);
+    let aresp = ui.interact(ar, ui.id().with(("combo_arrow", id)), Sense::click());
+    let hovered = resp.hovered() || aresp.hovered() || ui.rect_contains_pointer(frame_rect);
+    let fill = if !focused && aresp.hovered() { t.hover } else { t.input };
+    let stroke = if focused {
+        Stroke::new(1.5, t.accent)
+    } else if hovered {
+        Stroke::new(1.0, t.border_strong)
+    } else {
+        Stroke::new(1.0, t.border)
+    };
+    ui.painter().set(bg_slot, egui::epaint::RectShape::new(frame_rect, CornerRadius::same(6), fill, stroke, egui::StrokeKind::Inside));
+    icons::paint(ui.painter(), Rect::from_center_size(ar.center(), vec2(DROPDOWN, DROPDOWN)), "dropdown", if focused { t.accent } else { t.icon }, t.accent);
+    // The list drops from the box's left edge, as in Word, not from the arrow (#535).
+    // A font list stays open while fonts are pinned in it; a pick closes it.
+    let close = if search { egui::PopupCloseBehavior::CloseOnClickOutside } else { egui::PopupCloseBehavior::CloseOnClick };
+    egui::Popup::menu(&aresp).anchor(frame_rect).close_behavior(close).show(|ui| {
+        let picked = if search { font_list(ui, width, current, items, preview) } else { combo_list(ui, width, current, items, preview) };
+        if let Some(v) = picked {
+            out = Some(v);
+            ui.close();
+        }
+        if search {
+            ui.separator();
+            if ui.button(tl!("Add Font…")).clicked() {
+                out = Some(ADD_FONT.to_string());
                 ui.close();
             }
-            if search {
-                ui.separator();
-                if ui.button(tl!("Add Font…")).clicked() {
-                    out = Some(ADD_FONT.to_string());
-                    ui.close();
-                }
-                #[cfg(target_arch = "wasm32")]
-                if ui.button(tl!("Load System Installed Fonts…")).clicked() {
-                    out = Some(LOAD_SYSTEM_FONTS.to_string());
-                    ui.close();
-                }
+            #[cfg(target_arch = "wasm32")]
+            if ui.button(tl!("Load System Installed Fonts…")).clicked() {
+                out = Some(LOAD_SYSTEM_FONTS.to_string());
+                ui.close();
             }
-        });
-        if s.open && !s.matches.is_empty() {
-            let matches = s.matches.clone();
-            let scroll = reveal.then_some((s.offset, s.view_h));
-            let shown = egui::Area::new(search_id.with("list")).order(egui::Order::Tooltip).fixed_pos(resp.rect.left_bottom()).show(ui.ctx(), |ui| {
-                egui::Frame::popup(ui.style())
-                    .show(ui, |ui| {
-                        let item = |k: usize| matches.get(k).and_then(|&i| items.get(i));
-                        list_rows(ui, width, current, matches.len(), &item, Some(s.highlight), scroll, preview)
-                    })
-                    .inner
-            });
-            s.popup = Some(shown.response.rect);
-            let (picked, offset, view_h) = shown.inner;
-            (s.offset, s.view_h) = (offset, view_h);
-            if let Some(v) = picked {
-                out = Some(v);
-                s.open = false;
-                regain_focus = false;
-                ui.memory_mut(|m| m.surrender_focus(te_id));
-            }
-        } else {
-            s.popup = None;
-        }
-        if regain_focus && s.open {
-            ui.memory_mut(|m| m.request_focus(te_id));
         }
     });
+    if s.open && !s.matches.is_empty() {
+        let matches = s.matches.clone();
+        let scroll = reveal.then_some((s.offset, s.view_h));
+        let shown = egui::Area::new(search_id.with("list")).order(egui::Order::Tooltip).fixed_pos(frame_rect.left_bottom()).show(ui.ctx(), |ui| {
+            egui::Frame::popup(ui.style())
+                .show(ui, |ui| {
+                    let item = |k: usize| matches.get(k).and_then(|&i| items.get(i));
+                    list_rows(ui, width, current, matches.len(), &item, Some(s.highlight), scroll, preview)
+                })
+                .inner
+        });
+        s.popup = Some(shown.response.rect);
+        let (picked, offset, view_h) = shown.inner;
+        (s.offset, s.view_h) = (offset, view_h);
+        if let Some(v) = picked {
+            out = Some(v);
+            s.open = false;
+            regain_focus = false;
+            ui.memory_mut(|m| m.surrender_focus(te_id));
+        }
+    } else {
+        s.popup = None;
+    }
+    if regain_focus && s.open {
+        ui.memory_mut(|m| m.request_focus(te_id));
+    }
     let keep = (focused || s.open) && out.is_none();
     ui.data_mut(|d| {
         if keep {
@@ -1549,22 +1541,139 @@ pub fn pin_style(ui: &Ui) -> krub_icons::fonts::PinStyle {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum FontCategory {
+    #[default]
+    All,
+    Sipa,
+    Tlwg,
+    Google,
+    Other,
+}
+
+impl FontCategory {
+    const ALL: [Self; 5] = [Self::All, Self::Sipa, Self::Tlwg, Self::Google, Self::Other];
+
+    fn pill(self) -> &'static str {
+        match self {
+            Self::All => "All",
+            Self::Sipa => "SIPA",
+            Self::Tlwg => "TLWG",
+            Self::Google => "Google",
+            Self::Other => "Other",
+        }
+    }
+
+    fn heading(self) -> &'static str {
+        match self {
+            Self::All => "All Fonts",
+            Self::Sipa => "SIPA (ฟอนต์แห่งชาติ)",
+            Self::Tlwg => "TLWG",
+            Self::Google => "Google Fonts",
+            Self::Other => "Other Fonts",
+        }
+    }
+}
+
+fn font_category(name: &str) -> FontCategory {
+    if name.starts_with("TH ") {
+        return FontCategory::Sipa;
+    }
+    const TLWG: &[&str] = &[
+        "Garuda", "Kinnari", "Laksaman", "Loma", "Lomaputta", "Norasi", "Purisa", "Sawasdee", "Tlwg", "Umpush", "Waree",
+    ];
+    if TLWG.iter().any(|p| name == *p || name.starts_with(p)) {
+        return FontCategory::Tlwg;
+    }
+    const GOOGLE: &[&str] = &[
+        "Anuphan", "Arimo", "Athiti", "Bai Jamjuree", "Caladea", "Carlito", "Chakra Petch", "Charm", "Chonburi", "Cousine",
+        "Fahkwang", "IBM Plex", "Inter", "Itim", "JetBrains Mono", "Kanit", "K2D", "Kodchasan", "KoHo", "Krub", "Lato",
+        "Mali", "Mitr", "Montserrat", "Niramit", "Noto ", "Open Sans", "Pattaya", "Poppins", "Pridi", "Prompt", "Roboto",
+        "Sarabun", "Source Sans", "Sriracha", "Srisakdi", "Taviraj", "Tinos", "Trirong",
+    ];
+    if GOOGLE.iter().any(|p| name == *p || name.starts_with(p)) {
+        return FontCategory::Google;
+    }
+    FontCategory::Other
+}
+
 /// A font box's list ([`combo_list`] for fonts): the pinned fonts under Pinned Fonts, then every
 /// font under All Fonts, each row with a pin at its right end that pins or unpins the font
 /// ([`krub_icons::fonts`]). Virtualised like [`combo_list`].
 pub fn font_list(ui: &mut Ui, width: f32, current: &str, items: &[String], preview: Option<&dyn Fn(&mut Ui, &str) -> Response>) -> Option<String> {
     use krub_icons::fonts::Row;
     let pins = krub_icons::fonts::pinned(ui.ctx());
-    let rows = krub_icons::fonts::rows(items, &pins);
     let style = pin_style(ui);
     let t = Tokens::get(ui.ctx());
+    let cat_id = egui::Id::new("font_list_category");
+    let mut active: FontCategory = ui.ctx().data(|d| d.get_temp(cat_id)).unwrap_or_default();
+    let counts = |c: FontCategory| match c {
+        FontCategory::All => items.len(),
+        _ => items.iter().filter(|n| font_category(n) == c).count(),
+    };
+    if active != FontCategory::All && counts(active) == 0 {
+        active = FontCategory::All;
+    }
+    let min_w = (width + 60.0).max(320.0);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        for c in FontCategory::ALL {
+            if c != FontCategory::All && counts(c) == 0 {
+                continue;
+            }
+            let label = if c == FontCategory::All { tl!("All") } else { c.pill() };
+            let selected = active == c;
+            let font = if selected { crate::theme::semibold(11.5) } else { crate::theme::regular(11.5) };
+            let galley = ui.ctx().fonts_mut(|f| f.layout_no_wrap(label.to_string(), font, Color32::WHITE));
+            let size = vec2(galley.size().x + 20.0, 24.0);
+            let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+            let (fill, stroke, text_col) = if selected {
+                (t.accent, Stroke::NONE, Color32::WHITE)
+            } else if resp.hovered() {
+                (t.hover, Stroke::new(1.0, t.border), t.text)
+            } else {
+                (t.input, Stroke::new(1.0, t.border), t.text)
+            };
+            ui.painter().rect(rect, CornerRadius::same(12), fill, stroke, egui::StrokeKind::Inside);
+            ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, label, if selected { crate::theme::semibold(11.5) } else { crate::theme::regular(11.5) }, text_col);
+            resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, label));
+            if resp.clicked() {
+                active = c;
+            }
+        }
+    });
+    ui.ctx().data_mut(|d| d.insert_temp(cat_id, active));
+    ui.add_space(4.0);
+    let rows: Vec<Row> = if active == FontCategory::All {
+        krub_icons::fonts::rows(items, &pins)
+    } else {
+        let mut out_rows = Vec::new();
+        let n = counts(active);
+        let (hr, _) = ui.allocate_exact_size(vec2(min_w, 22.0), Sense::hover());
+        ui.painter().rect_filled(hr, 3.0, t.hover);
+        ui.painter().text(
+            pos2(hr.min.x + 8.0, hr.center().y),
+            egui::Align2::LEFT_CENTER,
+            format!("{} — {n}", active.heading()),
+            crate::theme::semibold(11.0),
+            t.text,
+        );
+        ui.add_space(2.0);
+        for (index, name) in items.iter().enumerate() {
+            if font_category(name) == active {
+                let pinned = pins.iter().any(|p| p == name);
+                out_rows.push(Row::Font { index, pinned });
+            }
+        }
+        out_rows
+    };
     let row_h = if preview.is_some() { COMBO_PREVIEW_ROW_H } else { ui.spacing().interact_size.y };
     let list_id = ui.id().with("font_list");
     // Room for the pin after each name, clear of the scroll bar.
     let pin_room = krub_icons::fonts::BUTTON + 6.0 + ui.spacing().scroll.bar_width;
     let mut out = None;
     egui::ScrollArea::vertical().max_height(420.0).show_rows(ui, row_h, rows.len(), |ui, range| {
-        ui.set_min_width(width + 60.0);
+        ui.set_min_width(min_w);
         let mut drawn = Vec::new();
         for k in range {
             match rows.get(k) {

@@ -12,7 +12,10 @@ pub(super) fn smartart_design(app: &mut SlideApp, ui: &mut Ui) {
     };
     let at = row.min(n.saturating_sub(1));
     crate::widgets::group_named(ui, "Create Graphic", |ui| {
-        if big_button(ui, Icon::SmartArt, tl!("Text\nPane"), gid.is_some()).on_hover_text(tl!("Type and organise the diagram's text")).clicked() {
+        if crate::widgets::own_tip(|| big_button(ui, Icon::SmartArt, tl!("Text\nPane"), gid.is_some()))
+            .on_hover_text(tl!("Type and organise the diagram's text"))
+            .clicked()
+        {
             run(app, "view.pane", json!({"pane": "smartart", "toggle": true}));
         }
         rows(ui, |ui| {
@@ -47,7 +50,7 @@ pub(super) fn smartart_design(app: &mut SlideApp, ui: &mut Ui) {
         });
         let pictures = kind.starts_with("picture");
         rows(ui, |ui| {
-            if small_button(ui, Icon::Picture, tl!("Insert Picture"), pictures && n > 0, false)
+            if crate::widgets::own_tip(|| small_button(ui, Icon::Picture, tl!("Insert Picture"), pictures && n > 0, false))
                 .on_hover_text(tl!("Put a picture in the selected node's picture placeholder"))
                 .clicked()
             {

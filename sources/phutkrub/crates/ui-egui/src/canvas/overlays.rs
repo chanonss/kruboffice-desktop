@@ -39,6 +39,10 @@ fn selection_handles(app: &SlideApp, st: &DocState, painter: &egui::Painter, xf:
             continue;
         }
         let editing_this = editing.as_ref().is_some_and(|e| e.shape == *id && !e.notes);
+        if app.session.tool.cropping(st) == Some(sh.id) {
+            crop_overlay(st, sh, painter, xf, t);
+            continue;
+        }
         if app.session.tool.editing_points(st) == Some(sh.id) {
             // Edit Points: the outline's vertices are the handles.
             // No selection box: the outline and its vertices are what's edited.
@@ -363,4 +367,120 @@ pub(super) fn locked_hover(app: &SlideApp, st: &DocState, painter: &egui::Painte
     let a = x.affine();
     let corners = [Point::new(0.0, 0.0), Point::new(x.w, 0.0), Point::new(x.w, x.h), Point::new(0.0, x.h)].map(|q| xf.to_screen(a * q));
     krub_icons::object_lock::paint_hover(painter, corners);
+}
+
+/// The whole picture, decoded small for the crop ghost and cached by its media (one at a time).
+fn crop_ghost_texture(ctx: &egui::Context, doc: &deckcraft_model::Presentation, media: deckcraft_model::MediaId) -> Option<egui::TextureHandle> {
+    let item = doc.media(media)?;
+    let key = egui::Id::unique(("crop_ghost", std::sync::Arc::as_ptr(&item.data) as usize, item.data.len()));
+    let slot = egui::Id::unique("crop_ghost_slot");
+    if let Some((k, tex)) = ctx.data(|d| d.get_temp::<(egui::Id, Option<egui::TextureHandle>)>(slot))
+        && k == key
+    {
+        return tex;
+    }
+    let tex = deckcraft_render::decode_image(&item.data).map(|img| {
+        const MAX: u32 = 1024;
+        let (w, h) = (img.width().max(1), img.height().max(1));
+        let img = if w.max(h) > MAX {
+            let s = f64::from(MAX) / f64::from(w.max(h));
+            image::imageops::thumbnail(&img, ((f64::from(w) * s).round() as u32).max(1), ((f64::from(h) * s).round() as u32).max(1))
+        } else {
+            img
+        };
+        let size = [img.width() as usize, img.height() as usize];
+        crate::textures::upload(ctx, "crop-ghost", egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw()))
+    });
+    ctx.data_mut(|d| d.insert_temp(slot, (key, tex.clone())));
+    tex
+}
+
+/// Crop mode on picture `sh` (Picture Format ▸ Crop): the cropped-off parts of the picture shown
+/// faintly around the box, the whole picture's outline, and PowerPoint-style black crop handles —
+/// corner angles and side bars — that crop one side (or two, at a corner) when dragged.
+fn crop_overlay(st: &DocState, sh: &deckcraft_model::Shape, painter: &egui::Painter, xf: Xf, t: &Tokens) {
+    let deckcraft_model::ShapeKind::Picture { fill } = &sh.kind else { return };
+    let x = deckcraft_engine::cmd::xfrm_of(&st.doc, &st.selection, sh);
+    let a = x.affine();
+    let to = |px: f64, py: f64| xf.to_screen(a * Point::new(px, py));
+    if let Some([il, it, ir, ib]) = deckcraft_engine::tools::image_rect(&x, fill.crop) {
+        let (iw, ih) = (ir - il, ib - it);
+        // The parts of the picture outside the box, as up to four strips (in the box's frame).
+        let mut parts = Vec::new();
+        if it < 0.0 {
+            parts.push([il, it, ir, ib.min(0.0)]);
+        }
+        if ib > x.h {
+            parts.push([il, it.max(x.h), ir, ib]);
+        }
+        let (my0, my1) = (it.max(0.0), ib.min(x.h));
+        if my1 > my0 {
+            if il < 0.0 {
+                parts.push([il, my0, ir.min(0.0), my1]);
+            }
+            if ir > x.w {
+                parts.push([il.max(x.w), my0, ir, my1]);
+            }
+        }
+        let ghost = crop_ghost_texture(painter.ctx(), &st.doc, fill.media);
+        for [l, tp, r, b] in parts {
+            if r - l <= 1e-6 || b - tp <= 1e-6 {
+                continue;
+            }
+            let pts = [to(l, tp), to(r, tp), to(r, b), to(l, b)];
+            let uv = |px: f64, py: f64| pos2(((px - il) / iw) as f32, ((py - it) / ih) as f32);
+            let uvs = [uv(l, tp), uv(r, tp), uv(r, b), uv(l, b)];
+            let mut mesh = egui::Mesh::default();
+            match &ghost {
+                Some(tex) => {
+                    mesh.texture_id = tex.id();
+                    for (p, u) in pts.iter().zip(uvs) {
+                        mesh.vertices.push(egui::epaint::Vertex { pos: *p, uv: u, color: Color32::from_white_alpha(110) });
+                    }
+                }
+                None => {
+                    for p in pts {
+                        mesh.colored_vertex(p, Color32::from_black_alpha(60));
+                    }
+                }
+            }
+            mesh.add_triangle(0, 1, 2);
+            mesh.add_triangle(0, 2, 3);
+            painter.add(egui::Shape::mesh(mesh));
+            // Dim the ghost a little more so the kept part stands out, as PowerPoint does.
+            let mut dim = egui::Mesh::default();
+            for p in pts {
+                dim.colored_vertex(p, Color32::from_black_alpha(40));
+            }
+            dim.add_triangle(0, 1, 2);
+            dim.add_triangle(0, 2, 3);
+            painter.add(egui::Shape::mesh(dim));
+        }
+        poly(painter, [to(il, it), to(ir, it), to(ir, ib), to(il, ib)], Stroke::new(1.0, Color32::from_gray(140)));
+    }
+    // The box: a thin line and the black crop handles with a white edge.
+    let c = [to(0.0, 0.0), to(x.w, 0.0), to(x.w, x.h), to(0.0, x.h)];
+    poly(painter, c, Stroke::new(1.0, t.selection));
+    let unit = |v: egui::Vec2| if v.length() > 1e-3 { v / v.length() } else { egui::Vec2::ZERO };
+    let (u, v) = (unit(c[1] - c[0]), unit(c[3] - c[0]));
+    let (wl, hl) = ((c[1] - c[0]).length(), (c[3] - c[0]).length());
+    let arm = 14.0_f32.min(wl / 3.0).min(hl / 3.0).max(4.0);
+    let mut strokes: Vec<[Pos2; 2]> = Vec::new();
+    // Corners: an angle along the two sides, pointing into the box.
+    for (p, du, dv) in [(c[0], u, v), (c[1], -u, v), (c[2], -u, -v), (c[3], u, -v)] {
+        strokes.push([p, p + du * arm]);
+        strokes.push([p, p + dv * arm]);
+    }
+    // Sides: a bar along the middle of each side.
+    let half = arm * 0.75;
+    for (m, d) in [(c[0] + (c[1] - c[0]) / 2.0, u), (c[1] + (c[2] - c[1]) / 2.0, v), (c[3] + (c[2] - c[3]) / 2.0, u), (c[0] + (c[3] - c[0]) / 2.0, v)]
+    {
+        strokes.push([m - d * half, m + d * half]);
+    }
+    for s in &strokes {
+        painter.line_segment(*s, Stroke::new(6.0, Color32::WHITE));
+    }
+    for s in &strokes {
+        painter.line_segment(*s, Stroke::new(4.0, Color32::BLACK));
+    }
 }

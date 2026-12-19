@@ -661,35 +661,61 @@ fn picture_adjust(app: &mut WordApp, ui: &mut Ui) {
             let theme = app.session.doc.settings.theme_colors.clone();
             crate::colors::menu(ui, app, &theme, Target::cmd("picture.iconColor"));
         });
-        tile_menu(ui, app, "picTransparency", "Transparency", "picture.transparency", w, |ui, app| {
-            for v in [0.0, 15.0, 30.0, 50.0, 65.0, 80.0, 95.0] {
-                mi(ui, app, &format!("{v:.0}%"), "picture.transparency", json!({"percent": v}));
-            }
-            ui.separator();
-            // An exact value, dragged with a live preview: absolute from the original pixels, one
-            // undo step for the whole drag. The current value isn't stored anywhere, so the field
-            // reopens where it was last left for this picture.
-            let (media, off) = match wordcraft_engine::cmd::objects::selected(&app.session) {
-                Some((pos, wordcraft_doc::para::InlineObject::Image { media, .. })) => (media, pos.off),
-                _ => (String::new(), 0),
-            };
-            let key = egui::Id::new(("picture_transparency", media, off));
-            let mut v = ui.data(|d| d.get_temp::<f64>(key)).unwrap_or(0.0);
-            let r = ui.add(crate::numfield::NumField::new(&mut v).speed(1.0).range(0.0..=100.0).suffix("%"));
-            if r.changed() {
-                ui.data_mut(|d| d.insert_temp(key, v));
-                if r.dragged() && !r.drag_started() {
-                    app.session.join_next_undo();
+        let transp_resp = crate::widgets::pane_tile(ui, app, "picTransparency", "Transparency", "picture.transparency", None, false, true, w);
+        if crate::widgets::menu_enabled(app, "picture.transparency") {
+            egui::Popup::menu(&transp_resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+                ui.set_min_width(200.0);
+                let (media, off) = match wordcraft_engine::cmd::objects::selected(&app.session) {
+                    Some((pos, wordcraft_doc::para::InlineObject::Image { media, .. })) => (media, pos.off),
+                    _ => (String::new(), 0),
+                };
+                let key = egui::Id::new(("picture_transparency", media.clone(), off));
+                let buf_key = egui::Id::new(("picture_transparency_buf", media, off));
+                for p in [0.0_f64, 15.0, 30.0, 50.0, 65.0, 80.0, 95.0] {
+                    if ui.button(format!("{p:.0}%")).clicked() {
+                        ui.data_mut(|d| {
+                            d.insert_temp(key, p);
+                            d.insert_temp(buf_key, format!("{p:.0}"));
+                        });
+                        let _ = app.run("picture.transparency", json!({"percent": p}));
+                        ui.close();
+                    }
                 }
-                let _ = app.run("picture.transparency", json!({"percent": v}));
-            }
-        });
+                ui.separator();
+                let cur = ui.data(|d| d.get_temp::<f64>(key)).unwrap_or(0.0);
+                let mut buf = ui.data(|d| d.get_temp::<String>(buf_key)).unwrap_or_else(|| format!("{cur:.0}"));
+                let mut apply = false;
+                ui.horizontal(|ui| {
+                    ui.label(tl!("Custom:"));
+                    let edit = ui.add(egui::TextEdit::singleline(&mut buf).desired_width(48.0));
+                    ui.label("%");
+                    if edit.changed() {
+                        ui.data_mut(|d| d.insert_temp(buf_key, buf.clone()));
+                    }
+                    if edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        apply = true;
+                    }
+                    if ui.button(tl!("Apply")).clicked() {
+                        apply = true;
+                    }
+                });
+                if apply {
+                    if let Ok(parsed) = buf.trim().trim_end_matches('%').trim().parse::<f64>() {
+                        let clamped = parsed.clamp(0.0, 100.0);
+                        ui.data_mut(|d| {
+                            d.insert_temp(key, clamped);
+                            d.insert_temp(buf_key, format!("{clamped:.0}"));
+                        });
+                        let _ = app.run("picture.transparency", json!({"percent": clamped}));
+                        ui.close();
+                    }
+                }
+            });
+        }
         tile(ui, app, "picChange", "Change Picture", "ui.changePicture", w);
         tile(ui, app, "picReset", "Reset Picture", "picture.reset", w);
+        tile_menu(ui, app, "compress-pictures", "Compress Pictures", "picture.compress", w, |ui, app| compress_menu(app, ui));
     });
-    ui.add_space(GAP);
-    let full = ui.available_width();
-    tile_menu(ui, app, "compress-pictures", "Compress Pictures", "picture.compress", full, |ui, app| compress_menu(app, ui));
 }
 
 /// Compress Pictures options, matching Word/PowerPoint: target resolution, selected picture or

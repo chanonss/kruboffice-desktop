@@ -194,7 +194,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Format Shape Text",
             [],
             None,
-            "{id: text box, WordArt or shape id, font?: name|null (null: the workbook's body font), fontSize?: pt 1..409|null (null: 11 pt), step?: up|down (the next standard size), bold?: bool, italic?: bool, color?: color|auto} → {font, fontSize, bold, italic}",
+            "{id: text box, WordArt or shape id, font?: name|null (null: the workbook's body font), fontSize?: pt 1..409|null (null: 11 pt), step?: up|down (the next standard size), bold?: bool, italic?: bool, color?: color|auto, align?: left|center|right, anchor?: top|middle|bottom} → {font, fontSize, bold, italic}",
             has_doc,
             shape_text::shape_text_format
         ),

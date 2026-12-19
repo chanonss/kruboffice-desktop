@@ -103,6 +103,7 @@ pub fn leader_name(l: TabLeader) -> &'static str {
         TabLeader::Hyphen => "hyphen",
         TabLeader::Underscore => "underscore",
         TabLeader::MiddleDot => "middleDot",
+        TabLeader::MiddleLine => "middleLine",
         _ => "dot",
     }
 }

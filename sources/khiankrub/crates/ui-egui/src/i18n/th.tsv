@@ -2498,3 +2498,47 @@ pane tile	AutoFit	พอดีอัตโนมัติ
 	Right at margin	ขวาชิดขอบ
 	Right margin	ขอบขวา
 	Text after this tab ends on the right margin, wherever the margin is.	ข้อความหลังแท็บนี้จะจบที่ขอบขวาพอดีเสมอ แม้เปลี่ยนขอบกระดาษ
+	Thai official documents	หนังสือราชการ
+	Number Style of This Level	รูปแบบเลขของระดับนี้
+	1.1.1 (carry the number above)	1.1.1 (ต่อเลขหัวข้อแม่)
+	๑.๑.๑ (carry the number above)	๑.๑.๑ (ต่อเลขหัวข้อแม่)
+	Thai digits (๑ ๒ ๓) for the whole list	ใช้เลขไทย (๑ ๒ ๓) ทั้งรายการ
+	Change to Level 1	เปลี่ยนเป็นระดับ 1
+	Change to Level 2	เปลี่ยนเป็นระดับ 2
+	Change to Level 3	เปลี่ยนเป็นระดับ 3
+	Change to Level 4	เปลี่ยนเป็นระดับ 4
+	Change to Level 5	เปลี่ยนเป็นระดับ 5
+	More Symbols…	สัญลักษณ์เพิ่มเติม…
+	Insert New Equation	แทรกสมการใหม่
+	Insert Table…	แทรกตาราง…
+	Convert Text to Table…	แปลงข้อความเป็นตาราง…
+	Quick Tables	ตารางด่วน
+	Tabular List	รายการแบบตาราง
+	Calendar	ปฏิทิน
+	Default	ค่าเริ่มต้น
+	No Paragraph Space	ไม่มีระยะห่างย่อหน้า
+	Compact	กะทัดรัด
+	Relaxed	ผ่อนคลาย
+	Brighter +20%	สว่างขึ้น +20%
+	Darker −20%	มืดลง −20%
+	More Contrast +20%	คอนทราสต์มากขึ้น +20%
+	Less Contrast −20%	คอนทราสต์น้อยลง −20%
+	Sharpen	คมชัดขึ้น
+	Soften	นุ่มนวลขึ้น
+	Full Saturation 100%	ความอิ่มตัวเต็ม 100%
+	Muted 50%	สีอ่อนลง 50%
+	Gray 0%	สีเทา 0%
+	Vivid 200%	สีสด 200%
+	Grayscale	ระดับสีเทา
+	Sepia	ซีเปีย
+	Simple Frame	กรอบเรียบ
+	Thick Frame	กรอบหนา
+	Rounded	มุมโค้ง
+	Soft Edge	ขอบฟุ้ง
+	Thin	เส้นบาง
+	Rotate Right 90°	หมุนขวา 90°
+	Rotate Left 90°	หมุนซ้าย 90°
+	Flip Vertical	พลิกแนวตั้ง
+	Flip Horizontal	พลิกแนวนอน
+	Custom:	กำหนดเอง:
+	Text from File	ข้อความจากไฟล์

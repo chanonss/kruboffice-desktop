@@ -7859,3 +7859,86 @@ fn rename_names_an_unsaved_presentation_and_renames_a_saved_file() {
     assert!(renamed.exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn crop_mode_crops_one_side_by_dragging_its_handle() {
+    // Feedback (PhutKrub, Windows): "crop one side of a picture at a time; some pictures need only
+    // half of the original". Picture Format ▸ Crop gives black handles; the right one drags in
+    // alone, the picture stays where it was and isn't squeezed.
+    let img = image::RgbaImage::from_fn(4, 2, |x, _| if x < 2 { image::Rgba([255, 0, 0, 255]) } else { image::Rgba([0, 0, 255, 255]) });
+    let mut png = vec![];
+    image::DynamicImage::ImageRgba8(img).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+    let mut s = session();
+    let id = s.execute("insert.picture", &json!({"data": cmd::base64_encode(&png), "name": "a.png", "rect": [100, 100, 400, 200]})).unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    let id = ShapeId(id);
+    let state = |s: &Session| {
+        let st = s.doc().unwrap();
+        let sh = st.shapes().iter().find(|sh| sh.id == id).unwrap();
+        let deckcraft_model::ShapeKind::Picture { fill } = &sh.kind else { panic!("not a picture") };
+        (sh.xfrm.unwrap(), fill.crop)
+    };
+    s.execute("picture.cropMode", &json!({})).unwrap();
+    assert_eq!(s.tool.cropping(s.doc().unwrap()), Some(id));
+    let ev = |kind, x, y| PointerEvent { kind, x, y, mods: Mods::default(), tol: 3.0, pressure: None };
+    // The right side's handle is at (500, 200): drag it to the middle.
+    assert_eq!(s.hit_test(deckcraft_geom::Point::new(500.0, 200.0), 3.0), Some(tools::Hit::Resize { id, handle: 3 }));
+    s.pointer(ev(PointerKind::Down, 500.0, 200.0)).unwrap();
+    s.pointer(ev(PointerKind::Drag, 400.0, 200.0)).unwrap();
+    s.pointer(ev(PointerKind::Drag, 300.0, 200.0)).unwrap();
+    s.pointer(ev(PointerKind::Up, 300.0, 200.0)).unwrap();
+    let (x, c) = state(&s);
+    assert!((x.x - 100.0).abs() < 1e-6 && (x.w - 200.0).abs() < 1e-6 && (x.h - 200.0).abs() < 1e-6, "{x:?}");
+    assert!((c[2] - 0.5).abs() < 1e-6 && c[0].abs() < 1e-9 && c[1].abs() < 1e-9 && c[3].abs() < 1e-9, "{c:?}");
+    // Still in crop mode; the top handle crops the top alone.
+    assert_eq!(s.tool.cropping(s.doc().unwrap()), Some(id));
+    s.pointer(ev(PointerKind::Down, 200.0, 100.0)).unwrap();
+    s.pointer(ev(PointerKind::Drag, 200.0, 150.0)).unwrap();
+    s.pointer(ev(PointerKind::Up, 200.0, 150.0)).unwrap();
+    let (x, c) = state(&s);
+    assert!((x.y - 150.0).abs() < 1e-6 && (x.h - 150.0).abs() < 1e-6 && (c[1] - 0.25).abs() < 1e-6, "{x:?} {c:?}");
+    // Each drag is one undo step.
+    s.execute("edit.undo", &json!({})).unwrap();
+    let (x, c) = state(&s);
+    assert!((x.h - 200.0).abs() < 1e-6 && c[1].abs() < 1e-9 && (c[2] - 0.5).abs() < 1e-6, "{x:?} {c:?}");
+    // Esc leaves crop mode; the handles size the picture again.
+    s.execute("edit.redo", &json!({})).unwrap();
+    s.key("Escape", Mods::default()).unwrap();
+    assert_eq!(s.tool.cropping(s.doc().unwrap()), None);
+}
+
+#[test]
+fn crop_mode_moves_the_picture_under_the_crop_and_ends_on_a_click_elsewhere() {
+    let png = {
+        let img = image::RgbaImage::from_pixel(4, 2, image::Rgba([0, 128, 0, 255]));
+        let mut v = vec![];
+        image::DynamicImage::ImageRgba8(img).write_to(&mut std::io::Cursor::new(&mut v), image::ImageFormat::Png).unwrap();
+        v
+    };
+    let mut s = session();
+    let id = s.execute("insert.picture", &json!({"data": cmd::base64_encode(&png), "name": "a.png", "rect": [100, 100, 400, 200]})).unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    let id = ShapeId(id);
+    // Keep only the left half by number: the box halves, the picture keeps its size.
+    s.execute("picture.crop", &json!({"right": 0.5, "keepSize": true})).unwrap();
+    let crop = |s: &Session| match &s.doc().unwrap().shapes().iter().find(|sh| sh.id == id).unwrap().kind {
+        deckcraft_model::ShapeKind::Picture { fill } => fill.crop,
+        _ => panic!("not a picture"),
+    };
+    let w = |s: &Session| s.doc().unwrap().shapes().iter().find(|sh| sh.id == id).unwrap().xfrm.unwrap().w;
+    assert!((w(&s) - 200.0).abs() < 1e-6 && (crop(&s)[2] - 0.5).abs() < 1e-6);
+    s.execute("picture.cropMode", &json!({"on": true})).unwrap();
+    let ev = |kind, x, y| PointerEvent { kind, x, y, mods: Mods::default(), tol: 3.0, pressure: None };
+    // Drag the picture left by 100: the box stays, now the middle shows.
+    s.pointer(ev(PointerKind::Down, 200.0, 200.0)).unwrap();
+    s.pointer(ev(PointerKind::Drag, 100.0, 200.0)).unwrap();
+    s.pointer(ev(PointerKind::Up, 100.0, 200.0)).unwrap();
+    let c = crop(&s);
+    assert!((c[0] - 0.25).abs() < 1e-6 && (c[2] - 0.25).abs() < 1e-6 && (w(&s) - 200.0).abs() < 1e-6, "{c:?}");
+    // A click on the empty slide ends crop mode.
+    s.pointer(ev(PointerKind::Down, 700.0, 450.0)).unwrap();
+    s.pointer(ev(PointerKind::Up, 700.0, 450.0)).unwrap();
+    assert_eq!(s.tool.crop, None);
+}

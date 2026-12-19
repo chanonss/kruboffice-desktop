@@ -50,6 +50,16 @@ impl Session {
                     }
                     continue;
                 }
+                // Crop mode: the eight handles crop; no rotate or adjust handles.
+                if self.tool.cropping(st) == Some(*id) {
+                    let (pts, _) = box_handles(&x);
+                    for (i, q) in pts.iter().enumerate() {
+                        if (*q - p).hypot() <= tol * 2.2 {
+                            return Some(Hit::Resize { id: *id, handle: i as u8 });
+                        }
+                    }
+                    continue;
+                }
                 let geo = deckcraft_render::shape_geometry(sh, x.w, x.h);
                 for hd in &geo.handles {
                     if (x.affine() * hd.pos - p).hypot() <= tol * 1.6 {
@@ -300,6 +310,15 @@ impl Session {
             }
             self.tool.edit_points = None;
             self.tool.edit_vertex = None;
+        }
+        // Crop mode: a crop handle crops, the picture itself moves under its box; a press
+        // anywhere else leaves crop mode (and does what it would have done).
+        if let Some(cid) = self.doc().ok().and_then(|st| self.tool.cropping(st)) {
+            match hit {
+                Some(Hit::Resize { id, handle }) if id == cid => return self.begin_crop(id, Some(handle), p),
+                Some(Hit::Shape { id, .. }) if id == cid => return self.begin_crop(id, None, p),
+                _ => self.tool.crop = None,
+            }
         }
         let st = self.doc()?;
         match hit {

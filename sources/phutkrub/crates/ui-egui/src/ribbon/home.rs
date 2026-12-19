@@ -8,7 +8,7 @@ use super::{
 
 fn clipboard_group(app: &mut SlideApp, ui: &mut Ui) {
     group(ui, |ui| {
-        let (main, arrow) = big_button_ex(ui, Icon::Paste, tl!("Paste"), enabled(app, "edit.paste"), true, false);
+        let (main, arrow) = crate::widgets::own_tip(|| big_button_ex(ui, Icon::Paste, tl!("Paste"), enabled(app, "edit.paste"), true, false));
         if main.on_hover_text(tl!("Paste (⌘V)")).clicked() {
             run(app, "edit.paste", json!({}));
         }
@@ -37,8 +37,8 @@ fn clipboard_group(app: &mut SlideApp, ui: &mut Ui) {
             ui.horizontal(|ui| {
                 let on = app.session.painter.is_some();
                 let en = enabled(app, "format.painter");
-                let r =
-                    small_button(ui, Icon::FormatPainter, tl!("Format"), en, on).on_hover_text(tl!("Format Painter (double-click to keep it on)"));
+                let r = crate::widgets::own_tip(|| small_button(ui, Icon::FormatPainter, tl!("Format"), en, on))
+                    .on_hover_text(tl!("Format Painter (double-click to keep it on)"));
                 if r.double_clicked() {
                     run(app, "format.painter", json!({"sticky": true}));
                 } else if r.clicked() {
@@ -109,7 +109,7 @@ pub(super) fn layout_menu(app: &mut SlideApp, ui: &mut Ui, cmd: &str) {
 /// Render the Home Slides group: New Slide, Layout, Reset, and Section controls.
 fn slides_group(app: &mut SlideApp, ui: &mut Ui) {
     group(ui, |ui| {
-        let (main, arrow) = big_button_ex(ui, Icon::NewSlide, tl!("New\nSlide"), enabled(app, "slide.new"), true, false);
+        let (main, arrow) = crate::widgets::own_tip(|| big_button_ex(ui, Icon::NewSlide, tl!("New\nSlide"), enabled(app, "slide.new"), true, false));
         if main.on_hover_text(tl!("New Slide (⇧⌘N)")).clicked() {
             run(app, "slide.new", json!({}));
         }
@@ -171,8 +171,8 @@ fn font_group(app: &mut SlideApp, ui: &mut Ui, st: &Value) {
         rows(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 3.0;
-                font_box(app, ui, st, 150.0);
-                size_box(app, ui, st, 52.0);
+                font_box(app, ui, st, 148.0);
+                size_box(app, ui, st, 58.0);
                 toggle(app, ui, Icon::FontGrow, tl!("Increase Font Size"), "format.grow", false);
                 toggle(app, ui, Icon::FontShrink, tl!("Decrease Font Size"), "format.shrink", false);
                 toggle(app, ui, Icon::ClearFormatting, tl!("Clear All Formatting"), "format.clear", false);
@@ -211,6 +211,62 @@ fn font_group(app: &mut SlideApp, ui: &mut Ui, st: &Value) {
     });
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum FontCategory {
+    #[default]
+    All,
+    Sipa,
+    Tlwg,
+    Google,
+    Other,
+}
+
+impl FontCategory {
+    const ALL: [Self; 5] = [Self::All, Self::Sipa, Self::Tlwg, Self::Google, Self::Other];
+
+    fn pill(self) -> &'static str {
+        match self {
+            Self::All => "All",
+            Self::Sipa => "SIPA",
+            Self::Tlwg => "TLWG",
+            Self::Google => "Google",
+            Self::Other => "Other",
+        }
+    }
+
+    fn heading(self) -> &'static str {
+        match self {
+            Self::All => "All Fonts",
+            Self::Sipa => "SIPA (ฟอนต์แห่งชาติ)",
+            Self::Tlwg => "TLWG",
+            Self::Google => "Google Fonts",
+            Self::Other => "Other Fonts",
+        }
+    }
+}
+
+fn font_category(name: &str) -> FontCategory {
+    if name.starts_with("TH ") {
+        return FontCategory::Sipa;
+    }
+    const TLWG: &[&str] = &[
+        "Garuda", "Kinnari", "Laksaman", "Loma", "Lomaputta", "Norasi", "Purisa", "Sawasdee", "Tlwg", "Umpush", "Waree",
+    ];
+    if TLWG.iter().any(|p| name == *p || name.starts_with(p)) {
+        return FontCategory::Tlwg;
+    }
+    const GOOGLE: &[&str] = &[
+        "Anuphan", "Arimo", "Athiti", "Bai Jamjuree", "Caladea", "Carlito", "Chakra Petch", "Charm", "Chonburi", "Cousine",
+        "Fahkwang", "IBM Plex", "Inter", "Itim", "JetBrains Mono", "Kanit", "K2D", "Kodchasan", "KoHo", "Krub", "Lato",
+        "Mali", "Mitr", "Montserrat", "Niramit", "Noto ", "Open Sans", "Pattaya", "Poppins", "Pridi", "Prompt", "Roboto",
+        "Sarabun", "Source Sans", "Sriracha", "Srisakdi", "Taviraj", "Tinos", "Trirong",
+    ];
+    if GOOGLE.iter().any(|p| name == *p || name.starts_with(p)) {
+        return FontCategory::Google;
+    }
+    FontCategory::Other
+}
+
 /// The font name box `width` wide (the ribbon's and the Text side pane's).
 pub(super) fn font_box(app: &mut SlideApp, ui: &mut Ui, st: &Value, width: f32) {
     let en = enabled(app, "format.bold");
@@ -222,7 +278,45 @@ pub(super) fn font_box(app: &mut SlideApp, ui: &mut Ui, st: &Value, width: f32) 
     // On the web the list stays open with nothing selected, so Add Font… is always there.
     let list_en = en || app.services.store_font.is_some();
     widgets::dropdown_closing(ui, "Font", &font, width, list_en, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
+        let t = crate::theme::Tokens::get(ui.ctx());
         let themed = if theme_fonts.len() == 2 { 2 } else { 0 };
+        let all = fams.get(themed..).unwrap_or_default();
+        let cat_id = egui::Id::unique("deckcraft_font_list_category");
+        let mut active: FontCategory = ui.ctx().data(|d| d.get_temp(cat_id)).unwrap_or_default();
+        let count_for = |c: FontCategory| match c {
+            FontCategory::All => all.len(),
+            _ => all.iter().filter(|n| font_category(n) == c).count(),
+        };
+        if active != FontCategory::All && count_for(active) == 0 {
+            active = FontCategory::All;
+        }
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            for c in FontCategory::ALL {
+                if c != FontCategory::All && count_for(c) == 0 {
+                    continue;
+                }
+                let label = if c == FontCategory::All { tl!("All") } else { c.pill() };
+                let selected = active == c;
+                let f = if selected { crate::theme::bold(11.5) } else { crate::theme::font(11.5) };
+                let galley = ui.ctx().fonts_mut(|fm| fm.layout_no_wrap(label.to_string(), f.clone(), egui::Color32::WHITE));
+                let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + 20.0, 24.0), egui::Sense::click());
+                let (fill, stroke, text_col) = if selected {
+                    (t.accent, egui::Stroke::NONE, egui::Color32::WHITE)
+                } else if resp.hovered() {
+                    (t.hover, egui::Stroke::new(1.0, t.border), t.text)
+                } else {
+                    (t.card, egui::Stroke::new(1.0, t.border), t.text)
+                };
+                ui.painter().rect(rect, egui::CornerRadius::same(12), fill, stroke, egui::StrokeKind::Inside);
+                ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, label, f, text_col);
+                if resp.clicked() {
+                    active = c;
+                }
+            }
+        });
+        ui.ctx().data_mut(|d| d.insert_temp(cat_id, active));
+        ui.add_space(4.0);
         let style = widgets::pin_style(ui);
         let pins = krub_icons::fonts::pinned(ui.ctx());
         let list_id = ui.scope_id().with("font_pins");
@@ -234,26 +328,44 @@ pub(super) fn font_box(app: &mut SlideApp, ui: &mut Ui, st: &Value, width: f32) 
                 ui.close();
             }
         };
-        for (k, f) in fams.iter().take(themed).enumerate() {
-            let label = if k == 0 { format!("{f} (Headings)") } else { format!("{f} (Body)") };
-            pick(ui, label, f, k, krub_icons::fonts::is_pinned(&pins, f));
-        }
-        if themed > 0 {
-            ui.separator();
-        }
-        let all = fams.get(themed..).unwrap_or_default();
-        for (k, row) in krub_icons::fonts::rows(all, &pins).into_iter().enumerate() {
-            match row {
-                krub_icons::fonts::Row::Heading(h) => {
-                    if h == krub_icons::fonts::ALL_FONTS {
-                        ui.separator();
+        if active == FontCategory::All {
+            for (k, f) in fams.iter().take(themed).enumerate() {
+                let label = if k == 0 { format!("{f} (Headings)") } else { format!("{f} (Body)") };
+                pick(ui, label, f, k, krub_icons::fonts::is_pinned(&pins, f));
+            }
+            if themed > 0 {
+                ui.separator();
+            }
+            for (k, row) in krub_icons::fonts::rows(all, &pins).into_iter().enumerate() {
+                match row {
+                    krub_icons::fonts::Row::Heading(h) => {
+                        if h == krub_icons::fonts::ALL_FONTS {
+                            ui.separator();
+                        }
+                        widgets::font_heading(ui, h);
                     }
-                    widgets::font_heading(ui, h);
+                    krub_icons::fonts::Row::Font { index, pinned } => {
+                        if let Some(f) = all.get(index) {
+                            pick(ui, f.clone(), f, themed + k, pinned);
+                        }
+                    }
                 }
-                krub_icons::fonts::Row::Font { index, pinned } => {
-                    if let Some(f) = all.get(index) {
-                        pick(ui, f.clone(), f, themed + k, pinned);
-                    }
+            }
+        } else {
+            let n = count_for(active);
+            let (hr, _) = ui.allocate_exact_size(vec2(280.0, 22.0), egui::Sense::hover());
+            ui.painter().rect_filled(hr, 3.0, t.hover);
+            ui.painter().text(
+                egui::pos2(hr.min.x + 8.0, hr.center().y),
+                egui::Align2::LEFT_CENTER,
+                format!("{} — {n}", active.heading()),
+                crate::theme::bold(11.0),
+                t.text,
+            );
+            ui.add_space(2.0);
+            for (k, f) in all.iter().enumerate() {
+                if font_category(f) == active {
+                    pick(ui, f.clone(), f, themed + k, krub_icons::fonts::is_pinned(&pins, f));
                 }
             }
         }
@@ -382,7 +494,7 @@ fn drawing_group(app: &mut SlideApp, ui: &mut Ui) {
     group(ui, |ui| {
         big(app, ui, Icon::Picture, tl!("Picture"), "app.insertPictureDialog", json!({}));
         let en = enabled(app, "shape.insert");
-        let r = big_button(ui, Icon::Shapes, tl!("Shapes"), en).on_hover_text(tl!("Shapes"));
+        let r = crate::widgets::own_tip(|| big_button(ui, Icon::Shapes, tl!("Shapes"), en)).on_hover_text(tl!("Shapes"));
         egui::Popup::menu(&r).show(|ui| {
             if let Some(p) = shapes_gallery(ui) {
                 app.session.set_tool(deckcraft_engine::ToolKind::Shape { preset: p.to_string() });

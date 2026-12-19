@@ -167,7 +167,9 @@ fn list_autoformat(s: &mut Session) -> Result<bool, CmdError> {
         "> " => ListKind::BulletChar('\u{27A2}'),
         "-> " => ListKind::BulletChar('\u{2794}'),
         "=> " => ListKind::BulletChar('\u{21E8}'),
-        "1. " => ListKind::Numbered,
+        // Thai documents number 1. 1.1 1.1.1: Tab carries the number above down a level.
+        "1. " => ListKind::Hierarchical,
+        "๑. " => ListKind::ThaiHierarchical,
         "1) " => ListKind::NumberedParen,
         "a. " => ListKind::LowerLetterDot,
         "a) " => ListKind::LowerLetter,

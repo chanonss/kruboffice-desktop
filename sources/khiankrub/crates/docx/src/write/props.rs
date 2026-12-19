@@ -285,6 +285,9 @@ pub fn ppr_inner(w: &mut W, p: &ParaProps, framed: bool, num_change: Option<&Cha
             let pos = twips(t.pos);
             match t.leader {
                 TabLeader::None => w.empty("w:tab", &[("w:val", val), ("w:pos", &pos)]),
+                // Word has no middle-line leader: hyphens look closest there, and `kk:leader`
+                // (ignored by Word) brings the line back in KhianKrub.
+                TabLeader::MiddleLine => w.empty("w:tab", &[("w:val", val), ("w:leader", "hyphen"), ("w:pos", &pos), ("kk:leader", "middleLine")]),
                 l => {
                     let lv = match l {
                         TabLeader::Dot => "dot",

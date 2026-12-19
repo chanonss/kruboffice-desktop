@@ -346,6 +346,7 @@ pub(super) fn format_shape(app: &mut SlideApp, ui: &mut Ui) {
             if ui.add(egui::Slider::new(&mut tr, 0.0..=1.0).text(tl!("Transparency"))).drag_stopped() {
                 run(app, "picture.adjust", json!({"transparency": tr}));
             }
+            crop_fields(app, ui, &sh);
             if ui.button(tl!("Reset Picture")).clicked() {
                 run(app, "picture.reset", json!({}));
             }
@@ -642,6 +643,40 @@ fn pick_fill_picture(app: &mut SlideApp) {
     {
         run(app, "shape.fill", json!({"picture": deckcraft_engine::cmd::base64_encode(&bytes)}));
     }
+}
+
+/// Format Picture ▸ Picture ▸ Crop: how much is cut off each side, in percent of the picture,
+/// and the button for crop mode. A change keeps the picture's size and place; the box follows,
+/// as Format Picture's crop position does in PowerPoint.
+fn crop_fields(app: &mut SlideApp, ui: &mut Ui, sh: &deckcraft_model::Shape) {
+    let ShapeKind::Picture { fill } = &sh.kind else { return };
+    ui.separator();
+    ui.label(egui::RichText::new(tl!("Crop")).font(theme::bold(13.0)));
+    let cropping = app.session.active().and_then(|d| app.session.tool.cropping(d)) == Some(sh.id);
+    if ui.selectable_label(cropping, tl!("Crop by dragging the sides")).clicked() {
+        run(app, "picture.cropMode", json!({"on": !cropping, "id": sh.id.0}));
+    }
+    egui::Grid::new(("crop_fields", sh.id.0)).num_columns(4).spacing(vec2(6.0, 4.0)).show(ui, |ui| {
+        for (i, (label, key)) in [("Left", "left"), ("Top", "top"), ("Right", "right"), ("Bottom", "bottom")].into_iter().enumerate() {
+            let held = ui.scope_id().with(("crop_field", sh.id.0, key));
+            let current = fill.crop.get(i).copied().unwrap_or(0.0) * 100.0;
+            let mut v: f64 = ui.data(|d| d.get_temp(held)).unwrap_or(current);
+            let name = ui.label(tl!(label));
+            let r = ui.add(egui::DragValue::new(&mut v).range(0.0..=95.0).speed(0.5).suffix(" %").max_decimals(1)).labelled_by(name.id);
+            if r.dragged() {
+                ui.data_mut(|d| d.insert_temp(held, v));
+            }
+            if r.drag_stopped() || r.lost_focus() || (r.changed() && !r.dragged()) {
+                ui.data_mut(|d| d.remove_temp::<f64>(held));
+                if (v - current).abs() > 1e-9 {
+                    run(app, "picture.crop", json!({key: v / 100.0, "keepSize": true, "ids": [sh.id.0]}));
+                }
+            }
+            if i % 2 == 1 {
+                ui.end_row();
+            }
+        }
+    });
 }
 
 /// A number field for one picture-fill option; runs `shape.fill` with `{pictureProps: {key: v × scale}}`

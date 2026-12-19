@@ -15,12 +15,13 @@ use crate::theme::Tokens;
 
 /// Stops closer than this (points) are the same stop.
 /// A leader choice: the value, its menu label (translated), and the fill the closed box shows.
-const LEADERS: [(TabLeader, &str, &str); 5] = [
+const LEADERS: [(TabLeader, &str, &str); 6] = [
     (TabLeader::None, "None", ""),
     (TabLeader::Dot, "1 ……", "……"),
     (TabLeader::Hyphen, "2 ------", "------"),
     (TabLeader::Underscore, "3 ______", "______"),
     (TabLeader::MiddleDot, "4 ······", "······"),
+    (TabLeader::MiddleLine, "5 ———", "———"),
 ];
 
 /// [`wordcraft_doc::props::TAB_POS_EPS`]: the engine replaces stops within this tolerance.

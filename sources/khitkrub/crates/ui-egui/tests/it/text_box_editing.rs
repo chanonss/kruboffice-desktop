@@ -277,6 +277,32 @@ fn home_font_and_size_format_the_selected_text_box() {
 }
 
 #[test]
+/// Home › Alignment with a text box selected lines its text up inside the box, and leaves the
+/// cell under it alone (feedback 2026-12-16: left/right did nothing to the box's text).
+fn home_alignment_aligns_the_selected_text_box() {
+    use gridcraft_engine::model::{HAlign, ShapeTextAlign, ShapeTextAnchor};
+    let cell_h = |h: &Harness| {
+        let d = h.state().session.doc().unwrap();
+        d.wb.styles.get(d.wb.active().unwrap().style_id(at("B2"))).align.h
+    };
+    let (mut h, id) = fixture();
+    let cell = cell_h(&h);
+    h.state_mut().selected_object = Some(gridcraft_engine::model::ObjRef::new(gridcraft_engine::model::ObjKind::Shape, id));
+    h.state_mut().run("home.alignRight", json!({})).unwrap();
+    h.state_mut().run("home.alignBottom", json!({})).unwrap();
+    h.run_steps(2);
+    let f = &shape(&h, id).format;
+    assert_eq!((f.align, f.anchor), (Some(ShapeTextAlign::Right), Some(ShapeTextAnchor::Bottom)));
+    h.state_mut().run("home.alignCenter", json!({})).unwrap();
+    assert_eq!(shape(&h, id).format.align, Some(ShapeTextAlign::Center));
+    assert_eq!(cell_h(&h), cell, "the cell under the box keeps its alignment");
+    h.state_mut().selected_object = None;
+    h.state_mut().run("home.alignRight", json!({})).unwrap();
+    assert_eq!(cell_h(&h), HAlign::Right);
+    assert_eq!(shape(&h, id).format.align, Some(ShapeTextAlign::Center));
+}
+
+#[test]
 /// A rectangle takes typed text on a double-click, and Home › Font formats it like a text box's.
 fn shapes_take_typed_text_and_its_font() {
     let (mut h, _) = fixture();

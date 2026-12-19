@@ -476,13 +476,35 @@ pub(super) fn font_style(app: &SheetApp) -> Style {
         st.font.italic = f.italic;
         st.font.underline = gridcraft_engine::model::Underline::None;
         st.font.strike = false;
+        // The alignment buttons show the text's place in the box.
+        use gridcraft_engine::model::{ShapeKind, ShapeTextAlign, ShapeTextAnchor};
+        let text_box = sp.kind == ShapeKind::TextBox;
+        st.align.h = match f.align.unwrap_or(if text_box { ShapeTextAlign::Left } else { ShapeTextAlign::Center }) {
+            ShapeTextAlign::Left => HAlign::Left,
+            ShapeTextAlign::Center => HAlign::Center,
+            ShapeTextAlign::Right => HAlign::Right,
+        };
+        st.align.v = match f.anchor.unwrap_or(if text_box { ShapeTextAnchor::Top } else { ShapeTextAnchor::Middle }) {
+            ShapeTextAnchor::Top => VAlign::Top,
+            ShapeTextAnchor::Middle => VAlign::Center,
+            ShapeTextAnchor::Bottom => VAlign::Bottom,
+        };
     }
     st
 }
 
 pub(super) fn font_combo(app: &mut SheetApp, ui: &mut Ui, st: &Style) {
+    let t = Tokens::get(ui.ctx());
     let name = st.font.name.clone();
-    let resp = ui.add_sized([150.0, crate::widgets::SMALL_H], egui::Button::new(egui::RichText::new(&name).font(theme::ui_font(12.5))));
+    let (rect, resp) = ui.allocate_exact_size(vec2(148.0, crate::widgets::SMALL_H), egui::Sense::click());
+    let fill = if resp.hovered() { t.hover } else { t.ribbon };
+    let stroke = egui::Stroke::new(1.0, if resp.hovered() { t.separator } else { t.ribbon_border });
+    ui.painter().rect(rect, egui::CornerRadius::same(6), fill, stroke, egui::StrokeKind::Inside);
+    let clip = Rect::from_min_max(egui::pos2(rect.left() + 8.0, rect.top()), egui::pos2(rect.right() - 22.0, rect.bottom()));
+    ui.painter_at(clip).text(egui::pos2(clip.left(), rect.center().y), egui::Align2::LEFT_CENTER, &name, theme::ui_font(13.0), t.text);
+    let arrow_r = Rect::from_center_size(egui::pos2(rect.right() - 11.0, rect.center().y), vec2(10.0, 10.0));
+    crate::widgets::paint_icon(ui, arrow_r, Icon::Chevron, t.text_dim);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, ui.is_enabled(), &name));
     control_keytip(app, ui, &resp, "home.fontName");
     let forced = invoke(app, "home.fontName");
     // The standard names, then the fonts installed on this computer (the web has none to add).
@@ -527,21 +549,21 @@ pub(super) fn size_combo(app: &mut SheetApp, ui: &mut Ui, st: &Style) {
     let mut text = ui.data_mut(|d| d.get_temp::<String>(draft)).unwrap_or_else(|| current.clone());
     // One frame like the Font name box beside it (same fill, border, height and corners, a button's height), with the
     // text field and the dropdown arrow inside it, as in Excel.
-    let (frame, _) = ui.allocate_exact_size(vec2(52.0, crate::widgets::SMALL_H), egui::Sense::hover());
+    let (frame, _) = ui.allocate_exact_size(vec2(58.0, crate::widgets::SMALL_H), egui::Sense::hover());
     // Painted once the field's focus and hover are known, but beneath the field and the arrow.
     let bg = ui.painter().add(egui::Shape::Noop);
-    let text_rect = Rect::from_min_max(frame.min, egui::pos2(frame.right() - 16.0, frame.bottom()));
-    let arrow_rect = Rect::from_min_max(egui::pos2(frame.right() - 16.0, frame.top() + 1.0), egui::pos2(frame.right() - 1.0, frame.bottom() - 1.0));
+    let text_rect = Rect::from_min_max(frame.min, egui::pos2(frame.right() - 20.0, frame.bottom()));
+    let arrow_rect = Rect::from_min_max(egui::pos2(frame.right() - 20.0, frame.top()), frame.max);
     let mut field_ui =
-        ui.new_child(egui::UiBuilder::new().max_rect(text_rect.shrink2(vec2(6.0, 0.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        ui.new_child(egui::UiBuilder::new().max_rect(text_rect.shrink2(vec2(8.0, 0.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
     // The text edit is `interact_size.y` tall and puts its text at the top of that unless told
     // otherwise: center it, on the Font name's baseline (#3155).
     let out = egui::TextEdit::singleline(&mut text)
         .id(field)
-        .font(theme::ui_font(12.5))
+        .font(theme::ui_font(13.0))
         .frame(egui::Frame::NONE)
         .align(egui::Align2::LEFT_CENTER)
-        .desired_width(text_rect.width() - 12.0)
+        .desired_width((text_rect.width() - 12.0).max(12.0))
         .show(&mut field_ui);
     let resp = out.response;
     ui.ctx().accesskit_node_builder(resp.id, |node| node.set_label(app.ui.language.tr("Font Size")));
@@ -568,12 +590,18 @@ pub(super) fn size_combo(app: &mut SheetApp, ui: &mut Ui, st: &Style) {
     } else {
         ui.data_mut(|d| d.remove::<String>(draft));
     }
-    let mut arrow_ui = ui.new_child(egui::UiBuilder::new().max_rect(arrow_rect));
-    let arrow = icon_button(&mut arrow_ui, Icon::Chevron, t.text_dim, "Font Size", arrow_rect.size());
-    let visuals = ui.style().visuals.clone();
-    let looks = if resp.has_focus() || ui.rect_contains_pointer(frame) { &visuals.widgets.hovered } else { &visuals.widgets.inactive };
-    let stroke = if resp.has_focus() { visuals.selection.stroke } else { looks.bg_stroke };
-    ui.painter().set(bg, egui::epaint::RectShape::new(frame, looks.corner_radius, looks.weak_bg_fill, stroke, egui::StrokeKind::Inside));
+    let arrow = ui.interact(arrow_rect, field.with("arrow"), egui::Sense::click());
+    let hovered = resp.hovered() || arrow.hovered() || ui.rect_contains_pointer(frame);
+    let fill = if !resp.has_focus() && arrow.hovered() { t.hover } else { t.ribbon };
+    let stroke = if resp.has_focus() {
+        egui::Stroke::new(1.5, t.accent)
+    } else if hovered {
+        egui::Stroke::new(1.0, t.separator)
+    } else {
+        egui::Stroke::new(1.0, t.ribbon_border)
+    };
+    ui.painter().set(bg, egui::epaint::RectShape::new(frame, egui::CornerRadius::same(6), fill, stroke, egui::StrokeKind::Inside));
+    crate::widgets::paint_icon(ui, Rect::from_center_size(arrow_rect.center(), vec2(10.0, 10.0)), Icon::Chevron, if resp.has_focus() { t.accent } else { t.text_dim });
     arrow.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), "Font Size"));
     let sizes = [8.0, 9.0, 10.0, 11.0, 12.0, 14.0, 16.0, 18.0, 20.0, 22.0, 24.0, 26.0, 28.0, 36.0, 48.0, 72.0];
     let labels: Vec<String> = sizes.iter().map(|s| format!("{}", *s as i32)).collect();

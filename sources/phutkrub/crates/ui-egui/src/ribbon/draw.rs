@@ -32,14 +32,14 @@ pub(super) fn draw(app: &mut SlideApp, ui: &mut Ui) {
     });
     group(ui, |ui| {
         let has_ink = app.session.doc().is_ok_and(|d| d.shapes().iter().any(|s| matches!(s.kind, deckcraft_model::ShapeKind::Ink { .. })));
-        let r = big_button(ui, Icon::InkToShape, tl!("Ink to\nShape"), has_ink);
+        let r = crate::widgets::own_tip(|| big_button(ui, Icon::InkToShape, tl!("Ink to\nShape"), has_ink));
         if r.on_hover_text(tl!("Ink to Shape: turn drawn lines, rectangles, ovals and triangles into shapes")).clicked() {
             app.session.set_tool(ToolKind::Select);
             run(app, "draw.inkToShape", json!({}));
         }
-        let r = big_button(ui, Icon::InkToText, tl!("Ink to\nText"), false);
+        let r = crate::widgets::own_tip(|| big_button(ui, Icon::InkToText, tl!("Ink to\nText"), false));
         let _ = r.on_hover_text(tl!("Ink to Text (coming soon)"));
-        let r = big_button(ui, Icon::InkToMath, tl!("Ink to\nMath"), false);
+        let r = crate::widgets::own_tip(|| big_button(ui, Icon::InkToMath, tl!("Ink to\nMath"), false));
         let _ = r.on_hover_text(tl!("Ink to Math (coming soon)"));
     });
 }

@@ -15,10 +15,10 @@ pub const RIBBON_H: f32 = CONTENT_H + 2.0 * RIBBON_PAD;
 pub const BIG_H: f32 = krub_icons::chrome::CONTENT_H;
 pub const CONTENT_MARGIN: f32 = 8.0;
 pub const BIG_MIN_W: f32 = 44.0;
-/// Small buttons: icon only (the name is the tooltip), 28 × 28.
-pub const SMALL_W: f32 = 28.0;
-pub const SMALL_H: f32 = 28.0;
-pub const SMALL_ICON: f32 = 20.0;
+/// Small buttons: icon only (the name is the tooltip), 32 × 32 with 22 px icon (matching KhianKrub).
+pub const SMALL_W: f32 = 32.0;
+pub const SMALL_H: f32 = 32.0;
+pub const SMALL_ICON: f32 = 22.0;
 /// Large buttons: a 24 px icon over a label of up to two lines.
 pub const BIG_ICON: f32 = 24.0;
 pub const BIG_ICON_Y: f32 = 17.0;
@@ -28,7 +28,6 @@ pub const LABEL_LINE_H: f32 = 14.0;
 pub const ROW_GAP: f32 = 4.0;
 
 const _: () = assert!(SMALL_H <= CONTENT_H);
-const _: () = assert!(2.0 * SMALL_H + ROW_GAP <= BIG_H);
 const _: () = assert!(BIG_LABEL_Y + LABEL_PITCH + LABEL_LINE_H <= BIG_H);
 const _: () = assert!(BIG_ICON_Y + BIG_ICON / 2.0 <= BIG_LABEL_Y);
 

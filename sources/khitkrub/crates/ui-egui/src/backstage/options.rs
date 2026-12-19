@@ -101,7 +101,7 @@ fn category_name(lang: Language, english: &str) -> &str {
     })
 }
 
-/// General: the font new workbooks start in.
+/// General: the font and paper new workbooks start in.
 fn general(app: &mut SheetApp, ui: &mut Ui, lang: Language) {
     rows::group(ui, app, lang.tr("New workbooks"), None, |r, app| {
         r.row(
@@ -110,7 +110,36 @@ fn general(app: &mut SheetApp, ui: &mut Ui, lang: Language) {
             lang.tr("Applies to new workbooks. Open workbooks and files keep their own fonts. A computer without this font shows a similar one."),
             |ui, app| new_workbook_font(app, ui, lang),
         );
+        r.row(
+            app,
+            lang.tr("Default paper size"),
+            lang.tr("For new workbooks, added sheets and opened CSV files. Files with their own page setup keep it."),
+            |ui, app| new_sheet_paper(app, ui, lang),
+        );
     });
+}
+
+/// The paper new sheets start on (`options.defaultPaper`), from the sizes Page Setup offers.
+/// Right to left: Reset (only when it isn't A4), then the list.
+fn new_sheet_paper(app: &mut SheetApp, ui: &mut Ui, lang: Language) {
+    let paper = app.session.prefs.new_sheet_paper();
+    let default = gridcraft_engine::DEFAULT_PAPER;
+    if paper != default && ui.button(lang.tr("Reset")).on_hover_text(lang.tr("Back to A4")).clicked() {
+        app.run_or_alert("options.defaultPaper", json!({"paper": default}));
+    }
+    let shown = if paper.starts_with("Custom") { paper.clone() } else { lang.tr(&paper).to_string() };
+    craft_ui::ComboBox::from_id_salt("backstage_default_paper")
+        .width(220.0)
+        .selected_text(shown)
+        .show_ui(ui, |ui| {
+            for name in crate::dialogs::PAPERS {
+                if ui.selectable_label(name == paper, lang.tr(name)).clicked() {
+                    app.run_or_alert("options.defaultPaper", json!({"paper": name}));
+                }
+            }
+        })
+        .response
+        .labelled_by(rows::row_name());
 }
 
 /// The sizes the default font size box offers, as the Font Size box on the Home tab.

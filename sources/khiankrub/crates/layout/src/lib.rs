@@ -1557,6 +1557,9 @@ struct PageBuilder<'a> {
     /// Top of the footer of the pages being started: a footer reaching above the bottom margin
     /// pushes the body up (`f32::MAX`: no footer).
     foot_top: f32,
+    /// The lines between columns on the current page that the section now running drew: their
+    /// indices in the page's items, counted after the items behind the text.
+    col_rules: Vec<usize>,
 }
 
 /// Gap above the footnote separator and its length.
@@ -1986,19 +1989,12 @@ impl PageBuilder<'_> {
         let mut decor = Vec::new();
         if !self.web {
             decor = page_border_rules(s);
-            // Lines between columns.
-            if s.columns.separator && s.columns.count > 1 {
-                let cols = s.column_boxes();
-                for w in cols.windows(2) {
-                    if let [(ax, aw), (bx, bw)] = w {
-                        // Midway across the space between neighbours (leftwards in an RTL section).
-                        let mid = if bx >= ax { (ax + aw + bx) / 2.0 } else { (bx + bw + ax) / 2.0 };
-                        let x = s.margin_left + s.gutter + mid;
-                        decor.push(Placed::Rule { x0: x, y0: body_top, x1: x, y1: bottom, border: Border::single(0.5) });
-                    }
-                }
-            }
         }
+        let first_rule = decor.len();
+        if !self.web {
+            decor.extend(col_rules(s, body_top, bottom));
+        }
+        self.col_rules = (first_rule..decor.len()).collect();
         self.page_items_start = decor.len();
         self.block_marks.clear();
         self.page_valign = s.valign;
@@ -2020,6 +2016,25 @@ impl PageBuilder<'_> {
         self.max_y = self.top;
         self.content_bottom = self.top;
         self.cap_columns();
+    }
+    /// A continuous section starts at `top` on this page: the lines between the previous
+    /// section's columns stop there, and the new section draws its own from there down (Word
+    /// draws them in the part of the page each section holds).
+    fn start_col_rules(&mut self, top: f32) {
+        if self.web {
+            return;
+        }
+        let behind = self.behind.last().copied().unwrap_or(0);
+        let rules = std::mem::take(&mut self.col_rules);
+        let Some(pg) = self.pages.last_mut() else { return };
+        for rel in rules {
+            if let Some(Placed::Rule { y0, y1, .. }) = pg.items.get_mut(rel + behind) {
+                *y1 = y1.min(top).max(*y0);
+            }
+        }
+        let start = pg.items.len();
+        pg.items.extend(col_rules(self.sect, top, self.orig_bottom));
+        self.col_rules = (start.saturating_sub(behind)..pg.items.len().saturating_sub(behind)).collect();
     }
     /// Where the columns end on this page: the page bottom above its footnotes, or higher up
     /// when the columns are balanced.
@@ -2247,6 +2262,7 @@ fn layout_pass(
         sect_beneath: false,
         beneath: false,
         foot_top: f32::MAX,
+        col_rules: Vec::new(),
     };
     // Endnotes in document order, with the section of their reference; placed at the end of a
     // section that keeps them there, else at the end of the document.
@@ -2355,6 +2371,7 @@ fn layout_pass(
             pb.top = pb.text_bottom();
             pb.y = pb.top;
             pb.max_y = pb.top;
+            pb.start_col_rules(pb.top);
         }
         prev_turn = turn;
         pb.foot_top = foot_top;
@@ -2483,6 +2500,22 @@ fn layout_pass(
     Pass::Done(lay)
 }
 
+/// The lines between the columns of section `s` from `y0` down to `y1`, when it asks for them.
+fn col_rules(s: &SectionProps, y0: f32, y1: f32) -> Vec<Placed> {
+    let mut out = Vec::new();
+    if s.columns.separator && s.columns.count > 1 && y1 > y0 {
+        let cols = s.column_boxes();
+        for w in cols.windows(2) {
+            if let [(ax, aw), (bx, bw)] = w {
+                // Midway across the space between neighbours (leftwards in an RTL section).
+                let mid = if bx >= ax { (ax + aw + bx) / 2.0 } else { (bx + bw + ax) / 2.0 };
+                let x = s.margin_left + s.gutter + mid;
+                out.push(Placed::Rule { x0: x, y0, x1: x, y1, border: Border::single(0.5) });
+            }
+        }
+    }
+    out
+}
 /// Pagination state saved before a block, to lay the blocks from there out again (balancing
 /// columns): the builder without its pages, how far its last page had got, and the walk state.
 struct Snap<'a> {

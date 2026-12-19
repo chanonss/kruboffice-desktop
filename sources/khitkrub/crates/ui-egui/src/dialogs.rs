@@ -24,6 +24,7 @@ mod format_cells;
 mod insert_function;
 mod names;
 mod page_setup;
+pub(crate) use page_setup::PAPERS;
 mod paste;
 mod ref_edit;
 mod show;

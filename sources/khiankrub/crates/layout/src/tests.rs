@@ -5575,6 +5575,46 @@ fn columns_before_a_continuous_break_are_balanced() {
     }
 }
 
+/// Vertical lines between columns on a page: (x, top, bottom).
+fn col_lines(p: &Page) -> Vec<(f32, f32, f32)> {
+    p.items
+        .iter()
+        .filter_map(|i| if let Placed::Rule { x0, x1, y0, y1, .. } = i { ((x0 - x1).abs() < 0.01).then_some((*x0, *y0, *y1)) } else { None })
+        .collect()
+}
+
+/// A section with lines between its columns starting after a continuous break draws them on its
+/// first page too, from where it starts (they were only drawn on pages it started); and a
+/// one-column section after a continuous break doesn't get the line of the section above.
+#[test]
+fn line_between_columns_after_a_continuous_break() {
+    use wordcraft_doc::section::{SectionProps, SectionStart};
+    // One column, then two columns with a line, long enough to reach page 2.
+    let text: Vec<String> = (0..3).map(|i| format!("Intro {i}")).chain((0..140).map(|i| format!("Column paragraph {i}"))).collect();
+    let mut d = Document::from_text(&text.join("\n"));
+    d.para_mut(StoryRef::Body, &Path::top(2)).unwrap().section = Some(Box::new(SectionProps::default()));
+    d.last_section.start = SectionStart::Continuous;
+    d.last_section.columns.count = 2;
+    d.last_section.columns.separator = true;
+    let l = lay(&d);
+    assert!(l.pages.len() >= 2, "{} pages", l.pages.len());
+    let b = para_boxes(&l);
+    let first = col_lines(&l.pages[0]);
+    assert_eq!(first.len(), 1, "line on the first page: {first:?}");
+    // From where the two-column section starts, not over the intro.
+    assert!(first[0].1 >= b[2].3 - 0.5 && (first[0].1 - b[3].2).abs() < 20.0, "{first:?}, intro ends {}, columns start {}", b[2].3, b[3].2);
+    assert_eq!(col_lines(&l.pages[1]).len(), 1);
+
+    // Two columns with a line, then one column: the line stops where the one column starts.
+    let mut d = two_column_section(SectionStart::Continuous, vec![]);
+    d.para_mut(StoryRef::Body, &Path::top(9)).unwrap().section.as_mut().unwrap().columns.separator = true;
+    let l = lay(&d);
+    let lines = col_lines(&l.pages[0]);
+    let b = para_boxes(&l);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].2 <= b[10].2 + 0.5, "line {lines:?} runs into the one-column text at {}", b[10].2);
+}
+
 #[test]
 fn columns_before_a_page_break_or_a_column_break_are_not_balanced() {
     use wordcraft_doc::section::SectionStart;
@@ -7931,6 +7971,29 @@ fn leader_dots_are_spaced_and_placed_as_in_word() {
             assert!((end - last).abs() < 1e-2, "{case}: the last dot is at {end}, not the last that ends before {number}: {last}");
         }
     }
+}
+
+/// The middle-line leader is one solid line between the texts, at strikethrough height (the
+/// middle of the letters), not glyphs on the baseline.
+#[test]
+fn middle_line_leader_is_one_solid_line_through_the_middle_of_the_text() {
+    use wordcraft_doc::props::{TabAlign, TabLeader, TabStop};
+    let mut d = Document::from_text("Name\t12");
+    d.format_paragraphs(&Pos::body(0, 0), &Pos::body(0, 0), &|p| {
+        p.tabs = Some(vec![TabStop { pos: 300.0, align: TabAlign::Right, leader: TabLeader::MiddleLine }]);
+    })
+    .unwrap();
+    let l = lay(&d);
+    let items = display::page_display(&d, &l.pages[0], &display::DisplayOptions::default());
+    assert!(!items.iter().any(|i| matches!(i, display::Draw::Glyphs { text, .. } if text.is_empty())), "no leader glyphs");
+    let lines: Vec<_> =
+        items.iter().filter_map(|i| if let display::Draw::Line { x0, y0, x1, y1, .. } = i { Some((*x0, *y0, *x1, *y1)) } else { None }).collect();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    let (x0, y0, x1, y1) = lines[0];
+    let (text_end, number) = (l.caret(&Pos::body(0, 4)).unwrap(), l.caret(&Pos::body(0, 5)).unwrap());
+    assert!(x0 > text_end.x && x1 < number.x && x1 - x0 > 100.0, "between the texts: {x0}..{x1}, {} {}", text_end.x, number.x);
+    // Above the baseline by 0.28 of the 11 pt default size, inside the caret's height.
+    assert!(y0 == y1 && y0 > text_end.top && y0 < text_end.top + text_end.height, "{y0} in {}+{}", text_end.top, text_end.height);
 }
 
 /// #5036: paragraph side borders lie beyond their distance from the text.

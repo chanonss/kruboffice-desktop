@@ -2202,6 +2202,13 @@ pub(super) const EXTRA: &[(&str, &str)] = &[
         "Applies to new workbooks. Open workbooks and files keep their own fonts. A computer without this font shows a similar one.",
         "ใช้กับเวิร์กบุ๊กที่สร้างใหม่เท่านั้น เวิร์กบุ๊กที่เปิดอยู่และไฟล์ยังใช้ฟอนต์เดิม เครื่องที่ไม่มีฟอนต์นี้จะแสดงฟอนต์ที่คล้ายกันแทน",
     ),
+    ("Default paper size", "ขนาดกระดาษเริ่มต้น"),
+    (
+        "For new workbooks, added sheets and opened CSV files. Files with their own page setup keep it.",
+        "ใช้กับเวิร์กบุ๊กใหม่ ชีตที่เพิ่มเข้าไป และไฟล์ CSV ที่เปิด ไฟล์ที่ตั้งค่าหน้ากระดาษไว้แล้วยังใช้ขนาดเดิม",
+    ),
+    ("Reset", "รีเซ็ต"),
+    ("Back to A4", "กลับเป็น A4"),
     ("Appearance", "หน้าตาโปรแกรม"),
     ("Interface theme", "ธีมของโปรแกรม"),
     (

@@ -65,8 +65,9 @@ pub fn printed_look(wb: &Workbook, si: usize, c: CellRef, cf: &mut Option<crate:
     Some((look.style, look.fill))
 }
 
+pub(crate) use layout::known_paper;
 pub use layout::{PrintOptions, SheetLayout, layout_sheet, layouts, paper_size, print_range};
-use layout::{known_paper, seg_size, segments};
+use layout::{seg_size, segments};
 use objects::{PicCache, draw_objects};
 #[cfg(test)]
 use text::{center_across_width, wrap_lines};

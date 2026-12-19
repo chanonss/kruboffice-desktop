@@ -188,6 +188,8 @@ const TABLE: &[(&str, &[Part])] = &[
     ("focus-centered", &[t(0, Blue)]),
     ("eyeglass", &[t(3, Blue), t(4, Blue)]),
     ("ruler", &[t(0, Gold)]),
+    ("ruler-horizontal", &[t(0, Gold)]),
+    ("ruler-vertical", &[t(0, Gold)]),
     ("grid-4x4", &[s(1, Blue), s(4, Blue)]),
     ("border-corners", &[s(0, Teal), s(1, Teal), s(2, Teal), s(3, Teal)]),
     ("fold", &[s(0, Blue), s(1, Blue), s(2, Blue), s(3, Blue), s(4, Orange), s(5, Orange), s(6, Orange), s(7, Orange)]),

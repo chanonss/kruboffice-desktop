@@ -273,7 +273,128 @@ fn combo_head(
         ui.separator();
         lower = text.to_lowercase();
     }
-    let (filtered, marks) = display_rows(items, &lower, pins);
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum FontCategory {
+    #[default]
+    All,
+    Sipa,
+    Tlwg,
+    Google,
+    Other,
+}
+
+impl FontCategory {
+    const ALL: [Self; 5] = [Self::All, Self::Sipa, Self::Tlwg, Self::Google, Self::Other];
+
+    fn pill(self) -> &'static str {
+        match self {
+            Self::All => "ทั้งหมด",
+            Self::Sipa => "SIPA",
+            Self::Tlwg => "TLWG",
+            Self::Google => "Google",
+            Self::Other => "Other",
+        }
+    }
+
+    fn heading(self) -> &'static str {
+        match self {
+            Self::All => "All Fonts",
+            Self::Sipa => "SIPA (ฟอนต์แห่งชาติ)",
+            Self::Tlwg => "TLWG",
+            Self::Google => "Google Fonts",
+            Self::Other => "Other Fonts",
+        }
+    }
+}
+
+fn font_category(name: &str) -> FontCategory {
+    if name.starts_with("TH ") {
+        return FontCategory::Sipa;
+    }
+    const TLWG: &[&str] = &[
+        "Garuda", "Kinnari", "Laksaman", "Loma", "Lomaputta", "Norasi", "Purisa", "Sawasdee", "Tlwg", "Umpush", "Waree",
+    ];
+    if TLWG.iter().any(|p| name == *p || name.starts_with(p)) {
+        return FontCategory::Tlwg;
+    }
+    const GOOGLE: &[&str] = &[
+        "Anuphan", "Arimo", "Athiti", "Bai Jamjuree", "Caladea", "Carlito", "Chakra Petch", "Charm", "Chonburi", "Cousine",
+        "Fahkwang", "IBM Plex", "Inter", "Itim", "JetBrains Mono", "Kanit", "K2D", "Kodchasan", "KoHo", "Krub", "Lato",
+        "Mali", "Mitr", "Montserrat", "Niramit", "Noto ", "Open Sans", "Pattaya", "Poppins", "Pridi", "Prompt", "Roboto",
+        "Sarabun", "Source Sans", "Sriracha", "Srisakdi", "Taviraj", "Tinos", "Trirong",
+    ];
+    if GOOGLE.iter().any(|p| name == *p || name.starts_with(p)) {
+        return FontCategory::Google;
+    }
+    FontCategory::Other
+}
+
+    let mut active_cat = FontCategory::All;
+    if pins.is_some() {
+        let t = Tokens::get(ui.ctx());
+        let cat_id = egui::Id::unique("gridcraft_font_list_category");
+        active_cat = ui.ctx().data(|d| d.get_temp(cat_id)).unwrap_or_default();
+        let count_for = |c: FontCategory| match c {
+            FontCategory::All => items.len(),
+            _ => items.iter().filter(|(v, _)| font_category(v) == c).count(),
+        };
+        if active_cat != FontCategory::All && count_for(active_cat) == 0 {
+            active_cat = FontCategory::All;
+        }
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            for c in FontCategory::ALL {
+                if c != FontCategory::All && count_for(c) == 0 {
+                    continue;
+                }
+                let selected = active_cat == c;
+                let font = if selected { theme::ui_bold(11.5) } else { theme::ui_font(11.5) };
+                let label = c.pill();
+                let galley = ui.ctx().fonts_mut(|f| f.layout_no_wrap(label.to_string(), font.clone(), egui::Color32::WHITE));
+                let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + 20.0, 24.0), egui::Sense::click());
+                let (fill, stroke, text_col) = if selected {
+                    (t.accent, egui::Stroke::NONE, egui::Color32::WHITE)
+                } else if resp.hovered() {
+                    (t.hover, egui::Stroke::new(1.0, t.ribbon_border), t.text)
+                } else {
+                    (t.ribbon, egui::Stroke::new(1.0, t.ribbon_border), t.text)
+                };
+                ui.painter().rect(rect, egui::CornerRadius::same(12), fill, stroke, egui::StrokeKind::Inside);
+                ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, label, font, text_col);
+                if resp.clicked() {
+                    active_cat = c;
+                }
+            }
+        });
+        ui.ctx().data_mut(|d| d.insert_temp(cat_id, active_cat));
+        if active_cat != FontCategory::All {
+            ui.add_space(4.0);
+            let n = count_for(active_cat);
+            let (hr, _) = ui.allocate_exact_size(vec2(280.0, 22.0), egui::Sense::hover());
+            ui.painter().rect_filled(hr, 3.0, t.hover);
+            ui.painter().text(
+                egui::pos2(hr.min.x + 8.0, hr.center().y),
+                egui::Align2::LEFT_CENTER,
+                format!("{} — {n}", active_cat.heading()),
+                theme::ui_bold(11.0),
+                t.text,
+            );
+        }
+        ui.add_space(2.0);
+    }
+    let (mut filtered, mut marks) = display_rows(items, &lower, pins);
+    if pins.is_some() && active_cat != FontCategory::All {
+        let mut nf = Vec::new();
+        let mut nm = Vec::new();
+        for (idx, m) in filtered.into_iter().zip(marks.into_iter()) {
+            if font_category(items[idx].0) == active_cat {
+                nf.push(idx);
+                nm.push((None, m.1));
+            }
+        }
+        filtered = nf;
+        marks = nm;
+    }
     let mut sel = sel;
     if !filtered.is_empty() {
         let n = filtered.len() as i32;

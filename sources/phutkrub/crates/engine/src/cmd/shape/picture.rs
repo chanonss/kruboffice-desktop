@@ -2,16 +2,63 @@ use super::{NO_ID_SPACE, Result, Session, Value, bad, bool_or, bool_param, edit_
 
 pub(super) fn crop(s: &mut Session, p: &Value) -> Result<Value> {
     let c = [f64_param(p, "left"), f64_param(p, "top"), f64_param(p, "right"), f64_param(p, "bottom")];
+    let keep_size = bool_or(p, "keepSize", false);
     edit_geometry(s, p, "picture.crop", |sh| {
+        let Some(x) = sh.xfrm else { return Ok(()) };
         if let deckcraft_model::ShapeKind::Picture { fill } = &mut sh.kind {
+            let mut want = fill.crop;
             for (i, v) in c.iter().enumerate() {
-                if let (Some(v), Some(slot)) = (v, fill.crop.get_mut(i)) {
+                if let (Some(v), Some(slot)) = (v, want.get_mut(i)) {
                     *slot = v.clamp(-10.0, 0.95);
                 }
+            }
+            if keep_size {
+                // The picture stays as it is on the slide; the box grows or shrinks over it.
+                if let Some((nx, nc)) = crate::tools::recrop(&x, fill.crop, want) {
+                    fill.crop = nc;
+                    sh.xfrm = Some(nx);
+                }
+            } else {
+                fill.crop = want;
             }
         }
         Ok(())
     })
+}
+
+/// Enter or leave crop mode (Picture Format ▸ Crop) for the one selected picture.
+pub(super) fn crop_mode(s: &mut Session, p: &Value) -> Result<Value> {
+    let on = p.get("on").and_then(Value::as_bool).unwrap_or(s.tool.crop.is_none());
+    if !on {
+        s.set_crop_mode(None);
+        return Ok(json!({"cropping": Value::Null}));
+    }
+    let (id, reselect) = {
+        let st = s.doc()?;
+        let id = match super::id_param(p, "id", "picture.cropMode")? {
+            Some(i) => i,
+            None => match st.selection.shapes.as_slice() {
+                [one] => *one,
+                _ => return Err(bad("picture.cropMode", "select one picture")),
+            },
+        };
+        let sh = st.shapes().iter().find(|t| t.id == id).ok_or_else(|| bad("picture.cropMode", "select one picture (not in a group)"))?;
+        if !matches!(sh.kind, deckcraft_model::ShapeKind::Picture { .. }) {
+            return Err(bad("picture.cropMode", "select one picture"));
+        }
+        if sh.locked {
+            return Err(bad("picture.cropMode", "the object is locked"));
+        }
+        (id, st.selection.shapes.as_slice() != [id] || st.selection.text.is_some())
+    };
+    if reselect {
+        s.select(|_, sel| {
+            sel.shapes = vec![id];
+            sel.text = None;
+        })?;
+    }
+    s.set_crop_mode(Some(id));
+    Ok(json!({"cropping": id.0}))
 }
 
 pub(super) fn picture_adjust(s: &mut Session, p: &Value) -> Result<Value> {

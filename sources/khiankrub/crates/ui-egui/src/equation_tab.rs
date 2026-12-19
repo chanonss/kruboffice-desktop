@@ -49,17 +49,17 @@ fn paint_math(app: &mut WordApp, ui: &Ui, r: Rect, key: &str, linear: &str, node
 /// A big ribbon button whose picture is an equation; opens `menu`. On the one-line ribbon
 /// (owner, 2026-11-24): a small button with the picture and a menu marker, kept by `key`.
 fn math_menu_button(ui: &mut Ui, app: &mut WordApp, key: &str, picture: &str, label: &str, menu: impl FnOnce(&mut Ui, &mut WordApp)) {
-    if !crate::widgets::kept_est(ui, key, "", 52.0, label) {
+    if !crate::widgets::kept_est(ui, key, "", 58.0, label) {
         return;
     }
     let label = tl!(label);
     let t = Tokens::get(ui.ctx());
     if crate::widgets::line(ui).is_some() {
         let h = crate::widgets::line_button().0;
-        let (r, resp) = ui.allocate_exact_size(vec2(50.0, h), Sense::click());
+        let (r, resp) = ui.allocate_exact_size(vec2(56.0, h), Sense::click());
         crate::widgets::ribbon_control_bg(ui, r, &resp, false, &t);
-        let pic = Rect::from_min_size(pos2(r.min.x + 4.0, r.min.y + 3.0), vec2(32.0, h - 6.0));
-        paint_math(app, ui, pic, &format!("btn:{picture}"), picture, None, false, 10.0);
+        let pic = Rect::from_min_size(pos2(r.min.x + 3.0, r.min.y + 2.0), vec2(38.0, h - 4.0));
+        paint_math(app, ui, pic, &format!("btn:{picture}"), picture, None, false, 14.0);
         let d = crate::widgets::DROPDOWN;
         crate::icons::paint(ui.painter(), Rect::from_center_size(pos2(r.max.x - 8.0, r.center().y), vec2(d, d)), "dropdown", t.icon, t.icon);
         let name = label.replace('\n', " ");
@@ -80,7 +80,7 @@ fn math_menu_button(ui: &mut Ui, app: &mut WordApp, key: &str, picture: &str, la
     }
     let pic = Rect::from_center_size(pos2(r.center().x, r.min.y + BIG_ICON_Y), vec2(40.0, 32.0));
     ui.painter().rect_filled(pic, 3.0, t.input);
-    paint_math(app, ui, pic, &format!("btn:{picture}"), picture, None, false, 12.0);
+    paint_math(app, ui, pic, &format!("btn:{picture}"), picture, None, false, 14.0);
     let lines: Vec<&str> = label.split('\n').collect();
     let mut y = r.min.y + BIG_LABEL_Y;
     for (i, l) in lines.iter().enumerate() {
@@ -102,7 +102,7 @@ fn tile(ui: &mut Ui, app: &mut WordApp, tpl: &Template, size: egui::Vec2) -> boo
     if resp.hovered() {
         ui.painter().rect_stroke(r, 2.0, Stroke::new(1.5, t.accent), egui::StrokeKind::Inside);
     }
-    let pt = if size.x > 120.0 { 13.0 } else { 14.0 };
+    let pt = if size.x > 120.0 { 18.0 } else { 20.0 };
     paint_math(app, ui, r.shrink(2.0), &format!("tpl:{}", tpl.id), tpl.linear, Some(tpl.nodes()), true, pt);
     resp.on_hover_text(tl!(tpl.label)).clicked()
 }
@@ -118,14 +118,15 @@ fn section_heading(ui: &mut Ui, name: &str) {
 fn structure_menu(ui: &mut Ui, app: &mut WordApp, gallery_id: &str) {
     let Some(g) = STRUCTURES.iter().find(|g| g.id == gallery_id) else { return };
     egui::ScrollArea::vertical().max_height(520.0).show(ui, |ui| {
-        ui.set_width(330.0);
+        ui.set_width(340.0);
         for (name, templates) in g.sections {
             section_heading(ui, name);
-            let wide = name.starts_with("Common") || templates.iter().all(|t| !t.linear.contains('⬚')) && templates.len() <= 3;
-            let size = if wide { vec2(158.0, 60.0) } else { vec2(60.0, 56.0) };
+            let section_wide = name.starts_with("Common") || templates.iter().all(|t| !t.linear.contains('⬚')) && templates.len() <= 3;
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
                 for tpl in templates.iter() {
+                    let wide = section_wide || (!tpl.linear.contains('⬚') && tpl.linear.chars().count() > 6);
+                    let size = if wide { vec2(162.0, 64.0) } else { vec2(64.0, 58.0) };
                     if tile(ui, app, tpl, size) {
                         let _ = app.run("equation.insertStructure", json!({"id": tpl.id}));
                         app.canvas.want_focus = true;
@@ -141,17 +142,17 @@ fn structure_menu(ui: &mut Ui, app: &mut WordApp, gallery_id: &str) {
 /// The ready-made equations (Insert › Equation and Equation › Equation).
 pub fn builtin_menu(ui: &mut Ui, app: &mut WordApp) {
     egui::ScrollArea::vertical().max_height(560.0).show(ui, |ui| {
-        ui.set_width(360.0);
+        ui.set_width(370.0);
         section_heading(ui, "Built-In");
         for (id, label, lin) in BUILT_INS {
             let t = Tokens::get(ui.ctx());
             ui.label(egui::RichText::new(tl!(label)).font(semibold(11.5)).color(t.text));
-            let (r, resp) = ui.allocate_exact_size(vec2(350.0, 64.0), Sense::click());
+            let (r, resp) = ui.allocate_exact_size(vec2(360.0, 68.0), Sense::click());
             ui.painter().rect_filled(r, 2.0, t.input);
             if resp.hovered() {
                 ui.painter().rect_stroke(r, 2.0, Stroke::new(1.5, t.accent), egui::StrokeKind::Inside);
             }
-            paint_math(app, ui, r.shrink(2.0), &format!("builtin:{id}"), lin, None, true, 11.0);
+            paint_math(app, ui, r.shrink(2.0), &format!("builtin:{id}"), lin, None, true, 16.0);
             if resp.clicked() {
                 let _ = app.run("insert.equation", json!({"builtin": id}));
                 app.canvas.want_focus = true;

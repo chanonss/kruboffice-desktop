@@ -68,11 +68,21 @@ pub(crate) fn outline_bands(rect: Rect, width: f32, clip: Rect) -> Vec<Rect> {
     }
     let h = width / 2.0;
     let clip = clip.expand(width * 2.0);
+    // Snap outer/inner edges to whole points and keep the vertical bands strictly between the
+    // horizontal bands so corners never double-paint or protrude on the left/bottom.
+    let left_o = (rect.left() - h).round();
+    let left_i = left_o + width;
+    let right_i = (rect.right() - h).round();
+    let right_o = right_i + width;
+    let top_o = (rect.top() - h).round();
+    let top_i = top_o + width;
+    let bottom_i = (rect.bottom() - h).round();
+    let bottom_o = bottom_i + width;
     let sides = [
-        Rect::from_min_max(pos2(rect.left() - h, rect.top() - h), pos2(rect.left() + h, rect.bottom() + h)),
-        Rect::from_min_max(pos2(rect.right() - h, rect.top() - h), pos2(rect.right() + h, rect.bottom() + h)),
-        Rect::from_min_max(pos2(rect.left() - h, rect.top() - h), pos2(rect.right() + h, rect.top() + h)),
-        Rect::from_min_max(pos2(rect.left() - h, rect.bottom() - h), pos2(rect.right() + h, rect.bottom() + h)),
+        Rect::from_min_max(pos2(left_o, top_i), pos2(left_i, bottom_i)),
+        Rect::from_min_max(pos2(right_i, top_i), pos2(right_o, bottom_i)),
+        Rect::from_min_max(pos2(left_o, top_o), pos2(right_o, top_i)),
+        Rect::from_min_max(pos2(left_o, bottom_i), pos2(right_o, bottom_o)),
     ];
     sides.into_iter().map(|s| s.intersect(clip)).filter(|s| s.is_finite() && s.width() > 0.0 && s.height() > 0.0).collect()
 }

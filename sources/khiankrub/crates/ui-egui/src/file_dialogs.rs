@@ -81,6 +81,8 @@ pub(crate) enum AfterPick {
     SaveFolder,
     /// Add the stamps in the picked .krubstamp file (Insert › Stamp › Import Stamps…, STAMP.2).
     Stamps,
+    /// Insert the body of the picked document at the caret (Insert › Text › Text from File).
+    TextFromFile,
 }
 
 /// What to do once Save As has written the document.
@@ -224,6 +226,7 @@ impl WordApp {
                 | AfterPick::ComparePath { .. }
                 | AfterPick::SaveFolder
                 | AfterPick::Stamps
+                | AfterPick::TextFromFile
         );
         if let Some(dir) = picked.as_deref().filter(|_| remember).and_then(|p| std::path::Path::new(p).parent()).filter(|d| !d.as_os_str().is_empty())
         {
@@ -272,6 +275,10 @@ impl WordApp {
                 let r = self.run("stamp.import", json!({"path": path}));
                 self.report_stamp_import(&r);
                 r
+            }
+            AfterPick::TextFromFile => {
+                let Some(path) = picked else { return Ok(json!({"cancelled": true})) };
+                self.run("insert.textFromFile", json!({"path": path}))
             }
             AfterPick::SaveFolder => {
                 let Some(path) = picked else { return Ok(json!({"cancelled": true})) };

@@ -501,6 +501,8 @@ pub enum Dialog {
         #[serde(skip)]
         basis: Box<TableForm>,
     },
+    /// Table Layout › Alignment › Cell Margins: default cell margins for the current table.
+    CellMargins { margins: [f32; 4] },
     /// Opening a password-protected document (#55): the password, then `file.open` with
     /// `params` again. The password is never serialised or printed.
     Password {
@@ -982,6 +984,7 @@ impl Dialog {
             Dialog::MatchFields { .. } => "matchFields",
             Dialog::CheckErrors { .. } => "checkErrors",
             Dialog::TableProperties { .. } => "tableProperties",
+            Dialog::CellMargins { .. } => "cellMargins",
             Dialog::Password { .. } => "password",
             Dialog::EncryptPassword { .. } => "encryptPassword",
             Dialog::DefineList { .. } => "defineList",
@@ -1190,6 +1193,10 @@ impl Dialog {
             "tableProperties" => {
                 let form = Box::new(TableForm::read(app)?);
                 Dialog::TableProperties { basis: form.clone(), form }
+            }
+            "cellMargins" => {
+                let form = TableForm::read(app)?;
+                Dialog::CellMargins { margins: form.margins }
             }
             "enclose" => {
                 // The selection's text and its enclosure, if it has one.
@@ -1482,6 +1489,7 @@ pub fn show(app: &mut WordApp, ctx: &egui::Context) {
         Dialog::MatchFields { .. } => "Match Fields",
         Dialog::CheckErrors { .. } => "Check for Errors",
         Dialog::TableProperties { .. } => "Table Properties",
+        Dialog::CellMargins { .. } => "Cell Margins",
         Dialog::Password { .. } => "Password",
         Dialog::EncryptPassword { .. } => "Encrypt with Password",
         Dialog::DefineList { form } => {
@@ -2365,6 +2373,36 @@ fn body(app: &mut WordApp, ui: &mut Ui, d: &mut Dialog) -> bool {
             if ok {
                 let params = if style == "none" { json!({"shape": null}) } else { json!({"shape": shape, "style": style, "text": text}) };
                 let _ = app.run("format.enclose", params);
+            }
+            ok || cancel
+        }
+        Dialog::CellMargins { margins } => {
+            let unit = crate::options::unit();
+            let max_margin = 144.0 / unit.pt_per_unit();
+            fn margin(v: &mut f32, max: f32, unit: wordcraft_geom::Unit) -> crate::numfield::NumField<'_> {
+                crate::numfield::NumField::new(v).speed(0.01).range(0.0..=max).measure(unit).max_decimals(2)
+            }
+            ui.label(egui::RichText::new(tl!("Default cell margins")).strong());
+            ui.add_space(4.0);
+            egui::Grid::new("cm_margins").num_columns(4).spacing(vec2(10.0, 6.0)).show(ui, |ui| {
+                let [top, left, bottom, right] = margins;
+                ui.label(tl!("Top:"));
+                ui.add(margin(top, max_margin, unit));
+                ui.label(tl!("Bottom:"));
+                ui.add(margin(bottom, max_margin, unit));
+                ui.end_row();
+                ui.label(tl!("Left:"));
+                ui.add(margin(left, max_margin, unit));
+                ui.label(tl!("Right:"));
+                ui.add(margin(right, max_margin, unit));
+                ui.end_row();
+            });
+            ui.add_space(6.0);
+            let (ok, cancel) = buttons(ui, tl!("OK"));
+            if ok {
+                let k = unit.pt_per_unit();
+                let [top, left, bottom, right] = margins.map(|m| m * k);
+                let _ = app.run("table.cellMargins", json!({"top": top, "left": left, "bottom": bottom, "right": right}));
             }
             ok || cancel
         }
@@ -3731,7 +3769,8 @@ fn table_properties(app: &WordApp, ui: &mut Ui, f: &mut TableForm) {
                 fn margin(v: &mut f32, max: f32, unit: wordcraft_geom::Unit) -> crate::numfield::NumField<'_> {
                     crate::numfield::NumField::new(v).speed(0.01).range(0.0..=max).measure(unit).max_decimals(2)
                 }
-                heading(ui, "Default cell margins");
+                ui.label(egui::RichText::new(tl!("Default cell margins")).strong());
+            ui.add_space(4.0);
                 egui::Grid::new("tp_margins").num_columns(4).spacing(vec2(10.0, 6.0)).show(ui, |ui| {
                     let [top, left, bottom, right] = &mut f.margins;
                     ui.label(tl!("Top:"));
@@ -4481,14 +4520,15 @@ fn goto_page(text: &str) -> Option<Value> {
 fn icons_body(app: &mut WordApp, ui: &mut Ui, query: &mut String, category: &mut String, selected: &mut String) -> bool {
     use wordcraft_render::icon_lib::{self, Category};
     let t = Tokens::get(ui.ctx());
-    ui.set_width(560.0);
+    let w = 800.0;
+    ui.set_min_width(w);
+    ui.set_max_width(w);
     // Typing goes to the search box (never to the document behind the dialog).
-    ui.add(egui::TextEdit::singleline(query).hint_text(tl!("Search icons")).desired_width(560.0)).request_focus();
+    ui.add(egui::TextEdit::singleline(query).hint_text(tl!("Search icons")).desired_width(w)).request_focus();
     ui.add_space(4.0);
-    ui.horizontal_wrapped(|ui| {
+    ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
-        // Category names never wrap: they wrapped into the space left, one letter per line
-        // ("Technology" stood on end). The dialog widens to show them on one line.
+        // Keep every category tab on one steady row so selecting the last tab never wraps it.
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
         if ui.steady_label(category.is_empty(), tl!("All")).clicked() {
             category.clear();
@@ -4502,7 +4542,13 @@ fn icons_body(app: &mut WordApp, ui: &mut Ui, query: &mut String, category: &mut
     ui.add_space(4.0);
     let hits = icon_lib::search(query, Category::parse(category));
     let mut insert = false;
-    egui::ScrollArea::vertical().max_height(300.0).min_scrolled_height(300.0).auto_shrink([true, false]).show(ui, |ui| {
+    egui::ScrollArea::vertical()
+        .max_width(w)
+        .max_height(300.0)
+        .min_scrolled_height(300.0)
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            ui.set_width((w - 16.0).max(0.0));
         if hits.is_empty() {
             ui.label(egui::RichText::new(tl!("No icons match your search.")).color(t.text_dim));
         }

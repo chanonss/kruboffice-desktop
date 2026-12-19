@@ -312,13 +312,17 @@ fn draw_shape(pg: &mut Page, wb: &Workbook, shp: &gridcraft_model::Shape, b: &Bl
     let text_box = shp.kind == ShapeKind::TextBox;
     let size = fm.font_size.unwrap_or(ShapeKind::DEFAULT_TEXT_SIZE).clamp(1.0, 4000.0) * b.scale;
     // No typeface of its own: the workbook's body font, as on screen and in Excel.
-    let font = Font::styled(Font::family_for(fm.font.as_deref().unwrap_or(&wb.theme.minor_font)), fm.bold, fm.italic);
+    // Printed in the same embedded face as cells are (the Thai font itself, not a generic sans
+    // stand-in), so the text keeps the size and look it has on the sheet (feedback 2026-12-16).
+    let family = fm.font.as_deref().unwrap_or(&wb.theme.minor_font);
+    let font = Font::styled(Font::family_for(family), fm.bold, fm.italic);
+    let face = gridcraft_pdf::Styled { font, family };
     // As on screen: black in text boxes and WordArt, white in other shapes.
     let default_color = if matches!(shp.kind, ShapeKind::TextBox | ShapeKind::WordArt) { [0, 0, 0] } else { [255, 255, 255] };
     let color = fm.text_color.and_then(|c| rgb_of(c, wb)).unwrap_or(default_color);
     let align = fm.align.unwrap_or(if text_box { ShapeTextAlign::Left } else { ShapeTextAlign::Center });
     let anchor = fm.anchor.unwrap_or(if text_box { ShapeTextAnchor::Top } else { ShapeTextAnchor::Middle });
-    let lines = wrap_lines(&shp.text, font, None, size, (w - 4.0 * b.k).max(size), TextDirection::Auto);
+    let lines = wrap_lines(&shp.text, font, Some(family), size, (w - 4.0 * b.k).max(size), TextDirection::Auto);
     let block_h = lines.len().min(500) as f32 * size * 1.2;
     let mut yy = match anchor {
         ShapeTextAnchor::Top => y + 2.0 * b.k,
@@ -326,7 +330,7 @@ fn draw_shape(pg: &mut Page, wb: &Workbook, shp: &gridcraft_model::Shape, b: &Bl
         ShapeTextAnchor::Bottom => y + h - 2.0 * b.k - block_h,
     } + size * 0.8;
     for l in lines.iter().take(500) {
-        let lw = gridcraft_pdf::text_width_with_direction(font, size, &l.text, l.direction);
+        let lw = gridcraft_pdf::text_width_in_with_direction(font, Some(family), size, &l.text, l.direction);
         let lx = match align {
             ShapeTextAlign::Left => x + 2.0 * b.k,
             ShapeTextAlign::Center => x + (w - lw) / 2.0,
@@ -335,7 +339,7 @@ fn draw_shape(pg: &mut Page, wb: &Workbook, shp: &gridcraft_model::Shape, b: &Bl
         // WordArt's drop shadow: the line again, offset, in the shadow colour (under the text).
         if let Some(sc) = fm.text_shadow.and_then(|c| rgb_of(c, wb)) {
             let off = (size * 0.06).max(0.5);
-            pg.text_with_direction(Point::new(lx + off, yy + off), size, font, sc, &l.text, l.direction);
+            pg.text_in_with_direction(Point::new(lx + off, yy + off), size, face, sc, &l.text, l.direction);
         }
         // WordArt's text outline, as on screen: the line in the outline colour, offset in eight
         // directions by half the outline width, under the filled text.
@@ -344,10 +348,10 @@ fn draw_shape(pg: &mut Page, wb: &Workbook, shp: &gridcraft_model::Shape, b: &Bl
         {
             let d = (ow * b.scale / 2.0).clamp(0.25, 20.0);
             for (dx, dy) in [(-1.0, -1.0), (0.0, -1.0), (1.0, -1.0), (-1.0, 0.0), (1.0, 0.0), (-1.0, 1.0), (0.0, 1.0), (1.0, 1.0)] {
-                pg.text_with_direction(Point::new(lx + dx * d, yy + dy * d), size, font, oc, &l.text, l.direction);
+                pg.text_in_with_direction(Point::new(lx + dx * d, yy + dy * d), size, face, oc, &l.text, l.direction);
             }
         }
-        pg.text_with_direction(Point::new(lx, yy), size, font, color, &l.text, l.direction);
+        pg.text_in_with_direction(Point::new(lx, yy), size, face, color, &l.text, l.direction);
         yy += size * 1.2;
     }
 }

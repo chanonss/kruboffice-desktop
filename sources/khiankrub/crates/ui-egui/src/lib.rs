@@ -681,6 +681,8 @@ pub struct WordApp {
     /// Web: a recipient list was asked for (Select Recipients › Use an Existing List…), so the
     /// next text file from the picker loads as recipients instead of opening (#240).
     pub recipient_list_pending: bool,
+    /// Web: Insert › Text › Text from File asked the browser for a document to insert at the caret.
+    pub text_from_file_pending: bool,
     /// The font database's [`generation`](wordcraft_fonts::FontDb::generation) last seen: when
     /// fonts are added or removed (by any route) the font lists and the layout are refreshed.
     font_generation: u64,
@@ -942,6 +944,7 @@ impl WordApp {
             qr_logo_pending: false,
             qr_logo_picked: None,
             recipient_list_pending: false,
+            text_from_file_pending: false,
             font_generation: wordcraft_fonts::FontDb::global().generation(),
             dialog_pick: None,
             file_dialog: None,
@@ -1200,6 +1203,9 @@ impl WordApp {
         if !matches!(id, "ui.openRecipientList" | "mailings.recipients") {
             self.recipient_list_pending = false;
         }
+        if !matches!(id, "insert.object" | "insert.textFromFile") {
+            self.text_from_file_pending = false;
+        }
         // No document open (#1129): only the commands that open or create one, Help, and the
         // settings work.
         if !self.has_document() && !works_without_document(id) {
@@ -1209,6 +1215,13 @@ impl WordApp {
         }
         if let Some(r) = self.ui_command(id, &params) {
             return r;
+        }
+        if matches!(id, "insert.object" | "insert.textFromFile")
+            && params.get("path").is_none()
+            && params.get("data").is_none()
+        {
+            self.pick_text_from_file();
+            return Ok(json!({"pending": "textFromFile"}));
         }
         if id == "file.autosave" {
             return self.set_autosave(&params);
@@ -2381,6 +2394,16 @@ impl WordApp {
         let _ = self.ask_file(file_dialogs::FileDialogRequest::Open { purpose: "recipients".into() }, file_dialogs::AfterPick::Recipients);
     }
 
+    /// Pick a document file to insert its text at the caret (Insert › Text › Text from File).
+    fn pick_text_from_file(&mut self) {
+        if let Some(f) = &self.services.open_async {
+            f("document");
+            self.text_from_file_pending = true;
+            return;
+        }
+        let _ = self.ask_file(file_dialogs::FileDialogRequest::Open { purpose: "document".into() }, file_dialogs::AfterPick::TextFromFile);
+    }
+
     /// Load mail-merge recipients and say how many there are. A workbook with several sheets
     /// shows Select Table to choose one first (#334).
     pub(crate) fn load_recipients(&mut self, params: Value) -> Result<Value, String> {
@@ -3081,6 +3104,7 @@ impl WordApp {
             let img = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".wmf", ".emf"].iter().any(|e| lower.ends_with(e));
             // Any recipient file ends the pending picker request, so a later .txt drop opens normally.
             let asked = std::mem::take(&mut self.recipient_list_pending);
+            let insert_text = std::mem::take(&mut self.text_from_file_pending);
             let list = lower.ends_with(".csv") || lower.ends_with(".tsv") || (lower.ends_with(".txt") && asked);
             let sheet = wordcraft_engine::cmd::mailings::is_spreadsheet_name(&lower);
             self.recipient_list_pending = asked && !list && !sheet;
@@ -3102,6 +3126,8 @@ impl WordApp {
                 let r = self.insert_or_change_picture(json!({"data": wordcraft_engine::cmd::insert::base64_encode(&bytes)}));
                 placed_picture = Self::placed_in_text(&r);
                 r
+            } else if insert_text {
+                self.run("insert.textFromFile", json!({"path": name, "data": wordcraft_engine::cmd::insert::base64_encode(&bytes)}))
             } else {
                 self.run("file.open", json!({"path": name, "data": wordcraft_engine::cmd::insert::base64_encode(&bytes)}))
             };
@@ -3300,8 +3326,9 @@ fn input_dialog(id: &str, params: &Value) -> Option<&'static str> {
         "insert.chart" if !has("type") && !has("data") => Some("insertChart"),
         "chart.type" if !has("type") => Some("changeChartType"),
         "chart.editData" if !["data", "categories", "series"].into_iter().any(has) => Some("chartData"),
-        // Table Properties without settings shows the dialog (with settings it applies them).
+        // Table Properties and Cell Margins without settings show their dialogs (with settings they apply them).
         "table.properties" if params.as_object().is_none_or(|m| m.is_empty()) => Some("tableProperties"),
+        "table.cellMargins" if params.as_object().is_none_or(|m| m.is_empty()) => Some("cellMargins"),
         // Formula without one asks for it, suggested from the numbers next to the cell (#1201).
         "table.formula" if !has("formula") => Some("tableFormula"),
         // Sort without settings asks for the column, order and header row (#1200).

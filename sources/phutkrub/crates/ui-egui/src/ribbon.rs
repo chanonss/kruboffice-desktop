@@ -171,7 +171,7 @@ fn visible_tabs(app: &SlideApp) -> Vec<&'static str> {
 }
 
 /// Height of a tab's pill on the strip (RIBBON.2, as in KhianKrub).
-const TAB_PILL_H: f32 = 24.0;
+const TAB_PILL_H: f32 = krub_icons::chrome::TAB_PILL_H;
 
 /// Tab row and the ribbon card.
 pub fn show(app: &mut SlideApp, ui: &mut Ui) {
@@ -204,16 +204,16 @@ pub fn show(app: &mut SlideApp, ui: &mut Ui) {
         // Tabs. File comes first and opens the File tab's full-window view (Backstage), as in
         // PowerPoint.
         let mut x = rect.min.x + left.max(12.0);
-        let y = strip.min.y + 2.0;
+        let y = strip.min.y;
         {
-            let w = ui.fonts_mut(|f| f.layout_no_wrap(tl!("File").to_string(), theme::font(13.0), b.text).size().x) + 18.0;
-            let r = Rect::from_min_size(pos2(x, y), vec2(w, 24.0));
+            let w = ui.fonts_mut(|f| f.layout_no_wrap(tl!("File").to_string(), theme::font(13.5), b.text).size().x) + 18.0;
+            let r = Rect::from_min_size(pos2(x, y), vec2(w, strip.height()));
             let resp = ui.interact(r, ui.scope_id().with("tab_file"), Sense::click());
             resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tl!("File")));
             if resp.hovered() {
                 ui.painter().rect_filled(r.shrink2(vec2(2.0, 2.0)), CornerRadius::same(4), b.hover);
             }
-            ui.painter().text(r.center(), Align2::CENTER_CENTER, tl!("File"), theme::font(13.0), b.text);
+            ui.painter().text(r.center(), Align2::CENTER_CENTER, tl!("File"), theme::font(13.5), b.text);
             if resp.on_hover_text(tl!("File (Alt+F)")).clicked() {
                 app.open_backstage(crate::backstage::Page::Home);
             }
@@ -243,16 +243,16 @@ pub fn show(app: &mut SlideApp, ui: &mut Ui) {
         let show_numbers = app.ui.show_ribbon_tab_numbers || app.tab_keys.choosing;
         let all: Vec<(&str, bool)> = tabs.iter().map(|s| (*s, false)).chain(ctx_tabs.iter().map(|s| (*s, true))).collect();
         app.keytip_tabs = all.iter().map(|(name, _)| *name).collect();
-        let font = theme::font(13.0);
+        let font = theme::font(13.5);
         let metrics: Vec<_> = all
             .iter()
             .map(|(name, contextual)| {
-                let w = ui.fonts_mut(|f| f.layout_no_wrap(tl!(name).to_string(), theme::bold(13.0), b.text).size().x) + 24.0;
+                let w = ui.fonts_mut(|f| f.layout_no_wrap(tl!(name).to_string(), theme::bold(13.5), b.text).size().x) + 24.0;
                 let priority = if app.ui.tab == *name { 2 } else { u8::from(*contextual) };
                 (w + if show_numbers { crate::ribbon_layout::TAB_BADGE_SPACE } else { 0.0 }, priority)
             })
             .collect();
-        let row = Rect::from_min_size(pos2(strip.left(), y), vec2(strip.width(), 24.0));
+        let row = Rect::from_min_size(pos2(strip.left(), strip.min.y), vec2(strip.width(), strip.height()));
         let (slots, overflow) = crate::ribbon_layout::tab_slots(row, x, action_left - 4.0 - pill_room, &metrics, app.ui.ribbon_tabs_centered);
         let tabs_end = slots.iter().flatten().chain(overflow.iter()).map(|r| r.right()).fold(x, f32::max);
         for (index, ((name, contextual), slot)) in all.iter().copied().zip(&slots).enumerate() {
@@ -277,7 +277,7 @@ pub fn show(app: &mut SlideApp, ui: &mut Ui) {
             } else {
                 b.text
             };
-            let f = if active { theme::bold(13.0) } else { font.clone() };
+            let f = if active { theme::bold(13.5) } else { font.clone() };
             // While choosing a tab its number turns gold.
             let choosing = app.tab_keys.choosing;
             crate::ribbon_layout::tab_label(
@@ -348,15 +348,16 @@ pub fn show(app: &mut SlideApp, ui: &mut Ui) {
         // scroll area plus edge chevrons keeps every group reachable at the default 1440 px
         // window, including Home's Editing group (Replace Fonts…). The bar is hidden; the
         // chevrons are the visible overflow control and are accessible buttons of their own.
-        // SIZEGUARD.1 (owner, 2026-12-08): a line wider than the window shows a thin scroll bar
-        // and scrolls with the mouse wheel too, not only with the chevrons.
+        // SIZEGUARD.1: a line wider than the window scrolls with the mouse wheel as well as the
+        // chevrons; keep the floating scrollbar hidden so hovering the bottom of the ribbon does
+        // not expand a dark bar over the toolbar.
         sui.style_mut().always_scroll_the_only_direction = true;
         let mut area = egui::ScrollArea::horizontal().id_salt(("ribbon_scroll", tab.as_str()));
         if let Some(offset) = requested {
             area = area.horizontal_scroll_offset(offset);
         }
         let scroll =
-            area.scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded).auto_shrink([false, false]).show(&mut sui, |ui| {
+            area.scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).auto_shrink([false, false]).show(&mut sui, |ui| {
                 ui.set_min_height(RIBBON_H);
                 // One line, every control on its middle (owner, 2026-12-06, as KhitKrub): egui
                 // centres a row's controls in a row as tall as `interact_size.y` when it starts,
@@ -452,7 +453,7 @@ fn edge_cue(ui: &mut Ui, rect: Rect, glyph: &str, hint: &str, t: &Tokens) -> boo
 /// attach its menu.
 fn big(app: &mut SlideApp, ui: &mut Ui, icon: Icon, label: &str, id: &str, p: Value) {
     let en = enabled(app, id);
-    let r = big_button(ui, icon, label, en);
+    let r = crate::widgets::own_tip(|| big_button(ui, icon, label, en));
     if id == "insert.dateTime" {
         let name = label.replace('\n', " ");
         r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, en, &name));
@@ -466,7 +467,7 @@ fn big(app: &mut SlideApp, ui: &mut Ui, icon: Icon, label: &str, id: &str, p: Va
 
 fn small(app: &mut SlideApp, ui: &mut Ui, icon: Icon, label: &str, id: &str, p: Value) {
     let en = enabled(app, id);
-    let r = small_button(ui, icon, label, en, false).on_hover_text(tip(id, label));
+    let r = crate::widgets::own_tip(|| small_button(ui, icon, label, en, false)).on_hover_text(tip(id, label));
     if r.clicked() {
         run(app, id, p.clone());
     }

@@ -2,7 +2,7 @@ use super::{Icon, SlideApp, Ui, Value, big, big_button, big_button_ex, enabled, 
 
 fn comment_nav(app: &mut SlideApp, ui: &mut Ui, forward: bool) {
     let (icon, label, id) = if forward { (Icon::NextComment, "Next", "comment.next") } else { (Icon::PrevComment, "Previous", "comment.prev") };
-    if small_button(ui, icon, label, enabled(app, id), false).on_hover_text(tip(id, label)).clicked() {
+    if crate::widgets::own_tip(|| small_button(ui, icon, label, enabled(app, id), false)).on_hover_text(tip(id, label)).clicked() {
         let params = match app.ui.comment_focus {
             Some((slide, index)) if app.session.active().is_some_and(|d| d.selection.slide == slide) => json!({"slide": slide, "index": index}),
             _ => json!({}),
@@ -26,7 +26,7 @@ pub(super) fn review(app: &mut SlideApp, ui: &mut Ui) {
         big(app, ui, Icon::Accessibility, tl!("Check\nAccessibility"), "app.dialog", json!({"id": "accessibility"}));
     });
     group(ui, |ui| {
-        let r = big_button(ui, Icon::Translate, tl!("Translate"), false);
+        let r = crate::widgets::own_tip(|| big_button(ui, Icon::Translate, tl!("Translate"), false));
         let _ = r.on_hover_text(tl!("Translation needs a language model (not bundled)"));
         big(app, ui, Icon::Language, tl!("Language"), "app.dialog", json!({"id": "language"}));
     });

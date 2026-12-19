@@ -151,7 +151,7 @@ pub fn fit_tabs(tabs: &[(f32, bool)], avail: f32, more: f32) -> Vec<bool> {
 const TAB_NUMBER_SPACE: f32 = 21.0;
 
 /// Height of a tab's pill on the strip (RIBBON.2).
-const TAB_PILL_H: f32 = 24.0;
+const TAB_PILL_H: f32 = krub_icons::chrome::TAB_PILL_H;
 
 /// Whether the caret is inside a table (so the contextual tabs and their badges are shown).
 pub fn in_table_public(app: &WordApp) -> bool {
@@ -269,7 +269,7 @@ pub fn show_tabs(app: &mut WordApp, ui: &mut Ui) {
                             .iter()
                             .zip(&labels)
                             .map(|((tab, custom), shown)| {
-                                let font = if *tab == app.ui.tab { semibold(12.5) } else { medium(12.5) };
+                                let font = if *tab == app.ui.tab { semibold(13.5) } else { medium(13.5) };
                                 let label_width = ui.ctx().fonts_mut(|f| f.layout_no_wrap(shown.to_string(), font, t.text).size().x);
                                 let number_width = if show_numbers && tab != "File" { TAB_NUMBER_SPACE } else { 0.0 };
                                 let contextual = !custom && wordcraft_engine::ribbon::CONTEXTUAL_TABS.contains(&tab.as_str());
@@ -350,7 +350,7 @@ pub fn show_tabs(app: &mut WordApp, ui: &mut Ui) {
                                 ui.painter().text(badge, Align2::CENTER_CENTER, index.to_string(), semibold(9.0), t.band_ink);
                                 label_center.x += TAB_NUMBER_SPACE / 2.0;
                             }
-                            ui.painter().text(label_center, Align2::CENTER_CENTER, shown, if active { semibold(12.5) } else { medium(12.5) }, color);
+                            ui.painter().text(label_center, Align2::CENTER_CENTER, shown, if active { semibold(13.5) } else { medium(13.5) }, color);
                             if resp.clicked() {
                                 let _ = app.run("ui.tab", json!({"tab": tab}));
                             }
@@ -421,6 +421,7 @@ pub(crate) fn line_keys(tab: &str) -> &'static [&'static str] {
             "format.color",
             "para.bullets",
             "para.numbering",
+            "para.multilevel",
             "para.outdent",
             "para.indent",
             "para.alignLeft",
@@ -430,7 +431,6 @@ pub(crate) fn line_keys(tab: &str) -> &'static [&'static str] {
             "para.lineSpacing",
             "view.marks",
             "effects",
-            "para.multilevel",
             "para.shading",
             "edit.find",
             "replace",
@@ -671,12 +671,13 @@ pub fn show_body(app: &mut WordApp, ui: &mut Ui) {
             let view_w = (ui.available_width() - side - 8.0).max(0.0);
             let tray_id = egui::Id::new("ribbon_line_tray");
             let last_tray: Tray = ui.data(|d| d.get_temp(tray_id)).unwrap_or_default();
-            // SIZEGUARD.1 (owner, 2026-12-08): a line wider than the window shows a thin scroll
-            // bar and scrolls with the mouse wheel too, not only with the edge chevrons.
+            // SIZEGUARD.1: a line wider than the window scrolls with the mouse wheel as well as
+            // the edge chevrons; keep the floating scrollbar hidden so hovering the bottom of the
+            // ribbon does not expand a dark bar over the toolbar.
             ui.style_mut().always_scroll_the_only_direction = true;
             let scroll = egui::ScrollArea::horizontal()
                 .max_width(view_w)
-                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                 .show(ui, |ui| {
                     let ribbon_row = egui::UiBuilder::new()
                         .layout(egui::Layout::left_to_right(egui::Align::Center).with_cross_align(egui::Align::Min))
@@ -1171,22 +1172,22 @@ fn hf_menus(ui: &mut Ui, app: &mut WordApp) {
 
 /// The Header menu's items (the Insert tab and the Header & Footer pane).
 pub(crate) fn header_items(ui: &mut Ui, app: &mut WordApp) {
-    mi(ui, app, "Blank", "insert.header", json!({"preset": "blank"}));
-    mi(ui, app, "Blank (Three Columns)", "insert.header", json!({"preset": "blankThree"}));
-    mi(ui, app, "Document Title", "insert.header", json!({"preset": "title"}));
+    mi_icon(ui, app, "Blank", "header", "insert.header", json!({"preset": "blank"}));
+    mi_icon(ui, app, "Blank (Three Columns)", "colsMore", "insert.header", json!({"preset": "blankThree"}));
+    mi_icon(ui, app, "Document Title", "coverPage", "insert.header", json!({"preset": "title"}));
     ui.separator();
-    mi(ui, app, "Edit Header", "insert.editHeader", json!({}));
-    mi(ui, app, "Remove Header", "insert.removeHeader", json!({}));
+    mi_icon(ui, app, "Edit Header", "pencil", "insert.editHeader", json!({}));
+    mi_icon(ui, app, "Remove Header", "delete", "insert.removeHeader", json!({}));
 }
 
 /// The Footer menu's items.
 pub(crate) fn footer_items(ui: &mut Ui, app: &mut WordApp) {
-    mi(ui, app, "Blank", "insert.footer", json!({"preset": "blank"}));
-    mi(ui, app, "Blank (Three Columns)", "insert.footer", json!({"preset": "blankThree"}));
-    mi(ui, app, "Page Number", "insert.footer", json!({"preset": "pageNumber"}));
+    mi_icon(ui, app, "Blank", "footer", "insert.footer", json!({"preset": "blank"}));
+    mi_icon(ui, app, "Blank (Three Columns)", "colsMore", "insert.footer", json!({"preset": "blankThree"}));
+    mi_icon(ui, app, "Page Number", "pageNumber", "insert.footer", json!({"preset": "pageNumber"}));
     ui.separator();
-    mi(ui, app, "Edit Footer", "insert.editFooter", json!({}));
-    mi(ui, app, "Remove Footer", "insert.removeFooter", json!({}));
+    mi_icon(ui, app, "Edit Footer", "pencil", "insert.editFooter", json!({}));
+    mi_icon(ui, app, "Remove Footer", "delete", "insert.removeFooter", json!({}));
 }
 
 /// The Page Number menu's items.
@@ -1541,6 +1542,34 @@ pub(crate) fn wrap_picture(v: &str) -> &'static str {
     }
 }
 
+/// Multilevel List › Number Style of This Level ›: change the caret's level to 1.1.1, (ก), (1)…
+/// or the whole list's digits, without the Define dialog.
+fn level_style_items(ui: &mut Ui, app: &mut WordApp) {
+    use wordcraft_doc::section::NumFormat;
+    let num = wordcraft_engine::cmd::lists::caret_list(&app.session);
+    let thai = num
+        .and_then(|n| wordcraft_engine::cmd::lists::levels_of(&app.session, n))
+        .and_then(|ls| ls.into_iter().find(|l| matches!(l.format, NumFormat::Decimal | NumFormat::ThaiNumbers)))
+        .is_some_and(|l| l.format == NumFormat::ThaiNumbers);
+    ui.add_enabled_ui(num.is_some(), |ui| {
+        ui.menu_button(tl!("Number Style of This Level"), |ui| {
+            let carry = if thai { "๑.๑.๑ (carry the number above)" } else { "1.1.1 (carry the number above)" };
+            mi(ui, app, carry, "list.levelStyle", json!({"style": "joined"}));
+            mi(ui, app, "(ก) (ข) (ค)", "list.levelStyle", json!({"style": "parenThaiLetters"}));
+            mi(ui, app, if thai { "(๑) (๒) (๓)" } else { "(1) (2) (3)" }, "list.levelStyle", json!({"style": "parenDecimal"}));
+            mi(ui, app, "ก. ข. ค.", "list.levelStyle", json!({"style": "thaiLetterDot"}));
+            mi(ui, app, "ก) ข) ค)", "list.levelStyle", json!({"style": "thaiLetterParen"}));
+            mi(ui, app, if thai { "๑. ๒. ๓." } else { "1. 2. 3." }, "list.levelStyle", json!({"style": "decimalDot"}));
+            ui.separator();
+            let mut on = thai;
+            if ui.checkbox(&mut on, tl!("Thai digits (๑ ๒ ๓) for the whole list")).clicked() {
+                crate::widgets::run_from_ribbon(app, "list.levelStyle", json!({"digits": if on { "thai" } else { "arabic" }}));
+                ui.close();
+            }
+        });
+    });
+}
+
 /// Change List Level › and Define New Bullet… at the foot of the Bullets drop-down (#2786, ported
 /// from WordCraft 83f18db1). Change List Level is for a paragraph in a list of its own numbering,
 /// the one `para.listLevel` changes (a style's numbering it leaves alone).
@@ -1889,7 +1918,7 @@ fn home(app: &mut WordApp, ui: &mut Ui) {
                     let warning = app.font_box_warning(&font);
                     (app.previews.font_shown(&font), app.previews.families(), app.previews.font_preview_fn(), warning)
                 });
-                let font_w = if crate::widgets::line(ui).is_some() { 104.0 } else { 150.0 };
+                let font_w = if crate::widgets::line(ui).is_some() { 148.0 } else { 150.0 };
                 if let Some((font, fams, prev, warning)) = font_box
                     && let Some(f) = crate::widgets::font_combo_warned(ui, "font", font_w, &font, &fams, Some(&*prev), warning.as_deref())
                 {
@@ -1909,7 +1938,7 @@ fn home(app: &mut WordApp, ui: &mut Ui) {
                     .unwrap_or_default();
                 let sizes: Vec<String> =
                     wordcraft_engine::cmd::format::SIZES.iter().map(|s| if s.fract() == 0.0 { format!("{s:.0}") } else { s.to_string() }).collect();
-                let size_w = if crate::widgets::line(ui).is_some() { 40.0 } else { 52.0 };
+                let size_w = if crate::widgets::line(ui).is_some() { 58.0 } else { 52.0 };
                 if let Some(v) = combo(ui, "size", size_w, &size, &sizes, None)
                     && let Ok(x) = v.trim().parse::<f64>()
                 {
@@ -2065,8 +2094,10 @@ fn home(app: &mut WordApp, ui: &mut Ui) {
                 });
                 split(ui, app, "numbering", "Numbering", "para.numbering", json!({}), lists.numbering, None, |ui, app| {
                     for (l, k) in [
-                        ("1. 2. 3.", "numbered"),
+                        // Tab under 1. gives 1.1, then 1.1.1 (Thai official documents).
+                        ("1. 2. 3.", "hierarchical"),
                         ("1) 2) 3)", "numberedParen"),
+                        ("(1) (2) (3)", "parenDecimal"),
                         ("I. II. III.", "outline"),
                         ("A. B. C.", "upperLetter"),
                         ("a) b) c)", "lowerLetter"),
@@ -2077,7 +2108,13 @@ fn home(app: &mut WordApp, ui: &mut Ui) {
                     }
                     ui.separator();
                     // Word's three Thai number formats.
-                    let thai = [("๑. ๒. ๓.", "thaiNumbers"), ("ก. ข. ค.", "thaiLetters"), ("หนึ่ง. สอง. สาม.", "thaiCounting")];
+                    let thai = [
+                        ("๑. ๒. ๓.", "thaiHierarchical"),
+                        ("ก. ข. ค.", "thaiLetters"),
+                        ("(๑) (๒) (๓)", "parenThaiNumbers"),
+                        ("(ก) (ข) (ค)", "parenThaiLetters"),
+                        ("หนึ่ง. สอง. สาม.", "thaiCounting"),
+                    ];
                     for (l, k) in thai {
                         mi(ui, app, l, "para.numbering", json!({"kind": k}));
                     }
@@ -2086,6 +2123,10 @@ fn home(app: &mut WordApp, ui: &mut Ui) {
                     mi(ui, app, "None", "para.numbering", json!({"off": true}));
                 });
                 split(ui, app, "multilevel", "Multilevel List", "para.multilevel", json!({}), lists.multilevel, None, |ui, app| {
+                    ui.label(egui::RichText::new(tl!("Thai official documents")).small().weak());
+                    mi(ui, app, "1. 1.1 1.1.1 (ก) (1)", "para.multilevel", json!({"kind": "hierarchical"}));
+                    mi(ui, app, "๑. ๑.๑ ๑.๑.๑ (ก) (๑)", "para.multilevel", json!({"kind": "thaiHierarchical"}));
+                    ui.separator();
                     mi(ui, app, "1. 1.1. 1.1.1.", "para.multilevel", json!({"kind": "legal"}));
                     mi(ui, app, "I. A. 1. a.", "para.multilevel", json!({"kind": "outline"}));
                     mi(ui, app, "๑. ๑.๑. ๑.๑.๑.", "para.multilevel", json!({"kind": "thaiLegal"}));
@@ -2097,6 +2138,7 @@ fn home(app: &mut WordApp, ui: &mut Ui) {
                     for lv in 0..5u64 {
                         mi(ui, app, &format!("Change to Level {}", lv + 1), "para.listLevel", json!({"level": lv}));
                     }
+                    level_style_items(ui, app);
                 });
                 paragraph_separator(ui);
                 small(ui, app, "outdent", None, "Decrease Indent", "para.outdent", json!({}), false);
@@ -2319,7 +2361,7 @@ fn insert(app: &mut WordApp, ui: &mut Ui) {
             crate::widgets::row(ui, |ui| {
                 small(ui, app, "signature", None, "Signature Line", "insert.signatureLine", json!({}), false);
                 small(ui, app, "dateTime", None, "Date & Time", "insert.dateTime", json!({}), false);
-                small(ui, app, "object", None, "Object", "insert.object", json!({}), false);
+                small(ui, app, "object", None, "Text from File", "insert.object", json!({}), false);
             });
         });
     });
@@ -3188,14 +3230,16 @@ fn developer(app: &mut WordApp, ui: &mut Ui) {
     });
 }
 
-/// The Ruler button's menu (RULER.2): a check box for each ruler; both ticked shows both.
+/// The Ruler button's menu (RULER.2): a toggle item with icon for each ruler; both active shows both.
 pub(crate) fn ruler_menu(ui: &mut Ui, app: &mut WordApp) {
     let v = &app.session.view;
     let (h, vert) = (v.ruler && v.ruler_horizontal, v.ruler && v.ruler_vertical);
-    for (label, id, on) in [("Horizontal Ruler", "view.rulerHorizontal", h), ("Vertical Ruler", "view.rulerVertical", vert)] {
-        let mut checked = on;
-        if ui.checkbox(&mut checked, tl!(label)).changed() {
-            let _ = app.run(id, json!({"value": checked}));
+    for (icon, label, id, on) in [
+        ("ruler-horizontal", "Horizontal Ruler", "view.rulerHorizontal", h),
+        ("ruler-vertical", "Vertical Ruler", "view.rulerVertical", vert),
+    ] {
+        if menu_icon_button(ui, icon, tl!(label), if on { "✓" } else { "" }, true, on).clicked() {
+            let _ = app.run(id, json!({"value": !on}));
         }
     }
 }

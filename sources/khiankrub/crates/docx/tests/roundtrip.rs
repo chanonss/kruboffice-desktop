@@ -188,6 +188,7 @@ fn every_para_prop_round_trips() {
             TabStop { pos: 200.0, align: TabAlign::Decimal, leader: TabLeader::Underscore },
             TabStop { pos: 216.0, align: TabAlign::Clear, leader: TabLeader::None },
             TabStop { pos: 250.0, align: TabAlign::Bar, leader: TabLeader::MiddleDot },
+            TabStop { pos: 300.0, align: TabAlign::Right, leader: TabLeader::MiddleLine },
         ]),
         shading: Some(Rgb(0xDD, 0xEE, 0xFF)),
         borders: Some(Borders { top: Some(b), left: Some(Border::single(0.5)), bottom: Some(b), right: None, between: Some(b), inside_v: None }),
@@ -2822,4 +2823,56 @@ fn right_margin_tab_saves_as_alignment_tab() {
     assert_eq!(tabs(0), vec![TabStop { pos: 72.0, align: TabAlign::Left, leader: TabLeader::None }, TabStop::margin(TabLeader::Dot)]);
     assert_eq!(tabs(1), vec![TabStop::margin(TabLeader::None)]);
     assert_eq!(r.para_at(&wordcraft_doc::Pos::body(0, 0)).map(|p| p.plain_text()), Some("Name\tChapter 1\t12".to_string()));
+}
+
+/// Thai official-document lists (1. 1.1 1.1.1 (ก) (1), and in Thai digits) are written with
+/// Word's own number formats and level texts, so Word numbers them the same, and read back whole.
+#[test]
+fn thai_hierarchical_lists_round_trip_in_words_own_terms() {
+    use wordcraft_doc::numbering::Counters;
+    for (kind, want) in [
+        (ListKind::Hierarchical, ["1.", "1.1", "1.1.1", "(ก)", "(1)"]),
+        (ListKind::ThaiHierarchical, ["๑.", "๑.๑", "๑.๑.๑", "(ก)", "(๑)"]),
+        (ListKind::ParenThaiLetters, ["(ก)", "(1)", "(ก)", "(ก)", "(1)"]),
+    ] {
+        let mut d = Document::new();
+        let num = d.numbering.add_list(kind);
+        let bytes = wordcraft_docx::write(&d).unwrap();
+        let xml = {
+            use std::io::Read;
+            let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes.clone())).unwrap();
+            let mut s = String::new();
+            z.by_name("word/numbering.xml").unwrap().read_to_string(&mut s).unwrap();
+            s
+        };
+        let back = wordcraft_docx::read(&bytes).unwrap();
+        assert_eq!(back.numbering.abstract_of(num).map(|a| &a.levels), d.numbering.abstract_of(num).map(|a| &a.levels), "{kind:?}");
+        let mut c = Counters::default();
+        let got: Vec<String> = (0..5).map(|l| c.next_label(&back.numbering, num, l).unwrap().0).collect();
+        assert_eq!(got, want, "{kind:?}");
+        match kind {
+            ListKind::Hierarchical => {
+                assert!(xml.contains(r#"w:lvlText w:val="%1.%2.%3""#) && xml.contains(r#"w:lvlText w:val="(%4)""#), "{xml}");
+                assert!(xml.contains(r#"w:numFmt w:val="thaiLetters""#));
+            }
+            ListKind::ThaiHierarchical => assert!(xml.contains(r#"w:numFmt w:val="thaiNumbers""#)),
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn middle_line_leader_saves_as_hyphens_for_word_and_reads_back_as_a_line() {
+    use std::io::Read;
+    let mut p = para_runs(&[("ชื่อ\tนามสกุล", CharProps::default())]);
+    p.props.tabs = Some(vec![TabStop { pos: 300.0, align: TabAlign::Right, leader: TabLeader::MiddleLine }]);
+    let doc = doc_with(vec![p]);
+    let bytes = wordcraft_docx::write(&doc).unwrap();
+    let mut xml = String::new();
+    zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap().by_name("word/document.xml").unwrap().read_to_string(&mut xml).unwrap();
+    // Word sees a hyphen leader and ignores KhianKrub's own attribute, declared and ignorable.
+    assert!(xml.contains(r#"w:leader="hyphen" w:pos="6000" kk:leader="middleLine""#), "{xml}");
+    assert!(xml.contains("xmlns:kk=") && xml.contains("mc:Ignorable=\"w14 w15 wp14 kk\""), "{xml}");
+    let back = wordcraft_docx::read(&bytes).unwrap();
+    assert_eq!(paras(&back)[0].props.tabs.as_ref().unwrap()[0].leader, TabLeader::MiddleLine);
 }

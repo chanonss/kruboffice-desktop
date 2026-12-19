@@ -552,6 +552,11 @@ pub enum TabLeader {
     Hyphen,
     Underscore,
     MiddleDot,
+    /// A solid line at the height of the text's middle (where strikethrough sits), not on the
+    /// baseline like [`TabLeader::Underscore`]. Word has no such leader: `.docx` saves it as
+    /// `hyphen` (the closest look in Word) and marks it KhianKrub's own (`kk:leader="middleLine"`,
+    /// an ignorable attribute) so KhianKrub reads it back as a line.
+    MiddleLine,
 }
 
 impl TabLeader {
@@ -562,6 +567,7 @@ impl TabLeader {
             TabLeader::Hyphen => Some('-'),
             TabLeader::Underscore => Some('_'),
             TabLeader::MiddleDot => Some('·'),
+            TabLeader::MiddleLine => None,
         }
     }
 }

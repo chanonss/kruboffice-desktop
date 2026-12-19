@@ -33,7 +33,7 @@ fn ptab_leader(l: TabLeader) -> &'static str {
     match l {
         TabLeader::None => "none",
         TabLeader::Dot => "dot",
-        TabLeader::Hyphen => "hyphen",
+        TabLeader::Hyphen | TabLeader::MiddleLine => "hyphen",
         TabLeader::Underscore => "underscore",
         TabLeader::MiddleDot => "middleDot",
     }
@@ -408,7 +408,11 @@ impl Writer<'_> {
                         match pc {
                             Piece::Tab => w.empty("w:tab", &[]),
                             Piece::MarginTab(l) => {
-                                w.empty("w:ptab", &[("w:relativeTo", "margin"), ("w:alignment", "right"), ("w:leader", ptab_leader(*l))])
+                                let mut a = vec![("w:relativeTo", "margin"), ("w:alignment", "right"), ("w:leader", ptab_leader(*l))];
+                                if *l == TabLeader::MiddleLine {
+                                    a.push(("kk:leader", "middleLine"));
+                                }
+                                w.empty("w:ptab", &a)
                             }
                             Piece::Br(None) => w.empty("w:br", &[]),
                             Piece::Br(Some(t)) => w.empty("w:br", &[("w:type", t)]),

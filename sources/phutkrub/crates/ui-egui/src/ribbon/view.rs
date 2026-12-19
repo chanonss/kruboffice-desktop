@@ -60,7 +60,7 @@ pub(super) fn view(app: &mut SlideApp, ui: &mut Ui) {
     // Zoom: two rows.
     group(ui, |ui| {
         crate::ribbon_layout::column(ui, |ui| {
-            let (main, arrow) = super::small_button_ex(ui, Icon::ZoomGlass, tl!("Zoom"), true, false, true);
+            let (main, arrow) = crate::widgets::own_tip(|| super::small_button_ex(ui, Icon::ZoomGlass, tl!("Zoom"), true, false, true));
             if main.on_hover_text(tl!("Zoom")).clicked() {
                 let _ = app.run("view.zoomDialog", json!({}));
             }
@@ -86,7 +86,7 @@ pub(super) fn view(app: &mut SlideApp, ui: &mut Ui) {
     group(ui, |ui| {
         let has = app.session.active().is_some();
         let on = app.doc_window.is_some();
-        let resp = big_button_ex(ui, Icon::NewWindow, tl!("New\nWindow"), has, false, on).0;
+        let resp = crate::widgets::own_tip(|| big_button_ex(ui, Icon::NewWindow, tl!("New\nWindow"), has, false, on)).0;
         if resp.on_hover_text(tl!("Open another window on this presentation")).clicked() {
             let _ = app.run("view.newWindow", json!({}));
         }

@@ -642,6 +642,7 @@ impl Reader<'_> {
                 // (centre, or relative to the indent) read as plain tabs.
                 if k.attr("w:alignment") == Some("right") && k.attr("w:relativeTo") != Some("indent") && pb.margin_tab.is_none() {
                     pb.margin_tab = Some(match k.attr("w:leader") {
+                        _ if k.attr("kk:leader") == Some("middleLine") => TabLeader::MiddleLine,
                         Some("dot") => TabLeader::Dot,
                         Some("hyphen") => TabLeader::Hyphen,
                         Some("underscore") => TabLeader::Underscore,

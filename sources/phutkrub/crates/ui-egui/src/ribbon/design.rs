@@ -54,7 +54,7 @@ pub(super) fn design(app: &mut SlideApp, ui: &mut Ui) {
         {
             run(app, "design.theme", json!({"name": n}));
         }
-        if small_button(ui, Icon::Themes, tl!("Browse for Themes…"), enabled(app, "design.browseTheme"), false).clicked() {
+        if small_button(ui, Icon::OpenFolder, tl!("Browse for Themes…"), enabled(app, "design.browseTheme"), false).clicked() {
             run(app, "app.browseThemeDialog", json!({}));
         }
     });

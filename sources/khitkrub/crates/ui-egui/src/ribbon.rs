@@ -55,7 +55,7 @@ const _: () = assert!(TITLE_CONTROL_H < TITLE_BAR_H, "title-bar controls keep a 
 const TAB_STRIP_H: f32 = krub_icons::chrome::TAB_STRIP_H;
 
 /// Height of a tab's pill on the strip (RIBBON.2, as in KhianKrub).
-const TAB_PILL_H: f32 = 24.0;
+const TAB_PILL_H: f32 = krub_icons::chrome::TAB_PILL_H;
 
 /// Draws the ribbon tabs and the active tab's horizontally scrollable card, resetting an unavailable contextual tab to Home.
 pub fn show(app: &mut SheetApp, ui: &mut Ui) {
@@ -170,7 +170,7 @@ pub fn show(app: &mut SheetApp, ui: &mut Ui) {
                     (width + if show_numbers { crate::ribbon_layout::TAB_BADGE_SPACE } else { 0.0 }, priority)
                 })
                 .collect();
-            let tab_row = Rect::from_min_size(pos2(tabs_rect.left(), strip.top() + 1.0), vec2(tabs_rect.width(), TAB_STRIP_H - 1.0));
+            let tab_row = Rect::from_min_size(pos2(tabs_rect.left(), strip.top()), vec2(tabs_rect.width(), TAB_STRIP_H));
             let (slots, overflow) =
                 crate::ribbon_layout::tab_slots(tab_row, file_end, action_left - 4.0 - pill_room, &metrics, app.ui.ribbon_tabs_centered);
             let tabs_end = slots.iter().flatten().chain(overflow.iter()).map(|r| r.right()).fold(file_end, f32::max);
@@ -261,12 +261,13 @@ pub fn show(app: &mut SheetApp, ui: &mut Ui) {
                     // One scroll state per tab: a tab opened after scrolling another starts at its
                     // left edge, and a tab keeps its own offset while others are used.
                     let tab = app.ui.ribbon_tab.clone();
-                    // SIZEGUARD.1 (owner, 2026-12-08): a line wider than the window shows a thin
-                    // scroll bar and scrolls with the mouse wheel too, not only with the arrows.
+                    // SIZEGUARD.1: a line wider than the window scrolls with the mouse wheel as
+                    // well as the edge arrows; keep the floating scrollbar hidden so hovering the
+                    // bottom of the ribbon does not expand a dark bar over the toolbar.
                     ui.style_mut().always_scroll_the_only_direction = true;
                     let mut area = egui::ScrollArea::horizontal()
                         .id_salt(("ribbon_scroll", tab.as_str()))
-                        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded);
+                        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden);
                     // egui 0.37 keeps `ScrollArea`'s offset private; `scroll_offset` is the supported
                     // way to move it. An arrow click records the requested offset for the next frame.
                     // Expire it if this tab stops rendering, rather than replaying it much later.

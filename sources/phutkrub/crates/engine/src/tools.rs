@@ -12,11 +12,13 @@ use crate::cmd::{self, xfrm_of};
 use crate::{HistoryEntry, Result, Session, TextSel};
 
 mod click;
+mod crop;
 mod drag;
 mod geometry;
 mod hit;
 mod pointer;
 
+pub use crop::{crop_handle, crop_pan, image_rect, recrop};
 pub(crate) use drag::MAX_GESTURE_POINTS;
 pub use hit::{line_xfrm, resize_box, table_rows, text_pos};
 
@@ -226,6 +228,15 @@ enum Drag {
     Ink {
         points: Vec<(f64, f64, f32)>,
     },
+    /// Crop mode: dragging crop handle `handle` of picture `id`, or (`None`) the picture under its
+    /// box. `orig` and `crop` are the box and crop at the press.
+    Crop {
+        id: ShapeId,
+        handle: Option<u8>,
+        orig: Xfrm,
+        crop: [f64; 4],
+        start: Point,
+    },
     /// Freeform drawing (`freeform` polygon, `curve`, `scribble`): placed points; `pressed` while
     /// the button is down (dragging adds scribbled points).
     Freeform {
@@ -297,6 +308,8 @@ pub struct ToolState {
     pub guide_hover: Option<usize>,
     /// Pressure from the pointer event being handled, if the device reported one.
     pressure: Option<f32>,
+    /// The picture in crop mode (Picture Format ▸ Crop): its handles crop instead of sizing.
+    pub crop: Option<ShapeId>,
 }
 
 impl ToolState {
@@ -319,6 +332,16 @@ impl ToolState {
             st.selection.shapes.as_slice() == [*id]
                 && st.selection.text.is_none()
                 && st.shape(*id).is_some_and(|sh| matches!(sh.geom, deckcraft_model::Geom::Custom { .. }))
+        })
+    }
+
+    /// The picture in crop mode, while it is still the one selected shape (a top-level picture,
+    /// not locked, no text being edited).
+    pub fn cropping(&self, st: &crate::DocState) -> Option<ShapeId> {
+        self.crop.filter(|id| {
+            st.selection.shapes.as_slice() == [*id]
+                && st.selection.text.is_none()
+                && st.shapes().iter().any(|s| s.id == *id && !s.locked && matches!(s.kind, ShapeKind::Picture { .. }))
         })
     }
 

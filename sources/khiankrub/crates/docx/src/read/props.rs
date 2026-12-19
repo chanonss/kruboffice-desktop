@@ -446,6 +446,8 @@ fn tab_stop(t: &El) -> Option<TabStop> {
         _ => TabAlign::Left,
     };
     let leader = match t.attr("w:leader").unwrap_or("none") {
+        // KhianKrub's middle line, saved for Word as hyphens.
+        _ if t.attr("kk:leader") == Some("middleLine") => TabLeader::MiddleLine,
         "dot" => TabLeader::Dot,
         "hyphen" => TabLeader::Hyphen,
         "underscore" | "heavy" => TabLeader::Underscore,

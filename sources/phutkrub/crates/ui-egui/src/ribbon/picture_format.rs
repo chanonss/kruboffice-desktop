@@ -179,21 +179,39 @@ pub(super) fn picture_format(app: &mut SlideApp, ui: &mut Ui) {
     });
     arrange_group(app, ui);
     crate::widgets::group_named(ui, "Crop Picture", |ui| {
-        let r = big_button(ui, Icon::Crop, tl!("Crop"), true);
-        egui::Popup::menu(&r).show(|ui| {
-            ui.label(tl!("Crop to Shape"));
-            if let Some(p) = shapes_gallery(ui) {
-                run(app, "shape.change", json!({"preset": p}));
-            }
-            ui.separator();
-            for (l, v) in [("Crop 10% each side", 0.1), ("Crop 20% each side", 0.2), ("Reset Crop", 0.0)] {
-                if ui.button(l).clicked() {
-                    run(app, "picture.crop", json!({"left": v, "top": v, "right": v, "bottom": v}));
-                }
-            }
-        });
+        // A split button, as in PowerPoint: the button itself starts (or ends) crop mode, where the
+        // picture's sides can be dragged one at a time; the arrow has the other crop choices.
+        let cropping = app.session.active().and_then(|d| app.session.tool.cropping(d)).is_some();
+        let (main, arrow) =
+            crate::widgets::own_tip(|| widgets::big_button_ex(ui, Icon::Crop, tl!("Crop"), enabled(app, "picture.cropMode"), true, cropping));
+        let main = main.on_hover_text(tl!("Crop: drag the black handles to cut off any side"));
+        if main.clicked() {
+            run(app, "picture.cropMode", json!({}));
+        }
+        if let Some(a) = arrow {
+            let a = a.on_hover_text(tl!("Crop options"));
+            egui::Popup::menu(&a).show(|ui| crop_menu(app, ui));
+        }
     });
     size_group(app, ui);
+}
+
+/// Picture Format ▸ Crop ▾: crop mode, crop to a shape, crop the same on every side, reset.
+fn crop_menu(app: &mut SlideApp, ui: &mut Ui) {
+    if ui.button(tl!("Crop")).clicked() {
+        run(app, "picture.cropMode", json!({"on": true}));
+    }
+    ui.separator();
+    ui.label(tl!("Crop to Shape"));
+    if let Some(p) = shapes_gallery(ui) {
+        run(app, "shape.change", json!({"preset": p}));
+    }
+    ui.separator();
+    for (l, v) in [("Crop 10% each side", 0.1), ("Crop 20% each side", 0.2), ("Reset Crop", 0.0)] {
+        if ui.button(tl!(l)).clicked() {
+            run(app, "picture.crop", json!({"left": v, "top": v, "right": v, "bottom": v, "keepSize": v == 0.0}));
+        }
+    }
 }
 
 const STYLE_TILE: egui::Vec2 = vec2(56.0, 44.0);

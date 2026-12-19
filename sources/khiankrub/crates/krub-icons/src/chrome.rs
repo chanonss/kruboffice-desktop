@@ -19,14 +19,14 @@
 use egui::{Color32, FontId, Rect, Sense, Stroke, Ui, pos2, vec2};
 
 /// The title bar of the old two-bar layout (Windows, Linux and the web).
-pub const TITLE_H: f32 = 38.0;
+pub const TITLE_H: f32 = 40.0;
 /// The old title bar on macOS: the traffic lights are centred in it (16 points from the top of
 /// the window on current macOS).
 pub const MAC_TITLE_H: f32 = 32.0;
 /// The tabs' row.
 pub const TAB_STRIP_H: f32 = 30.0;
 /// The space above the tabs, so they don't touch the top of the window.
-pub const ONE_BAR_GAP: f32 = 4.0;
+pub const ONE_BAR_GAP: f32 = 5.0;
 /// The space under the tabs' row, as much as above it, so the row sits in the middle of the bar
 /// (owner, 2026-11-28: the row looked low with all the room above it). The active tab reaches
 /// down through it into the ribbon.
@@ -49,7 +49,11 @@ pub const GROUP_NAMES_H: f32 = 18.0;
 /// The tab strip and the ribbon together.
 pub const TABS_AND_RIBBON_H: f32 = TAB_STRIP_H + RIBBON_H;
 /// The user icon's diameter.
-pub const AVATAR: f32 = 26.0;
+pub const AVATAR: f32 = 28.0;
+/// Active/hovered tab pill height in the 40 px top bar (krub-chrome spec).
+pub const TAB_PILL_H: f32 = 28.0;
+/// Tab title font size across all KrubOffice apps (krub-chrome spec).
+pub const TAB_FONT_SIZE: f32 = 13.5;
 /// The narrowest the file pill gets before the tabs give way to the » menu.
 pub const PILL_MIN_W: f32 = 140.0;
 /// The space kept on each side of the pill.
@@ -245,7 +249,7 @@ mod tests {
 
     #[test]
     fn the_bar_keeps_the_ribbon_height() {
-        assert_eq!(ONE_BAR_H, 38.0);
+        assert_eq!(ONE_BAR_H, 40.0);
         assert_eq!(ONE_BAR_H, TITLE_H, "one bar is as tall as the old title bar alone");
         assert_eq!(MAC_LIGHTS_CENTRE_Y, ONE_BAR_H / 2.0, "the row is centred in the bar");
     }

@@ -1,5 +1,6 @@
 //! The font of a text box's, WordArt's or shape's text: typeface, size, bold, italic and colour
-//! (Home › Font while the object is selected), in one undo step.
+//! (Home › Font while the object is selected), and its alignment in the box (Home › Alignment),
+//! in one undo step.
 
 use super::{EngineError, Json, Result, Session, bad, edit, json};
 
@@ -47,6 +48,21 @@ pub(super) fn shape_text_format(s: &mut Session, p: &Json) -> Result<Json> {
         }
     };
     let (bold, italic) = (flag("bold")?, flag("italic")?);
+    use gridcraft_model::{ShapeTextAlign, ShapeTextAnchor};
+    let align = match p.get("align").map(Json::as_str) {
+        None => None,
+        Some(Some("left")) => Some(ShapeTextAlign::Left),
+        Some(Some("center")) => Some(ShapeTextAlign::Center),
+        Some(Some("right")) => Some(ShapeTextAlign::Right),
+        Some(_) => return Err(bad(C, "`align` must be left, center or right")),
+    };
+    let anchor = match p.get("anchor").map(Json::as_str) {
+        None => None,
+        Some(Some("top")) => Some(ShapeTextAnchor::Top),
+        Some(Some("middle")) => Some(ShapeTextAnchor::Middle),
+        Some(Some("bottom")) => Some(ShapeTextAnchor::Bottom),
+        Some(_) => return Err(bad(C, "`anchor` must be top, middle or bottom")),
+    };
     let color = match p.get("color") {
         None => None,
         Some(v) => match crate::cmd::format::color_param(Some(v)).ok_or_else(|| bad(C, "`color` must be a colour or auto"))? {
@@ -81,6 +97,12 @@ pub(super) fn shape_text_format(s: &mut Session, p: &Json) -> Result<Json> {
         }
         if let Some(c) = color {
             f.text_color = c;
+        }
+        if let Some(a) = align {
+            f.align = Some(a);
+        }
+        if let Some(a) = anchor {
+            f.anchor = Some(a);
         }
         Ok(json!({
             "font": f.font,
@@ -124,6 +146,24 @@ mod tests {
         s.execute("shape.textFormat", json!({"id": tb, "font": null, "fontSize": null})).unwrap();
         let f = shape(&s, tb).format;
         assert_eq!((f.font, f.font_size), (None, None));
+    }
+
+    #[test]
+    fn text_box_text_aligns_left_centre_right_and_top_middle_bottom() {
+        use gridcraft_model::{ShapeTextAlign, ShapeTextAnchor};
+        let mut s = Session::new();
+        s.new_workbook();
+        let tb = id_of(&s.execute("insert.textBox", json!({"text": "ส.11111\nแบบที่ 178"})).unwrap());
+        s.execute("shape.textFormat", json!({"id": tb, "align": "right"})).unwrap();
+        assert_eq!(shape(&s, tb).format.align, Some(ShapeTextAlign::Right));
+        s.execute("shape.textFormat", json!({"id": tb, "align": "center", "anchor": "bottom"})).unwrap();
+        let f = shape(&s, tb).format;
+        assert_eq!((f.align, f.anchor), (Some(ShapeTextAlign::Center), Some(ShapeTextAnchor::Bottom)));
+        s.execute("edit.undo", json!({})).unwrap();
+        assert_eq!(shape(&s, tb).format.align, Some(ShapeTextAlign::Right), "one undo step");
+        assert!(s.execute("shape.textFormat", json!({"id": tb, "align": "justify"})).is_err());
+        assert!(s.execute("shape.textFormat", json!({"id": tb, "anchor": 3})).is_err());
+        assert_eq!(shape(&s, tb).format.align, Some(ShapeTextAlign::Right));
     }
 
     #[test]

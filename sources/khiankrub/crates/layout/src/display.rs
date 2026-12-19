@@ -2,7 +2,7 @@
 
 use wordcraft_doc::graphic::{Graphic, GraphicItem, GraphicKind, PathSeg, TextAlign};
 use wordcraft_doc::para::{InlineObject, ShapeKind};
-use wordcraft_doc::props::{Border, BorderStyle, Rgb, TextColor, TextDirection, Underline};
+use wordcraft_doc::props::{Border, BorderStyle, Rgb, TabLeader, TextColor, TextDirection, Underline};
 use wordcraft_doc::section::SectionStart;
 use wordcraft_doc::{Block, Document, Path, StoryRef};
 use wordcraft_fonts::{BezPath, FaceRef};
@@ -657,6 +657,20 @@ const LEADER_FIT_SLACK: f32 = 0.001;
 /// The most glyphs one leader draws, so a hostile tab position can't make it loop for long.
 const MAX_LEADER_GLYPHS: i64 = 2000;
 
+/// A [`TabLeader::MiddleLine`] leader between page x `left` and `right` on a line whose text sits
+/// on `base`: one solid line at the height strikethrough is drawn (the middle of the letters, not
+/// the baseline), as thick as an underline, kept a little clear of the text on both sides. None
+/// when the gap is too narrow to show it.
+pub(crate) fn middle_line_leader(left: f32, right: f32, base: f32, size: f32, color: Rgb, alpha: f32) -> Option<Draw> {
+    let gap = size * 0.1;
+    let (x0, x1) = (left + gap, right - gap);
+    if !(x0.is_finite() && x1.is_finite() && base.is_finite()) || x1 - x0 < 1.0 {
+        return None;
+    }
+    let y = base - size * 0.28;
+    Some(Draw::Line { x0, y0: y, x1, y1: y, width: (size / 18.0).max(0.5), color, stroke: Stroke::Solid, alpha, text_bg: None })
+}
+
 /// How far apart a tab leader's glyphs are drawn, as measured in Word: the glyph's advance (`units`
 /// of the font's `upem`) at the font size rounded to whole 600-dpi pixels, rounded to a whole
 /// pixel. So a TH SarabunPSK dot at 16 pt (133 px, 162/1000 em: 21.5 px) is drawn every 22 px,
@@ -1171,6 +1185,10 @@ fn lines(
         for (k, leader) in &line.leaders {
             let (Some(c), Some(a), Some(b)) = (pl.clusters.get(*k), line.cl_left(*k), line.cl_right(*k)) else { continue };
             let Some(st) = pl.styles.get(c.style as usize) else { continue };
+            if *leader == TabLeader::MiddleLine {
+                out.extend(middle_line_leader(x + a, x + b, base - st.shift, st.size, text_color(&st.rc.color, None), alpha));
+                continue;
+            }
             let Some(ch) = leader.char() else { continue };
             let gid = st.face.glyph_for(ch);
             let adv = leader_pitch(st.face.advance(gid) as f32, st.face.upem as f32, st.size);

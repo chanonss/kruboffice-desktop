@@ -53,12 +53,13 @@ pub(crate) const UNDERLINES: [(&str, &str); 9] = [
 /// Tab stop alignments and leaders offered: (model value, label).
 const TAB_ALIGNS: [(TabAlign, &str); 5] =
     [(TabAlign::Left, "Left"), (TabAlign::Center, "Center"), (TabAlign::Right, "Right"), (TabAlign::Decimal, "Decimal"), (TabAlign::Bar, "Bar")];
-const TAB_LEADERS: [(TabLeader, &str); 5] = [
+const TAB_LEADERS: [(TabLeader, &str); 6] = [
     (TabLeader::None, "None"),
     (TabLeader::Dot, "....."),
     (TabLeader::Hyphen, "-----"),
     (TabLeader::Underscore, "_____"),
     (TabLeader::MiddleDot, "·····"),
+    (TabLeader::MiddleLine, "———"),
 ];
 
 /// Border line styles offered: (OOXML name, label).

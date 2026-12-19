@@ -130,6 +130,8 @@ const TABLE: &[(&str, &[Part])] = &[
     ("omega", &[s(0, Purple)]),
     // Design (2026-11-24; line-height, sparkles and paint are coloured above)
     ("palette", &[t(1, Red), t(2, Green), t(3, Blue)]),
+    ("slide-theme", &[t(0, Blue), s(1, Blue), t(2, Gold)]),
+    ("format-background", &[t(0, Teal), s(1, Gold), t(3, Gold)]),
     ("typography", &[s(2, Purple), s(3, Purple)]),
     ("star", &[t(0, Gold)]),
     ("folder-open", &[t(0, Gold)]),

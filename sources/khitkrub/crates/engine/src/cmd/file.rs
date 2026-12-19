@@ -43,6 +43,15 @@ pub fn specs() -> Vec<CommandSpec> {
             always,
             default_font
         ),
+        cmd!(
+            noundo "options.defaultPaper",
+            "Default Paper Size",
+            ["File", "Options"],
+            None,
+            "{paper?} → {paper}: the paper size new workbooks, added sheets and opened CSV/text files start on (File › Options › General; A4 unless chosen). Left out keeps it, {} returns it. Open workbooks and files with their own page setup keep theirs",
+            always,
+            default_paper
+        ),
         cmd!(noundo "window.activate", "Switch Window", ["Window"], None, "{window} | {doc} | {index} (a window id, a workbook id, or the workbook's position in the list)", has_doc, activate_window),
         cmd!(noundo "window.close", "Close Window", ["Window"], None, "{window?, doc?, force?: bool} → {closed, document}: closes a window (the active one by default); its workbook closes with its last window, asking first when it has unsaved changes unless `force`", has_doc, close_window),
         cmd!(query "window.list", "Windows", ["Window"], None, "{} → [{window, doc, index, title, dirty, active, hidden}]", always, |s, _| Ok(s.window_list())),
@@ -83,6 +92,13 @@ fn open(s: &mut Session, p: &Json) -> Result<Json> {
     let (mut wb, warnings) =
         crate::io::open_bytes_with_encoding(&name, &bytes, str_param(p, "password"), bool_param(p, "csvAsText").unwrap_or(false), encoding)?;
     let text_encoding = wb.text_encoding;
+    // A text file (CSV and the like) has no page setup of its own: it starts on the default paper.
+    if matches!(
+        crate::io::FileKind::from_path(&name),
+        Some(crate::io::FileKind::Csv | crate::io::FileKind::Tsv | crate::io::FileKind::Html | crate::io::FileKind::Sylk)
+    ) {
+        s.prefs.apply_default_paper(&mut wb);
+    }
     wb.source_dir = str_param(p, "path").and_then(crate::io::source_dir);
     // What `CELL("filename")` reports (#1489). A workbook opened from bytes knows its name but
     // never a folder, so it reports `[name]Sheet` with none; an import reports the file it came
@@ -370,6 +386,17 @@ fn default_font(s: &mut Session, p: &Json) -> Result<Json> {
     }
     let (name, size) = s.prefs.new_workbook_font();
     Ok(json!({"name": name, "size": size}))
+}
+
+fn default_paper(s: &mut Session, p: &Json) -> Result<Json> {
+    if let Some(v) = p.get("paper").filter(|v| !v.is_null()) {
+        let name = v
+            .as_str()
+            .and_then(crate::default_paper_name)
+            .ok_or_else(|| bad("options.defaultPaper", "`paper` must be a paper size, such as A4 or Letter"))?;
+        s.prefs.default_paper = name.to_string();
+    }
+    Ok(json!({"paper": s.prefs.new_sheet_paper()}))
 }
 
 fn activate_window(s: &mut Session, p: &Json) -> Result<Json> {

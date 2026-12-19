@@ -19,7 +19,7 @@ pub fn paper_size(name: &str) -> (f32, f32) {
 /// Paper sizes in points, portrait. `B4`/`B5`/`B6` are the **JIS** sizes Japanese Excel and its
 /// e-mail attachments use (257×364, 182×257 and 128×182 mm); the ISO B series stays reachable as
 /// `B4 (ISO)`/`B5 (ISO)`/`B6 (ISO)`. The Japanese postcards and envelopes are the JIS ones too.
-pub(super) fn known_paper(name: &str) -> Option<(f32, f32)> {
+pub(crate) fn known_paper(name: &str) -> Option<(f32, f32)> {
     // A size the user typed in Page Setup (`Custom 210x297mm`).
     if let Some((w, h)) = gridcraft_model::custom_paper_mm(name) {
         return Some((w / 25.4 * 72.0, h / 25.4 * 72.0));

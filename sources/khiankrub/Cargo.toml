@@ -5,7 +5,7 @@ exclude = ["vendor"]
 default-members = ["crates/*", "apps/wordcraft", "apps/wordcraft-cli", "xtask"]
 
 [workspace.package]
-version = "0.25.0"
+version = "0.26.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 rust-version = "1.95"
@@ -127,3 +127,6 @@ codegen-units = 1
 # Craft-libs 9f75d3d plus one fix not yet upstream: zero widths written in /W, so printers that
 # ignore /DW do not scatter Thai marks (vendor/krilla/README.craft.md).
 krilla = { path = "vendor/krilla" }
+# winit 0.30.13 with DPIFLICK.1: no flicker when the window is dragged between monitors with
+# different Scale settings on Windows 11 (vendor/winit/README.krub.md).
+winit = { path = "vendor/winit" }

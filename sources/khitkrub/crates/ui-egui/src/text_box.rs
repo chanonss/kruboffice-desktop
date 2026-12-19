@@ -105,8 +105,9 @@ impl SheetApp {
         self.session.active()?.wb.active()?.shapes.iter().find(|s| s.id == o.id && s.kind.holds_text())
     }
 
-    /// Home › Font (font, size, bigger/smaller, bold, italic, colour) with a text box or shape
-    /// selected formats its text, not the cells under it. `None` when the command is not one of
+    /// Home › Font (font, size, bigger/smaller, bold, italic, colour) and Home › Alignment (left,
+    /// centre, right, top, middle, bottom) with a text box or shape selected format its text, not
+    /// the cells under it. `None` when the command is not one of
     /// those, names a range, or no such object is selected.
     pub(crate) fn run_shape_font_command(&mut self, id: &str, p: &serde_json::Value) -> Option<Result<serde_json::Value, String>> {
         if p.get("range").is_some() {
@@ -123,6 +124,14 @@ impl SheetApp {
             "home.bold" => json!({"id": shape_id, "bold": flip(bold)}),
             "home.italic" => json!({"id": shape_id, "italic": flip(italic)}),
             "home.fontColor" => json!({"id": shape_id, "color": p.get("color")?}),
+            // Home › Alignment lines the text up inside the box (feedback 2026-12-16: it moved
+            // the cells under the box instead).
+            "home.alignLeft" => json!({"id": shape_id, "align": "left"}),
+            "home.alignCenter" => json!({"id": shape_id, "align": "center"}),
+            "home.alignRight" => json!({"id": shape_id, "align": "right"}),
+            "home.alignTop" => json!({"id": shape_id, "anchor": "top"}),
+            "home.alignMiddle" => json!({"id": shape_id, "anchor": "middle"}),
+            "home.alignBottom" => json!({"id": shape_id, "anchor": "bottom"}),
             _ => return None,
         };
         // A draft still open (a key tip pressed while typing) is kept first.

@@ -7471,3 +7471,46 @@ fn the_default_font_refuses_what_cannot_be_a_font() {
     let normal = &s.doc().unwrap().wb.styles.get(gridcraft_model::StyleId::DEFAULT).font;
     assert_eq!((normal.name.as_str(), normal.size), (gridcraft_model::DEFAULT_FONT, gridcraft_model::NEW_WORKBOOK_FONT_SIZE));
 }
+
+/// New workbooks, added sheets and opened CSV files start on A4 (KhitKrub feedback 2026-12-16),
+/// or on the paper chosen in Options; a workbook file keeps its own paper.
+#[test]
+fn new_sheets_start_on_the_default_paper() {
+    let mut s = s();
+    s.new_workbook();
+    assert_eq!(s.doc().unwrap().wb.active().unwrap().print.paper, "A4");
+    s.execute("home.insertSheet", json!({})).unwrap();
+    assert_eq!(s.doc().unwrap().wb.active().unwrap().print.paper, "A4");
+
+    assert_eq!(s.execute("options.defaultPaper", json!({})).unwrap(), json!({"paper": "A4"}));
+    assert_eq!(s.execute("options.defaultPaper", json!({"paper": "Legal"})).unwrap(), json!({"paper": "Legal"}));
+    assert!(s.execute("options.defaultPaper", json!({"paper": "Napkin"})).is_err());
+    assert!(s.execute("options.defaultPaper", json!({"paper": 4})).is_err());
+    assert_eq!(s.execute("options.defaultPaper", json!({})).unwrap(), json!({"paper": "Legal"}));
+    // Open sheets keep theirs; new ones follow.
+    assert_eq!(s.doc().unwrap().wb.active().unwrap().print.paper, "A4");
+    s.execute("home.insertSheet", json!({})).unwrap();
+    assert_eq!(s.doc().unwrap().wb.active().unwrap().print.paper, "Legal");
+    s.new_workbook();
+    assert_eq!(s.doc().unwrap().wb.active().unwrap().print.paper, "Legal");
+
+    // A CSV has no page setup: it starts on the default.
+    let csv = crate::io::base64_encode(b"a,b\n1,2\n");
+    s.execute("file.open", json!({"name": "data.csv", "base64": csv})).unwrap();
+    assert_eq!(s.doc().unwrap().wb.active().unwrap().print.paper, "Legal");
+
+    // A workbook file keeps the paper it was saved with.
+    let mut wb = gridcraft_model::Workbook::new();
+    std::sync::Arc::make_mut(&mut wb.sheets[0]).print.paper = "A3".into();
+    let bytes = crate::io::save_bytes(&wb, "b.xlsx").unwrap();
+    s.execute("file.open", json!({"name": "b.xlsx", "base64": crate::io::base64_encode(&bytes)})).unwrap();
+    assert_eq!(s.doc().unwrap().wb.active().unwrap().print.paper, "A3");
+
+    // Saved preferences: missing (older) or unknown reads as A4.
+    let old: crate::Prefs = serde_json::from_value(json!({"defaultFont": "Tahoma"})).unwrap();
+    assert_eq!(old.new_sheet_paper(), "A4");
+    let odd: crate::Prefs = serde_json::from_value(json!({"defaultPaper": "Napkin"})).unwrap();
+    assert_eq!(odd.new_sheet_paper(), "A4");
+    let saved: crate::Prefs = serde_json::from_value(serde_json::to_value(&s.prefs).unwrap()).unwrap();
+    assert_eq!(saved.new_sheet_paper(), "Legal");
+}

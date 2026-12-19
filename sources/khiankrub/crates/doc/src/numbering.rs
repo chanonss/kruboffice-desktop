@@ -143,6 +143,16 @@ pub enum ListKind {
     ThaiLegal,
     /// ๑. ก. (๑) (ก)
     ThaiOutline,
+    /// 1. 1.1 1.1.1 (ก) (1): Thai official documents; Tab carries the number above along.
+    Hierarchical,
+    /// ๑. ๑.๑ ๑.๑.๑ (ก) (๑): [`ListKind::Hierarchical`] in Thai digits.
+    ThaiHierarchical,
+    /// (1) (2) (3)
+    ParenDecimal,
+    /// (๑) (๒) (๓)
+    ParenThaiNumbers,
+    /// (ก) (ข) (ค)
+    ParenThaiLetters,
 }
 
 impl ListKind {
@@ -162,6 +172,11 @@ impl ListKind {
             "thaiCounting" => ListKind::ThaiCounting,
             "thaiLegal" => ListKind::ThaiLegal,
             "thaiOutline" => ListKind::ThaiOutline,
+            "hierarchical" => ListKind::Hierarchical,
+            "thaiHierarchical" => ListKind::ThaiHierarchical,
+            "parenDecimal" => ListKind::ParenDecimal,
+            "parenThaiNumbers" => ListKind::ParenThaiNumbers,
+            "parenThaiLetters" => ListKind::ParenThaiLetters,
             s if s.chars().count() == 1 => ListKind::BulletChar(s.chars().next()?),
             _ => return None,
         })
@@ -188,6 +203,38 @@ fn bullet_level(i: usize, c: char) -> Level {
         },
         ..Level::default()
     }
+}
+
+/// Level `i` (0-8) of a Thai official-document list whose digits are `digits` (Arabic or Thai):
+/// "1." "1.1" "1.1.1", then "(ก)" "(1)" "ก)" "1)" "ก." "1.". Each label starts where the text of
+/// the level above starts, so Tab lines a sub-item up under its parent's words.
+pub fn hierarchical_level(i: usize, digits: NumFormat) -> Level {
+    let n = i + 1;
+    let (format, text) = match i {
+        0 => (digits, "%1.".to_string()),
+        1 | 2 => (digits, joined_text(i)),
+        3 => (NumFormat::ThaiLetters, "(%4)".into()),
+        4 => (digits, "(%5)".into()),
+        5 => (NumFormat::ThaiLetters, "%6)".into()),
+        6 => (digits, "%7)".into()),
+        7 => (NumFormat::ThaiLetters, "%8.".into()),
+        _ => (digits, format!("%{n}.")),
+    };
+    // Room for each label at Thai body sizes (16-20 pt TH Sarabun New): "1." 27 pt, "1.1" 36,
+    // "1.1.1" 54, "(ก)" and the rest 36, so a wide label doesn't push its text to the next stop.
+    let widths = [27.0, 36.0, 54.0, 36.0, 36.0, 36.0, 36.0, 36.0, 36.0];
+    let hanging: f32 = widths.get(i).copied().unwrap_or(36.0);
+    let indent: f32 = widths.iter().take(n).sum();
+    Level { format, text, indent, hanging, ..Level::default() }
+}
+
+/// The level text that shows the numbers of every level down to `i` (0-8) joined by dots, with
+/// a dot after level 1 alone: `%1.`, `%1.%2`, `%1.%2.%3`.
+pub fn joined_text(i: usize) -> String {
+    if i == 0 {
+        return "%1.".into();
+    }
+    (1..=i + 1).map(|k| format!("%{k}")).collect::<Vec<_>>().join(".")
 }
 
 /// Nine levels for a list kind.
@@ -227,6 +274,11 @@ pub fn levels_for(kind: ListKind) -> Vec<Level> {
                 ListKind::ThaiNumbers => lvl(cyc(NumFormat::ThaiNumbers, NumFormat::ThaiLetters, NumFormat::ThaiNumbers), format!("%{n}.")),
                 ListKind::ThaiLetters => lvl(cyc(NumFormat::ThaiLetters, NumFormat::ThaiNumbers, NumFormat::ThaiLetters), format!("%{n}.")),
                 ListKind::ThaiCounting => lvl(cyc(NumFormat::ThaiCounting, NumFormat::ThaiNumbers, NumFormat::ThaiLetters), format!("%{n}.")),
+                ListKind::Hierarchical => hierarchical_level(i, NumFormat::Decimal),
+                ListKind::ThaiHierarchical => hierarchical_level(i, NumFormat::ThaiNumbers),
+                ListKind::ParenDecimal => lvl(cyc(NumFormat::Decimal, NumFormat::ThaiLetters, NumFormat::Decimal), format!("(%{n})")),
+                ListKind::ParenThaiNumbers => lvl(cyc(NumFormat::ThaiNumbers, NumFormat::ThaiLetters, NumFormat::ThaiNumbers), format!("(%{n})")),
+                ListKind::ParenThaiLetters => lvl(cyc(NumFormat::ThaiLetters, NumFormat::Decimal, NumFormat::ThaiLetters), format!("(%{n})")),
                 ListKind::ThaiOutline => {
                     let f = if i % 2 == 0 { NumFormat::ThaiNumbers } else { NumFormat::ThaiLetters };
                     let text = match i {
@@ -649,5 +701,40 @@ mod tests {
         assert_eq!(n.level(r, 0), Some(&own));
         let mut c = Counters::default();
         assert_eq!(c.next_label(&n, r, 0).unwrap().0, "Part V");
+    }
+
+    /// Labels of a run of items at `levels` in a new list of `kind`.
+    fn run(kind: ListKind, levels: &[u8]) -> Vec<String> {
+        let mut n = Numbering::default();
+        let id = n.add_list(kind);
+        let mut c = Counters::default();
+        levels.iter().map(|l| c.next_label(&n, id, *l).map(|x| x.0).unwrap_or_default()).collect()
+    }
+
+    #[test]
+    fn hierarchical_lists_carry_the_number_above_down_each_level() {
+        // Thai official documents (feedback 2026-12-16): 1 → 1.1 → 1.1.1 → (ก), and (1) below.
+        let seq = [0, 1, 2, 3, 3, 4, 2, 1, 0, 1];
+        assert_eq!(run(ListKind::Hierarchical, &seq), ["1.", "1.1", "1.1.1", "(ก)", "(ข)", "(1)", "1.1.2", "1.2", "2.", "2.1"]);
+        assert_eq!(run(ListKind::ThaiHierarchical, &seq), ["๑.", "๑.๑", "๑.๑.๑", "(ก)", "(ข)", "(๑)", "๑.๑.๒", "๑.๒", "๒.", "๒.๑"]);
+    }
+
+    #[test]
+    fn hierarchical_labels_start_under_the_text_above() {
+        let levels = levels_for(ListKind::Hierarchical);
+        for pair in levels.windows(2) {
+            let (above, below) = (&pair[0], &pair[1]);
+            assert!((below.indent - below.hanging - above.indent).abs() < 0.01, "{} under {}", below.text, above.text);
+        }
+    }
+
+    #[test]
+    fn bracketed_lists_number_in_brackets() {
+        assert_eq!(run(ListKind::ParenDecimal, &[0, 0, 1]), ["(1)", "(2)", "(ก)"]);
+        assert_eq!(run(ListKind::ParenThaiNumbers, &[0, 0]), ["(๑)", "(๒)"]);
+        assert_eq!(run(ListKind::ParenThaiLetters, &[0, 0, 0]), ["(ก)", "(ข)", "(ค)"]);
+        for k in ["hierarchical", "thaiHierarchical", "parenDecimal", "parenThaiNumbers", "parenThaiLetters"] {
+            assert!(ListKind::parse(k).is_some(), "{k}");
+        }
     }
 }

@@ -1641,3 +1641,68 @@ fn thai_marks_replace_instead_of_stacking() {
     typ(&mut d, "\u{8}ี");
     assert_eq!(paras(&d)[0].0, "กี");
 }
+
+/// The list labels of the body's paragraphs, in order ("" for one without a label).
+fn labels(s: &Session) -> Vec<String> {
+    let mut c = wordcraft_doc::numbering::Counters::default();
+    s.doc
+        .body
+        .iter()
+        .filter_map(|b| b.as_para())
+        .map(|p| {
+            p.props.numbering.filter(|n| n.num != 0).and_then(|n| c.next_label(&s.doc.numbering, n.num, n.level)).map(|x| x.0).unwrap_or_default()
+        })
+        .collect()
+}
+
+#[test]
+fn tab_in_a_numbered_list_carries_the_number_above() {
+    // KhianKrub feedback 2026-12-16 (Thai official documents): under 1. Tab gives 1.1, then 1.1.1,
+    // then (ก) (ข); Shift+Tab goes back up. Owner chose this over Word's a. / i.
+    let mut s = typed("1. Main\n\tSub\n\tDetail\n\tFirst\nSecond\n");
+    run(&mut s, "text.backTab", json!({}));
+    typ(&mut s, "Next\n");
+    run(&mut s, "text.backTab", json!({}));
+    typ(&mut s, "Two\n");
+    run(&mut s, "text.backTab", json!({}));
+    typ(&mut s, "Three");
+    assert_eq!(labels(&s), ["1.", "1.1", "1.1.1", "(ก)", "(ข)", "1.1.2", "1.2", "2."]);
+    let s = typed("๑. หลัก\n\tย่อย\n\tย่อยย่อย");
+    assert_eq!(labels(&s), ["๑.", "๑.๑", "๑.๑.๑"]);
+}
+
+#[test]
+fn the_numbering_gallery_and_level_style_menu() {
+    let mut s = s();
+    run(&mut s, "document.setText", json!({"text": "a\nb\nc\nd"}));
+    run(&mut s, "select.all", json!({}));
+    run(&mut s, "para.numbering", json!({"kind": "parenDecimal"}));
+    assert_eq!(labels(&s), ["(1)", "(2)", "(3)", "(4)"]);
+    run(&mut s, "para.numbering", json!({"kind": "parenThaiLetters"}));
+    assert_eq!(labels(&s), ["(ก)", "(ข)", "(ค)", "(ง)"]);
+    run(&mut s, "para.multilevel", json!({"kind": "hierarchical"}));
+    run(&mut s, "caret.docStart", json!({}));
+    run(&mut s, "caret.down", json!({}));
+    run(&mut s, "para.listLevel", json!({"level": 1}));
+    run(&mut s, "caret.down", json!({}));
+    run(&mut s, "para.listLevel", json!({"level": 2}));
+    run(&mut s, "caret.down", json!({}));
+    run(&mut s, "para.listLevel", json!({"level": 3}));
+    assert_eq!(labels(&s), ["1.", "1.1", "1.1.1", "(ก)"]);
+    // Level 4 as (1) instead of (ก), then as 1.1.1.1, then the whole list in Thai digits.
+    run(&mut s, "list.levelStyle", json!({"style": "parenDecimal"}));
+    assert_eq!(labels(&s), ["1.", "1.1", "1.1.1", "(1)"]);
+    run(&mut s, "list.levelStyle", json!({"style": "joined"}));
+    assert_eq!(labels(&s), ["1.", "1.1", "1.1.1", "1.1.1.1"]);
+    run(&mut s, "list.levelStyle", json!({"digits": "thai"}));
+    assert_eq!(labels(&s), ["๑.", "๑.๑", "๑.๑.๑", "๑.๑.๑.๑"]);
+    run(&mut s, "list.levelStyle", json!({"style": "thaiLetterParen"}));
+    assert_eq!(labels(&s), ["๑.", "๑.๑", "๑.๑.๑", "ก)"]);
+    run(&mut s, "list.levelStyle", json!({"digits": "arabic"}));
+    assert_eq!(labels(&s), ["1.", "1.1", "1.1.1", "ก)"]);
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(labels(&s), ["๑.", "๑.๑", "๑.๑.๑", "ก)"]);
+    run(&mut s, "caret.docEnd", json!({}));
+    run(&mut s, "para.numbering", json!({"off": true}));
+    assert!(s.run("list.levelStyle", &json!({"style": "joined"})).is_err(), "not in a list");
+}
