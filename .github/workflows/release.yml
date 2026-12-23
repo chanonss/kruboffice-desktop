@@ -25,8 +25,10 @@
 #
 # The three programs come from private repositories at the commits in packaging/sources.json, read
 # with the SOURCES_TOKEN secret: a fine-grained token with read-only Contents access to
-# khiankrub-web-source, khitkrub-web-source and phutkrub-web-source. After a release, their desktop-only files are
-# written to sources/ (packaging/export-sources.sh) and committed to main: the web-only parts stay private.
+# khiankrub-web-source, khitkrub-web-source, phutkrub-web-source and krub-ui (the user interface code they share, at
+# the revision in their Cargo.lock; packaging/krub-ui.sh downloads it before the build, and only that step sees the
+# token). After a release, their desktop-only files and a copy of krub-ui are written to sources/
+# (packaging/export-sources.sh) and committed to main: the web-only parts stay private.
 name: Release
 
 on:
@@ -103,17 +105,22 @@ jobs:
           done
           echo "version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { repository: "${{ steps.src.outputs.khiankrub_repo }}", ref: "${{ steps.src.outputs.khiankrub_ref }}", token: "${{ secrets.SOURCES_TOKEN }}", path: src/khiankrub-web }
+        with: { repository: "${{ steps.src.outputs.khiankrub_repo }}", ref: "${{ steps.src.outputs.khiankrub_ref }}", token: "${{ secrets.SOURCES_TOKEN }}", path: src/khiankrub-web, persist-credentials: false }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { repository: "${{ steps.src.outputs.khitkrub_repo }}", ref: "${{ steps.src.outputs.khitkrub_ref }}", token: "${{ secrets.SOURCES_TOKEN }}", path: src/khitkrub-web }
+        with: { repository: "${{ steps.src.outputs.khitkrub_repo }}", ref: "${{ steps.src.outputs.khitkrub_ref }}", token: "${{ secrets.SOURCES_TOKEN }}", path: src/khitkrub-web, persist-credentials: false }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { repository: "${{ steps.src.outputs.phutkrub_repo }}", ref: "${{ steps.src.outputs.phutkrub_ref }}", token: "${{ secrets.SOURCES_TOKEN }}", path: src/phutkrub-web }
+        with: { repository: "${{ steps.src.outputs.phutkrub_repo }}", ref: "${{ steps.src.outputs.phutkrub_ref }}", token: "${{ secrets.SOURCES_TOKEN }}", path: src/phutkrub-web, persist-credentials: false }
       # The programs embed fonts from a craft-fonts checkout next to their sources (../craft-fonts), as on the
       # development Mac; without it PhutKrub builds with no bundled slide fonts.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { repository: "${{ steps.src.outputs.craft_fonts_repo }}", ref: "${{ steps.src.outputs.craft_fonts_ref }}", path: src/craft-fonts }
       - uses: dtolnay/rust-toolchain@stable
         with: { targets: "aarch64-apple-darwin,x86_64-apple-darwin" }
+      - name: Download krub-ui and the other Rust dependencies
+        shell: bash
+        env:
+          SOURCES_TOKEN: ${{ secrets.SOURCES_TOKEN }}
+        run: packaging/krub-ui.sh fetch src/khiankrub-web src/khitkrub-web src/phutkrub-web
       - name: Import the Developer ID certificate
         id: sign
         env:
@@ -209,16 +216,21 @@ jobs:
           $v = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"' | Select-Object -First 1).Matches[0].Groups[1].Value
           "version=$v" >> $env:GITHUB_OUTPUT
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { repository: "${{ steps.src.outputs.khiankrub_repo }}", ref: "${{ steps.src.outputs.khiankrub_ref }}", token: "${{ secrets.SOURCES_TOKEN }}", path: src/khiankrub-web }
+        with: { repository: "${{ steps.src.outputs.khiankrub_repo }}", ref: "${{ steps.src.outputs.khiankrub_ref }}", token: "${{ secrets.SOURCES_TOKEN }}", path: src/khiankrub-web, persist-credentials: false }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { repository: "${{ steps.src.outputs.khitkrub_repo }}", ref: "${{ steps.src.outputs.khitkrub_ref }}", token: "${{ secrets.SOURCES_TOKEN }}", path: src/khitkrub-web }
+        with: { repository: "${{ steps.src.outputs.khitkrub_repo }}", ref: "${{ steps.src.outputs.khitkrub_ref }}", token: "${{ secrets.SOURCES_TOKEN }}", path: src/khitkrub-web, persist-credentials: false }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { repository: "${{ steps.src.outputs.phutkrub_repo }}", ref: "${{ steps.src.outputs.phutkrub_ref }}", token: "${{ secrets.SOURCES_TOKEN }}", path: src/phutkrub-web }
+        with: { repository: "${{ steps.src.outputs.phutkrub_repo }}", ref: "${{ steps.src.outputs.phutkrub_ref }}", token: "${{ secrets.SOURCES_TOKEN }}", path: src/phutkrub-web, persist-credentials: false }
       # The programs embed fonts from a craft-fonts checkout next to their sources (../craft-fonts), as on the
       # development Mac; without it PhutKrub builds with no bundled slide fonts.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { repository: "${{ steps.src.outputs.craft_fonts_repo }}", ref: "${{ steps.src.outputs.craft_fonts_ref }}", path: src/craft-fonts }
       - uses: dtolnay/rust-toolchain@stable
+      - name: Download krub-ui and the other Rust dependencies
+        shell: bash
+        env:
+          SOURCES_TOKEN: ${{ secrets.SOURCES_TOKEN }}
+        run: packaging/krub-ui.sh fetch src/khiankrub-web src/khitkrub-web src/phutkrub-web
       - name: Install WiX 5.0.2 and its UI and Util extensions
         shell: pwsh
         run: |
@@ -286,14 +298,19 @@ jobs:
           done
           echo "version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { repository: "${{ steps.src.outputs.khiankrub_repo }}", ref: "${{ steps.src.outputs.khiankrub_ref }}", token: "${{ secrets.SOURCES_TOKEN }}", path: src/khiankrub-web }
+        with: { repository: "${{ steps.src.outputs.khiankrub_repo }}", ref: "${{ steps.src.outputs.khiankrub_ref }}", token: "${{ secrets.SOURCES_TOKEN }}", path: src/khiankrub-web, persist-credentials: false }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { repository: "${{ steps.src.outputs.khitkrub_repo }}", ref: "${{ steps.src.outputs.khitkrub_ref }}", token: "${{ secrets.SOURCES_TOKEN }}", path: src/khitkrub-web }
+        with: { repository: "${{ steps.src.outputs.khitkrub_repo }}", ref: "${{ steps.src.outputs.khitkrub_ref }}", token: "${{ secrets.SOURCES_TOKEN }}", path: src/khitkrub-web, persist-credentials: false }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { repository: "${{ steps.src.outputs.phutkrub_repo }}", ref: "${{ steps.src.outputs.phutkrub_ref }}", token: "${{ secrets.SOURCES_TOKEN }}", path: src/phutkrub-web }
+        with: { repository: "${{ steps.src.outputs.phutkrub_repo }}", ref: "${{ steps.src.outputs.phutkrub_ref }}", token: "${{ secrets.SOURCES_TOKEN }}", path: src/phutkrub-web, persist-credentials: false }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { repository: "${{ steps.src.outputs.craft_fonts_repo }}", ref: "${{ steps.src.outputs.craft_fonts_ref }}", path: src/craft-fonts }
       - uses: dtolnay/rust-toolchain@stable
+      - name: Download krub-ui and the other Rust dependencies
+        shell: bash
+        env:
+          SOURCES_TOKEN: ${{ secrets.SOURCES_TOKEN }}
+        run: packaging/krub-ui.sh fetch src/khiankrub-web src/khitkrub-web src/phutkrub-web
       - name: Install build libraries
         run: |
           sudo apt-get update
@@ -373,6 +390,24 @@ jobs:
           test "v$version" = "${GITHUB_REF_NAME}" || { echo "tag ${GITHUB_REF_NAME} but Cargo.toml says $version"; exit 1; }
           test -f "packaging/release-notes/${GITHUB_REF_NAME}.md" || { echo "no release notes for ${GITHUB_REF_NAME}"; exit 1; }
           echo "version=$version" >> "$GITHUB_OUTPUT"
+      # The private sources for sources/ (below), read first: without access nothing is published.
+      - name: Read the pinned sources
+        id: src
+        run: |
+          for app in khiankrub khitkrub phutkrub; do
+            echo "${app}_repo=$(jq -r ".${app}.repo" packaging/sources.json)" >> "$GITHUB_OUTPUT"
+            echo "${app}_ref=$(jq -r ".${app}.ref" packaging/sources.json)" >> "$GITHUB_OUTPUT"
+          done
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { repository: "${{ steps.src.outputs.khiankrub_repo }}", ref: "${{ steps.src.outputs.khiankrub_ref }}", token: "${{ secrets.SOURCES_TOKEN }}", path: _private/khiankrub, persist-credentials: false }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { repository: "${{ steps.src.outputs.khitkrub_repo }}", ref: "${{ steps.src.outputs.khitkrub_ref }}", token: "${{ secrets.SOURCES_TOKEN }}", path: _private/khitkrub, persist-credentials: false }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { repository: "${{ steps.src.outputs.phutkrub_repo }}", ref: "${{ steps.src.outputs.phutkrub_ref }}", token: "${{ secrets.SOURCES_TOKEN }}", path: _private/phutkrub, persist-credentials: false }
+      - name: Read krub-ui
+        env:
+          SOURCES_TOKEN: ${{ secrets.SOURCES_TOKEN }}
+        run: packaging/krub-ui.sh clone _private/krub-ui _private/khiankrub _private/khitkrub _private/phutkrub
       - uses: actions/download-artifact@v4
         with:
           path: out
@@ -424,26 +459,14 @@ jobs:
           git commit -m "latest.json: KrubOffice ${GITHUB_REF_NAME}"
           git push origin HEAD:main
       # Desktop source public, web-only source private (owner, 2026-11-14): sources/ gets the desktop-only files of the
-      # pinned commits (packaging/export-sources.sh), committed to main after the release is out.
-      - name: Read the pinned sources
-        id: src
-        run: |
-          for app in khiankrub khitkrub phutkrub; do
-            echo "${app}_repo=$(jq -r ".${app}.repo" packaging/sources.json)" >> "$GITHUB_OUTPUT"
-            echo "${app}_ref=$(jq -r ".${app}.ref" packaging/sources.json)" >> "$GITHUB_OUTPUT"
-          done
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { repository: "${{ steps.src.outputs.khiankrub_repo }}", ref: "${{ steps.src.outputs.khiankrub_ref }}", token: "${{ secrets.SOURCES_TOKEN }}", path: _private/khiankrub, persist-credentials: false }
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { repository: "${{ steps.src.outputs.khitkrub_repo }}", ref: "${{ steps.src.outputs.khitkrub_ref }}", token: "${{ secrets.SOURCES_TOKEN }}", path: _private/khitkrub, persist-credentials: false }
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { repository: "${{ steps.src.outputs.phutkrub_repo }}", ref: "${{ steps.src.outputs.phutkrub_ref }}", token: "${{ secrets.SOURCES_TOKEN }}", path: _private/phutkrub, persist-credentials: false }
+      # pinned commits and the krub-ui they use (packaging/export-sources.sh), committed to main after the release is out.
       - uses: dtolnay/rust-toolchain@stable
       - name: Publish the desktop source
         env:
           KHIANKRUB_SRC: ${{ github.workspace }}/_private/khiankrub
           KHITKRUB_SRC: ${{ github.workspace }}/_private/khitkrub
           PHUTKRUB_SRC: ${{ github.workspace }}/_private/phutkrub
+          KRUB_UI_SRC: ${{ github.workspace }}/_private/krub-ui
         run: |
           packaging/export-sources.sh sources
           rm -rf _private

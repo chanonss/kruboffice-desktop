@@ -6,14 +6,19 @@
 #
 # Each program is read with `git archive <pinned ref>` from a clone that has that commit (the working tree is not
 # read, so local edits never leak). Clones default to siblings of this repo; KHIANKRUB_SRC, KHITKRUB_SRC and
-# PHUTKRUB_SRC override (the release workflow passes its checkouts). Needs git, python3 and cargo (Cargo.lock is
-# brought in line with the smaller workspace by `cargo update --workspace`, which changes no dependency version).
+# PHUTKRUB_SRC override, and KRUB_UI_SRC for krub-ui (the release workflow passes its checkouts). Needs git, python3
+# and cargo (Cargo.lock is brought in line with the smaller workspace by `cargo update --workspace`, which changes no
+# dependency version).
 #
 # Rule (owner, 2026-11-14): desktop source public, web-only source private. What is left out:
 #   all three   apps/*-web (the web app), packaging/web (site, publish scripts, Facebook and release drafts),
 #               HANDOFF*.md (working notes), the owner's rules in CLAUDE.md
 #   KhianKrub   apps/khiankrub-drive-server, apps/khiankrub-drive-worker (Drive backends), NEW-MAC.md,
 #               loading-*.html (drafts)
+# The user interface code the programs share is in the private repository krub-ui. A copy of the revision they use goes
+# to OUT_DIR/krub-ui and the programs' Cargo.toml and Cargo.lock point there, so everything builds without access to it
+# (owner, 2026-12-23: krub-ui stays private, its code is published with the programs). Its README and merge notes are
+# working notes and are left out; the licences and ATTRIBUTION.md stay.
 # Personal details are removed from every program: personal email addresses (the public support address
 # kruboffice@gmail.com stays) and the author fields of Office documents.
 # The script fails if anything it should have removed is still there, or if a file looks like a secret.
@@ -37,6 +42,49 @@ extra_drop_of() { case "$1" in khiankrub) echo "apps/khiankrub-drive-server apps
 json() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]][sys.argv[3]])' "$SOURCES_JSON" "$1" "$2"; }
 
 mkdir -p "$OUT"
+
+# krub-ui first: the programs' Cargo files point at it. Programs from before it existed carry the code themselves.
+KRUB_UI="${KRUB_UI_SRC:-$SUITE_ROOT/krub-ui}"
+locks="$(mktemp -d)"
+trap 'rm -rf "$locks"' EXIT
+for app in khiankrub khitkrub phutkrub; do
+  mkdir -p "$locks/$app"
+  git -C "$(src_of "$app")" show "$(json "$app" ref):Cargo.lock" >"$locks/$app/Cargo.lock"
+done
+krub_ui_rev="$("$ROOT/packaging/krub-ui.sh" revision "$locks/khiankrub" "$locks/khitkrub" "$locks/phutkrub")"
+rm -rf "$OUT/krub-ui"
+if [ -n "$krub_ui_rev" ]; then
+  echo "== krub-ui ($krub_ui_rev) from $KRUB_UI"
+  git -C "$KRUB_UI" cat-file -e "$krub_ui_rev^{commit}" || { echo "error: $KRUB_UI does not have commit $krub_ui_rev" >&2; exit 1; }
+  mkdir -p "$OUT/krub-ui"
+  git -C "$KRUB_UI" archive --format=tar "$krub_ui_rev" | tar -x -C "$OUT/krub-ui"
+  rm -f "$OUT/krub-ui/README.md" "$OUT"/krub-ui/MERGE-*.md "$OUT"/krub-ui/HANDOFF*.md
+  for f in LICENSE-MIT LICENSE-APACHE ATTRIBUTION.md crates/krub-icons/LICENSE-tabler.txt crates/krub-icons/OFL-Sarabun.txt; do
+    [ -f "$OUT/krub-ui/$f" ] || { echo "error: krub-ui has no $f" >&2; exit 1; }
+  done
+  # What it holds today. Something new at the top needs a look before it becomes public.
+  extra="$(cd "$OUT/krub-ui" && find . -mindepth 1 -maxdepth 1 | sed 's|^\./||' | grep -v -x -E '\.gitignore|ATTRIBUTION\.md|Cargo\.(lock|toml)|LICENSE-(APACHE|MIT)|check\.sh|clippy\.toml|crates|egui-036\.lock|rustfmt\.toml' || true)"
+  extra="$extra$(cd "$OUT/krub-ui/crates" && find . -mindepth 1 -maxdepth 1 | sed 's|^\./|crates/|' | grep -v -x -E 'crates/krub-(chart-format|icons|qr)' || true)"
+  [ -z "$extra" ] || { echo "error: new in krub-ui; check that it may be public, then add it to this script: $extra" >&2; exit 1; }
+  cat >"$OUT/krub-ui/README.md" <<'MD'
+# krub-ui
+
+The user interface code that KhianKrub, KhitKrub and PhutKrub share. The three folders beside this one use it by path.
+
+| Crate | What |
+|---|---|
+| `krub-icons` | Icons, the side panel parts (tabs, headings, pills, number and colour fields) and the shared panels |
+| `krub-chart-format` | How a chart's parts look; no user interface |
+| `krub-qr` | QR code pictures; no user interface |
+
+The apps differ only in settings: KhianKrub turns on the `krub-icons` feature `egui-036` (it runs egui 0.36, the others
+0.37), and KhitKrub uses `drawingml-khit` with the default features off (its own revision of the standard shapes).
+`./check.sh` runs the checks for all three.
+
+MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`); the icons and fonts it draws from are in `ATTRIBUTION.md`.
+MD
+fi
+
 for app in khiankrub khitkrub phutkrub; do
   src="$(src_of "$app")"; web="$(web_of "$app")"
   ref="$(json "$app" ref)"
@@ -47,6 +95,9 @@ for app in khiankrub khitkrub phutkrub; do
   rm -rf "$dest"
   mkdir -p "$dest"
   git -C "$src" archive --format=tar "$ref" | tar -x -C "$dest"
+
+  # Its tool for taking another krub-ui revision has no use here: the shared code is in ../krub-ui.
+  rm -f -- "$dest/packaging/krub-ui.sh"
 
   (
     cd "$dest"
@@ -113,6 +164,12 @@ if app == "phutkrub":
 edit("FORK-CHANGES.md", lambda t: re.sub(r"; commits to the public site use `[^`\s]+@[^`\s]+`", "", t))
 edit("xtask/src/layers.rs", lambda t: t.replace(f', "{web}", "xtask"]', ', "xtask"]'))
 
+# krub-ui from the copy beside this folder instead of the private repository.
+edit("Cargo.toml", lambda t: re.sub(r'(?m)^(krub-[a-z-]+) = \{ git = "https://github\.com/chanonss/krub-ui", rev = "[0-9a-f]{40}"', r'\1 = { path = "../krub-ui/crates/\1"', t))
+edit("Cargo.toml", lambda t: t.replace("# UI code the three KrubOffice apps share (private repository). All three lines take the same\n# revision: packaging/krub-ui.sh sets it.\n", "# UI code the three KrubOffice apps share.\n"))
+edit("Cargo.lock", lambda t: re.sub(r'(?m)^source = "git\+https://github\.com/chanonss/krub-ui\?[^"]*"\n', "", t))
+edit("docs/icon-design.md", lambda t: t.replace("in the private repository `chanonss/krub-ui` (paths", "in the `krub-ui` folder beside this one (paths").replace("Each app pins a revision in its root `Cargo.toml` (`packaging/krub-ui.sh <revision>`) and picks its egui version", "Each app picks its egui version"))
+
 # Personal details (owner, 2026-11-14): personal email addresses, and the author fields of Office documents.
 # kruboffice@gmail.com is the apps' public support address and stays.
 import os, zipfile
@@ -162,6 +219,9 @@ PY
   if grep -n -E "^name = \"($web|khiankrub-drive-server|khiankrub-drive-worker)\"" "$dest/Cargo.lock"; then
     echo "error: $app Cargo.lock still lists a removed package" >&2; exit 1
   fi
+  if grep -n "chanonss/krub-ui" "$dest/Cargo.toml" "$dest/Cargo.lock"; then
+    echo "error: $app still needs the private krub-ui repository (above)" >&2; exit 1
+  fi
 done
 
 # Checks: nothing that looks like a secret or a local environment file.
@@ -196,6 +256,11 @@ fi
     echo "| [\`$app/\`]($app/) | $(name_of "$app") | $(json "$app" version) | \`$(json "$app" ref | cut -c1-12)\` | [$(upstream_of "$app")](https://github.com/$(upstream_of "$app")) |"
   done
   echo
+  if [ -n "$krub_ui_rev" ]; then
+    echo "[\`krub-ui/\`](krub-ui/) is the user interface code the three share (commit \`${krub_ui_rev:0:12}\`); they build with it from"
+    echo "there, so keep the folders side by side."
+    echo
+  fi
   echo "Each folder is a Cargo workspace (MIT OR Apache-2.0, see its \`LICENSE-*\`, \`NOTICE\` and \`ATTRIBUTION.md\`)."
   echo "Fonts: release builds embed [storytold/craft-fonts](https://github.com/storytold/craft-fonts) at"
   echo "\`$(json craft_fonts ref | cut -c1-12)\` (optional: set \`CRAFT_FONTS_DIR\` to an absolute path of a checkout). To build one program:"
