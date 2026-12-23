@@ -94,13 +94,14 @@ KrubOffice is open source (MIT or Apache-2.0). This repository holds the launche
 [`sources/`](sources/) the source of the three programs exactly as they are built into each release: KhianKrub,
 KhitKrub and PhutKrub, each a fork of an ArtCraft app ([WordCraft](https://github.com/storytold/wordcraft),
 [GridCraft](https://github.com/storytold/gridcraft), [DeckCraft](https://github.com/storytold/deckcraft)).
+The user interface code they share is in `sources/krub-ui`, which they build with by path.
 `sources/` is updated automatically at every release; [`sources/README.md`](sources/README.md) says which version
 and commit each comes from. The code of the web versions (khiankrub.app and the others) is not included.
 
 KrubOffice เป็นโอเพนซอร์ส (MIT หรือ Apache-2.0) ที่เก็บนี้มีโค้ดของตัวเปิดโปรแกรมและการสร้างตัวติดตั้ง และในโฟลเดอร์
 [`sources/`](sources/) มีซอร์สโค้ดของเขียนครับ คิดครับ และพูดครับ ตรงกับที่อยู่ใน KrubOffice แต่ละรุ่น
 ซึ่งพัฒนาต่อยอดจาก WordCraft, GridCraft และ DeckCraft ของทีม ArtCraft โฟลเดอร์นี้อัปเดตอัตโนมัติทุกครั้งที่ออกรุ่นใหม่
-ส่วนโค้ดของเวอร์ชันบนเว็บไม่ได้รวมไว้ที่นี่
+โค้ดหน้าตาโปรแกรมที่ทั้งสามใช้ร่วมกันอยู่ใน `sources/krub-ui` ส่วนโค้ดของเวอร์ชันบนเว็บไม่ได้รวมไว้ที่นี่
 
 ## How it is put together
 
@@ -155,9 +156,10 @@ its states.
    `version` in `Cargo.toml`.
 3. Push the tag `vX.Y.Z`. `.github/workflows/release.yml` builds the Mac app (Apple silicon and Intel) and the
    Windows installer, checks both (the installer is installed and removed on the runner), publishes the release
-   with `SHA256SUMS`, and commits `latest.json`. It reads the private sources with the `SOURCES_TOKEN` secret, then
-   commits their desktop-only files to `sources/` (`packaging/export-sources.sh`, which also checks that nothing
-   web-only or secret is left).
+   with `SHA256SUMS`, and commits `latest.json`. It reads the private sources with the `SOURCES_TOKEN` secret (read-only
+   Contents access to the three programs' repositories and `krub-ui`), then commits their desktop-only files and a
+   copy of `krub-ui` to `sources/` (`packaging/export-sources.sh`, which also checks that nothing web-only or secret
+   is left).
 
 ## Building (macOS)
 

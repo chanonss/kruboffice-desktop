@@ -1,0 +1,2 @@
+# Run by Git Bash on the Windows build machine, where a checkout would give them Windows line ends.
+/packaging/*.sh text eol=lf
