@@ -6,12 +6,12 @@
  },
  "khitkrub": {
   "repo": "chanonss/khitkrub-web-source",
-  "ref": "078a0c5763805fd5e57484ef856bdc68b7c9c235",
+  "ref": "184f6334847090128f6e9d78598263f6cf6101c9",
   "version": "0.20.0"
  },
  "phutkrub": {
   "repo": "chanonss/phutkrub-web-source",
-  "ref": "5a8923cce76e006f7d48428c959b90b085d97f50",
+  "ref": "aee0114cdbe8d14abb062c26e2b48ba5f3c5bdef",
   "version": "0.20.0"
  },
  "craft_fonts": {
