@@ -86,6 +86,9 @@ def main(khian, khit, phut, kae, krub_ui):
     ico(im, f"{d}/wordcraft.ico")
     mac(im).save(f"{d}/wordcraft.icns")
     hicolor(im, "khiankrub", f"{d}/hicolor", "ai.storyteller.wordcraft")
+    # KhitKrub's and PhutKrub's Linux icons; the 128 px one is also the update window's.
+    hicolor(images["khitkrub"], "khitkrub", f"{khit}/assets/app-icon/hicolor", "ai.storyteller.gridcraft")
+    hicolor(images["phutkrub"], "phutkrub", f"{phut}/assets/app-icon/hicolor", "ai.storyteller.deckcraft")
     # KaeKrub's program and Linux icons.
     im, d = images["kaekrub"], f"{kae}/assets/app-icon"
     mac(im).save(f"{d}/kaekrub.icns")
