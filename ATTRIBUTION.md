@@ -2,16 +2,20 @@
 
 This repository's image files are screenshots of KrubOffice itself, the Windows icons, the macOS app icons and the mouse pointer pictures (below). It holds no font files (only the GPL text in `packaging/fonts/`). The macOS app icons
 (`packaging/macos/icons/*-macos-1024.png`, packed into `.icns` by `packaging/macos/build-app.sh`)
-are made by `packaging/macos/icons/make-mac-icons.sh` from KrubOffice's own
-`packaging/macos/icons/kruboffice-macos.svg` and the apps' own icons, each recorded in its
-repository's `ATTRIBUTION.md`:
+are KrubOffice's own `packaging/macos/icons/kruboffice-macos.svg`, rendered by
+`packaging/macos/icons/make-mac-icons.sh`, and the apps' glass letters, rendered in `packaging/logo`:
 
 | Used for | Source file | Repository | Licence |
 |---|---|---|---|
 | KrubOffice | `packaging/macos/icons/kruboffice-macos.svg` (the logo of khiankrub-web `packaging/web/public/icons/krubOffice.svg` on Apple's grid) | this repository | MIT OR Apache-2.0 |
-| KhianKrub | `assets/app-icon/khiankrub.svg` | khiankrub-web | MIT OR Apache-2.0 (Thai outline: Sarabun, SIL OFL 1.1) |
-| KhitKrub | `assets/app-icon/khitkrub.svg` | khitkrub-web | MIT OR Apache-2.0 (Thai outline: Sarabun, SIL OFL 1.1) |
-| PhutKrub | `assets/app-icon/phutkrub.svg` | phutkrub-web | MIT OR Apache-2.0 (Thai outline: Sarabun, SIL OFL 1.1) |
+| KhianKrub | `packaging/logo/renders/khiankrub-1024.png` | this repository | MIT OR Apache-2.0 (Thai outline: Sarabun, SIL OFL 1.1) |
+| KhitKrub | `packaging/logo/renders/khitkrub-1024.png` | this repository | MIT OR Apache-2.0 (Thai outline: Sarabun, SIL OFL 1.1) |
+| PhutKrub | `packaging/logo/renders/phutkrub-1024.png` | this repository | MIT OR Apache-2.0 (Thai outline: Sarabun, SIL OFL 1.1) |
+
+`packaging/logo/` holds the four apps' logos (KaeKrub's too): `outlines/<app>.svg`, the flat drawings (Chanon Sarasuk with
+Claude, with the Thai letter's outline from Sarabun Bold, SIL OFL 1.1), and `renders/*.png`, the same letters as gold 3D glass
+made from them in Blender by `glass.py` (Chanon Sarasuk with Claude, 2026-12-26); both MIT OR Apache-2.0. Blender's licence
+puts no terms on pictures made with it, and no other art, texture or photo is used.
 
 The Start Center draws its logo and app tiles in code (`src/start.rs`) and uses the operating
 system's own interface font, read from the system at runtime and never shipped (SF and Thonburi on
@@ -41,4 +45,4 @@ Screenshots in this repository:
 | `docs/images/start-light.png`, `docs/images/start-dark.png` | Chanon Sarasuk | rendered offscreen by `examples/shot.rs` (our own interface, icons and Sarabun) | MIT OR Apache-2.0 (Sarabun: SIL OFL 1.1) |
 | `packaging/windows/kruboffice-512.png` | Chanon Sarasuk | copy of khiankrub-web `packaging/web/public/icons/krubOffice-512.png` (the window and taskbar icon) | MIT OR Apache-2.0 |
 | `packaging/windows/kruboffice.ico` | Chanon Sarasuk | packed (16–256 px) from `packaging/windows/kruboffice-512.png` | MIT OR Apache-2.0 |
-| `packaging/windows/khiankrub.ico`, `khitkrub.ico`, `phutkrub.ico`, `packaging/windows/doc-icons/*-file.svg` | Chanon Sarasuk | Explorer's file icons: a page with each app's icon (`sources/<app>/assets/app-icon/<app>.svg`) at the lower left, drawn and packed (16–256 px) by `packaging/windows/doc-icons/make_doc_icons.js` | MIT OR Apache-2.0 (Thai outline: Sarabun, SIL OFL 1.1) |
+| `packaging/windows/khiankrub.ico`, `khitkrub.ico`, `phutkrub.ico`, `packaging/windows/doc-icons/*-file.svg` | Chanon Sarasuk | Explorer's file icons: a page with each app's icon (`packaging/logo/renders/<app>-256.png`) at the lower left, drawn and packed (16–256 px) by `packaging/windows/doc-icons/make_doc_icons.js` | MIT OR Apache-2.0 (Thai outline: Sarabun, SIL OFL 1.1) |
