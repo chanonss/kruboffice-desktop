@@ -1,4 +1,5 @@
-//! File tab (Backstage): Home/New, Open, Info, Save As, Print, Export, Close, Options, About.
+//! What the pages of File hold ([`crate::file_panel`]): New from Template, Open, Info, Protect,
+//! Save As, Recover, Export; and the web's start screen, shown while no document is open.
 
 use egui::{Align2, Rect, Sense, Stroke, Ui, pos2, vec2};
 use serde_json::json;
@@ -6,186 +7,26 @@ use serde_json::json;
 use crate::theme::{Tokens, medium, regular, semibold};
 use crate::{WordApp, icons};
 
-const PAGES: [(&str, &str); 11] = [
-    ("home", "Home"),
-    ("new", "New"),
-    ("open", "Open"),
-    ("info", "Info"),
-    ("recover", "Recover"),
-    ("save", "Save"),
-    ("saveAs", "Save As"),
-    ("print", "Print"),
-    ("export", "Export"),
-    ("close", "Close"),
-    ("options", "Options"),
-];
-
-/// The File menu's pages, by id and label. In the browser (`web`) one Save page offers both
-/// places, this device and Google Drive, so there is no separate Save As; and there is no Close,
-/// which has no window to close there.
-fn pages(web: bool) -> Vec<(&'static str, &'static str)> {
-    PAGES
-        .iter()
-        .filter(|(id, _)| !(web && matches!(*id, "save" | "close")))
-        .map(|&(id, label)| if web && id == "saveAs" { (id, "Save") } else { (id, label) })
-        .collect()
-}
-
-pub fn show(app: &mut WordApp, ui: &mut Ui) {
-    let t = Tokens::get(ui.ctx());
-    // No document open (#1129): only the pages that open or create one, and Options.
-    let has_document = app.has_document();
-    if !has_document && !works_without_document(&app.ui.backstage_page) {
-        app.ui.backstage_page = "home".into();
+/// The page `id` of File (all but the settings and About).
+pub fn page(app: &mut WordApp, ui: &mut Ui, id: &str) {
+    match id {
+        "new" => new_page(app, ui),
+        "open" => open_page(app, ui),
+        "saveAs" => save_as_page(app, ui),
+        "info" => info_page(app, ui),
+        "protect" => protect_page(app, ui),
+        "recover" if app.services.browser_recovery.is_some() => drafts_list(app, ui, false),
+        "recover" => recovery_page(app, ui),
+        "print" => crate::print_page::show(app, ui),
+        "export" => crate::print_page::export_formats(app, ui),
+        _ => {}
     }
-    // The web's start screen (nothing open yet): a page of its own, like an online word
-    // processor's home, instead of File's sidebar. File › Home inside the editor stays as it is.
-    if !has_document && app.ui.backstage_page == "home" && app.services.browser_recovery.is_some() {
-        web_home(app, ui);
-        return;
-    }
-    let mac = app.integrated_titlebar;
-    egui::Panel::left("backstage_nav")
-        .exact_size(200.0)
-        // Fixed width, as in Word: without this egui shows a resize handle that does nothing (#502).
-        .resizable(false)
-        // The navy of the title bar and tab strip (darker in the dark theme), so File matches them.
-        .frame(egui::Frame::NONE.fill(Tokens::get(ui.ctx()).title_bar).inner_margin(egui::Margin {
-            left: 0,
-            right: 0,
-            top: if mac { 0 } else { 12 },
-            bottom: 12,
-        }))
-        .show(ui, |ui| {
-            // The column scrolls when the window is shorter than it (SIZEGUARD.1: at a large
-            // interface size the foot covered Options, so the size could not be set back).
-            krub_icons::ui_size::nav_column(ui, "backstage", |ui, part| {
-                if part == krub_icons::ui_size::NavPart::Bottom {
-                    // KrubOffice has no Help tab (owner, 2026-12-03): its Commands, Check for
-                    // Updates and About live here, at the foot of the File menu.
-                    if bottom_item(ui, "macros", "Commands") {
-                        app.ui.backstage = false;
-                        let _ = app.run("ui.dialog", json!({"name": "commands"}));
-                    }
-                    if app.services.latest_release.is_some() && bottom_item(ui, "checkUpdates", "Check for Updates") {
-                        let _ = app.run("ui.checkForUpdates", json!({}));
-                    }
-                    if bottom_item(ui, "info", "About") {
-                        app.dialog = crate::dialogs::Dialog::open("about", app);
-                    }
-                    return;
-                }
-                if mac {
-                    // macOS (#222): the Backstage covers the title bar, so its top band is the title
-                    // bar (beside the traffic lights): it drags the window.
-                    let (_, drag) = ui.allocate_exact_size(vec2(200.0, app.mac_titlebar.height), Sense::click_and_drag());
-                    if drag.drag_started() {
-                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
-                    }
-                }
-                // Escape in the built-in file browser closes only the browser.
-                if !app.file_dialog_open() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                    app.ui.backstage = false;
-                    app.canvas.want_focus = true;
-                }
-                ui.add_space(if mac { 12.0 } else { 6.0 });
-                for (id, label) in pages(cfg!(target_arch = "wasm32")) {
-                    // No document open (#1129): Info, Save, Save As, Print and Export are greyed out.
-                    let on = has_document || works_without_document(id);
-                    let (r, resp) = ui.add_enabled_ui(on, |ui| ui.allocate_exact_size(vec2(200.0, 38.0), Sense::click())).inner;
-                    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, on, tl!(label)));
-                    let active = app.ui.backstage_page == id;
-                    if active {
-                        ui.painter().rect_filled(r, 0.0, egui::Color32::from_white_alpha(46));
-                    } else if on && resp.hovered() {
-                        ui.painter().rect_filled(r, 0.0, egui::Color32::from_white_alpha(26));
-                    }
-                    let ink = if on { egui::Color32::WHITE } else { egui::Color32::from_white_alpha(110) };
-                    nav_icon(ui, r, page_icon(id), ink);
-                    ui.painter().text(
-                        pos2(r.min.x + NAV_TEXT_X, r.center().y),
-                        Align2::LEFT_CENTER,
-                        tl!(label),
-                        if active { semibold(14.0) } else { medium(14.0) },
-                        ink,
-                    );
-                    if resp.clicked() {
-                        match id {
-                            // A document without a file goes to the Save As page (as in Word) instead
-                            // of `file.save`, which would also open the native Save As dialog.
-                            // In the browser a save is a download, so it saves right away.
-                            "save" if app.session.path.is_none() && app.services.download.is_none() => {
-                                app.ui.backstage_page = "saveAs".into();
-                            }
-                            "save" => {
-                                let r = app.run("file.save", json!({}));
-                                // A Google Drive document's save goes back to Drive and finishes there.
-                                if r.is_ok_and(|v| {
-                                    v.get("saved").and_then(serde_json::Value::as_bool) == Some(true)
-                                        || v.get("downloaded").is_some()
-                                        || v.get("googleDrive").is_some()
-                                }) {
-                                    app.ui.backstage = false;
-                                    app.canvas.want_focus = true;
-                                } else {
-                                    app.ui.backstage_page = "saveAs".into();
-                                }
-                            }
-                            "saveAs" => {
-                                app.ui.backstage_page = "saveAs".into();
-                            }
-                            // Not a page: `file.close` asks Save / Don't Save / Cancel first when there
-                            // are unsaved changes, and Cancel leaves the Backstage where it was.
-                            "close" => {
-                                let _ = app.run("file.close", json!({}));
-                            }
-                            _ => app.ui.backstage_page = id.into(),
-                        }
-                    }
-                }
-                // Back to the document: after Options, set apart by a rule, as it opens no page.
-                ui.add_space(8.0);
-                let (rule, _) = ui.allocate_exact_size(vec2(200.0, 1.0), Sense::hover());
-                ui.painter().hline(rule.min.x + 22.0..=rule.max.x - 22.0, rule.center().y, Stroke::new(1.0, egui::Color32::from_white_alpha(46)));
-                ui.add_space(8.0);
-                let (r, resp) = ui.allocate_exact_size(vec2(200.0, 38.0), Sense::click());
-                resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tl!("Back")));
-                if resp.hovered() {
-                    ui.painter().rect_filled(r, 0.0, egui::Color32::from_white_alpha(26));
-                }
-                nav_icon(ui, r, "back", egui::Color32::WHITE);
-                ui.painter().text(pos2(r.min.x + NAV_TEXT_X, r.center().y), Align2::LEFT_CENTER, tl!("Back"), medium(14.0), egui::Color32::WHITE);
-                if resp.clicked() {
-                    app.ui.backstage = false;
-                    app.canvas.want_focus = true;
-                }
-            });
-        });
-    egui::CentralPanel::default().frame(egui::Frame::NONE.fill(t.ribbon).inner_margin(egui::Margin::symmetric(40, 30))).show(ui, |ui| {
-        // The Print page fills the pane and scrolls its settings and its preview itself (#1156).
-        if app.ui.backstage_page == "print" {
-            export_page(app, ui);
-            return;
-        }
-        egui::ScrollArea::vertical().show(ui, |ui| match app.ui.backstage_page.as_str() {
-            "home" => home_page(app, ui),
-            "new" => new_page(app, ui),
-            "open" => open_page(app, ui),
-            "saveAs" => save_as_page(app, ui),
-            "info" => info_page(app, ui),
-            "recover" => recovery_page(app, ui),
-            "print" | "export" => export_page(app, ui),
-            "options" => crate::options::page(app, ui),
-            _ => home_page(app, ui),
-        });
-    });
 }
 
 /// Recovery is a separate copy. Leaving this page never discards it.
 /// It follows the theme like the other File pages; its text was forced white on a black page,
 /// which left the buttons' labels white on white in the light theme.
 fn recovery_page(app: &mut WordApp, ui: &mut Ui) {
-    heading(ui, "Recover documents");
     ui.label(tl!("Restore opens an unsaved copy. Your original file stays unchanged."));
     ui.add_space(20.0);
     if app.session.password.is_some() {
@@ -236,63 +77,14 @@ fn recovery_page(app: &mut WordApp, ui: &mut Ui) {
     });
 }
 
-/// The Backstage pages that work while no document is open (#1129).
-fn works_without_document(page: &str) -> bool {
-    matches!(page, "home" | "new" | "open" | "options")
-}
-
-/// Where a File menu entry's label starts: after its icon ([`nav_icon`]).
-const NAV_TEXT_X: f32 = 50.0;
-
-/// The icon before a File menu entry's label, in the label's colour (one colour on the blue).
-/// A small item at the bottom of the File menu (About, Check for Updates, Commands). True when clicked.
-fn bottom_item(ui: &mut Ui, icon: &str, label: &str) -> bool {
-    let (r, resp) = ui.allocate_exact_size(vec2(200.0, 32.0), Sense::click());
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), tl!(label)));
-    if resp.hovered() {
-        ui.painter().rect_filled(r, 0.0, egui::Color32::from_white_alpha(26));
-    }
-    nav_icon(ui, r, icon, egui::Color32::WHITE);
-    ui.painter().text(pos2(r.min.x + NAV_TEXT_X, r.center().y), Align2::LEFT_CENTER, tl!(label), regular(13.0), egui::Color32::WHITE);
-    resp.clicked()
-}
-
-fn nav_icon(ui: &Ui, row: Rect, icon: &str, ink: egui::Color32) {
-    let r = Rect::from_center_size(pos2(row.min.x + 32.0, row.center().y), vec2(18.0, 18.0));
-    crate::icons::paint(ui.painter(), r, icon, ink, ink);
-}
-
-/// The icon of each File menu page.
-fn page_icon(id: &str) -> &'static str {
-    match id {
-        "home" => "homeFolder",
-        "new" => "blankPage",
-        "open" => "open",
-        "info" => "info",
-        "recover" => "recover",
-        "save" => "save",
-        // On the web the Save page (id "saveAs") is the only save entry, so it shows Save's icon.
-        "saveAs" if cfg!(target_arch = "wasm32") => "save",
-        "saveAs" => "saveAs",
-        "print" => "print",
-        "export" => "share",
-        "close" => "closeFile",
-        _ => "options",
-    }
-}
-
-fn heading(ui: &mut Ui, s: &str) {
-    ui.label(egui::RichText::new(tl!(s)).font(semibold(26.0)));
-    ui.add_space(16.0);
-}
-
 /// `new_tab`: the web start screen opens the template in a new tab (`./?new=<template>`), so the
 /// start screen stays where it is; elsewhere the template replaces the current document.
 /// Templates in rows of as many tiles as fit the width. egui can't wrap the tiles itself (each is
 /// a column whose size it only knows once drawn), so eight of them ran off the right edge.
 fn template_grid(ui: &mut Ui, app: &mut WordApp, templates: &[(&str, &str)], new_tab: bool) {
     const GAP: f32 = 18.0;
-    let per_row = (((ui.available_width() + GAP) / (TILE_WIDTH + GAP)).floor() as usize).max(1);
+    let width = tile_width(ui.available_width());
+    let per_row = (((ui.available_width() + GAP + 0.5) / (width + GAP)).floor() as usize).max(1);
     for (i, row) in templates.chunks(per_row).enumerate() {
         if i > 0 {
             ui.add_space(GAP);
@@ -300,7 +92,7 @@ fn template_grid(ui: &mut Ui, app: &mut WordApp, templates: &[(&str, &str)], new
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = GAP;
             for &(label, template) in row {
-                template_tile(ui, app, label, template, new_tab);
+                template_tile(ui, app, label, template, new_tab, width);
             }
         });
     }
@@ -309,14 +101,21 @@ fn template_grid(ui: &mut Ui, app: &mut WordApp, templates: &[(&str, &str)], new
 /// A template tile's width, points.
 const TILE_WIDTH: f32 = 150.0;
 
-fn template_tile(ui: &mut Ui, app: &mut WordApp, label: &str, template: &str, new_tab: bool) {
+/// A tile's width in `room`: [`TILE_WIDTH`], or a little less where that gets four across (the
+/// File panel).
+fn tile_width(room: f32) -> f32 {
+    let four = (room - 3.0 * 18.0) / 4.0;
+    if (120.0..TILE_WIDTH).contains(&four) { four.floor() } else { TILE_WIDTH }
+}
+
+fn template_tile(ui: &mut Ui, app: &mut WordApp, label: &str, template: &str, new_tab: bool, width: f32) {
     let t = Tokens::get(ui.ctx());
     ui.vertical(|ui| {
         // A long name wraps under the thumbnail instead of widening the tile.
-        ui.set_max_width(TILE_WIDTH);
+        ui.set_max_width(width);
         // The label sits right under the thumbnail whatever row gap the gallery uses.
         ui.spacing_mut().item_spacing.y = 0.0;
-        let (r, resp) = ui.allocate_exact_size(vec2(TILE_WIDTH, 194.0), Sense::click());
+        let (r, resp) = ui.allocate_exact_size(vec2(width, (width * 194.0 / TILE_WIDTH).round()), Sense::click());
         ui.painter().rect(
             r,
             2.0,
@@ -367,12 +166,8 @@ fn template_tile(ui: &mut Ui, app: &mut WordApp, label: &str, template: &str, ne
 }
 
 /// The built-in templates in gallery order: display label and the `file.new` template id.
-const TEMPLATES: [(&str, &str); 11] = [
+const TEMPLATES: [(&str, &str); 7] = [
     ("Blank document", "blank"),
-    ("Studio handbook (sample)", "sample"),
-    ("Letter", "letter"),
-    ("Résumé", "resume"),
-    ("Report", "report"),
     // The Thai official memo, บันทึกข้อความ (owner, 2026-11-28).
     ("Official memo", "memo"),
     // The Thai external letter, หนังสือภายนอก (owner, 2026-11-30).
@@ -384,9 +179,6 @@ const TEMPLATES: [(&str, &str); 11] = [
     ("Temple accounts, form 2: bank account", "temple-bank"),
     ("Temple accounts, form 3: balance report", "temple-balance"),
 ];
-
-/// How many templates Home shows before "More templates" (the rest are on New).
-const HOME_TEMPLATES: usize = 4;
 
 /// The templates whose English or translated label, or id, contains `query` (case-insensitive;
 /// the id lets "resume" find "Résumé"); all of them for an empty query.
@@ -400,44 +192,9 @@ fn matching_templates(query: &str) -> Vec<(&'static str, &'static str)> {
         .collect()
 }
 
-/// Home: a greeting, Blank plus a short row of templates with a link to New, then Recent.
-fn home_page(app: &mut WordApp, ui: &mut Ui) {
-    let t = Tokens::get(ui.ctx());
-    let hour = wordcraft_engine::cmd::now_local_iso().get(11..13).and_then(|h| h.parse::<u32>().ok()).unwrap_or(9);
-    heading(
-        ui,
-        if hour < 12 {
-            "Good morning"
-        } else if hour < 18 {
-            "Good afternoon"
-        } else {
-            "Good evening"
-        },
-    );
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing = vec2(18.0, 0.0);
-        for (label, template) in TEMPLATES.into_iter().take(HOME_TEMPLATES) {
-            template_tile(ui, app, label, template, false);
-        }
-    });
-    ui.add_space(8.0);
-    let more = ui.add(egui::Label::new(egui::RichText::new(tl!("More templates →")).font(medium(13.5)).color(t.accent)).sense(Sense::click()));
-    if more.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-        app.ui.backstage_page = "new".into();
-    }
-    ui.add_space(24.0);
-    // The browser has no files to reopen: Home lists the drafts kept in it instead.
-    if app.services.browser_recovery.is_some() {
-        drive_list(app, ui, false);
-        drafts_list(app, ui, false);
-    } else {
-        open_list(app, ui);
-    }
-}
-
 /// The web start screen: a top bar (KhianKrub, Open, Google Drive, Options, back to the KrubOffice
 /// apps), a greeting, every template, then the drafts kept in this browser.
-fn web_home(app: &mut WordApp, ui: &mut Ui) {
+pub fn web_home(app: &mut WordApp, ui: &mut Ui) {
     let t = Tokens::get(ui.ctx());
     egui::Panel::top("web_home_bar")
         .frame(egui::Frame::NONE.fill(t.ribbon).inner_margin(egui::Margin::symmetric(20, 10)).stroke(Stroke::new(1.0, t.border)))
@@ -629,25 +386,25 @@ fn drive_list(app: &mut WordApp, ui: &mut Ui, new_tab: bool) {
         );
         let menu = |ui: &mut Ui, todo: &mut Option<Do>| {
             if let Some(d) = unsaved {
-                if ui.button(tl!("Open with the unsaved changes")).clicked() {
+                if crate::ribbon::menu_icon_button(ui, "keep-writing", tl!("Open with the unsaved changes"), "", true, false).clicked() {
                     *todo = Some(Do::Draft(d.clone()));
                     ui.close();
                 }
-                if ui.button(tl!("Open the Google Drive version")).clicked() {
+                if crate::ribbon::menu_icon_button(ui, "cloud", tl!("Open the Google Drive version"), "", true, false).clicked() {
                     *todo = Some(Do::Drive(f.id.clone()));
                     ui.close();
                 }
-            } else if ui.button(tl!("Open")).clicked() {
+            } else if crate::ribbon::menu_icon_button(ui, "open", tl!("Open"), "", true, false).clicked() {
                 *todo = Some(Do::Drive(f.id.clone()));
                 ui.close();
             }
             ui.separator();
-            if ui.button(tl!("Remove from list")).clicked() {
+            if crate::ribbon::menu_icon_button(ui, "close", tl!("Remove from list"), "", true, false).clicked() {
                 *todo = Some(Do::Forget(f.id.clone()));
                 ui.close();
             }
             ui.separator();
-            if ui.button(tl!("Clear all")).clicked() {
+            if crate::ribbon::menu_icon_button(ui, "delete", tl!("Clear all"), "", true, false).clicked() {
                 *todo = Some(Do::ForgetAll);
                 ui.close();
             }
@@ -878,10 +635,10 @@ fn url_component(text: &str) -> String {
 /// New: the whole template gallery with a search box; no Recent list (that is on Home and Open).
 fn new_page(app: &mut WordApp, ui: &mut Ui) {
     let t = Tokens::get(ui.ctx());
-    heading(ui, "New");
     let id = egui::Id::new("backstage_template_search");
     let mut query = ui.ctx().data(|d| d.get_temp::<String>(id)).unwrap_or_default();
-    let search = ui.add(egui::TextEdit::singleline(&mut query).hint_text(tl!("Search for templates")).desired_width(360.0));
+    let search = ui
+        .add(egui::TextEdit::singleline(&mut query).hint_text(tl!("Search for templates")).desired_width(360.0).margin(crate::options::FIELD_MARGIN));
     if search.changed() {
         ui.ctx().data_mut(|d| d.insert_temp(id, query.clone()));
     }
@@ -947,18 +704,18 @@ fn open_list(app: &mut WordApp, ui: &mut Ui) {
             remove = x.clicked();
         }
         resp.context_menu(|ui| {
-            if ui.button(tl!("Open")).clicked() {
+            if crate::ribbon::menu_icon_button(ui, "open", tl!("Open"), "", true, false).clicked() {
                 let _ = app.run("file.open", json!({"path": p}));
                 app.ui.backstage = false;
                 app.canvas.want_focus = true;
                 ui.close();
             }
-            if ui.button(tl!("Remove from list")).clicked() {
+            if crate::ribbon::menu_icon_button(ui, "close", tl!("Remove from list"), "", true, false).clicked() {
                 let _ = app.run("ui.recentRemove", json!({"path": p}));
                 ui.close();
             }
             ui.separator();
-            if ui.button(tl!("Clear all")).clicked() {
+            if crate::ribbon::menu_icon_button(ui, "delete", tl!("Clear all"), "", true, false).clicked() {
                 let _ = app.run("ui.recentClear", json!({}));
                 ui.close();
             }
@@ -974,9 +731,9 @@ fn open_list(app: &mut WordApp, ui: &mut Ui) {
 }
 
 fn open_page(app: &mut WordApp, ui: &mut Ui) {
-    heading(ui, "Open");
+    let alone = app.services.google_drive.is_none();
     places(ui, |ui| {
-        place_card(ui, "device", tl!("This device"), None, |ui| {
+        place_card(ui, "device", tl!("This device"), None, alone, |ui| {
             #[cfg(target_arch = "wasm32")]
             let (about, browse) = (tl!("Choose a file stored on this computer or iPad."), tl!("Browse files on this device…"));
             #[cfg(not(target_arch = "wasm32"))]
@@ -999,19 +756,25 @@ fn open_page(app: &mut WordApp, ui: &mut Ui) {
         drive_card(app, ui, false);
     });
     ui.add_space(18.0);
-    open_list(app, ui);
+    // The browser has no files to reopen: the files on Google Drive and the drafts kept here.
+    if app.services.browser_recovery.is_some() {
+        drive_list(app, ui, false);
+        drafts_list(app, ui, false);
+    } else {
+        open_list(app, ui);
+    }
 }
 
 /// Save As: one card per place. It has no recent-documents list: clicking one of those opens it,
 /// which is not what Save As is for. A document opened from Google Drive shows Drive first.
 fn save_as_page(app: &mut WordApp, ui: &mut Ui) {
-    heading(ui, if cfg!(target_arch = "wasm32") { "Save" } else { "Save As" });
+    let alone = app.services.google_drive.is_none();
     let from_drive = app.services.google_drive.as_ref().is_some_and(|d| (d.linked_name)(app.session.document_id()).is_some());
     places(ui, |ui| {
         if from_drive {
             drive_card(app, ui, true);
         }
-        place_card(ui, "device", tl!("This device"), None, |ui| {
+        place_card(ui, "device", tl!("This device"), None, alone, |ui| {
             #[cfg(target_arch = "wasm32")]
             let (about, icon, browse) = (tl!("Download a copy to this computer or iPad."), "download", tl!("Download a copy…"));
             #[cfg(not(target_arch = "wasm32"))]
@@ -1035,14 +798,23 @@ fn places(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
     });
 }
 
+/// The widest a place card gets; in the File panel two stand side by side.
 const PLACE_CARD_WIDTH: f32 = 330.0;
+/// The space inside a place card.
+const PLACE_CARD_PAD: f32 = 16.0;
 
-/// A place card: an icon on a tinted tile, a title with an optional status chip, then `body`.
-fn place_card(ui: &mut Ui, icon: &str, title: &str, chip: Option<&str>, body: impl FnOnce(&mut Ui)) {
+/// A place card (as wide as the page when it is the only one, `alone`): an icon on a tinted tile, a title with an optional status chip, then `body`.
+fn place_card(ui: &mut Ui, icon: &str, title: &str, chip: Option<&str>, alone: bool, body: impl FnOnce(&mut Ui)) {
     let t = Tokens::get(ui.ctx());
-    egui::Frame::new().stroke(Stroke::new(1.0, t.border_strong)).corner_radius(10.0).inner_margin(egui::Margin::same(16)).show(ui, |ui| {
-        ui.set_width(PLACE_CARD_WIDTH);
-        ui.set_min_height(160.0);
+    let half = (ui.max_rect().width() - 14.0) / 2.0 - 2.0 * (PLACE_CARD_PAD + 1.0);
+    let margin = egui::Margin::same(PLACE_CARD_PAD as i8);
+    egui::Frame::new().fill(t.panel).stroke(Stroke::new(1.0, t.border)).corner_radius(10.0).inner_margin(margin).show(ui, |ui| {
+        if alone {
+            ui.set_width(ui.available_width());
+        } else {
+            ui.set_width(half.floor().clamp(200.0, PLACE_CARD_WIDTH));
+            ui.set_min_height(160.0);
+        }
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
             let (tile, _) = ui.allocate_exact_size(vec2(38.0, 38.0), Sense::hover());
@@ -1077,7 +849,7 @@ fn drive_card(app: &mut WordApp, ui: &mut Ui, save: bool) {
             (drive.connect)();
         }
     };
-    place_card(ui, "cloud", "Google Drive", connected.then(|| tl!("Connected")), |ui| {
+    place_card(ui, "cloud", "Google Drive", connected.then(|| tl!("Connected")), false, |ui| {
         if !connected {
             card_text(
                 ui,
@@ -1168,12 +940,25 @@ fn drive_save(app: &mut WordApp, ui: &mut Ui) {
     }
 }
 
+/// A white card under a heading, as the settings' groups.
+fn card(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui)) {
+    let t = Tokens::get(ui.ctx());
+    crate::settings_rows::heading(ui, title);
+    egui::Frame::NONE.fill(t.panel).stroke(Stroke::new(1.0, t.border)).corner_radius(8).inner_margin(egui::Margin::symmetric(14, 10)).show(
+        ui,
+        |ui| {
+            ui.set_width(ui.available_width());
+            add(ui);
+        },
+    );
+}
+
+/// The width of the names in the Info page's cards.
+const NAME_W: f32 = 150.0;
+
 fn info_page(app: &mut WordApp, ui: &mut Ui) {
-    heading(ui, "Info");
     let info = app.session.run("file.info", &json!({})).unwrap_or_default();
-    ui.columns(2, |cols| {
-        let ui = &mut cols[0];
-        ui.label(egui::RichText::new(tl!("Properties")).font(semibold(15.0)));
+    card(ui, tl!("Properties"), |ui| {
         // The fields edit a copy of the document's properties that is read afresh every frame,
         // so each change goes into the document as it is typed (#260): waiting for the field to
         // lose focus dropped the keystrokes, and leaving File with Escape never loses it at all.
@@ -1181,10 +966,17 @@ fn info_page(app: &mut WordApp, ui: &mut Ui) {
         let mut props = app.session.doc.core.clone();
         let mut edited = None;
         let mut focused = None;
-        egui::Grid::new("props").num_columns(2).spacing(vec2(12.0, 6.0)).show(ui, |ui| {
-            for (l, v) in [("Title", &mut props.title), ("Subject", &mut props.subject), ("Author", &mut props.creator), ("Keywords", &mut props.keywords), ("Category", &mut props.category)] {
+        egui::Grid::new("props").num_columns(2).min_col_width(NAME_W).spacing(vec2(12.0, 6.0)).show(ui, |ui| {
+            for (l, v) in [
+                ("Title", &mut props.title),
+                ("Subject", &mut props.subject),
+                ("Author", &mut props.creator),
+                ("Keywords", &mut props.keywords),
+                ("Category", &mut props.category),
+            ] {
                 let label = ui.label(tl!(l));
-                let r = ui.add(egui::TextEdit::singleline(v).id_salt(("info-prop", l))).labelled_by(label.id);
+                let field = egui::TextEdit::singleline(v).id_salt(("info-prop", l)).desired_width(f32::INFINITY).margin(crate::options::FIELD_MARGIN);
+                let r = ui.add(field).labelled_by(label.id);
                 if r.changed() {
                     edited = Some(l);
                 }
@@ -1198,32 +990,15 @@ fn info_page(app: &mut WordApp, ui: &mut Ui) {
             if app.info_editing == Some((field, app.session.rev())) {
                 app.session.join_next_undo();
             }
-            let ok = app.run("file.properties", json!({"title": props.title, "subject": props.subject, "author": props.creator, "keywords": props.keywords, "category": props.category})).is_ok();
+            let params = json!({"title": props.title, "subject": props.subject, "author": props.creator, "keywords": props.keywords, "category": props.category});
+            let ok = app.run("file.properties", params).is_ok();
             app.info_editing = ok.then(|| (field, app.session.rev()));
         }
         if focused != app.info_editing.map(|(f, _)| f) {
             app.info_editing = None;
         }
-        // Protect Document › Encrypt with Password (#55).
-        ui.add_space(18.0);
-        ui.label(egui::RichText::new(tl!("Protect Document")).font(semibold(15.0)));
-        let encrypted = info.get("encrypted").and_then(|v| v.as_bool()).unwrap_or(false);
-        ui.label(if encrypted {
-            tl!("A password is required to open this document.")
-        } else {
-            tl!("Anyone can open this document. Encrypt it with a password to keep it private.")
-        });
-        ui.horizontal(|ui| {
-            let label = if encrypted { tl!("Change Password…") } else { tl!("Encrypt with Password…") };
-            if ui.button(egui::RichText::new(label).font(medium(13.5))).clicked() {
-                let _ = app.run("file.encrypt", json!({}));
-            }
-            if encrypted && ui.button(egui::RichText::new(tl!("Remove Password")).font(medium(13.5))).clicked() {
-                let _ = app.run("file.encrypt", json!({"password": null}));
-            }
-        });
-        let ui = &mut cols[1];
-        ui.label(egui::RichText::new(tl!("Statistics")).font(semibold(15.0)));
+    });
+    card(ui, tl!("Statistics"), |ui| {
         for (l, k) in [("Pages", "pages"), ("Words", "words"), ("Paragraphs", "paragraphs"), ("Sections", "sections"), ("Comments", "comments")] {
             ui.label(format!("{}: {}", tl!(l), info.get(k).map(|v| v.to_string()).unwrap_or_default()));
         }
@@ -1232,15 +1007,35 @@ fn info_page(app: &mut WordApp, ui: &mut Ui) {
     });
 }
 
-fn export_page(app: &mut WordApp, ui: &mut Ui) {
-    if app.ui.backstage_page == "print" {
-        // The Print page draws its own heading, inside its settings panel.
-        crate::print_page::show(app, ui);
-        return;
-    }
-    // Files only: paper is on File › Print (EXPORT.1).
-    heading(ui, "Export");
-    crate::print_page::export_formats(app, ui);
+/// Protect Document › Encrypt with Password (#55).
+fn protect_page(app: &mut WordApp, ui: &mut Ui) {
+    let t = Tokens::get(ui.ctx());
+    let info = app.session.run("file.info", &json!({})).unwrap_or_default();
+    let encrypted = info.get("encrypted").and_then(|v| v.as_bool()).unwrap_or(false);
+    ui.add_space(8.0);
+    ui.horizontal_top(|ui| {
+        let (r, _) = ui.allocate_exact_size(vec2(52.0, 52.0), Sense::hover());
+        krub_icons::paint_named(ui.painter(), r.shrink(3.0), "lock", t.icon, false, false);
+        ui.add_space(8.0);
+        ui.vertical(|ui| {
+            ui.set_width(ui.available_width());
+            ui.label(if encrypted {
+                tl!("A password is required to open this document.")
+            } else {
+                tl!("Anyone can open this document. Encrypt it with a password to keep it private.")
+            });
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                let label = if encrypted { tl!("Change Password…") } else { tl!("Encrypt with Password…") };
+                if ui.button(egui::RichText::new(label).font(medium(13.5))).clicked() {
+                    let _ = app.run("file.encrypt", json!({}));
+                }
+                if encrypted && ui.button(egui::RichText::new(tl!("Remove Password")).font(medium(13.5))).clicked() {
+                    let _ = app.run("file.encrypt", json!({"password": null}));
+                }
+            });
+        });
+    });
 }
 
 #[cfg(test)]
@@ -1366,40 +1161,14 @@ mod tests {
     fn template_search_matches_labels_case_insensitively() {
         let ids = |q: &str| matching_templates(q).into_iter().map(|(_, id)| id).collect::<Vec<_>>();
         assert_eq!(ids(""), wordcraft_engine::sample::TEMPLATE_IDS);
-        assert_eq!(ids("  LETTER "), ["letter", "external-letter"]);
-        assert_eq!(ids("re"), ["resume", "report", "rmutk-project", "temple-balance"]);
+        assert_eq!(ids("  LETTER "), ["external-letter"]);
+        assert_eq!(ids("re"), ["rmutk-project", "temple-balance"]);
         assert_eq!(ids("temple"), ["temple-cash", "temple-bank", "temple-balance"]);
         assert_eq!(ids("memo"), ["memo"]);
         assert_eq!(ids("official"), ["memo"]);
         assert_eq!(ids("external"), ["external-letter"]);
         assert_eq!(ids("rmutk"), ["rmutk-project"]);
-        assert_eq!(ids("résumé"), ["resume"]);
         assert!(ids("no such template").is_empty());
-    }
-
-    /// Home and New are different pages (#141): Home has the short template row, the link to New
-    /// and Recent; New has every template and no Recent list.
-    #[test]
-    fn home_and_new_show_different_sections() {
-        let mut a = WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::new()), Services::default());
-        a.run("ui.backstage", json!({"value": true, "page": "home"})).unwrap();
-        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_ui_state(
-            |ui, app: &mut WordApp| {
-                let ctx = ui.ctx().clone();
-                app.logic(&ctx);
-                app.ui(ui);
-            },
-            a,
-        );
-        h.run_steps(4);
-        assert!(h.query_by_label("Recent").is_some(), "Home lists recent documents");
-        assert!(h.query_by_label("Letter").is_some(), "Home shows the first templates");
-        assert!(h.query_by_label("Report").is_none(), "Home shows only a short row of templates");
-        h.get_by_label("More templates →").click();
-        h.run_steps(4);
-        assert_eq!(h.state().ui.backstage_page, "new", "the link opens New");
-        assert!(h.query_by_label("Report").is_some(), "New shows every template");
-        assert!(h.query_by_label("Recent").is_none(), "New has no Recent list");
     }
 
     /// Owner, 2026-11-17: Home lists the Google Drive files this browser opened or saved. A file
@@ -1717,7 +1486,7 @@ mod tests {
             a,
         );
         h.run_steps(4);
-        for (label, id) in [("Letter", "letter"), ("Blank document", "blank")] {
+        for (label, id) in [("Official memo", "memo"), ("Blank document", "blank")] {
             let mut opened = Vec::new();
             h.get_by_label(label).click();
             for _ in 0..2 {
@@ -1937,13 +1706,11 @@ mod tests {
         assert_eq!(h.state().session.prefs.print_markup, !before);
     }
 
-    /// File tab, then Back (after Options) to the document: the Backstage closes, the page gets the
-    /// keyboard back, and AccessKit (which kittest runs underneath) accepts every frame. The old "<"
-    /// at the top of the menu crashed there ("Focused ID … is not in the node list"): a click on the
-    /// menu's chrome refocused the page before it was drawn (fixed in `refocus_after_chrome_click`).
-    /// The Back button takes focus itself, so this test passes with or without that guard.
+    /// File › Settings, then the panel's ✕ to the document: the panel closes, the page gets the keyboard back,
+    /// and AccessKit (which kittest runs underneath) accepts every frame. The old "<" at the top of
+    /// the File menu crashed there ("Focused ID … is not in the node list").
     #[test]
-    fn leaving_the_backstage_with_back_keeps_accessibility_focus_valid() {
+    fn leaving_the_file_panel_keeps_accessibility_focus_valid() {
         use egui_kittest::kittest::Queryable;
         let mut a = WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::new()), Services::default());
         a.integrated_titlebar = true;
@@ -1959,67 +1726,18 @@ mod tests {
         h.run_steps(4);
         h.get_by_label("File").click();
         h.run_steps(4);
-        assert!(h.state().ui.backstage, "the File tab opens the Backstage");
-        let options = h.get_by_label("Options").rect();
-        let back = h.get_by_label("Back").rect();
-        assert!(back.min.y > options.max.y, "Back comes after Options: {options:?} {back:?}");
-        h.get_by_label("Back").click();
+        h.get_by_label("Settings…").click();
+        h.run_steps(4);
+        assert!(h.state().ui.backstage, "the menu opens the panel");
+        assert!(!h.state().canvas.focused, "which has the keyboard");
+        h.get_by_label("Close panel").click();
         h.run_steps(6);
-        assert!(!h.state().ui.backstage, "Back returns to the document");
+        assert!(!h.state().ui.backstage, "✕ returns to the document");
         assert!(h.state().canvas.focused, "the document has the keyboard again");
     }
 
     #[test]
-    fn backstage_save_navigates_to_save_as_when_unnamed() {
-        let mut a = WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::new()), Services::default());
-        a.run("ui.backstage", json!({"value": true, "page": "home"})).unwrap();
-        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_ui_state(
-            |ui, app: &mut WordApp| {
-                let ctx = ui.ctx().clone();
-                app.logic(&ctx);
-                app.ui(ui);
-            },
-            a,
-        );
-        h.run_steps(4);
-        h.get_by_label("Save").click();
-        h.run_steps(4);
-        assert_eq!(h.state().ui.backstage_page, "saveAs", "unnamed Save opens Save As page");
-        assert!(h.state().ui.backstage, "backstage remains open");
-    }
-
-    /// Save on a document without a file shows the Save As page only: no native dialog as well.
-    #[test]
-    fn backstage_save_when_unnamed_opens_no_file_dialog() {
-        let shown = std::rc::Rc::new(std::cell::Cell::new(0));
-        let count = shown.clone();
-        let services = Services {
-            file_dialog: Some(Box::new(move |_| {
-                count.set(count.get() + 1);
-                std::sync::mpsc::channel::<crate::FileDialogAnswer>().1
-            })),
-            ..Default::default()
-        };
-        let mut a = WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::new()), services);
-        a.run("ui.backstage", json!({"value": true, "page": "home"})).unwrap();
-        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_ui_state(
-            |ui, app: &mut WordApp| {
-                let ctx = ui.ctx().clone();
-                app.logic(&ctx);
-                app.ui(ui);
-            },
-            a,
-        );
-        h.run_steps(4);
-        h.get_by_label("Save").click();
-        h.run_steps(4);
-        assert_eq!(h.state().ui.backstage_page, "saveAs");
-        assert_eq!(shown.get(), 0, "no native Save As dialog");
-        assert!(!h.state().file_dialog_open());
-    }
-
-    #[test]
-    fn backstage_save_closes_when_saved() {
+    fn save_in_the_menu_saves_at_once() {
         let got: std::rc::Rc<std::cell::RefCell<Vec<(String, Vec<u8>)>>> = Default::default();
         let sink = got.clone();
         let services = Services {
@@ -2030,7 +1748,7 @@ mod tests {
             ..Default::default()
         };
         let mut a = WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::new()), services);
-        a.run("ui.backstage", json!({"value": true, "page": "home"})).unwrap();
+        a.run("ui.backstage", json!({"value": true})).unwrap();
         let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_ui_state(
             |ui, app: &mut WordApp| {
                 let ctx = ui.ctx().clone();
@@ -2042,61 +1760,8 @@ mod tests {
         h.run_steps(4);
         h.get_by_label("Save").click();
         h.run_steps(4);
-        assert!(!h.state().ui.backstage, "successful save closes backstage");
-    }
-
-    /// #1124: the side menu had no Close. It sits after Export and closes the document, asking
-    /// first when there are unsaved changes; Cancel leaves the Backstage as it was.
-    #[test]
-    fn backstage_close_asks_then_closes() {
-        let mut a = WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::new()), Services::default());
-        a.run("text.insert", json!({"text": "Draft"})).unwrap();
-        a.run("ui.backstage", json!({"value": true, "page": "info"})).unwrap();
-        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_ui_state(
-            |ui, app: &mut WordApp| {
-                let ctx = ui.ctx().clone();
-                app.logic(&ctx);
-                app.ui(ui);
-            },
-            a,
-        );
-        h.run_steps(4);
-        let export = h.get_by_label("Export").rect().min.y;
-        assert!(h.get_by_label("Close").rect().min.y > export, "Close comes after Export");
-        h.get_by_label("Close").click();
-        h.run_steps(4);
-        assert!(matches!(h.state().dialog, Some(crate::dialogs::Dialog::SaveChanges { .. })), "unsaved changes ask first");
-        assert!(!h.state().quit_requested);
-
-        h.state_mut().run("ui.saveChanges", json!({"answer": "cancel"})).unwrap();
-        h.run_steps(4);
-        assert!(!h.state().quit_requested, "Cancel keeps the document open");
-        assert!(h.state().ui.backstage && h.state().ui.backstage_page == "info", "Cancel leaves the Backstage as it was");
-
-        h.get_by_label("Close").click();
-        h.run_steps(4);
-        h.state_mut().run("ui.saveChanges", json!({"answer": "dontSave"})).unwrap();
-        assert!(h.state().quit_requested, "Don't Save closes");
-    }
-
-    /// A document without unsaved changes closes without a prompt.
-    #[test]
-    fn backstage_close_on_a_clean_document_closes_at_once() {
-        let mut a = WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::new()), Services::default());
-        a.run("ui.backstage", json!({"value": true, "page": "home"})).unwrap();
-        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_ui_state(
-            |ui, app: &mut WordApp| {
-                let ctx = ui.ctx().clone();
-                app.logic(&ctx);
-                app.ui(ui);
-            },
-            a,
-        );
-        h.run_steps(4);
-        h.get_by_label("Close").click();
-        h.run_steps(1);
-        assert!(h.state().dialog.is_none(), "no prompt");
-        assert!(h.state().quit_requested);
+        assert_eq!(got.borrow().len(), 1);
+        assert!(!h.state().ui.backstage, "no page opens");
     }
 
     #[test]
@@ -2136,7 +1801,9 @@ mod tests {
         h.get_by_label("Choose from Google Drive…").click();
         h.run_steps(4);
         assert_eq!(opened.borrow().as_slice(), &[(h.state().session.document_id(), h.state().session.rev())]);
-        h.get_by_label("Save As").click();
+        h.get_by_label("File").click();
+        h.run_steps(4);
+        h.get_by_label("Save As…").click();
         h.run_steps(4);
         h.get_by_label("Save a new copy to Google Drive").click();
         h.run_steps(4);
@@ -2263,38 +1930,5 @@ mod tests {
         h.get_by_label("Try signing in again").click();
         h.run_steps(2);
         assert_eq!(connects.get(), 1, "the button starts a new sign-in");
-    }
-
-    /// The web's File menu has one Save page (both places) and no Save As or Close; the desktop
-    /// keeps all three.
-    #[test]
-    fn the_web_file_menu_has_one_save_and_no_close() {
-        let web: Vec<_> = super::pages(true);
-        let ids: Vec<&str> = web.iter().map(|(id, _)| *id).collect();
-        assert_eq!(ids, ["home", "new", "open", "info", "recover", "saveAs", "print", "export", "options"]);
-        assert_eq!(web.iter().find(|(id, _)| *id == "saveAs").map(|(_, l)| *l), Some("Save"), "the save page reads Save");
-        assert!(!web.iter().any(|(_, l)| *l == "Close" || *l == "Save As"));
-        let desktop: Vec<&str> = super::pages(false).iter().map(|(_, l)| *l).collect();
-        for label in ["Save", "Save As", "Close"] {
-            assert!(desktop.contains(&label), "the desktop keeps {label}");
-        }
-    }
-
-    #[test]
-    fn backstage_save_as_sidebar_opens_save_as_page() {
-        let mut a = WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::new()), Services::default());
-        a.run("ui.backstage", json!({"value": true, "page": "home"})).unwrap();
-        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_ui_state(
-            |ui, app: &mut WordApp| {
-                let ctx = ui.ctx().clone();
-                app.logic(&ctx);
-                app.ui(ui);
-            },
-            a,
-        );
-        h.run_steps(4);
-        h.get_by_label("Save As").click();
-        h.run_steps(4);
-        assert_eq!(h.state().ui.backstage_page, "saveAs");
     }
 }

@@ -4,6 +4,7 @@
 
 use crate::SlideApp;
 use deckcraft_engine::cmd::file::LoadedFile;
+use krub_icons::dialog_window::{self, Head};
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 /// A presentation being read on a background thread.
@@ -37,6 +38,9 @@ impl SlideApp {
         if let Some(o) = &self.opening {
             let name = o.name();
             self.set_status(crate::i18n::fmt(tl!("Still opening {name}"), &[("name", &name.to_string())]));
+            return;
+        }
+        if self.show_if_open(path) {
             return;
         }
         #[cfg(target_arch = "wasm32")]
@@ -97,26 +101,35 @@ impl SlideApp {
         }
     }
 
+    /// Escape cancels the opening; read before the frame, which would take the key.
+    pub(crate) fn opening_keys(&mut self, ctx: &egui::Context) {
+        if self.opening.is_some() && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            self.cancel_opening();
+        }
+    }
+
     /// The progress window over everything while a file opens.
     pub(crate) fn opening_ui(&mut self, ctx: &egui::Context) {
         let Some(o) = &self.opening else { return };
         let name = o.name();
         let secs = ((crate::now_ms() - o.started_ms) / 1000.0).max(0.0);
         let mut cancel = false;
-        egui::Modal::new(egui::Id::unique("deckcraft-opening")).show(ctx, |ui| {
-            ui.set_width(320.0);
-            ui.horizontal(|ui| {
-                ui.add(egui::Spinner::new().size(18.0));
-                ui.label(crate::i18n::fmt(tl!("Opening {name}…"), &[("name", &name.to_string())]));
-            });
-            ui.add_space(6.0);
-            ui.weak(format!("Reading the file: {secs:.0} s"));
-            ui.add_space(6.0);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                cancel = ui.button(tl!("Cancel")).clicked();
-            });
+        let title = crate::i18n::fmt(tl!("Opening {name}…"), &[("name", &name.to_string())]);
+        let head = Head { title: &title, close: tl!("Close window") };
+        let shown = dialog_window::modal(ctx, egui::Id::unique("deckcraft-opening"), &crate::backstage::look(self), &head, |ui| {
+            krub_icons::dialog::rim_card(ui, |ui| {
+                ui.set_width(320.0);
+                ui.horizontal(|ui| {
+                    ui.add(egui::Spinner::new().size(18.0));
+                    ui.weak(format!("Reading the file: {secs:.0} s"));
+                });
+                ui.add_space(6.0);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    cancel = ui.button(tl!("Cancel")).clicked();
+                });
+            })
         });
-        if cancel || ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+        if cancel || shown.closed {
             self.cancel_opening();
         }
         ctx.request_repaint_after(std::time::Duration::from_millis(100));
@@ -165,6 +178,45 @@ mod tests {
         // It went in through the command path (journaled like file.open).
         assert_eq!(app.session.journal.last().map(|(id, _)| id.as_str()), Some("file.adopt"));
         std::fs::remove_file(&path).ok();
+    }
+
+    /// SAMEFILE.1: a presentation that is open is shown, not opened a second time beside itself.
+    #[test]
+    fn a_presentation_that_is_open_is_shown_and_not_opened_again() {
+        let (a, b) = (saved_as("same-file.pptx", 1), saved_as("other-file.pptx", 2));
+        let mut app = SlideApp::new(Session::new(), crate::Services::default());
+        app.open_path(&a).unwrap();
+        app.open_path(&b).unwrap();
+        app.session.execute("slide.new", &serde_json::json!({})).unwrap();
+        assert_eq!(app.session.active_index(), Some(1));
+        app.open_path(&a).unwrap();
+        assert_eq!((app.session.documents().len(), app.session.active_index()), (2, Some(0)));
+        app.open_path_in_background(&b);
+        assert!(app.opening.is_none(), "nothing to read");
+        assert_eq!((app.session.documents().len(), app.session.active_index()), (2, Some(1)));
+        assert_eq!(app.session.active().unwrap().doc.slides.len(), 3, "with its unsaved slide");
+        app.show_requested(&a);
+        assert_eq!(app.session.active_index(), Some(0), "asked for by another copy of the app");
+        for path in [a, b] {
+            std::fs::remove_file(path).ok();
+        }
+    }
+
+    /// SAMEFILE.1: nor when another running copy of the app has it, which then shows it.
+    #[test]
+    fn a_presentation_open_in_another_copy_of_the_app_is_not_opened() {
+        let (a, b) = (saved_as("elsewhere.pptx", 1), saved_as("free.pptx", 1));
+        let mut app = SlideApp::new(Session::new(), crate::Services::default());
+        let elsewhere = a.clone();
+        app.services.show_open_file = Some(Box::new(move |p| p == elsewhere));
+        app.open_path(&a).unwrap();
+        app.open_path_in_background(&a);
+        assert!(app.opening.is_none() && app.session.documents().is_empty());
+        app.open_path(&b).unwrap();
+        assert_eq!(app.session.documents().len(), 1);
+        for path in [a, b] {
+            std::fs::remove_file(path).ok();
+        }
     }
 
     #[test]
@@ -257,7 +309,7 @@ mod tests {
         assert!(app.open_from_system(std::slice::from_ref(&pptx)).is_empty());
         assert!(app.show.is_none());
         assert!(app.open_from_system(&[ppsx.clone(), pptx.clone()]).is_empty());
-        assert_eq!(app.session.documents().len(), 3);
+        assert_eq!(app.session.documents().len(), 2, "the .pptx, already open, is switched to (SAMEFILE.1)");
         assert!(app.show.is_none(), "the last file is a .pptx");
         std::fs::remove_file(&pptx).ok();
         std::fs::remove_file(&ppsx).ok();

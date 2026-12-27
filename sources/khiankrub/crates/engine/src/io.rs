@@ -307,6 +307,76 @@ fn open_by_content(
     Ok((doc, encrypted))
 }
 
+/// Deepest nesting of arrays and objects allowed in native JSON / recovery snapshots.
+pub(crate) const NATIVE_MAX_DEPTH: usize = 192;
+
+#[derive(Default)]
+struct JsonDepth {
+    depth: usize,
+    deepest: usize,
+    in_str: bool,
+    escaped: bool,
+}
+
+impl JsonDepth {
+    fn feed(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            if self.in_str {
+                match b {
+                    _ if self.escaped => self.escaped = false,
+                    b'\\' => self.escaped = true,
+                    b'"' => self.in_str = false,
+                    _ => {}
+                }
+                continue;
+            }
+            match b {
+                b'"' => self.in_str = true,
+                b'[' | b'{' => {
+                    self.depth += 1;
+                    self.deepest = self.deepest.max(self.depth);
+                }
+                b']' | b'}' => self.depth = self.depth.saturating_sub(1),
+                _ => {}
+            }
+        }
+    }
+}
+
+/// Read JSON from `file` (at most `max_bytes` bytes) nested at most `max_depth` levels deep.
+pub(crate) fn read_json_file_bounded<T: serde::de::DeserializeOwned>(
+    file: &mut std::fs::File,
+    max_bytes: u64,
+    max_depth: usize,
+) -> Result<T, String> {
+    use std::io::{BufReader, Read, Seek};
+    let mut scan = JsonDepth::default();
+    let mut total = 0u64;
+    let mut buf = [0u8; 64 * 1024];
+    {
+        let mut limited = file.by_ref().take(max_bytes + 1);
+        loop {
+            let n = limited.read(&mut buf).map_err(|e| e.to_string())?;
+            if n == 0 {
+                break;
+            }
+            total += n as u64;
+            if total > max_bytes {
+                return Err(format!("file exceeds {max_bytes} bytes"));
+            }
+            scan.feed(&buf[..n]);
+        }
+    }
+    if scan.deepest > max_depth {
+        return Err(format!("nested more than {max_depth} levels deep"));
+    }
+    file.rewind().map_err(|e| e.to_string())?;
+    let mut de = serde_json::Deserializer::from_reader(BufReader::new(file.take(max_bytes + 1)));
+    let value = T::deserialize(&mut de).map_err(|e| e.to_string())?;
+    de.end().map_err(|e| e.to_string())?;
+    Ok(value)
+}
+
 /// Serialise a document; `name` gives the format by extension.
 pub fn save_bytes(name: &str, doc: &Document) -> Result<Vec<u8>, String> {
     save_bytes_opts(name, doc, &ExportOptions::default())

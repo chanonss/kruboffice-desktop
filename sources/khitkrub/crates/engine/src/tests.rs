@@ -7514,3 +7514,76 @@ fn new_sheets_start_on_the_default_paper() {
     let saved: crate::Prefs = serde_json::from_value(serde_json::to_value(&s.prefs).unwrap()).unwrap();
     assert_eq!(saved.new_sheet_paper(), "Legal");
 }
+
+#[test]
+fn a_cell_tells_which_built_in_style_it_looks_like() {
+    let mut s = s();
+    let of = |s: &Session| {
+        let d = s.doc().unwrap();
+        let sh = d.wb.active().unwrap();
+        crate::cmd::format::cell_style_of(d.wb.styles.get(sh.style_id(CellRef::new(0, 0))), &d.wb.theme)
+    };
+    for name in crate::cmd::format::CELL_STYLE_NAMES.iter().filter(|n| !n.starts_with("Comma") && !n.starts_with("Curr") && **n != "Percent") {
+        s.execute("home.cellStyle", json!({"cell": "A1", "range": "A1", "name": name})).unwrap();
+        assert_eq!(of(&s), Some(*name));
+    }
+    s.execute("home.italic", json!({"range": "A1"})).unwrap();
+    assert_eq!(of(&s), None, "changed by hand");
+}
+
+/// KhitKrub feedback 2026-12-23: 01/12/2026 in a CSV was read as 12 January on a Thai computer.
+#[test]
+fn ambiguous_csv_dates_follow_the_system_or_the_chosen_order() {
+    let b64 = crate::io::base64_encode(b"when\n01/12/2026\n");
+    let open = |s: &mut Session, extra: serde_json::Value| {
+        let mut p = json!({"name": "r.csv", "base64": b64});
+        p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        let r = s.execute("file.open", p).unwrap();
+        let cell = s.execute("cell.get", json!({"cell": "A2"})).unwrap()["value"].as_f64().unwrap();
+        (cell, r["warnings"].as_array().unwrap().len())
+    };
+    let (dec_1, jan_12) = (46357.0, 46034.0);
+    let mut s = s();
+    // No system order known (CLI, MCP): month first, with the warning in the info bar only.
+    assert_eq!(open(&mut s, json!({})), (jan_12, 1));
+    assert!(s.take_ui_requests().is_empty());
+    s.system_day_month = Some(crate::DayMonth::DayFirst);
+    assert_eq!(open(&mut s, json!({})), (dec_1, 1));
+    // A chosen order is not a guess.
+    assert_eq!(s.execute("options.csvDateOrder", json!({})).unwrap(), json!({"order": "system"}));
+    assert_eq!(s.execute("options.csvDateOrder", json!({"order": "mdy"})).unwrap(), json!({"order": "mdy"}));
+    assert_eq!(open(&mut s, json!({})), (jan_12, 0));
+    assert_eq!(open(&mut s, json!({"dateOrder": "dmy"})), (dec_1, 0));
+    assert!(s.execute("options.csvDateOrder", json!({"order": "ymd"})).is_err());
+    assert!(s.execute("options.csvDateOrder", json!({"order": 1})).is_err());
+    // Saved preferences: kept; missing or unknown is the system's.
+    let saved: crate::Prefs = serde_json::from_value(serde_json::to_value(&s.prefs).unwrap()).unwrap();
+    assert_eq!(saved.csv_date_order(), crate::CsvDateOrder::MonthFirst);
+    let odd: crate::Prefs = serde_json::from_value(json!({"csvDateOrder": "Napkin"})).unwrap();
+    assert_eq!(odd.csv_date_order(), crate::CsvDateOrder::System);
+}
+
+#[test]
+fn empty_cell_in_formatted_column_can_be_reset_to_default_format() {
+    let mut s = s();
+    // Unlock column B (a column-level format).
+    s.execute("home.lockCell", json!({"range": "B:B", "on": false})).unwrap();
+    let d = s.doc().unwrap();
+    let sh = d.wb.sheet(0).unwrap();
+    assert!(!d.wb.styles.get(sh.style_id(CellRef::parse("B1").unwrap())).protection.locked);
+    assert!(!d.wb.styles.get(sh.style_id(CellRef::parse("B2").unwrap())).protection.locked);
+
+    // Re-lock empty cell B1 (back to StyleId::DEFAULT): must NOT fall back to column B's unlocked style.
+    s.execute("home.lockCell", json!({"range": "B1", "on": true})).unwrap();
+    let d = s.doc().unwrap();
+    let sh = d.wb.sheet(0).unwrap();
+    assert!(d.wb.styles.get(sh.style_id(CellRef::parse("B1").unwrap())).protection.locked);
+    assert!(!d.wb.styles.get(sh.style_id(CellRef::parse("B2").unwrap())).protection.locked);
+
+    // Clear Formats on empty cell B2 must also reset B2 to StyleId::DEFAULT while B3 keeps column B's style.
+    s.execute("edit.clearFormats", json!({"range": "B2"})).unwrap();
+    let d = s.doc().unwrap();
+    let sh = d.wb.sheet(0).unwrap();
+    assert!(d.wb.styles.get(sh.style_id(CellRef::parse("B2").unwrap())).protection.locked);
+    assert!(!d.wb.styles.get(sh.style_id(CellRef::parse("B3").unwrap())).protection.locked);
+}

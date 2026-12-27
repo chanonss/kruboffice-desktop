@@ -16,8 +16,8 @@ impl krub_icons::about::Host for Host {
 const TABS: [&str; 4] = ["about", "contributors", "models", "licences"];
 
 /// About PhutKrub (owner, 2026-11-18): the About dialog shared by the three KrubOffice apps
-/// (`krub_icons::about`), drawn with its own frame. `true` once it closed.
-pub(super) fn window(ctx: &egui::Context, d: &mut super::Dialog) -> bool {
+/// (`krub_icons::about`). `true` once it closed.
+pub(super) fn window(ctx: &egui::Context, look: &krub_icons::file_windows::Look, d: &mut super::Dialog) -> bool {
     let t = Tokens::get(ctx);
     let sha = option_env!("DECKCRAFT_BUILD_SHA").map(|s| s.get(..9).unwrap_or(s)).filter(|s| !s.is_empty());
     let (source_label, source_url) = if cfg!(target_arch = "wasm32") {
@@ -42,7 +42,7 @@ pub(super) fn window(ctx: &egui::Context, d: &mut super::Dialog) -> bool {
     };
     let current = d.fields.get("tab").cloned().unwrap_or_default();
     let mut tab = TABS.iter().position(|k| *k == current).unwrap_or(0);
-    let closed = krub_icons::about::show(ctx, &info, &mut tab, &|s: &str| tl!(s).to_string(), &mut Host);
+    let closed = krub_icons::about::show(ctx, look, &info, &mut tab, &|s: &str| tl!(s).to_string(), &mut Host);
     d.fields.insert("tab".into(), TABS.get(tab).copied().unwrap_or("about").into());
     closed
 }
@@ -81,7 +81,7 @@ pub fn version_line() -> String {
     s
 }
 
-/// PhutKrub's logo (the glass พ of its app icon), on File › Home. It was DeckCraft's orange
+/// PhutKrub's logo (the glass พ of its app icon), on About and the web's start screen. It was DeckCraft's orange
 /// play-button mark (owner, 2026-11-21: "not our logo").
 pub fn paint_logo(p: &egui::Painter, r: Rect) {
     krub_icons::logo::paint(p, r, krub_icons::logo::App::PhutKrub, 1.0);

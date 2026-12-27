@@ -64,7 +64,7 @@ if [ -n "$krub_ui_rev" ]; then
   done
   # What it holds today. Something new at the top needs a look before it becomes public.
   extra="$(cd "$OUT/krub-ui" && find . -mindepth 1 -maxdepth 1 | sed 's|^\./||' | grep -v -x -E '\.gitignore|ATTRIBUTION\.md|Cargo\.(lock|toml)|LICENSE-(APACHE|MIT)|check\.sh|clippy\.toml|crates|egui-036\.lock|rustfmt\.toml' || true)"
-  extra="$extra$(cd "$OUT/krub-ui/crates" && find . -mindepth 1 -maxdepth 1 | sed 's|^\./|crates/|' | grep -v -x -E 'crates/krub-(chart-format|icons|qr)' || true)"
+  extra="$extra$(cd "$OUT/krub-ui/crates" && find . -mindepth 1 -maxdepth 1 | sed 's|^\./|crates/|' | grep -v -x -E 'crates/krub-(chart-format|glass|icons|mac-menu|open-files|qr)' || true)"
   [ -z "$extra" ] || { echo "error: new in krub-ui; check that it may be public, then add it to this script: $extra" >&2; exit 1; }
   cat >"$OUT/krub-ui/README.md" <<'MD'
 # krub-ui
@@ -73,7 +73,10 @@ The user interface code that KhianKrub, KhitKrub and PhutKrub share. The three f
 
 | Crate | What |
 |---|---|
-| `krub-icons` | Icons, the side panel parts (tabs, headings, pills, number and colour fields) and the shared panels |
+| `krub-icons` | Icons, the shared File menu and floating panels, side panel parts (tabs, headings, pills, fields) and theme kit |
+| `krub-glass` | Floating glass windows, frosted chrome, transparency settings and animations |
+| `krub-mac-menu` | Native macOS menu bar in the app's interface language |
+| `krub-open-files` | One-window-per-file coordination across running copies of an app |
 | `krub-chart-format` | How a chart's parts look; no user interface |
 | `krub-qr` | QR code pictures; no user interface |
 

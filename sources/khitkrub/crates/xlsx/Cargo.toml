@@ -14,7 +14,7 @@ workspace = true
 test-support = []
 
 [dependencies]
-krub-chart-format = { path = "../krub-chart-format" }
+krub-chart-format = { workspace = true }
 gridcraft-core = { workspace = true }
 gridcraft-formula = { workspace = true }
 gridcraft-math = { workspace = true }

@@ -17,11 +17,7 @@ impl SheetApp {
             && self.grid.renaming_tab.is_none()
             && (before.is_some() || !egui::Popup::is_any_open(ctx));
         let actions = self.keytips.process(ctx, enabled);
-        // Backing out of F to the tab letters, or finishing an F sequence, closes the File view
-        // that Alt, F opened: the command runs on the sheet, as it did without the view.
-        if self.backstage.is_some() && before.is_some() && (self.keytips.prefix() == Some("") || !actions.is_empty()) {
-            self.backstage = None;
-        }
+        // This closes the File menu too, when Alt, F opened it: its letters run their commands.
         if before.is_some() && before.as_deref() != self.keytips.prefix() && !ctx.input(|i| i.pointer.any_pressed()) {
             // Leave pointer cancellation to the popup so clicking a menu item still works.
             egui::Popup::close_all(ctx);
@@ -87,16 +83,22 @@ impl SheetApp {
                     // A collapsed ribbon draws no controls either: it is expanded the same way.
                     let other_tab = gridcraft_engine::find_command(id).and_then(|c| c.menu.first()).filter(|t| **t != self.ui.ribbon_tab);
                     if other_tab.is_some() || self.ui.ribbon_collapsed {
-                        if let Some(tab) = other_tab {
-                            self.run_or_alert("ui.ribbonTab", json!({"tab": tab}));
-                        }
-                        self.ui.ribbon_collapsed = false;
-                        self.ui.keytip_invoke_next = Some(id);
+                        self.open_ribbon_control(other_tab.unwrap_or(&""), id);
                     } else {
                         self.ui.keytip_invoke = Some(id);
                     }
                 }
             }
         }
+    }
+
+    /// Shows the ribbon's `tab` (the current one when empty) and opens the menu of its control `id`
+    /// on the next frame, when the control is drawn.
+    pub(crate) fn open_ribbon_control(&mut self, tab: &str, id: &'static str) {
+        if !tab.is_empty() {
+            self.run_or_alert("ui.ribbonTab", json!({"tab": tab}));
+        }
+        self.ui.ribbon_collapsed = false;
+        self.ui.keytip_invoke_next = Some(id);
     }
 }

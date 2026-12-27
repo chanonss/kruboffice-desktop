@@ -1144,7 +1144,7 @@ checksum = "0c87e182de0887fd5361989c677c4e8f5000cd9491d6d563161a8f3a5519fc7f"
 
 [[package]]
 name = "deckcraft"
-version = "0.19.0"
+version = "0.20.0"
 dependencies = [
  "arboard",
  "chrono",
@@ -1157,19 +1157,24 @@ dependencies = [
  "egui",
  "fmv-macos-events",
  "image",
+ "krub-glass",
+ "krub-mac-menu",
+ "krub-open-files",
  "log",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "rfd",
  "serde_json",
+ "windows",
  "winit",
  "winresource",
+ "zbus",
 ]
 
 [[package]]
 name = "deckcraft-anim"
-version = "0.19.0"
+version = "0.20.0"
 dependencies = [
  "deckcraft-geom",
  "deckcraft-model",
@@ -1178,7 +1183,7 @@ dependencies = [
 
 [[package]]
 name = "deckcraft-cli"
-version = "0.19.0"
+version = "0.20.0"
 dependencies = [
  "deckcraft-engine",
  "deckcraft-mcp",
@@ -1188,14 +1193,14 @@ dependencies = [
 
 [[package]]
 name = "deckcraft-color"
-version = "0.19.0"
+version = "0.20.0"
 dependencies = [
  "craft-drawingml",
 ]
 
 [[package]]
 name = "deckcraft-engine"
-version = "0.19.0"
+version = "0.20.0"
 dependencies = [
  "chrono",
  "craft-mime",
@@ -1226,7 +1231,7 @@ dependencies = [
 
 [[package]]
 name = "deckcraft-fonts"
-version = "0.19.0"
+version = "0.20.0"
 dependencies = [
  "epaint_default_fonts",
  "harfrust 0.16.2",
@@ -1238,7 +1243,7 @@ dependencies = [
 
 [[package]]
 name = "deckcraft-format"
-version = "0.19.0"
+version = "0.20.0"
 dependencies = [
  "craft-deckcraft-format",
  "craft-rtf",
@@ -1249,7 +1254,7 @@ dependencies = [
 
 [[package]]
 name = "deckcraft-geom"
-version = "0.19.0"
+version = "0.20.0"
 dependencies = [
  "craft-drawingml",
  "kurbo",
@@ -1258,7 +1263,7 @@ dependencies = [
 
 [[package]]
 name = "deckcraft-mcp"
-version = "0.19.0"
+version = "0.20.0"
 dependencies = [
  "deckcraft-engine",
  "deckcraft-render",
@@ -1268,7 +1273,7 @@ dependencies = [
 
 [[package]]
 name = "deckcraft-media"
-version = "0.19.0"
+version = "0.20.0"
 dependencies = [
  "craft-audio",
  "craft-media",
@@ -1281,7 +1286,7 @@ dependencies = [
 
 [[package]]
 name = "deckcraft-model"
-version = "0.19.0"
+version = "0.20.0"
 dependencies = [
  "deckcraft-color",
  "deckcraft-geom",
@@ -1294,7 +1299,7 @@ dependencies = [
 
 [[package]]
 name = "deckcraft-pdf"
-version = "0.19.0"
+version = "0.20.0"
 dependencies = [
  "craft-pdf",
  "deckcraft-fonts",
@@ -1312,7 +1317,7 @@ dependencies = [
 
 [[package]]
 name = "deckcraft-ppt"
-version = "0.19.0"
+version = "0.20.0"
 dependencies = [
  "deckcraft-color",
  "deckcraft-engine",
@@ -1327,7 +1332,7 @@ dependencies = [
 
 [[package]]
 name = "deckcraft-pptx"
-version = "0.19.0"
+version = "0.20.0"
 dependencies = [
  "craft-cfb",
  "craft-drawingml",
@@ -1348,7 +1353,7 @@ dependencies = [
 
 [[package]]
 name = "deckcraft-render"
-version = "0.19.0"
+version = "0.20.0"
 dependencies = [
  "craft-metafile",
  "deckcraft-anim",
@@ -1368,13 +1373,14 @@ dependencies = [
 
 [[package]]
 name = "deckcraft-text"
-version = "0.19.0"
+version = "0.20.0"
 dependencies = [
  "chrono",
  "deckcraft-color",
  "deckcraft-fonts",
  "deckcraft-geom",
  "deckcraft-model",
+ "image",
  "unicode-bidi",
  "unicode-linebreak",
  "unicode-segmentation",
@@ -1382,7 +1388,7 @@ dependencies = [
 
 [[package]]
 name = "deckcraft-ui-egui"
-version = "0.19.0"
+version = "0.20.0"
 dependencies = [
  "craft-ui",
  "craft-update",
@@ -1397,12 +1403,15 @@ dependencies = [
  "deckcraft-render",
  "deckcraft-text",
  "egui",
+ "egui-wgpu",
  "egui_extras",
  "egui_kittest",
  "image",
  "krub-chart-format",
  "krub-drive",
+ "krub-glass",
  "krub-icons",
+ "krub-mac-menu",
  "krub-qr",
  "krub-thai-find",
  "log",
@@ -2855,6 +2864,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "keyboard-types"
+version = "0.8.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0fbe853b403ae61a04233030ae8a79d94975281ed9770a1f9e246732b534b28d"
+dependencies = [
+ "bitflags 2.13.2",
+ "serde",
+]
+
+[[package]]
 name = "khronos-egl"
 version = "6.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2928,15 +2947,45 @@ dependencies = [
 ]
 
 [[package]]
-name = "krub-icons"
+name = "krub-glass"
 version = "0.1.0"
+dependencies = [
+ "egui",
+ "egui-wgpu",
+ "serde",
+]
+
+[[package]]
+name = "krub-icons"
+version = "0.2.0"
 dependencies = [
  "craft-drawingml",
  "egui",
+ "icu_segmenter",
  "image",
  "krub-chart-format",
+ "krub-glass",
  "krub-qr",
  "kurbo",
+]
+
+[[package]]
+name = "krub-mac-menu"
+version = "0.1.0"
+dependencies = [
+ "egui",
+ "muda",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+]
+
+[[package]]
+name = "krub-open-files"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.3.4",
+ "log",
 ]
 
 [[package]]
@@ -3123,6 +3172,24 @@ checksum = "bb85c154ba489f01b25c0d36ae69a87e4a1c73a72631fc6c0eb6dde34a73e44b"
 dependencies = [
  "num-traits",
  "pxfm",
+]
+
+[[package]]
+name = "muda"
+version = "0.21.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4340e89c178916e62879c5c36b7f699019369be413e496178a6983ce91b8bc03"
+dependencies = [
+ "crossbeam-channel",
+ "dpi",
+ "keyboard-types",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-core-foundation",
+ "objc2-foundation 0.3.2",
+ "png",
+ "thiserror 2.0.21",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6435,7 +6502,7 @@ checksum = "9440ea3e5aeabb0ac63af70daf835274065238cdd0cec83418f417eae38bacee"
 
 [[package]]
 name = "xtask"
-version = "0.19.0"
+version = "0.20.0"
 dependencies = [
  "serde_json",
 ]

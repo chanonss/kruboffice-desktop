@@ -11,7 +11,7 @@ mod ribbon_layout;
 /// KhitKrub's own version number, shown on the Account page and in the About dialog and read by
 /// `packaging/web/publish.sh`. The GridCraft version this fork is based on is in the crates' own
 /// `Cargo.toml` (0.14.2 at the fork) and in `FORK-CHANGES.md`; change this one for each release.
-pub const APP_VERSION: &str = "0.13.0";
+pub const APP_VERSION: &str = "0.20.0";
 
 /// GridCraft as craft-update knows it, with its 128 px icon and accent colour: the update
 /// prompt shows both, and an AppImage's menu entry gets the icon.
@@ -24,11 +24,13 @@ pub const UPDATE_APP: craft_update::app::App = craft_update::app::App {
 
 pub mod backstage;
 mod border_preview;
+pub mod camera;
 mod cell_pictures;
 mod chart_pane;
 mod chartcache;
 pub mod chartview;
 pub mod code_editor;
+mod comments_pane;
 pub mod control;
 pub mod control_ui;
 mod craft_fonts_policy;
@@ -39,6 +41,7 @@ pub mod dnd;
 pub mod doc_windows;
 pub mod editor;
 pub mod equation;
+mod floating;
 mod floating_pictures;
 pub mod fonts;
 pub mod form_controls;
@@ -46,11 +49,14 @@ pub mod formula_bar;
 mod formula_locale;
 pub mod frame;
 pub mod function_library;
+pub(crate) mod glass;
 pub mod grid;
 pub mod i18n;
 pub mod icons;
 pub mod keymap;
 pub mod keytips;
+#[cfg(any(target_os = "macos", test))]
+pub mod mac_menu;
 pub mod macro_editor;
 pub mod macro_ui;
 pub mod objects;
@@ -63,8 +69,10 @@ pub mod printing;
 pub mod qr;
 pub mod ribbon;
 pub mod selection_glide;
+mod selection_pane;
 pub(crate) mod settings_rows;
 pub mod sheet_group;
+pub mod system_dates;
 pub mod tabs;
 pub mod text_box;
 mod text_direction;
@@ -121,6 +129,10 @@ pub struct UiState {
     pub system_theme: bool,
     pub ribbon_tab: String,
     pub ribbon_collapsed: bool,
+    /// Ribbon bar visual style: grouped capsules (default), full translucent sheet, or single bar.
+    pub ribbon_style: theme::RibbonStyle,
+    /// Toolbar and side panel translucency (`0.0` = clearest, `0.5` = balanced default, `1.0` = solid).
+    pub glass_opacity: f32,
     pub show_ribbon_tab_numbers: bool,
     /// The ribbon tabs sit in the middle of the strip, or start at the left after File (the
     /// default since RIBBON.2, owner 2026-12-06). A new key, so settings saved while centring was
@@ -132,6 +144,8 @@ pub struct UiState {
     /// Save on the Quick Access Toolbar (off by default since RIBBON.2, owner 2026-12-06: only
     /// Undo and Redo show; the toolbar's ⌄ menu turns it on).
     pub qat_save: bool,
+    /// Camera button on the Quick Access Toolbar (captures selected cells as a picture).
+    pub qat_camera: bool,
     /// Whether the Automate tab shows (off by default, owner 2026-11-14: macros and agent tools
     /// are for few users; File › Options › General turns it on).
     pub show_automate_tab: bool,
@@ -204,10 +218,13 @@ impl Default for UiState {
             system_theme: false,
             ribbon_tab: "Home".into(),
             ribbon_collapsed: false,
+            ribbon_style: theme::RibbonStyle::default(),
+            glass_opacity: 0.5,
             show_ribbon_tab_numbers: true,
             ribbon_tabs_centered: false,
             show_draw_tab: false,
             qat_save: false,
+            qat_camera: true,
             show_automate_tab: false,
             formula_bar_expanded: false,
             formula_bar_lines: formula_bar::MAX_LINES,
@@ -294,8 +311,10 @@ pub struct SheetApp {
     pub editor: Option<editor::EditState>,
     pub text_box_editor: Option<text_box::EditState>,
     pub dialog: Option<dialogs::Dialog>,
-    /// The File tab's Backstage view, when open (UI-only; replaces the ribbon, grid and tabs).
+    /// The page of File that shows in a window over the sheet (UI-only).
     pub backstage: Option<backstage::Backstage>,
+    /// File's menu and windows (see [`backstage::FileUi`]).
+    pub file: backstage::FileUi,
     pub message: Option<(String, String)>,
     pub toast: Option<(String, f64)>,
     /// Dismissible info bar under the ribbon (open-time notices).
@@ -321,6 +340,13 @@ pub struct SheetApp {
     pub(crate) synthetic_injected_at_pass: Option<u64>,
     pub control_rx: Option<std::sync::mpsc::Receiver<ControlRequest>>,
     pub grid: grid::GridState,
+    /// The see-through glass of the ribbon, the formula bar and the side panel (KhianKrub's and
+    /// PhutKrub's too). The host gives it the graphics card.
+    pub glass: krub_glass::Glass,
+    /// The room the side panel takes over the cells in this frame.
+    pub(crate) sides: krub_glass::Sides,
+    /// What the system last said about its animation effects ([`Services::animations_enabled`]).
+    system_animations: Option<bool>,
     pub perf: Perf,
     pub fonts_ready: bool,
     fonts_set: bool,
@@ -367,6 +393,8 @@ pub struct SheetApp {
     /// false (a bare test/embedder that never runs the hook) capture code falls back to egui's
     /// current input instead of reusing a stale recorded value.
     pub(crate) capture_geometry_from_raw: bool,
+    /// macOS Control-click in progress: keeps the release paired with its rewritten Secondary press.
+    pub(crate) control_click: bool,
     /// The floating object selected on the sheet (chart, picture, shape, equation or slicer).
     pub selected_object: Option<gridcraft_engine::model::ObjRef>,
     /// Rendered charts kept between frames ([`chartcache`]).
@@ -428,6 +456,8 @@ pub fn cell(r: u32, c: u32) -> CellRef {
     CellRef::new(r, c)
 }
 
+#[cfg(test)]
+mod pane_guard_tests;
 #[cfg(test)]
 mod viewport_command_tests {
     use super::parse_resize_direction;

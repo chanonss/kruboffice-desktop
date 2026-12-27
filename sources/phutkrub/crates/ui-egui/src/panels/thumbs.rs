@@ -6,10 +6,13 @@ use std::collections::HashSet;
 use deckcraft_engine::Target;
 use deckcraft_model::SlideId;
 use egui::{Align2, Color32, CornerRadius, Rect, Role, Sense, Stroke, Ui, WidgetInfo, pos2, vec2};
+use krub_icons::kit::{self, Colors};
+use krub_icons::parts;
 use serde_json::json;
 
 use crate::SlideApp;
-use crate::theme::{self, Tokens};
+use crate::floating::{self, THUMBS};
+use crate::theme;
 
 /// A slide drag in the thumbnail pane or the Slide Sorter.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,34 +84,78 @@ pub(crate) fn drop_slide_drag(app: &mut SlideApp) {
 
 /// Render the slide thumbnail pane, including section headers, selection, and scroll state.
 pub fn show(app: &mut SlideApp, ui: &mut Ui) {
-    let t = Tokens::get(ui.ctx());
     let in_master = app.session.active().is_some_and(|d| d.selection.target != Target::Slides);
     // Handout Master view has one page and no thumbnails, as in PowerPoint.
-    if app.session.active().is_some_and(|d| d.selection.target.is_page_master()) {
-        return;
-    }
-    let panel = egui::Panel::left("thumbs")
-        .resizable(true)
-        .default_size(app.ui.thumbs_width)
-        .size_range(150.0..=420.0)
-        .frame(egui::Frame::NONE.fill(t.chrome))
-        .show(ui, |ui| {
-            app.ui.thumbs_width = ui.available_width();
-            if in_master {
-                master_list(app, ui);
-                return;
-            }
-            let out = egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                ui.add_space(8.0);
-                list(app, ui);
-                ui.add_space(20.0);
-            });
-            // Where the pane is scrolled to, for the control channel and tests (#917).
-            app.ui.thumbs_scroll = out.state.clamped_offset().y;
-        });
+    let page_master = app.session.active().is_some_and(|d| d.selection.target.is_page_master());
+    app.ui.thumbs_width = floating::width_in(app.ui.thumbs_width, &THUMBS);
+    let shown = app.left_shown() && !page_master;
+    let place = floating::place(app, ui, floating::LEFT, app.ui.thumbs_width, shown);
     // Focus follows the last press: inside the pane keeps it, anywhere else (canvas, ribbon) drops it.
     if let Some(pos) = ui.input(|i| if i.pointer.primary_pressed() { i.pointer.interact_pos() } else { None }) {
-        app.slides_focused = panel.response.rect.contains(pos);
+        app.slides_focused = place.is_some_and(|p| p.rect.contains(pos));
+    }
+    let Some(place) = place else { return };
+    floating::side_pane(app, ui, place, LEFT_MARGIN, |app, ui| {
+        floating::resize_edge(ui, place.rect, &mut app.ui.thumbs_width, &THUMBS.0);
+        panel_title(ui, if in_master { ("slide-master", tl!("Slide Master")) } else { ("layout", tl!("Slides")) });
+        if in_master {
+            master_list(app, ui);
+            return;
+        }
+        let out = egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            ui.add_space(4.0);
+            list(app, ui);
+            ui.add_space(20.0);
+        });
+        // Where the pane is scrolled to, for the control channel and tests (#917).
+        app.ui.thumbs_scroll = out.state.clamped_offset().y;
+    });
+}
+
+/// Between a left panel's edge and what is in it; its right edge drags.
+pub(crate) const LEFT_MARGIN: egui::Margin = egui::Margin { left: 2, right: 6, top: 4, bottom: 6 };
+
+/// The title row of a left panel: an icon and its name.
+pub(crate) fn panel_title(ui: &mut Ui, (icon, name): (&str, &str)) {
+    egui::Frame::NONE.inner_margin(egui::Margin { left: 10, right: 10, top: 8, bottom: 4 }).show(ui, |ui| {
+        parts::title(ui, icon, egui::RichText::new(name).font(theme::bold(15.0)), None);
+    });
+}
+
+/// A menu's row with its icon in colour, as on the ribbon.
+fn icon_row(ui: &mut Ui, icon: &str, name: &str) -> egui::Response {
+    let colour = !crate::theme::Tokens::get(ui.ctx()).flat_icons;
+    krub_icons::tabler_colour::with_colour(&ui.ctx().clone(), colour, || kit::menu_item(ui, kit::Pic::Named(icon), name, false))
+}
+
+/// A row of a right-click menu, its icon before its name; the menu closes when it is clicked.
+pub(crate) fn menu_row(ui: &mut Ui, icon: &str, name: &str) -> bool {
+    let hit = icon_row(ui, icon, name).clicked();
+    if hit {
+        ui.close();
+    }
+    hit
+}
+
+/// Width of the right-click menus on slides and sections.
+pub(crate) const MENU_W: f32 = 210.0;
+
+/// What can be done with section `index`, called `name`, for a right-click menu.
+pub(crate) fn section_items(app: &mut SlideApp, ui: &mut Ui, index: usize, name: &str) {
+    if menu_row(ui, "pencil", tl!("Rename Section…")) {
+        let mut d = crate::dialogs::Dialog::new("renameSection");
+        d.params = json!({"index": index, "name": name});
+        app.dialog = Some(d);
+    }
+    for (icon, label, id, p) in [
+        ("minus", tl!("Remove Section"), "section.remove", json!({"index": index})),
+        ("delete", tl!("Remove Section & Slides"), "section.remove", json!({"index": index, "slides": true})),
+        ("outlineUp", tl!("Move Section Up"), "section.move", json!({"index": index, "to": index.saturating_sub(1)})),
+        ("outlineDown", tl!("Move Section Down"), "section.move", json!({"index": index, "to": index + 1})),
+    ] {
+        if menu_row(ui, icon, label) {
+            let _ = app.run(id, p);
+        }
     }
 }
 
@@ -127,9 +174,27 @@ fn section_starts(doc: &deckcraft_model::Presentation) -> std::collections::Hash
     starts
 }
 
+/// A section's heading over its slides, as the panes' own headings: the gold bar, the name, and at
+/// the end how many slides it has.
+fn section_heading(ui: &mut Ui, name: &str, count: usize) -> egui::Response {
+    let c = Colors::of(ui);
+    ui.add_space(6.0);
+    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::click());
+    resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
+    let p = ui.painter();
+    p.rect_filled(Rect::from_min_size(pos2(r.min.x + 10.0, r.center().y - 8.0), vec2(3.0, 16.0)), 1.0, c.bar);
+    let count = p.text(pos2(r.max.x - 12.0, r.center().y), Align2::RIGHT_CENTER, count.to_string(), theme::font(12.0), c.muted);
+    let mut job = egui::text::LayoutJob::simple_singleline(name.to_string(), theme::bold(13.0), c.heading);
+    job.wrap = egui::text::TextWrapping::truncate_at_width((count.min.x - r.min.x - 28.0).max(20.0));
+    let galley = p.layout_job(job);
+    let cut = galley.elided;
+    p.galley(pos2(r.min.x + 20.0, r.center().y - galley.size().y / 2.0), galley, c.heading);
+    if cut { resp.on_hover_text(name) } else { resp }
+}
+
 /// Render the scrollable thumbnail list, scrolling the current slide into view when it changes.
 fn list(app: &mut SlideApp, ui: &mut Ui) {
-    let t = Tokens::get(ui.ctx());
+    let c = Colors::of(ui);
     let Some(st) = app.session.active() else { return };
     let doc = st.doc.clone();
     let cur = st.selection.slide;
@@ -156,40 +221,9 @@ fn list(app: &mut SlideApp, ui: &mut Ui) {
         if let Some(si) = section_starts.get(&i)
             && let Some(sec) = doc.sections.get(*si)
         {
-            ui.add_space(4.0);
-            let (r, resp) = ui.allocate_exact_size(vec2(width, 22.0), Sense::click());
-            let p = ui.painter();
-            crate::widgets::chevron(p, pos2(r.min.x + 14.0, r.center().y), 3.0, t.text_dim);
-            p.text(
-                pos2(r.min.x + 24.0, r.center().y),
-                Align2::LEFT_CENTER,
-                format!("{}  ({})", sec.name, sec.slides.len()),
-                theme::font(12.0),
-                t.text_dim,
-            );
-            resp.context_menu(|ui| {
-                if ui.button(tl!("Rename Section…")).clicked() {
-                    let mut d = crate::dialogs::Dialog::new("renameSection");
-                    d.params = json!({"index": si, "name": sec.name});
-                    app.dialog = Some(d);
-                    ui.close();
-                }
-                if ui.button(tl!("Remove Section")).clicked() {
-                    let _ = app.run("section.remove", json!({"index": si}));
-                    ui.close();
-                }
-                if ui.button(tl!("Remove Section & Slides")).clicked() {
-                    let _ = app.run("section.remove", json!({"index": si, "slides": true}));
-                    ui.close();
-                }
-                if ui.button(tl!("Move Section Up")).clicked() {
-                    let _ = app.run("section.move", json!({"index": si, "to": si.saturating_sub(1)}));
-                    ui.close();
-                }
-                if ui.button(tl!("Move Section Down")).clicked() {
-                    let _ = app.run("section.move", json!({"index": si, "to": si + 1}));
-                    ui.close();
-                }
+            section_heading(ui, &sec.name, sec.slides.len()).context_menu(|ui| {
+                ui.set_width(MENU_W);
+                section_items(app, ui, *si, &sec.name);
             });
         }
         let (row, resp) = ui.allocate_exact_size(vec2(width, th + 16.0), Sense::click_and_drag());
@@ -206,14 +240,14 @@ fn list(app: &mut SlideApp, ui: &mut Ui) {
             Align2::CENTER_TOP,
             format!("{}", i + 1),
             theme::font(12.0),
-            if selected { t.text } else { t.text_dim },
+            if selected { c.text } else { c.muted },
         );
         if hidden {
-            p.line_segment([pos2(row.min.x + 8.0, img.min.y + 18.0), pos2(row.min.x + 20.0, img.min.y + 6.0)], Stroke::new(1.0, t.text_dim));
+            p.line_segment([pos2(row.min.x + 8.0, img.min.y + 18.0), pos2(row.min.x + 20.0, img.min.y + 6.0)], Stroke::new(1.0, c.muted));
         }
         let has_anim = doc.slides.get(i).is_some_and(|s| !s.animations.is_empty() || s.transition.as_ref().is_some_and(|tr| tr.kind != "none"));
         if has_anim {
-            p.text(pos2(row.min.x + 14.0, img.min.y + 20.0), Align2::CENTER_TOP, "★", theme::font(10.0), t.text_faint);
+            p.text(pos2(row.min.x + 14.0, img.min.y + 20.0), Align2::CENTER_TOP, "★", theme::font(10.0), c.muted);
         }
         let wpx = (img.width() * ppp).round() as u32;
         // Only rows in view (plus a little margin) ask for a thumbnail: with every row asking, a
@@ -222,28 +256,17 @@ fn list(app: &mut SlideApp, ui: &mut Ui) {
         let tex = if near { app.textures.thumb(ui.ctx(), &doc, i, wpx, app.ui.grayscale, &mut budget) } else { None };
         match tex {
             Some(tex) => {
-                p.image(
-                    tex.id(),
-                    img,
-                    Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-                    if hidden { Color32::from_white_alpha(140) } else { Color32::WHITE },
-                );
+                // pane_guard: the slide's own colours, paler while it is hidden
+                let tint = if hidden { Color32::from_white_alpha(140) } else { Color32::WHITE };
+                p.image(tex.id(), img, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), tint);
             }
             None => {
+                // pane_guard: a slide not drawn yet
                 p.rect_filled(img, CornerRadius::ZERO, Color32::WHITE);
                 need_more |= near;
             }
         }
-        if selected {
-            p.rect_stroke(img.expand(2.0), CornerRadius::same(4), Stroke::new(3.0, t.accent), egui::StrokeKind::Outside);
-        } else {
-            p.rect_stroke(
-                img,
-                CornerRadius::ZERO,
-                Stroke::new(if resp.hovered() { 2.0 } else { 1.0 }, if resp.hovered() { t.text_faint } else { t.border }),
-                egui::StrokeKind::Outside,
-            );
-        }
+        parts::thumb_frame(ui, img, selected, resp.hovered());
         if resp.clicked() {
             let (shift, cmd) = ui.input(|i| (i.modifiers.shift, i.modifiers.command));
             if let Some(id) = id {
@@ -286,84 +309,81 @@ fn list(app: &mut SlideApp, ui: &mut Ui) {
                 d.slot = to;
             }
             let y = rects.iter().find(|(i, _)| *i == to).map(|(_, r)| r.min.y + 2.0).or_else(|| rects.last().map(|(_, r)| r.max.y)).unwrap_or(0.0);
-            ui.painter().line_segment([pos2(26.0, y), pos2(width, y)], Stroke::new(2.0, t.accent));
+            let left = ui.max_rect().left();
+            ui.painter().line_segment([pos2(left + 26.0, y), pos2(left + width, y)], Stroke::new(2.0, c.gold_border));
         }
         if ui.input(|i| i.pointer.any_released()) {
             drop_slide_drag(app);
         }
     }
-    // Click on empty space below: new slide prompt.
-    let (r, resp) = ui.allocate_exact_size(vec2(width, 40.0), Sense::click());
-    if resp.hovered() {
-        ui.painter().text(r.center(), Align2::CENTER_CENTER, tl!("+ New Slide"), theme::font(12.0), t.text_faint);
-    }
-    if resp.clicked() {
-        let _ = app.run("slide.new", json!({}));
-    }
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        ui.add_space(30.0);
+        if kit::Pill::new(tl!("+ New Slide")).centred().width(tw).show(ui).clicked() {
+            let _ = app.run("slide.new", json!({}));
+        }
+    });
 }
 
 pub fn slide_menu(app: &mut SlideApp, ui: &mut Ui, i: usize) {
     if app.session.active().is_some_and(|d| d.selection.slide != i && !d.selection.slides.iter().any(|id| d.doc.slide_index(*id) == Some(i))) {
         let _ = app.run("slide.go", json!({"index": i}));
     }
-    for (l, id, p) in [
-        ("Cut", "edit.cut", json!({"scope": "slides"})),
-        ("Copy", "edit.copy", json!({"scope": "slides"})),
-        ("Paste", "edit.paste", json!({"scope": "slides"})),
+    ui.set_width(MENU_W);
+    for (icon, l, id, p) in [
+        ("cut", tl!("Cut"), "edit.cut", json!({"scope": "slides"})),
+        ("copy", tl!("Copy"), "edit.copy", json!({"scope": "slides"})),
+        ("paste", tl!("Paste"), "edit.paste", json!({"scope": "slides"})),
     ] {
-        if ui.button(l).clicked() {
+        if menu_row(ui, icon, l) {
             let _ = app.run(id, p);
-            ui.close();
         }
     }
     ui.separator();
-    if ui.button(tl!("New Slide")).clicked() {
-        let _ = app.run("slide.new", json!({}));
-        ui.close();
-    }
-    if ui.button(tl!("Duplicate Slide")).clicked() {
-        let _ = app.run("slide.duplicate", json!({}));
-        ui.close();
-    }
-    if ui.button(tl!("Delete Slide")).clicked() {
-        let _ = app.run("slide.delete", json!({}));
-        ui.close();
+    for (icon, l, id) in [
+        ("new-slide", tl!("New Slide"), "slide.new"),
+        ("duplicate-slide", tl!("Duplicate Slide"), "slide.duplicate"),
+        ("delete-slide", tl!("Delete Slide"), "slide.delete"),
+    ] {
+        if menu_row(ui, icon, l) {
+            let _ = app.run(id, json!({}));
+        }
     }
     ui.separator();
-    if ui.button(tl!("Add Section")).clicked() {
+    if menu_row(ui, "section", tl!("Add Section")) {
         let _ = app.run("section.add", json!({"at": i}));
-        ui.close();
     }
-    ui.menu_button(tl!("Layout"), |ui| {
+    let layout = icon_row(ui, "layout", tl!("Layout"));
+    let at = Rect::from_center_size(pos2(layout.rect.right() - 12.0, layout.rect.center().y), vec2(12.0, 12.0));
+    krub_icons::paint_named(ui.painter(), at, "chevron-right", Colors::of(ui).muted, false, false);
+    egui::containers::menu::SubMenu::new().show(ui, &layout, |ui| {
+        ui.set_width(MENU_W);
         let layouts: Vec<(String, u32)> = app
             .session
             .active()
             .and_then(|d| d.doc.masters.first().map(|m| m.layouts.iter().map(|l| (l.name.clone(), l.id.0)).collect()))
             .unwrap_or_default();
         for (n, id) in layouts {
-            if ui.button(n).clicked() {
+            if kit::list_row(ui, tl!(&n), None, false).clicked() {
                 let _ = app.run("slide.layout", json!({"layout": id}));
                 ui.close();
             }
         }
     });
-    if ui.button(tl!("Reset Slide")).clicked() {
+    if menu_row(ui, "reset-slide", tl!("Reset Slide")) {
         let _ = app.run("slide.reset", json!({}));
-        ui.close();
     }
-    if ui.button(tl!("Format Background…")).clicked() {
+    if menu_row(ui, "format-background", tl!("Format Background…")) {
         let _ = app.run("view.pane", json!({"pane": "background"}));
-        ui.close();
     }
     let hidden = app.session.active().and_then(|d| d.doc.slides.get(i).map(|s| s.hidden)).unwrap_or(false);
-    if ui.button(if hidden { "Show Slide" } else { "Hide Slide" }).clicked() {
+    if menu_row(ui, if hidden { "eye" } else { "hide-slide" }, if hidden { tl!("Show Slide") } else { tl!("Hide Slide") }) {
         let _ = app.run("slide.hide", json!({"index": i}));
-        ui.close();
     }
 }
 
 fn master_list(app: &mut SlideApp, ui: &mut Ui) {
-    let t = Tokens::get(ui.ctx());
+    let c = Colors::of(ui);
     let Some(st) = app.session.active() else { return };
     let doc = st.doc.clone();
     let target = st.selection.target;
@@ -376,7 +396,7 @@ fn master_list(app: &mut SlideApp, ui: &mut Ui) {
                 let indent = if li.is_some() { 30.0 } else { 14.0 };
                 let tw = (width - indent - 14.0).max(40.0) * if li.is_some() { 0.8 } else { 1.0 };
                 let th = tw * (doc.slide_size.height / doc.slide_size.width.max(1.0)) as f32;
-                let (row, resp) = ui.allocate_exact_size(vec2(width, th + 12.0), Sense::click());
+                let (row, resp) = ui.allocate_exact_size(vec2(width, th + 30.0), Sense::click());
                 let ppp = ui.ctx().pixels_per_point();
                 let img = crate::textures::device_pixel_rect(Rect::from_min_size(pos2(row.min.x + indent, row.min.y + 4.0), vec2(tw, th)), ppp);
                 let wpx = ((img.width() * ppp).round() as u32).max(1);
@@ -396,22 +416,23 @@ fn master_list(app: &mut SlideApp, ui: &mut Ui) {
                     },
                 );
                 let tex = crate::textures::upload_editor(ui.ctx(), format!("ml-{mi}-{li:?}"), crate::textures::to_color_image(&pic, false));
+                // pane_guard: the layout's own colours
                 ui.painter().image(tex.id(), img, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
                 let selected = match (target, li) {
                     (Target::Master { master }, None) => master == mi,
                     (Target::Layout { master, layout }, Some(l)) => master == mi && layout == l,
                     _ => false,
                 };
-                ui.painter().rect_stroke(
-                    img.expand(if selected { 2.0 } else { 0.0 }),
-                    CornerRadius::same(2),
-                    Stroke::new(if selected { 3.0 } else { 1.0 }, if selected { t.accent } else { t.border }),
-                    egui::StrokeKind::Outside,
-                );
+                parts::thumb_frame(ui, img, selected, resp.hovered());
                 let name = match li {
-                    Some(l) => m.layouts.get(l).map(|x| x.name.clone()).unwrap_or_default(),
-                    None => format!("{} Slide Master", m.name),
+                    Some(l) => m.layouts.get(l).map(|x| tl!(&x.name).to_string()).unwrap_or_default(),
+                    None => crate::i18n::fmtp(tl!("{} Slide Master"), &[&m.name]),
                 };
+                resp.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, &name));
+                let mut job = egui::text::LayoutJob::simple_singleline(name.clone(), theme::font(11.5), if selected { c.text } else { c.muted });
+                job.wrap = egui::text::TextWrapping::truncate_at_width(img.width());
+                let galley = ui.painter().layout_job(job);
+                ui.painter().galley(pos2(img.center().x - galley.size().x / 2.0, img.max.y + 5.0), galley, c.text);
                 let resp = resp.on_hover_text(name);
                 if resp.clicked() {
                     let p = match li {

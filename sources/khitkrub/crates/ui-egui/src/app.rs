@@ -8,7 +8,7 @@ use super::updates_ui;
 use super::{
     CellRef, HashMap, INTERFACE_SCALE_MAX, INTERFACE_SCALE_MIN, Json, Notice, Perf, RangeRef, Session, SheetApp, UiRequest, UiState, backstage,
     clamp_interface_scale, clean_error, control, desktop_theme, dialogs, editor, floating_pictures, formula_bar, formula_locale, grid, i18n, json,
-    keytips, macro_ui, panes, pivot_pane, printing, ribbon, tabs, text_box, theme, widgets,
+    keytips, macro_ui, panes, printing, ribbon, tabs, text_box, theme, widgets,
 };
 
 mod clipboard;
@@ -45,6 +45,7 @@ impl SheetApp {
             text_box_editor: None,
             dialog: None,
             backstage: None,
+            file: Default::default(),
             message: None,
             toast: None,
             notice: None,
@@ -63,6 +64,9 @@ impl SheetApp {
                 last_font_color: "#C00000".into(),
                 ..Default::default()
             },
+            glass: krub_glass::Glass::default(),
+            sides: krub_glass::Sides::default(),
+            system_animations: None,
             perf: Perf::default(),
             fonts_ready: false,
             fonts_set: false,
@@ -84,6 +88,7 @@ impl SheetApp {
             capture_epoch: 0,
             capture_geometry: None,
             capture_geometry_from_raw: false,
+            control_click: false,
             selected_object: None,
             chart_cache: Default::default(),
             clipboard_text_at_copy: None,
@@ -127,6 +132,7 @@ impl SheetApp {
 
     /// Per-frame logic (control channel, screenshots). Call before `ui`.
     pub fn logic(&mut self, ctx: &egui::Context) {
+        self.read_system_animations();
         self.ensure_text_width(ctx);
         // A keytip control request lives one frame: the ribbon consumes it during `ui`, and
         // anything that never reached a control (collapsed ribbon, tab switch) is dropped. One
@@ -246,42 +252,32 @@ impl SheetApp {
         #[cfg(not(target_arch = "wasm32"))]
         updates_ui::show(self, &ctx);
         let t = theme::Tokens::get(&ctx);
-        // A host can turn the File tab off while Backstage is already open: close it.
-        if !self.chrome.file_tab {
-            self.backstage = None;
-        }
-        // Keytips opened the File view (Alt, F): its letters keep working there.
-        if self.backstage.is_none() || self.keytips.prefix().is_some() {
-            self.ribbon_keys(&ctx);
-        }
+        self.ribbon_keys(&ctx);
+        backstage::begin(self, &ctx);
+        self.glass.begin(&ctx, self.ui.glass_opacity);
+        let mut ground = t.grid_bg;
         // The web start screen has a top bar of its own and no window title to show yet.
-        let start = self.web_start_screen();
-        // The ribbon's bar is also the title bar (owner, 2026-11-18); File, which hides the ribbon,
-        // keeps the same bar without tabs.
-        if self.chrome.title_bar && !start && self.backstage.is_some() {
-            ribbon::title_bar(self, ui);
-        }
-        if start {
+        if self.web_start_screen() {
             backstage::web_home(self, ui);
-        } else if self.backstage.is_some() {
-            // File tab: the Backstage view replaces everything below the title bar.
-            backstage::show(self, ui);
+            ground = t.ribbon;
         } else {
-            ribbon::show(self, ui);
-            widgets::notice_bar(self, ui);
+            self.sides = krub_glass::Sides::default();
             // Python mode edits only in the formula bar: it shows while a Python edit is open,
             // also when the preference hides it.
             // Accent colours (style A, owner 2026-11-25), as in KhianKrub: the formula bar, the
             // status bar, the sheet tabs and the side panes. Disabled icons stay grey.
             let colour = !t.flat_icons;
-            if self.session.prefs.formula_bar || self.editor.as_ref().is_some_and(|e| e.python) {
-                krub_icons::tabler_colour::with_colour(&ctx, colour, || formula_bar::show(self, ui));
-            }
+            crate::floating::top(self, ui, |app, ui| {
+                ribbon::show(app, ui);
+                widgets::notice_bar(app, ui);
+                if app.session.prefs.formula_bar || app.editor.as_ref().is_some_and(|e| e.python) {
+                    krub_icons::tabler_colour::with_colour(&ctx, colour, || formula_bar::show(app, ui));
+                }
+            });
             if self.ui.status_bar {
                 krub_icons::tabler_colour::with_colour(&ctx, colour, || tabs::status_bar(self, ui));
             }
             krub_icons::tabler_colour::with_colour(&ctx, colour, || tabs::sheet_tabs(self, ui));
-            pivot_pane::show(self, ui);
             krub_icons::tabler_colour::with_colour(&ctx, colour, || panes::show(self, ui));
             egui::CentralPanel::default().frame(egui::Frame::NONE.fill(t.grid_bg)).show(ui, |ui| {
                 let g0 = now_ms();
@@ -289,11 +285,15 @@ impl SheetApp {
                 self.perf.grid_ms = now_ms() - g0;
             });
         }
+        backstage::show(self, &ctx);
+        crate::floating::keep_windows_above(&ctx, self.dialog.is_some());
         // The dialogs and the macro editor too (style A, owner 2026-11-25).
         krub_icons::tabler_colour::with_colour(&ctx, !t.flat_icons, || dialogs::show(self, &ctx));
         macro_ui::forget_closed_editor(self);
         macro_ui::question_box(self, &ctx);
         widgets::message_box(self, &ctx);
+        // After every window of glass.
+        self.glass.finish(&ctx, ui.layer_id(), ground);
         widgets::toast(self, &ctx);
         // Last, so its resize cursors win over the widgets under the window edges.
         ribbon::window_frame(self, &ctx);
@@ -333,10 +333,10 @@ impl SheetApp {
         self.web_start = on;
     }
 
-    /// Is the web start screen showing? It needs a host with browser drafts; File's Options and the
-    /// other pages open over it as they do over a workbook, and Back returns to it.
+    /// Is the web start screen showing? It needs a host with browser drafts; File's settings and the
+    /// other windows float over it as they do over a workbook.
     pub fn web_start_screen(&self) -> bool {
-        self.web_start && self.services.browser_recovery.is_some() && self.backstage.as_ref().is_none_or(|b| b.page == backstage::Page::Home)
+        self.web_start && self.services.browser_recovery.is_some()
     }
 
     /// Leaves the start screen for the open workbook. The blank workbook the window opened with goes

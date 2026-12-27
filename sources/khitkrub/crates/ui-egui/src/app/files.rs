@@ -1,7 +1,28 @@
 use super::{Json, Notice, NoticeKind, OpenWindow, SheetApp, clean_error, json};
 
+/// A `file.open` warning in the interface language. The ones about a text file's dates are
+/// translated; a guessed order also says where to choose it. Others stay as the engine wrote them.
+pub(super) fn open_warning(lang: crate::i18n::Language, warning: &str) -> String {
+    use gridcraft_engine::{DATES_KEPT_AS_TEXT, DATES_READ_DAY_FIRST, DATES_READ_MONTH_FIRST};
+    for (template, guessed) in [(DATES_READ_DAY_FIRST, true), (DATES_READ_MONTH_FIRST, true), (DATES_KEPT_AS_TEXT, false)] {
+        if let Some(values) = crate::i18n::unfill(template, warning) {
+            let text = lang.tr_fill(template, &values);
+            return if guessed { format!("{text}  {}", lang.tr("Choose the order in File › Options › General.")) } else { text };
+        }
+    }
+    warning.to_string()
+}
+
 impl SheetApp {
+    /// Open a workbook, or show its window when it is open already, here (`file.open` switches to
+    /// it) or in another running copy of the app (SAMEFILE.1): two copies of one file mixed
+    /// people's edits up, and the last one saved replaced the other's.
     pub fn open_path(&mut self, path: &str) {
+        let here = self.session.documents().iter().any(|d| d.path.as_deref() == Some(path));
+        if !here && self.services.show_open_file.as_ref().is_some_and(|show| show(path)) {
+            self.backstage = None;
+            return;
+        }
         match self.run("file.open", json!({"path": path})) {
             Ok(r) => {
                 self.after_open(Some(path), &r);
@@ -12,6 +33,12 @@ impl SheetApp {
             Err(e) => self.message = Some(("KhitKrub".into(), clean_error(&e))),
         }
         self.after_engine();
+    }
+
+    /// Another copy of the app was asked to open `path`, which this one has: bring its window forward.
+    pub fn show_requested(&mut self, path: &str) {
+        self.open_path(path);
+        self.bring_forward = true;
     }
 
     /// File › Home and Open: take one workbook off the Recent list (its ✕ or right-click › Remove
@@ -76,10 +103,14 @@ impl SheetApp {
             };
             self.notice = Some(Notice { text: text.into(), kind: NoticeKind::Warning, action: Some(("What this means".into(), "macros".into())) });
         } else {
+            let first = open_warning(self.ui.language, msgs[0]);
             let text = if msgs.len() == 1 {
-                msgs[0].to_string()
+                first
             } else {
-                format!("{} items in this file were handled differently. First: {}", msgs.len(), msgs[0])
+                self.ui.language.tr_fill(
+                    "{count} items in this file were handled differently. First: {first}",
+                    &[("count", &msgs.len().to_string()), ("first", &first)],
+                )
             };
             self.notice = Some(Notice { text, kind: NoticeKind::Info, action: None });
         }

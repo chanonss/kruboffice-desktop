@@ -333,7 +333,7 @@ fn double_clicks_route_by_kind() {
 
     let p = grab_point(&h, &o, o.chart);
     double_click(&mut h, p);
-    assert_eq!(h.state().grid.pane.as_deref(), Some("formatChart"));
+    assert_eq!(gridcraft_ui_egui::panes::active_pane(&h.ctx), Some("obj:chart"));
     assert_eq!(h.state().selected_object, Some(o.chart));
 
     let p = grab_point(&h, &o, o.equation);

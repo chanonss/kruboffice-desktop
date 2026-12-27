@@ -427,11 +427,25 @@ pub(super) fn draw_block(pg: &mut Page, b: &Block, gridlines: bool, cf: &mut Opt
         draw_border(pg, &bd.diag_down, b.wb, Point::new(b.point_x(x), y), Point::new(b.point_x(x + w), y + h), b.k);
         draw_border(pg, &bd.diag_up, b.wb, Point::new(b.point_x(x), y + h), Point::new(b.point_x(x + w), y), b.k);
     }
-    // Text.
+    // Icons and text.
     for (c, l) in &looks {
-        let (x, y, w, h, merged) = rect_of(*c);
+        let (mut x, y, mut w, h, merged) = rect_of(*c);
         if w <= 0.0 || h <= 0.0 {
             continue;
+        }
+        if let Some((set, idx)) = l.cf.as_ref().and_then(|cf| cf.icon.as_ref())
+            && !sh.cell_pictures.contains_key(c)
+        {
+            let (size, left) = (12.0 * b.k, x + 2.0 * b.k);
+            pg.save();
+            pg.clip_rect(b.text_x(x, w), y, w, h);
+            draw_cf_icon(pg, (b.text_x(left, size) + size / 2.0, y + h / 2.0), size / 2.0, set, *idx);
+            pg.restore();
+            // Text starts after the icon; a number keeps the cell's width, so it still fits.
+            if !matches!(sh.value(*c), Value::Number(_)) || l.style.align.h == gridcraft_model::HAlign::Left {
+                let room = (15.0 * b.k).min(w);
+                (x, w) = (x + room, w - room);
+            }
         }
         if let Some(picture) = sh.cell_pictures.get(c) {
             draw_cell_picture(pg, pics, (b.si, *c), &picture.data, (b.text_x(x, w), y, w, h), b.k);
@@ -442,6 +456,27 @@ pub(super) fn draw_block(pg: &mut Page, b: &Block, gridlines: bool, cf: &mut Opt
         }
     }
     pg.restore();
+}
+
+/// Icon `idx` of the conditional formatting set `set`, `k` from its middle to its edge: the grid's
+/// own drawing.
+fn draw_cf_icon(pg: &mut Page, (cx, cy): (f32, f32), k: f32, set: &str, idx: usize) {
+    use crate::cf_icon::Piece;
+    let at = |v: [f32; 2]| [cx + v[0] * k, cy + v[1] * k];
+    for piece in crate::cf_icon::pieces(set, idx) {
+        match piece {
+            Piece::Disc { center, radius, color } => {
+                let [x, y] = at(center);
+                pg.circle(x, y, radius * k, Some(color), None);
+            }
+            Piece::Ring { center, radius, width, color } => {
+                let [x, y] = at(center);
+                pg.circle(x, y, radius * k, None, Some((color, width * k)));
+            }
+            Piece::Polygon { points, color } => pg.polygon(&points.into_iter().map(at).collect::<Vec<_>>(), Some(color), None),
+            Piece::Line { points, width, color } => pg.polyline(&points.into_iter().map(at).collect::<Vec<_>>(), width * k, color, &[]),
+        }
+    }
 }
 
 /// A checkbox cell prints TRUE/FALSE (and empty) as a box, as on screen (#2972); other values

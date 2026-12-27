@@ -346,19 +346,46 @@ fn clear(s: &mut Session, p: &Json, what: &str) -> Result<Json> {
                 .unwrap_or_default();
             cx.changed.extend(metadata.into_iter().map(|c| (sheet, c)));
             let sh = cx.sheet_mut(sheet)?;
-            for (c, mut cell) in cells {
+            for (c, cell) in cells {
                 match what {
                     "all" => {
                         sh.remove_cell(c);
+                        if sh.line_style_id(c) != StyleId::DEFAULT {
+                            sh.set_style(c, StyleId::DEFAULT);
+                        }
                     }
                     "contents" => {
                         sh.set_cell(c, cell);
                     }
                     "formats" => {
-                        cell.style = StyleId::DEFAULT;
-                        sh.cells.set(c, cell);
+                        sh.set_style(c, StyleId::DEFAULT);
                     }
                     _ => {}
+                }
+            }
+            let mut reset = Vec::new();
+            if matches!(what, "all" | "formats") {
+                if whole.is_full_rows() && !whole.is_full_cols() {
+                    for row in whole.start.row..=whole.end.row {
+                        if !skip.contains(&row)
+                            && let Some(info) = sh.rows.get_mut(&row)
+                        {
+                            info.style = None;
+                        }
+                    }
+                } else if whole.is_full_cols() && !whole.is_full_rows() {
+                    for col in whole.start.col..=whole.end.col {
+                        if let Some(info) = sh.cols.get_mut(&col) {
+                            info.style = None;
+                        }
+                    }
+                } else if whole.count() <= 4_000_000 {
+                    for c in whole.iter() {
+                        if !skip.contains(&c.row) && sh.cells.get(c).is_none() && sh.line_style_id(c) != StyleId::DEFAULT {
+                            sh.set_style(c, StyleId::DEFAULT);
+                            reset.push((sheet, c));
+                        }
+                    }
                 }
             }
             if matches!(what, "all" | "comments") {
@@ -367,6 +394,7 @@ fn clear(s: &mut Session, p: &Json, what: &str) -> Result<Json> {
             if matches!(what, "all" | "hyperlinks") {
                 sh.hyperlinks.retain(|c, _| !cleared(*c));
             }
+            let mut blocked = Vec::new();
             if let Some(r) = used
                 && matches!(what, "all" | "formats")
             {
@@ -380,15 +408,16 @@ fn clear(s: &mut Session, p: &Json, what: &str) -> Result<Json> {
                     // An empty merge can block a spill without storing any cells in this range.
                     // As in Unmerge, retry blocked formula anchors that could reach the freed area.
                     let reach = RangeRef::new(CellRef::new(0, 0), r.end);
-                    let blocked: Vec<_> = sh
+                    blocked = sh
                         .cells
                         .iter_range(reach)
                         .filter(|(_, cell)| cell.formula.is_some() && cell.value == Value::Error(gridcraft_core::CellError::Spill))
                         .map(|(c, _)| (sheet, c))
                         .collect();
-                    cx.changed.extend(blocked);
                 }
             }
+            cx.changed.extend(reset);
+            cx.changed.extend(blocked);
         }
         Ok(Json::Null)
     })

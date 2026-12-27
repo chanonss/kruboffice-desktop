@@ -198,3 +198,38 @@ fn screenshot() {
     let img = h.render().unwrap();
     img.save("/tmp/animpane.png").unwrap();
 }
+
+/// The pane's own buttons move the current effect, which stays current, and take it off.
+#[test]
+fn the_strip_moves_and_removes_the_current_effect() {
+    let mut h = harness();
+    let effects = |h: &Harness<'_, SlideApp>| -> Vec<String> {
+        h.state().session.active().unwrap().current_slide().unwrap().animations.iter().map(|a| a.effect.clone()).collect()
+    };
+    // The harness leaves the zoomed shape, the second effect, selected.
+    h.get_by_label("Move Effect Up").click();
+    h.run_steps(3);
+    assert_eq!(effects(&h), ["zoom", "fade"]);
+    h.get_by_label("Move Effect Down").click();
+    h.run_steps(3);
+    assert_eq!(effects(&h), ["fade", "zoom"]);
+    h.get_by_label("Remove Effect").click();
+    h.run_steps(3);
+    assert_eq!(effects(&h), ["fade"]);
+}
+
+/// The Timing section works on the current effect, one undo step for each change.
+#[test]
+fn the_timing_section_sets_the_current_effect() {
+    use crate::panels::pane_tools::{choose, chosen, type_in};
+    let mut h = harness();
+    assert_eq!(chosen(&h, "Start").as_deref(), Some("After Previous"));
+    type_in(&mut h, "Duration", 0, "3");
+    type_in(&mut h, "Delay", 0, "0.5");
+    assert_eq!(timing(&h, 1), (500, 3000));
+    choose(&mut h, "Start", "With Previous");
+    let start = |h: &Harness<'_, SlideApp>| h.state().session.active().unwrap().current_slide().unwrap().animations[1].start;
+    assert_eq!(start(&h), deckcraft_model::AnimStart::WithPrevious);
+    h.state_mut().session.execute("edit.undo", &json!({})).unwrap();
+    assert_eq!((start(&h), timing(&h, 1)), (deckcraft_model::AnimStart::AfterPrevious, (500, 3000)));
+}

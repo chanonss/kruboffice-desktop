@@ -5,10 +5,11 @@ use egui::{Ui, vec2};
 
 /// The one-line ribbon (owner, 2026-12-06, as in KhianKrub and KhitKrub): one row of small
 /// buttons. Groups that had two rows draw them side by side ([`column`]), large buttons draw small.
-pub const CONTENT_H: f32 = 32.0;
+pub const CONTENT_H: f32 = krub_icons::chrome::LINE_H;
 /// Space above and below the ribbon's line.
 pub const RIBBON_PAD: f32 = 5.0;
 /// The ribbon under the tab strip: one line and its padding.
+#[cfg(test)]
 pub const RIBBON_H: f32 = CONTENT_H + 2.0 * RIBBON_PAD;
 /// A large button outside the ribbon line (two rows of small buttons, or one large button as tall
 /// as both: the former two-size ribbon of 2026-11-13).
@@ -135,9 +136,15 @@ pub fn tab_label(
 }
 
 pub const RIBBON_COMMANDS: &str = "krub_ribbon_commands";
+pub const RIBBON_BUBBLES: &str = "krub_ribbon_bubbles";
 
 pub fn in_ribbon(ui: &Ui) -> bool {
     ui.stack().iter().any(|node| node.tags().contains(RIBBON_COMMANDS))
+}
+
+/// Whether the ribbon is currently rendering groups as floating frosted pill capsules.
+pub fn ribbon_bubbles(ui: &Ui) -> bool {
+    ui.stack().iter().any(|node| node.tags().contains(RIBBON_BUBBLES))
 }
 
 /// The gap between a column's rows (none in a side pane, where they flow in the pane's grid,
@@ -184,6 +191,9 @@ mod tests {
         assert!(slots.into_iter().flatten().all(|rect| rect.left() >= 50.0 && rect.right() <= 260.0));
     }
 
+    /// Room for two rows of small buttons, or one large button.
+    const TWO_ROWS: f32 = if 2.0 * SMALL_H + ROW_GAP > BIG_H { 2.0 * SMALL_H + ROW_GAP } else { BIG_H };
+
     fn measure(ctx: &Context, count: usize, room: f32) -> (Rect, Vec<Rect>) {
         let mut large = Rect::NOTHING;
         let mut rows = Vec::new();
@@ -212,8 +222,8 @@ mod tests {
         // The two-size ribbon has two rows at most (owner, 2026-11-13).
         for count in [2] {
             let ctx = Context::default();
-            let _ = measure(&ctx, count, BIG_H);
-            let (large, rows) = measure(&ctx, count, BIG_H);
+            let _ = measure(&ctx, count, TWO_ROWS);
+            let (large, rows) = measure(&ctx, count, TWO_ROWS);
             let bounds = rows.iter().copied().fold(Rect::NOTHING, Rect::union);
             assert!((bounds.center().y - large.center().y).abs() <= 0.5);
             assert!(bounds.top() >= large.top() && bounds.bottom() <= large.bottom());
@@ -227,9 +237,9 @@ mod tests {
     #[test]
     fn a_changed_column_height_is_recentered() {
         let ctx = Context::default();
-        let _ = measure(&ctx, 3, BIG_H);
-        let _ = measure(&ctx, 2, BIG_H);
-        let (large, rows) = measure(&ctx, 2, BIG_H);
+        let _ = measure(&ctx, 3, TWO_ROWS);
+        let _ = measure(&ctx, 2, TWO_ROWS);
+        let (large, rows) = measure(&ctx, 2, TWO_ROWS);
         let bounds = rows.iter().copied().fold(Rect::NOTHING, Rect::union);
         assert!((bounds.center().y - large.center().y).abs() <= 0.5);
     }

@@ -270,6 +270,16 @@ pub fn fmt(s: &mut Session, f: &dyn Fn(&mut ParaProps)) -> CmdResult {
     sel_result(s)
 }
 
+/// The shading of the selected paragraphs; `None` when they have none or differ.
+pub fn shading(s: &Session) -> Option<Rgb> {
+    let mut all = super::selected_paths(s).into_iter().filter_map(|path| {
+        let para = s.doc.para_at(&Pos { story: s.sel.focus.story, path, off: 0 })?;
+        Some(s.doc.styles.resolve_para(&para.props).shading)
+    });
+    let first = all.next()?;
+    all.all(|c| c == first).then_some(first)?
+}
+
 /// `a` is the alignment as seen on the page (the buttons): in a right-to-left paragraph
 /// Align Left is its end edge.
 fn align(s: &mut Session, a: Align) -> CmdResult {

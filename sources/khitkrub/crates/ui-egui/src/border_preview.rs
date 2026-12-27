@@ -13,16 +13,21 @@ pub(crate) fn preset_button(ui: &mut Ui, label: &str, preset: &str) -> Response 
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
     let t = Tokens::get(ui.ctx());
     let rect = Rect::from_center_size(pos2(response.rect.left() + 16.0, response.rect.center().y), vec2(20.0, 16.0));
-    let edges = [
-        [rect.left_top(), rect.right_top()],
-        [rect.left_bottom(), rect.right_bottom()],
-        [rect.left_top(), rect.left_bottom()],
-        [rect.right_top(), rect.right_bottom()],
-        [rect.left_center(), rect.right_center()],
-        [rect.center_top(), rect.center_bottom()],
-    ];
+    for (points, style) in preset_lines(rect, preset) {
+        if style == BorderStyle::None {
+            ui.painter().extend(egui::Shape::dotted_line(&points, t.text_disabled, 3.0, 0.45));
+        } else {
+            paint_border(ui.painter(), points, style, t.text);
+        }
+    }
+    ui.painter().text(pos2(response.rect.left() + 36.0, response.rect.center().y), Align2::LEFT_CENTER, label, theme::ui_font(12.5), t.text);
+    response
+}
+
+/// The six lines of a two-by-two cell diagram in `rect` and the style `preset` gives each.
+fn preset_lines(rect: Rect, preset: &str) -> [([egui::Pos2; 2], BorderStyle); 6] {
     use BorderStyle::{Double, None, Thick, Thin};
-    let styles = match preset {
+    let [top, bottom, left, right, across, down] = match preset {
         "bottom" => [None, Thin, None, None, None, None],
         "top" => [Thin, None, None, None, None, None],
         "left" => [None, None, Thin, None, None, None],
@@ -38,15 +43,36 @@ pub(crate) fn preset_button(ui: &mut Ui, label: &str, preset: &str) -> Response 
         "inside" => [None, None, None, None, Thin, Thin],
         _ => [None; 6],
     };
-    for (points, style) in edges.into_iter().zip(styles) {
-        if style == None {
-            ui.painter().extend(egui::Shape::dotted_line(&points, t.text_disabled, 3.0, 0.45));
-        } else {
-            paint_border(ui.painter(), points, style, t.text);
+    [
+        ([rect.left_top(), rect.right_top()], top),
+        ([rect.left_bottom(), rect.right_bottom()], bottom),
+        ([rect.left_top(), rect.left_bottom()], left),
+        ([rect.right_top(), rect.right_bottom()], right),
+        ([rect.left_center(), rect.right_center()], across),
+        ([rect.center_top(), rect.center_bottom()], down),
+    ]
+}
+
+/// The ribbon's Borders picture in `rect`: the lines `preset` sets in `ink`, over light guides.
+pub(crate) fn paint_button(p: &egui::Painter, rect: Rect, preset: &str, ink: Color32) {
+    let lines = preset_lines(rect, preset);
+    for (points, _) in lines {
+        p.line_segment(points, Stroke::new(1.0, ink.gamma_multiply(0.3)));
+    }
+    for (points, style) in lines {
+        match style {
+            BorderStyle::None => {}
+            BorderStyle::Double => {
+                for dy in [-2.5, 0.0] {
+                    p.line_segment(points.map(|p| p + vec2(0.0, dy)), Stroke::new(1.2, ink));
+                }
+            }
+            style => {
+                let width = if style == BorderStyle::Thick { 2.6 } else { 1.6 };
+                p.line_segment(points, Stroke::new(width, ink));
+            }
         }
     }
-    ui.painter().text(pos2(response.rect.left() + 36.0, response.rect.center().y), Align2::LEFT_CENTER, label, theme::ui_font(12.5), t.text);
-    response
 }
 
 /// Preview only reads the dialog draft. A white worksheet surface keeps automatic

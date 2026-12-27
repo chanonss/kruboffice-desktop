@@ -358,6 +358,7 @@ pub(super) fn translate(text: &str) -> Option<&'static str> {
         "File" => "Datoteka",
         "Back" => "Nazad",
         "New" => "Novo",
+        "More Colors|New" => "Novo",
         "Open" => "Otvori",
         "Info" => "Informacije",
         "Save" => "Sačuvaj",

@@ -19,6 +19,10 @@ pub struct Fragment {
     /// gives each box a new story made from these.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub parts: BTreeMap<u32, Part>,
+    /// The comments anchored in it with their replies, by the source document's comment id (their
+    /// text is in `parts`). Pasting gives each a new id and text of its own.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub comments: BTreeMap<u32, crate::Comment>,
 }
 
 impl Fragment {
@@ -67,7 +71,7 @@ const MAX_PASTED_BOXES: usize = 4096;
 const MAX_PASTED_BOX_BYTES: usize = 32 << 20;
 
 /// What a paste may still spend on text box stories.
-struct BoxBudget {
+pub(crate) struct BoxBudget {
     stories: usize,
     bytes: usize,
     /// The source stories being copied, innermost last: a box inside one of them showing it
@@ -76,7 +80,7 @@ struct BoxBudget {
 }
 
 /// Rough size of a block's content, and whether it holds text boxes (and so must be copied).
-fn block_cost(b: &Block) -> (usize, bool) {
+pub(crate) fn block_cost(b: &Block) -> (usize, bool) {
     let (mut cost, mut boxes) = (std::mem::size_of::<Block>(), false);
     each_para(b, 0, &mut |p| {
         let items = p
@@ -515,7 +519,7 @@ impl Document {
         Ok(())
     }
 
-    /// Copy `a..b` into a fragment (with copies of the text boxes in it).
+    /// Copy `a..b` into a fragment (with copies of the text boxes and comments in it).
     pub fn copy_range(&self, a: &Pos, b: &Pos) -> Fragment {
         // Half a content control (one marker without the other) isn't copied.
         self.fragment_of(self.copy_blocks(a, b))
@@ -539,8 +543,9 @@ impl Document {
     /// `blocks` as a fragment: half content controls dropped, text boxes copied along.
     fn fragment_of(&self, mut blocks: Vec<Block>) -> Fragment {
         crate::control::balance_blocks(&mut blocks);
-        let parts = self.text_box_parts(&blocks);
-        Fragment { blocks, parts }
+        let mut parts = self.text_box_parts(&blocks);
+        let comments = self.copied_comments(&blocks, &mut parts);
+        Fragment { blocks, parts, comments }
     }
 
     /// The table whose whole text `a..b` covers when the range runs across its cells: from the
@@ -581,8 +586,9 @@ impl Document {
     /// The whole body as a fragment (with its text boxes), to insert into another document.
     pub fn body_fragment(&self) -> Fragment {
         let blocks: Vec<Block> = self.body.iter().map(|b| (**b).clone()).collect();
-        let parts = self.text_box_parts(&blocks);
-        Fragment { blocks, parts }
+        let mut parts = self.text_box_parts(&blocks);
+        let comments = self.copied_comments(&blocks, &mut parts);
+        Fragment { blocks, parts, comments }
     }
 
     /// Copies of the text box stories shapes in `blocks` show, nested boxes included.
@@ -656,7 +662,7 @@ impl Document {
     /// Give every text box in `blocks` a new story of its own, copied from `parts` (or, for a
     /// fragment without them, from this document's text box of that id). A box whose story can't
     /// be found keeps no story rather than showing an unrelated one.
-    fn adopt_text_boxes(&mut self, blocks: &mut [Block], parts: &BTreeMap<u32, Part>, depth: usize, budget: &mut BoxBudget) {
+    pub(crate) fn adopt_text_boxes(&mut self, blocks: &mut [Block], parts: &BTreeMap<u32, Part>, depth: usize, budget: &mut BoxBudget) {
         let mut any = false;
         for b in blocks.iter() {
             each_para(b, 0, &mut |p| any |= box_ids(p).next().is_some());
@@ -733,7 +739,10 @@ impl Document {
         }
         // Pasted text boxes get stories of their own (never shared with the copy's source).
         let mut budget = BoxBudget { stories: MAX_PASTED_BOXES, bytes: MAX_PASTED_BOX_BYTES, active: Vec::new() };
-        self.adopt_text_boxes(&mut blocks, &frag.parts, 0, &mut budget);
+        // Its comments too, unless they were cut from here with their text.
+        let mut parts = frag.parts.clone();
+        self.adopt_comments(&mut blocks, &mut parts, &frag.comments, &mut budget);
+        self.adopt_text_boxes(&mut blocks, &parts, 0, &mut budget);
         // Single paragraph: inline insert keeping runs.
         if blocks.len() == 1
             && let Some(Block::Para(src)) = blocks.first()
@@ -1035,7 +1044,7 @@ mod tests {
         }
         let mut parts = BTreeMap::new();
         parts.insert(1, crate::Part { kind: PartKind::TextBox, blocks: story, body: Default::default() });
-        Fragment { blocks: vec![Block::Para(p)], parts }
+        Fragment { blocks: vec![Block::Para(p)], parts, ..Default::default() }
     }
 
     #[test]

@@ -1,5 +1,5 @@
-//! The File tab (Backstage, #76) through real egui input: the File tab, Alt+F and Esc, every page,
-//! and the commands its pages run.
+//! File through real egui input (owner, 2026-12-24): its menu, Alt+F and Esc, the settings and every
+//! page in its window over the slide, and the commands they run.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::cell::RefCell;
@@ -9,10 +9,10 @@ use deckcraft_engine::Session;
 use egui::accesskit::Role;
 use egui::{Key, Modifiers};
 use egui_kittest::Harness;
-use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::kittest::Queryable;
 use serde_json::json;
 
-use crate::backstage::{Backstage, NAV_W, Nav, Page, PrintScope, entries, format_bytes, print_page_size, print_params, print_slides, split_path};
+use crate::backstage::{Backstage, Page, PrintScope, format_bytes, print_page_size, print_params, print_slides, split_path};
 use crate::{Services, SlideApp};
 
 fn harness(app: SlideApp) -> Harness<'static, SlideApp> {
@@ -55,24 +55,33 @@ fn saving_into(dir: &std::path::Path) -> (Services, Rc<RefCell<Vec<String>>>) {
     (services, asked)
 }
 
-/// Is `r` in the side menu (the harness insets the window by its default margin)?
-fn in_nav(r: egui::Rect) -> bool {
-    r.left() < 20.0 && r.right() <= NAV_W + 20.0
+/// Is `r` in File's window?
+fn in_window(h: &Harness<'_, SlideApp>, r: egui::Rect) -> bool {
+    use krub_icons::file_windows::{PAGE, SETTINGS};
+    [PAGE, SETTINGS].iter().any(|name| krub_glass::pane_rect(&h.ctx, name).is_some_and(|w| w.contains(r.center())))
 }
 
-/// Clicks the button called `label` on the page (not the side menu's entry of the same name).
+/// Clicks the button called `label` in File's window.
 fn click_on_page(h: &Harness<'_, SlideApp>, label: &str) {
     let node = h
         .query_all_by_role_and_label(Role::Button, label)
-        .find(|n| !in_nav(n.rect()))
-        .or_else(|| h.query_all_by_label(label).find(|n| !in_nav(n.rect())));
-    node.unwrap_or_else(|| panic!("no “{label}” button on the page")).click();
+        .find(|n| in_window(h, n.rect()))
+        .or_else(|| h.query_all_by_label(label).find(|n| in_window(h, n.rect())));
+    node.unwrap_or_else(|| panic!("no “{label}” button in the window")).click();
 }
 
-/// Clicks the side menu's entry called `label`.
-fn click_nav(h: &Harness<'_, SlideApp>, label: &str) {
-    let node = h.query_all_by_label(label).find(|n| in_nav(n.rect()));
-    node.unwrap_or_else(|| panic!("no “{label}” in the side menu")).click();
+/// Opens the File menu with a click on File.
+fn open_menu(h: &mut Harness<'_, SlideApp>) {
+    h.get_by_label("File").click();
+    h.run_steps(3);
+    assert!(h.state().file.menu_open(), "the menu dropped");
+}
+
+/// Clicks `label` in the File menu.
+fn click_menu(h: &mut Harness<'_, SlideApp>, label: &str) {
+    open_menu(h);
+    h.query_all_by_label(label).last().unwrap_or_else(|| panic!("no “{label}” in the File menu")).click();
+    h.run_steps(3);
 }
 
 fn page(h: &Harness<'_, SlideApp>) -> Option<Page> {
@@ -89,79 +98,77 @@ fn page_ids_round_trip_and_unknown_ids_are_refused() {
     assert_eq!(Page::parse("about"), Some(Page::About));
     assert_eq!(Page::parse("share"), None);
     assert_eq!(Page::parse(""), None);
-    let (top, bottom) = entries(false);
-    assert_eq!(
-        top,
-        vec![Nav::Page(Page::Home), Nav::Page(Page::New), Nav::Page(Page::Open), Nav::Page(Page::Recover), Nav::Page(Page::Options), Nav::Back]
-    );
-    assert_eq!(bottom, vec![Nav::Page(Page::About)]);
-    assert_eq!(entries(true).0.len(), 12);
-    let web = crate::backstage::entries_for(true, true).0;
-    assert!(!web.contains(&Nav::Save) && !web.contains(&Nav::Close));
-    assert!(web.contains(&Nav::Page(Page::SaveAs)) && web.contains(&Nav::Page(Page::Recover)));
     assert_eq!(split_path("/home/me/Talk.pptx"), ("Talk.pptx".into(), "/home/me".into()));
     assert_eq!(format_bytes(512), "512 bytes");
     assert_eq!(format_bytes(33_485), "32.7 KB");
 }
 
-/// The File tab opens Home in place of the ribbon; Esc and the back arrow return.
+/// File drops a menu under it; the ribbon and the slide stay. Esc closes it.
 #[test]
-fn the_file_tab_opens_the_backstage_and_esc_or_back_returns() {
+fn file_drops_a_menu_over_the_slide() {
     let mut h = harness(new_app());
-    assert!(h.query_by_label("Blank Presentation").is_none(), "the slide shows first");
-    h.get_by_label("File").click();
-    h.run_steps(3);
-    assert_eq!(page(&h), Some(Page::Home));
-    assert!(h.state().backstage_open());
-    assert!(h.query_by_label("Blank Presentation").is_some(), "Home offers new presentations");
-    assert!(h.query_by_label("File").is_none(), "the ribbon is hidden");
+    assert!(h.query_by_label("Settings…").is_none());
+    open_menu(&mut h);
+    for row in ["New Blank Presentation", "Open Recent", "Export", "Print…", "Settings…", "Close File"] {
+        assert!(h.query_by_label(row).is_some(), "{row}");
+    }
+    assert!(h.query_by_label("File").is_some() && h.state().canvas_rect.is_some(), "the ribbon and the slide stay");
+    assert!(!h.state().backstage_open(), "no page opens by itself");
     h.key_press(Key::Escape);
     h.run_steps(3);
-    assert!(!h.state().backstage_open(), "Esc goes back to the slide");
-    assert!(h.query_by_label("File").is_some());
-
-    h.get_by_label("File").click();
-    h.run_steps(3);
-    h.get_by_label("Back").click();
-    h.run_steps(3);
-    assert!(!h.state().backstage_open(), "so does the back arrow");
+    assert!(!h.state().file.menu_open());
     assert_eq!(h.state().session.documents().len(), 1, "nothing was created or closed");
 }
 
-/// Alt+F opens it with the keyboard in the side menu; arrows walk it (pages show as they get the
-/// focus); Enter runs an action; Esc goes back.
+/// Alt+F drops the menu; a row opens its window; Esc closes that, and the keys never reach the slide
+/// while the window has them.
 #[test]
-fn alt_f_arrows_enter_and_esc_drive_the_side_menu() {
+fn alt_f_and_esc_drive_the_menu_and_its_windows() {
     let mut h = harness(new_app());
     h.key_press_modifiers(Modifiers::ALT, Key::F);
     h.run_steps(3);
-    assert_eq!(page(&h), Some(Page::Home));
-    assert_eq!(h.state().backstage.as_ref().and_then(|b| b.focus), Some(0));
-    for want in [Page::New, Page::Open, Page::Info] {
-        h.key_press(Key::ArrowDown);
-        h.run_steps(2);
-        assert_eq!(page(&h), Some(want));
-    }
-    // Recover is a page, then Save is an action.
-    h.key_press(Key::ArrowDown);
-    h.run_steps(2);
-    assert_eq!(page(&h), Some(Page::Recover));
-    h.key_press(Key::ArrowDown);
-    h.run_steps(2);
-    assert_eq!(page(&h), Some(Page::Recover));
-    // A presentation that was never saved goes to Save As, as in PowerPoint.
-    h.key_press(Key::Enter);
-    h.run_steps(2);
-    assert_eq!(page(&h), Some(Page::SaveAs));
-    // Up from the top wraps to Options at the bottom.
-    for _ in 0..20 {
-        h.key_press(Key::ArrowUp);
-    }
+    assert!(h.state().file.menu_open());
+    h.get_by_label("Presentation information…").click();
+    h.run_steps(3);
+    assert_eq!(page(&h), Some(Page::Info));
+    assert!(h.state().file.has_keys() && !h.state().file.menu_open());
+    h.input_mut().events.push(egui::Event::Text("x".into()));
+    h.key_press(Key::Delete);
     h.run_steps(2);
     h.key_press(Key::Escape);
     h.run_steps(3);
-    assert!(!h.state().backstage_open());
+    assert!(!h.state().backstage_open() && !h.state().file.has_keys());
     assert!(!h.state().session.active().unwrap().is_dirty(), "the keys never reached the slide");
+}
+
+/// The slide can be worked on while a window is open: a click on it takes the keyboard back, and
+/// Esc is then the slide's while something is selected there.
+#[test]
+fn the_slide_can_be_edited_while_a_window_is_open() {
+    let mut app = new_app();
+    let id = app.run("shape.insert", json!({"preset": "rect", "rect": [20, 300, 200, 100]})).unwrap()["id"].clone();
+    app.run("edit.select", json!({"ids": []})).unwrap();
+    let mut h = harness(app);
+    h.state_mut().run("app.backstage", json!({"page": "recover"})).unwrap();
+    h.run_steps(3);
+    let slide = h.state().slide_rect.unwrap();
+    let scale = slide.width() / 960.0;
+    let at = slide.min + egui::vec2(120.0, 350.0) * scale;
+    assert!(!in_window(&h, egui::Rect::from_center_size(at, egui::Vec2::ZERO)), "the shape is beside the window");
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerMoved(at));
+        h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::default() });
+        h.run_steps(2);
+    }
+    assert_eq!(h.state().session.active().unwrap().selection.shapes.len(), 1, "{id} is selected");
+    assert!(h.state().backstage_open() && !h.state().file.has_keys());
+    h.key_press(Key::Escape);
+    h.run_steps(2);
+    assert!(h.state().backstage_open(), "the first Esc is the slide's");
+    assert!(h.state().session.active().unwrap().selection.shapes.is_empty());
+    h.key_press(Key::Escape);
+    h.run_steps(2);
+    assert!(!h.state().backstage_open());
 }
 
 /// Every page draws its own content.
@@ -169,13 +176,12 @@ fn alt_f_arrows_enter_and_esc_drive_the_side_menu() {
 fn every_page_renders() {
     let mut h = harness(new_app());
     let last_theme = deckcraft_model::theme::builtin_themes().last().map(|t| t.name.clone()).unwrap();
-    let checks: [(Page, &str); 10] = [
-        (Page::Home, "Recent"),
+    let checks: [(Page, &str); 9] = [
         (Page::New, &last_theme),
         (Page::Open, "Browse…"),
         (Page::Info, "Hidden slides"),
         (Page::Recover, "Local recovery is unavailable"),
-        (Page::Options, "User name"),
+        (Page::Options, "Language and Region"),
         (Page::SaveAs, "Not saved yet"),
         (Page::Print, "Print Hidden Slides"),
         (Page::Export, "Create PDF Document"),
@@ -186,38 +192,36 @@ fn every_page_renders() {
         h.run_steps(3);
         assert_eq!(page(&h), Some(p));
         assert!(h.query_all_by_label_contains(marker).next().is_some(), "{} shows “{marker}”", p.label());
-        let selected = h.query_all_by_label(p.label()).any(|n| in_nav(n.rect()));
-        assert!(selected, "{} is in the side menu", p.label());
+        let shown = h.query_all_by_label_contains(marker).any(|n| in_window(&h, n.rect()));
+        assert!(shown, "{} is in its window", p.label());
     }
     assert!(h.state_mut().run("app.backstage", json!({"page": "share"})).is_err(), "Share (cloud) isn't offered");
 }
 
-/// In a window narrower than the page's maximum width the New tiles stay inside the right margin (#1421).
+/// The New tiles stay inside their window, in a narrow application window too (#1421).
 #[test]
-fn new_tiles_keep_the_right_margin_in_a_narrow_window() {
-    let mut h = Harness::builder().with_size(egui::vec2(1000.0, 900.0)).build_ui_state(
-        |ui, app: &mut SlideApp| {
-            app.logic(ui.ctx());
-            app.ui(ui);
-        },
-        new_app(),
-    );
-    h.state_mut().run("app.backstage", json!({"page": "new"})).unwrap();
-    h.run_steps(3);
-    let tiles = ["Harbor", "Ember", "Meadow", "Nocturne", "Paper", "Briefing"];
-    for label in tiles {
-        let r = h.get_by_label(label).rect();
-        assert!(r.right() <= 1000.0 - 36.0, "{label} ends at {}, inside the 36pt right margin", r.right());
+fn new_tiles_stay_inside_their_window() {
+    for width in [1400.0, 560.0] {
+        let mut h = harness(new_app());
+        h.set_size(egui::vec2(width, 900.0));
+        h.state_mut().run("app.backstage", json!({"page": "new"})).unwrap();
+        h.run_steps(4);
+        let window = krub_glass::pane_rect(&h.ctx, krub_icons::file_windows::PAGE).unwrap();
+        assert!(window.right() <= width, "{window:?}");
+        for label in ["Harbor", "Ember", "Meadow", "Nocturne", "Paper", "Briefing"] {
+            let r = h.get_by_label(label).rect();
+            assert!(r.right() <= window.right() - 12.0, "{label} ends at {}, {window:?}", r.right());
+        }
     }
 }
 
-/// A starter template from File › New opens its deck and leaves the File tab.
+/// A starter template from File › New opens its deck and closes the window.
 #[test]
 fn new_template_opens_a_starter_deck() {
     let mut h = harness(new_app());
     h.state_mut().run("app.backstage", json!({"page": "new"})).unwrap();
     h.run_steps(3);
-    h.get_by_label("Briefing").click();
+    h.get_by_label("Briefing").click_accesskit();
     h.run_steps(3);
     let doc = &h.state().session.active().unwrap().doc;
     assert_eq!(doc.masters[0].theme.name, "Harbor");
@@ -226,7 +230,7 @@ fn new_template_opens_a_starter_deck() {
     assert!(h.state().backstage.is_none(), "the starter deck shows");
 }
 
-/// New and Home create presentations, which leaves the File tab.
+/// The menu and New create presentations, which closes the window.
 #[test]
 fn new_creates_a_presentation() {
     let mut h = harness(new_app());
@@ -238,13 +242,15 @@ fn new_creates_a_presentation() {
     assert!(h.state().backstage.is_none(), "the new presentation shows");
 
     let theme = deckcraft_model::theme::builtin_themes().into_iter().nth(1).unwrap();
-    h.state_mut().run("app.backstage", json!({})).unwrap();
+    h.state_mut().run("app.backstage", json!({"page": "new"})).unwrap();
     h.run_steps(3);
     h.get_by_label(&theme.name).click();
     h.run_steps(3);
     assert_eq!(h.state().session.documents().len(), 3);
     assert_eq!(h.state().session.active().unwrap().doc.masters[0].theme.name, theme.name);
     assert!(h.state().backstage.is_none());
+    click_menu(&mut h, "New Blank Presentation");
+    assert_eq!(h.state().session.documents().len(), 4);
 }
 
 /// Open lists recent presentations by name (filtered by the search box) and opens one.
@@ -290,18 +296,12 @@ fn save_as_and_export_run_the_file_commands() {
     let mut h = harness(SlideApp::new(Session::with_new(), services));
     let title = h.state().session.active().unwrap().title();
 
-    // Save on a presentation without a file goes to Save As.
-    h.state_mut().run("app.backstage", json!({})).unwrap();
-    h.run_steps(3);
-    click_nav(&h, "Save");
-    h.run_steps(3);
-    assert_eq!(page(&h), Some(Page::SaveAs));
-    click_on_page(&h, "Save");
-    h.run_steps(3);
+    // Save on a presentation without a file asks where, as Save As does.
+    click_menu(&mut h, "Save");
     let pptx = dir.join(format!("{title}.pptx")).to_string_lossy().to_string();
     assert!(std::path::Path::new(&pptx).is_file(), "saved as PowerPoint by default");
     assert_eq!(h.state().session.active().unwrap().path.as_deref(), Some(pptx.as_str()));
-    assert!(h.state().backstage.is_none(), "a save returns to the slide");
+    assert!(h.state().backstage.is_none(), "no page in between");
 
     // Export › Create PDF Document.
     h.state_mut().run("app.backstage", json!({"page": "export"})).unwrap();
@@ -326,12 +326,8 @@ fn save_as_and_export_run_the_file_commands() {
 
     // Save with a file saves in place and goes back.
     h.state_mut().run("slide.new", json!({})).unwrap();
-    h.state_mut().run("app.backstage", json!({})).unwrap();
-    h.run_steps(3);
-    click_nav(&h, "Save");
-    h.run_steps(3);
+    click_menu(&mut h, "Save");
     assert!(!h.state().session.active().unwrap().is_dirty());
-    assert!(h.state().backstage.is_none());
     assert_eq!(asked.borrow().len(), 3, "no Save dialog for a presentation with a file");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -417,36 +413,29 @@ fn save_as_type_list_shows_every_type() {
     assert_eq!(h.state().backstage.as_ref().map(|b| b.file_type), Some(last));
 }
 
-/// Close closes a saved presentation at once and asks about unsaved changes first.
+/// Close closes a saved presentation at once and asks about unsaved changes first. After the last
+/// one a blank presentation shows (owner, 2026-12-24).
 #[test]
 fn close_closes_and_asks_about_unsaved_changes() {
     let mut h = harness(new_app());
-    h.state_mut().run("app.backstage", json!({})).unwrap();
-    h.run_steps(3);
-    click_nav(&h, "Close");
-    h.run_steps(3);
-    assert_eq!(h.state().session.documents().len(), 0);
-    assert_eq!(page(&h), Some(Page::Home), "the start screen shows");
-    assert!(h.get_by_label("Close").accesskit_node().is_disabled(), "nothing to close");
+    let first = h.state().session.active().unwrap().uid;
+    click_menu(&mut h, "Close File");
+    assert_eq!(h.state().session.documents().len(), 1, "a blank presentation takes its place");
+    let blank = h.state().session.active().unwrap().uid;
+    assert_ne!(blank, first);
 
     // Unsaved: Cancel keeps it, Don't Save closes it.
-    h.get_by_label("Blank Presentation").click();
-    h.run_steps(3);
     h.state_mut().run("slide.new", json!({})).unwrap();
-    h.state_mut().run("app.backstage", json!({})).unwrap();
-    h.run_steps(3);
-    click_nav(&h, "Close");
-    h.run_steps(3);
+    click_menu(&mut h, "Close File");
     assert_eq!(h.state().dialog.as_ref().map(|d| d.id.as_str()), Some("close"));
     h.get_by_label("Cancel").click();
     h.run_steps(3);
-    assert_eq!(h.state().session.documents().len(), 1);
-    assert!(h.state().backstage_open(), "Cancel leaves the File tab as it was");
-    click_nav(&h, "Close");
-    h.run_steps(3);
+    assert_eq!(h.state().session.active().unwrap().uid, blank);
+    click_menu(&mut h, "Close File");
     h.get_by_label("Don't Save").click();
     h.run_steps(3);
-    assert_eq!(h.state().session.documents().len(), 0);
+    assert_ne!(h.state().session.active().unwrap().uid, blank);
+    assert!(!h.state().session.active().unwrap().is_dirty());
 }
 
 /// Ctrl+W asks too (it used to close unsaved presentations without a word).
@@ -504,11 +493,8 @@ fn host_close_prompt_keeps_the_presentation_when_the_save_fails() {
         h.key_press(Key::Enter);
         h.run_steps(3);
         assert!(h.state().dialog.is_none(), "fail={fail}");
-        let open = h.state().session.documents().len();
-        assert_eq!(open, usize::from(fail), "fail={fail}: open presentations");
-        if fail {
-            assert!(h.state().session.active().unwrap().is_dirty());
-        }
+        // Closed, a blank presentation takes its place.
+        assert_eq!(h.state().session.active().unwrap().is_dirty(), fail, "fail={fail}: the edited one is still open");
     }
 }
 
@@ -562,7 +548,7 @@ fn info_shows_and_edits_the_properties() {
     h.key_press(Key::Enter);
     h.run_steps(3);
     assert_eq!(h.state().session.active().unwrap().doc.props.author, "Ada");
-    // Esc in a field leaves the field; the next one goes back.
+    // Esc in a field leaves the field; the next one closes the window.
     assert!(h.state().backstage_open());
 }
 
@@ -581,8 +567,7 @@ fn info_keeps_a_property_draft_when_another_field_is_clicked() {
     assert_eq!(h.state().session.active().unwrap().doc.props.author, "Ada");
 }
 
-/// Save straight from a property field saves what was typed (the side menu acts before the field
-/// is drawn again).
+/// Save straight from a property field saves what was typed.
 #[test]
 fn info_saves_a_property_draft_when_save_is_clicked() {
     let dir = temp_dir("info-save");
@@ -592,127 +577,118 @@ fn info_saves_a_property_draft_when_save_is_clicked() {
     let mut h = harness(SlideApp::new(s, Services::default()));
     h.state_mut().run("app.backstage", json!({"page": "info"})).unwrap();
     h.run_steps(3);
+    h.get_by_role_and_label(Role::TextInput, "Author").scroll_to_me();
+    h.run_steps(8);
     h.get_by_role_and_label(Role::TextInput, "Author").click();
     h.run_steps(2);
     h.get_by_role_and_label(Role::TextInput, "Author").type_text("Ada");
     h.run_steps(2);
-    click_nav(&h, "Save");
-    h.run_steps(3);
+    click_menu(&mut h, "Save");
     let doc = h.state().session.active().unwrap();
     assert_eq!(doc.doc.props.author, "Ada");
     assert!(!doc.is_dirty(), "the author went into the saved file");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// With nothing open the File tab is the start screen: Home, New and Open, no back arrow, and Esc
-/// has nowhere to go.
+/// The desktop starts on a blank presentation (owner, 2026-12-24), ready to type in, with no page
+/// or window over it. It gives way to the first one opened or created while it is untouched.
 #[test]
-fn the_start_screen_is_file_home() {
+fn the_desktop_starts_on_a_blank_presentation() {
     let mut h = harness(SlideApp::new(Session::new(), Services::default()));
-    assert_eq!(page(&h), Some(Page::Home));
-    assert!(h.query_by_label("Back").is_some());
-    assert!(h.get_by_label("Info").accesskit_node().is_disabled());
-    h.key_press(Key::Escape);
-    h.run_steps(2);
-    assert_eq!(page(&h), Some(Page::Home));
-    h.key_press(Key::ArrowDown);
-    h.run_steps(2);
-    assert_eq!(page(&h), Some(Page::New));
-    assert!(h.state_mut().run("app.backstage", json!({"page": "print"})).is_err(), "nothing to print");
-    h.get_by_label("Blank Presentation").click();
-    h.run_steps(3);
     assert_eq!(h.state().session.documents().len(), 1);
-    assert!(h.state().backstage.is_none());
+    assert!(!h.state().session.active().unwrap().is_dirty());
+    assert!(h.query_by_label("File").is_some(), "the ribbon shows");
+    assert!(!h.state().backstage_open() && !h.state().file.menu_open());
+
+    h.state_mut().run("file.new", json!({"template": "Briefing"})).unwrap();
+    h.run_steps(3);
+    assert_eq!(h.state().session.documents().len(), 1, "the untouched blank one is gone");
+    assert_eq!(h.state().session.active().unwrap().doc.slides.len(), 5);
+    h.state_mut().run("file.new", json!({})).unwrap();
+    h.run_steps(3);
+    assert_eq!(h.state().session.documents().len(), 2, "one the user made stays");
+
+    // Edited, the first blank one stays too.
+    let mut h = harness(SlideApp::new(Session::new(), Services::default()));
+    h.state_mut().run("slide.new", json!({})).unwrap();
+    h.run_steps(2);
+    h.state_mut().run("file.new", json!({})).unwrap();
+    h.run_steps(3);
+    assert_eq!(h.state().session.documents().len(), 2);
 }
 
-/// The start screen is not a hidden slide: typing, pasting and IME events must not create or
-/// edit a presentation while the File-tab navigation keys still work.
+/// The browser's start screen is not a hidden slide: typing, pasting and IME events must not create
+/// or edit a presentation.
 #[test]
-fn start_screen_ignores_text_paste_and_ime_while_file_keys_navigate() {
-    let mut h = harness(SlideApp::new(Session::new(), Services::default()));
-    assert_eq!(page(&h), Some(Page::Home));
+fn start_screen_ignores_text_paste_and_ime() {
+    let (mut h, _) = web_start(Some(Vec::new()), "en");
     h.input_mut().events.extend([
         egui::Event::Text("x".into()),
         egui::Event::Paste("pasted".into()),
         egui::Event::Ime(egui::ImeEvent::Preedit { text: "あ".into(), active_range_chars: None }),
         egui::Event::Ime(egui::ImeEvent::Commit("あ".into())),
-        egui::Event::Key { key: Key::ArrowDown, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::default() },
     ]);
     h.run_steps(2);
-    assert!(h.state().session.active().is_none(), "no typing or IME event opened a presentation");
     assert!(h.state().session.documents().is_empty(), "the start screen has no slide to edit");
     assert!(h.state().status.is_none(), "typing, paste and IME were ignored, not run and refused");
-    assert_eq!(page(&h), Some(Page::New), "the File-tab arrow still navigates");
     assert!(h.output().platform_output.ime.is_none(), "the start screen publishes no input-method descriptor");
 }
 
 /// The start screen keeps the shortcuts that open something in the app: the command palette and
-/// Preferences. Both are in-app windows, so no native dialog is involved.
+/// the settings, which float over it; Esc closes them. Pages about a presentation are refused.
 #[test]
-fn start_screen_opens_the_palette_and_preferences() {
-    let mut h = harness(SlideApp::new(Session::new(), Services::default()));
+fn start_screen_opens_the_palette_and_the_settings() {
+    let (mut h, _) = web_start(Some(Vec::new()), "en");
     h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::P);
     h.run_steps(3);
     assert!(h.state().palette.is_some(), "Ctrl+Shift+P opens the command palette");
     assert!(h.state().session.active().is_none(), "without creating a presentation");
 
-    let mut h = harness(SlideApp::new(Session::new(), Services::default()));
+    let (mut h, _) = web_start(Some(Vec::new()), "en");
     h.key_press_modifiers(Modifiers::COMMAND, Key::Comma);
     h.run_steps(3);
-    assert_eq!(h.state().dialog.as_ref().map(|d| d.id.as_str()), Some("preferences"), "Ctrl+, opens Preferences");
+    assert_eq!(page(&h), Some(Page::Options), "Ctrl+, opens the settings");
+    assert!(h.query_by_label("Hello! What would you like to present?").is_some(), "over the start screen");
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    assert_eq!(page(&h), None);
     assert!(h.state().session.active().is_none(), "without creating a presentation");
+    assert!(h.state_mut().run("app.backstage", json!({"page": "print"})).is_err(), "nothing to print");
 }
 
-/// Ctrl+O still asks the app's open dialog on the start screen, and Alt+F opens the File tab with
-/// the keyboard in its side menu. The open dialog is a mock service, not the host's picker.
+/// Ctrl+O asks the app's open dialog on the start screen. The open dialog is a mock service, not the
+/// host's picker.
 #[test]
-fn start_screen_opens_files_and_the_file_tab_from_the_keyboard() {
+fn start_screen_opens_files_from_the_keyboard() {
     let opens: Rc<RefCell<Vec<String>>> = Default::default();
     let log = opens.clone();
-    let services = Services {
-        pick_open: Some(Box::new(move |purpose: &str| {
-            log.borrow_mut().push(purpose.to_string());
-            None
-        })),
-        ..Default::default()
-    };
-    let mut h = harness(SlideApp::new(Session::new(), services));
+    let (mut h, _) = web_start(Some(Vec::new()), "en");
+    h.state_mut().services.pick_open = Some(Box::new(move |purpose: &str| {
+        log.borrow_mut().push(purpose.to_string());
+        None
+    }));
     h.key_press_modifiers(Modifiers::COMMAND, Key::O);
     h.run_steps(3);
-    let asked = opens.borrow();
-    assert_eq!(asked.len(), 1, "Ctrl+O asks the app's open dialog once");
-    assert_eq!(asked[0], "open", "Ctrl+O reaches the app's open dialog");
-    assert!(h.state().session.active().is_none(), "a cancelled open leaves the start screen");
-    assert_eq!(page(&h), Some(Page::Home));
-
-    let mut h = harness(SlideApp::new(Session::new(), Services::default()));
-    assert_eq!(h.state().backstage.as_ref().and_then(|b| b.focus), None);
-    h.key_press_modifiers(Modifiers::ALT, Key::F);
-    h.run_steps(3);
-    assert_eq!(page(&h), Some(Page::Home), "Alt+F opens the File tab on Home");
-    assert_eq!(h.state().backstage.as_ref().and_then(|b| b.focus), Some(0), "with the keyboard in the side menu");
+    assert_eq!(*opens.borrow(), ["open"], "Ctrl+O asks the app's open dialog once");
+    assert!(h.state().session.active().is_none() && h.state().web_start_screen(), "a cancelled open leaves the start screen");
 }
 
 /// Document commands stay off the empty start screen: no save picker, find palette, hyperlink
-/// dialog, close prompt, status error or page change.
+/// dialog, close prompt, status error or page.
 #[test]
 fn start_screen_ignores_document_shortcuts() {
     let saves: Rc<RefCell<Vec<String>>> = Default::default();
     let log = saves.clone();
-    let services = Services {
-        pick_save: Some(Box::new(move |suggested: &str| {
-            log.borrow_mut().push(suggested.to_string());
-            None
-        })),
-        ..Default::default()
-    };
-    let mut h = harness(SlideApp::new(Session::new(), services));
+    let (mut h, _) = web_start(Some(Vec::new()), "en");
+    h.state_mut().services.pick_save = Some(Box::new(move |suggested: &str| {
+        log.borrow_mut().push(suggested.to_string());
+        None
+    }));
     for (mods, key) in [(Modifiers::COMMAND, Key::S), (Modifiers::COMMAND, Key::K), (Modifiers::COMMAND, Key::F), (Modifiers::COMMAND, Key::W)] {
         h.key_press_modifiers(mods, key);
         h.run_steps(2);
-        assert!(h.state().session.active().is_none(), "{key:?} did not open a presentation");
         assert!(h.state().session.documents().is_empty(), "{key:?} created no document");
-        assert_eq!(page(&h), Some(Page::Home), "{key:?} left the start screen in place");
+        assert!(h.state().web_start_screen() && page(&h).is_none(), "{key:?} left the start screen in place");
         assert!(h.state().status.is_none(), "{key:?} was ignored rather than run and refused");
         assert!(h.state().dialog.is_none(), "{key:?} opened no document dialog");
         assert!(h.state().palette.is_none(), "{key:?} opened no find palette");
@@ -720,8 +696,8 @@ fn start_screen_ignores_document_shortcuts() {
     assert!(saves.borrow().is_empty(), "Ctrl+S did not ask for a file");
 }
 
-/// #346: a file picked in Open that can't be read used to drop back to the start screen without
-/// a word. The reason now shows over the start screen.
+/// #346: a file picked in Open that can't be read used to be dropped without a word. The
+/// reason shows over the blank presentation.
 #[test]
 fn a_file_that_cant_be_opened_says_why() {
     let dir = temp_dir("unreadable");
@@ -743,7 +719,7 @@ fn a_file_that_cant_be_opened_says_why() {
         h.run_steps(1);
     }
     h.run_steps(2);
-    assert!(h.state().session.documents().is_empty());
+    assert!(h.state().session.active().unwrap().path.is_none(), "still the blank presentation");
     assert!(h.query_by_label_contains("not a presentation DeckCraft can read").is_some(), "the error is on screen");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -838,22 +814,39 @@ fn print_slides_follow_the_settings() {
     assert_eq!(print_page_size(&bs, &doc), (doc.slide_size.width as f32, doc.slide_size.height as f32), "slides print slide-shaped");
 }
 
-/// File › Options applies settings inline, like the other KrubOffice apps.
+/// Settings… opens on a tile for each category; a tile shows its settings, Back returns, and a
+/// change applies at once. The search finds a setting by its words.
 #[test]
-fn options_in_backstage_shows_inline_settings() {
+fn the_settings_panel_walks_through_the_categories() {
     let mut h = harness(new_app());
-    h.get_by_label("File").click();
-    h.run_steps(3);
-    click_nav(&h, "Options");
-    h.run_steps(3);
+    click_menu(&mut h, "Settings…");
     assert_eq!(page(&h), Some(Page::Options));
-    assert!(h.state().dialog.is_none());
-    h.get_by_role_and_label(egui::accesskit::Role::Tab, "Display").click();
-    h.run_steps(2);
+    let pane = |h: &Harness<'_, SlideApp>| h.state().backstage.as_ref().map(|b| b.options_pane.clone()).unwrap();
+    assert_eq!(pane(&h), "", "every category first");
+    click_on_page(&h, "Display");
+    h.run_steps(3);
+    assert_eq!(pane(&h), "display");
     crate::dialogs::preferences_tests::pick(&mut h, "Interface theme", "Dark");
     h.run_steps(3);
     assert_eq!(h.state().ui.brightness, crate::theme::Brightness::Dark);
-    assert!(h.state().backstage_open());
+    click_on_page(&h, "Back");
+    h.run_steps(3);
+    assert_eq!(pane(&h), "");
+    click_on_page(&h, "Forward");
+    h.run_steps(3);
+    assert_eq!(pane(&h), "display");
+
+    h.ctx.memory_mut(|m| m.request_focus(krub_icons::file_panel::search_id()));
+    h.run_steps(2);
+    h.event(egui::Event::Text("smart guides".into()));
+    h.run_steps(3);
+    assert!(h.query_by_label("Show smart guides").is_some(), "found in another category");
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    assert!(h.state().backstage_open() && h.query_by_label("Show smart guides").is_none(), "Esc clears the search first");
+    click_on_page(&h, "Close panel");
+    h.run_steps(3);
+    assert!(!h.state().backstage_open());
 }
 
 // ------------------------------------------------------------ the web start screen
@@ -922,7 +915,7 @@ fn web_home_lists_browser_drafts_and_opens_one_in_a_new_tab() {
     assert!(h.query_by_label_contains("may remove drafts by itself").is_none(), "this browser keeps them");
     assert!(h.query_by_label("Blank Presentation").is_some() && h.query_all_by_label_contains("Example slides").count() >= 2);
     assert!(h.query_by_label("Open file").is_some() && h.query_by_label("KrubOffice apps").is_some(), "the top bar");
-    assert!(h.query_by_label("Print").is_none(), "no File sidebar");
+    assert!(h.query_by_label("Print").is_none(), "no File pages");
     let mut opened = Vec::new();
     h.get_by_label("Class slides (draft)").click();
     for _ in 0..2 {
@@ -1010,28 +1003,24 @@ fn the_web_start_screen_is_in_thai() {
     assert!(h.query_by_label_contains("จะนำเสนออะไรดีครับ").is_some());
 }
 
-/// Without a host that keeps drafts (the desktop app), an empty window still shows File's Home.
+/// Without a host that keeps drafts (the desktop app) there is no start screen: a blank
+/// presentation shows.
 #[test]
-fn without_browser_drafts_the_empty_window_shows_file_home() {
+fn without_browser_drafts_there_is_no_start_screen() {
     let mut app = SlideApp::new(Session::new(), Services::default());
     app.ui.language = "en".into();
     let mut h = harness(app);
     h.run_steps(2);
     assert!(h.query_by_label("Hello! What would you like to present?").is_none());
-    assert!(h.query_by_label("Open").is_some());
+    assert!(!h.state().web_start_screen() && h.state().session.active().is_some());
 }
 
 /// About replaces the account entry and still opens the credits dialog.
 #[test]
 fn about_has_product_links_and_credits_without_account_controls() {
     let mut h = harness(new_app());
-    h.get_by_label("File").click();
-    h.run_steps(3);
-    // No Account entry in the side menu (the user icon in the bar is named Account, 2026-11-18).
-    assert!(h.query_all_by_label("Account").all(|n| !in_nav(n.rect())));
-    click_nav(&h, "About");
-    h.run_steps(3);
-    assert_eq!(page(&h), Some(Page::Home));
+    click_menu(&mut h, "About PhutKrub");
+    assert_eq!(page(&h), None);
     assert_eq!(h.state().dialog.as_ref().map(|d| d.id.as_str()), Some("about"));
     assert!(h.query_by_label("User Information").is_none());
     // The About shared by the three apps (owner, 2026-11-18).
@@ -1041,9 +1030,9 @@ fn about_has_product_links_and_credits_without_account_controls() {
     assert!(h.query_by_label("AI models").is_some());
 }
 
-/// At the 900-point minimum window width the About columns stack and Appearance stays on the page.
+/// At the 900-point minimum window width About's Appearance stays in its window.
 #[test]
-fn about_appearance_stays_on_the_page_at_minimum_width() {
+fn about_appearance_stays_in_its_window_at_minimum_width() {
     let mut h = Harness::builder().with_size(egui::vec2(900.0, 900.0)).build_ui_state(
         |ui, app: &mut SlideApp| {
             app.logic(ui.ctx());

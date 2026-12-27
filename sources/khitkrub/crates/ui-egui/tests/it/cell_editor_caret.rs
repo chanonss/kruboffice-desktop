@@ -33,12 +33,14 @@ fn caret(fill: Option<&str>, dark: bool) -> Color32 {
         frame(&ctx, &mut app);
     }
     let output = frame(&ctx, &mut app);
-    // The editor paints its backdrop first; the caret is the vertical segment after it.
+    // The editor paints its backdrop first; the caret is the vertical segment after it. The formula
+    // bar, on its own layer, has a white field too.
+    let grid = app.grid.rect.unwrap();
     let paper = fill.map_or(Color32::WHITE, |c| Color32::from_hex(c).unwrap());
     let backdrop = output
         .shapes
         .iter()
-        .rposition(|s| matches!(&s.shape, Shape::Rect(r) if r.fill == paper && r.rect.width() > 20.0))
+        .rposition(|s| matches!(&s.shape, Shape::Rect(r) if r.fill == paper && r.rect.width() > 20.0 && grid.contains(r.rect.center())))
         .expect("editor backdrop painted");
     output.shapes[backdrop..]
         .iter()

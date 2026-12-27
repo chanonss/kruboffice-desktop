@@ -3,6 +3,8 @@
 use egui::{Color32, CornerRadius, Rect, Response, Sense, Stroke, Ui, pos2, vec2};
 use serde_json::Value;
 
+use krub_icons::one_button;
+
 use crate::theme::{Tokens, regular};
 use crate::{WordApp, icons};
 
@@ -340,6 +342,7 @@ pub fn enabled(app: &WordApp, id: &str) -> bool {
         // Zotero: one command at a time, and only in the desktop app.
         None if id.starts_with("ui.zotero.") => app.zotero.busy.is_none() && !cfg!(target_arch = "wasm32"),
         None if id == "ui.linkTextBox" => enabled(app, "shape.link"),
+        None if id == "ui.rotatePage" => enabled(app, "layout.rotatePage"),
         None if id == "ui.saveAsStamp" => enabled(app, "stamp.save"),
         None if id == "ui.changePicture" => !wordcraft_engine::cmd::objects::selection_locked(&app.session),
         None if id == "ui.crop" => crate::crop::can_toggle(app) && !wordcraft_engine::cmd::objects::selection_locked(&app.session),
@@ -365,7 +368,8 @@ pub(crate) fn bg(ui: &Ui, r: Rect, resp: &Response, checked: bool, t: &Tokens) {
 
 pub(crate) const RIBBON_CONTROL_TAG: &str = "wordcraft_ribbon_controls";
 
-/// Ribbon controls have a light face, a fine outline, and a small visual gap.
+/// Ribbon controls sit borderless inside the translucent capsules (no idle box or outline),
+/// lighting up with the high-contrast gold highlight on hover, press, or active toggle state.
 pub(crate) fn ribbon_control_bg(ui: &Ui, rect: Rect, response: &Response, checked: bool, t: &Tokens) {
     note_kept_end(ui, rect.max.x);
     if !ui.stack().iter().any(|stack| stack.tags().contains(RIBBON_CONTROL_TAG)) {
@@ -373,31 +377,18 @@ pub(crate) fn ribbon_control_bg(ui: &Ui, rect: Rect, response: &Response, checke
         return;
     }
     let pressed = response.is_pointer_button_down_on();
+    let hovered = response.hovered();
     let fill = if pressed {
         t.pressed
-    } else if checked {
+    } else if checked || hovered {
         t.checked
-    } else if response.hovered() {
-        t.hover
     } else {
-        t.ribbon_button
+        return;
     };
-    let border = if checked || pressed {
-        t.checked_border
-    } else if response.hovered() {
-        t.border_strong
-    } else {
-        t.ribbon_button_border
-    };
-    let radius = CornerRadius::same(3);
-    let rect = rect.shrink(0.75);
-    ui.painter().rect(rect, radius, fill, Stroke::new(0.6, border), egui::StrokeKind::Inside);
-    if pressed || checked {
-        ui.painter().line_segment(
-            [pos2(rect.left() + 3.0, rect.top() + 1.5), pos2(rect.right() - 3.0, rect.top() + 1.5)],
-            Stroke::new(1.0, t.icon.gamma_multiply(0.22)),
-        );
-    }
+    let rect = rect.shrink(1.0);
+    let radius = CornerRadius::same((rect.height() * 0.5).round() as u8);
+    ui.painter().rect_filled(rect, radius, fill);
+    ui.painter().rect_stroke(rect, radius, Stroke::new(1.0, t.checked_border), egui::StrokeKind::Inside);
 }
 
 /// Runs a ribbon button's command, then hands keyboard focus back to the document so typing
@@ -578,9 +569,15 @@ fn labeled_button_sized(
         ui.painter().layout_no_wrap(label.to_string(), regular(11.5), color)
     };
     let w = if exact { min_width.max(SMALL_W) } else { (SMALL_W + galley.size().x + 8.0 + marker).max(min_width) };
-    let (r, resp) = ui.allocate_exact_size(vec2(w, SMALL_H), Sense::click());
+    let h = if exact { 28.0 } else { SMALL_H };
+    let (r, resp) = ui.allocate_exact_size(vec2(w, h), Sense::click());
     keytip_badge(ui, r, id, label);
-    ribbon_control_bg(ui, r, &resp, checked, &t);
+    if exact {
+        let open = dropdown && egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
+        krub_icons::kit::face_live(ui, r, 14, &resp, checked || open, on);
+    } else {
+        ribbon_control_bg(ui, r, &resp, checked, &t);
+    }
     let ic = Rect::from_center_size(pos2(r.min.x + SMALL_W / 2.0, r.center().y), vec2(SMALL_ICON, SMALL_ICON));
     let (c, a) = if on { (t.icon, t.accent) } else { (t.text_disabled, t.text_disabled) };
     icons::paint(ui.painter(), ic, icon, c, a);
@@ -588,7 +585,9 @@ fn labeled_button_sized(
     let text_w = galley.size().x;
     ui.painter().galley(pos2(text_x, r.center().y - galley.size().y / 2.0), galley, color);
     if dropdown {
-        let mc = pos2(text_x + text_w + 3.0 + DROPDOWN / 2.0, r.center().y);
+        // At the right end of a pane's button, so the chevrons of a grid line up.
+        let x = if exact { r.right() - 8.0 - DROPDOWN / 2.0 } else { text_x + text_w + 3.0 + DROPDOWN / 2.0 };
+        let mc = pos2(x, r.center().y);
         icons::paint(ui.painter(), Rect::from_center_size(mc, vec2(DROPDOWN, DROPDOWN)), "dropdown", c, c);
     }
     let resp = tooltip(app, resp, label, id);
@@ -603,23 +602,6 @@ fn labeled_button_sized(
     resp
 }
 
-/// A side pane choice `w` wide: `label` centred on the ribbon's face, drawn on while `on` (one of
-/// a set, like the Table pane's Apply to).
-pub fn pane_choice(ui: &mut Ui, label: &str, on: bool, w: f32) -> Response {
-    let t = Tokens::get(ui.ctx());
-    let (r, resp) = ui.allocate_exact_size(vec2(w, SMALL_H), Sense::click());
-    ribbon_control_bg(ui, r, &resp, on, &t);
-    let color = if ui.is_enabled() { t.text } else { t.text_disabled };
-    let job = egui::text::LayoutJob {
-        wrap: egui::text::TextWrapping::truncate_at_width((w - 8.0).max(1.0)),
-        ..egui::text::LayoutJob::simple_singleline(label.to_string(), regular(11.5), color)
-    };
-    let galley = ui.painter().layout_job(job);
-    ui.painter().galley(r.center() - galley.size() / 2.0, galley, color);
-    resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, ui.is_enabled(), on, label));
-    resp
-}
-
 /// A side pane icon button `w` wide with the ribbon's face (an even row of actions, like the
 /// Styles pane's): `tip` is its tooltip and name. `toggle`: `Some(on)` makes it a toggle (a
 /// checkbox to assistive technology), drawn pressed while on.
@@ -627,7 +609,7 @@ pub fn pane_icon(ui: &mut Ui, icon: &str, tip: &str, toggle: Option<bool>, w: f3
     let on = toggle.unwrap_or(false);
     let t = Tokens::get(ui.ctx());
     let (r, resp) = ui.allocate_exact_size(vec2(w.max(SMALL_W), SMALL_H), Sense::click());
-    ribbon_control_bg(ui, r, &resp, on, &t);
+    krub_icons::kit::face(ui, r, 14, &resp, on);
     let (c, a) = if ui.is_enabled() { (t.icon, t.accent) } else { (t.text_disabled, t.text_disabled) };
     icons::paint(ui.painter(), Rect::from_center_size(r.center(), vec2(SMALL_ICON, SMALL_ICON)), icon, c, a);
     resp.widget_info(|| match toggle {
@@ -638,7 +620,7 @@ pub fn pane_icon(ui: &mut Ui, icon: &str, tip: &str, toggle: Option<bool>, w: f3
 }
 
 /// Height of a side pane tile ([`pane_tile`]).
-pub const TILE_H: f32 = 48.0;
+pub const TILE_H: f32 = krub_icons::kit::TILE_H;
 
 /// A side pane tile (owner, 2026-11-22: panes set their buttons in even grids): the icon over
 /// one centred label line, exactly `width` wide, with the ribbon's face. A label too long for the
@@ -665,7 +647,8 @@ pub fn pane_tile(
     let color = if on { t.text } else { t.text_disabled };
     let (r, resp) = ui.allocate_exact_size(vec2(width.max(SMALL_W), TILE_H), Sense::click());
     keytip_badge(ui, r, id, label);
-    ribbon_control_bg(ui, r, &resp, checked, &t);
+    let open = dropdown && egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
+    krub_icons::kit::face_live(ui, r, 12, &resp, checked || open, on);
     let ic = Rect::from_center_size(pos2(r.center().x, r.top() + 16.0), vec2(SMALL_ICON, SMALL_ICON));
     let (c, a) = if on { (t.icon, t.accent) } else { (t.text_disabled, t.text_disabled) };
     icons::paint(ui.painter(), ic, icon, c, a);
@@ -680,7 +663,7 @@ pub fn pane_tile(
     let galley = ui.painter().layout_job(job);
     let gs = galley.size();
     let x = r.center().x - (gs.x + marker) / 2.0;
-    let y = r.top() + 30.0;
+    let y = r.top() + 32.0;
     ui.painter().galley(pos2(x, y), galley, color);
     if dropdown {
         let mc = pos2(x + gs.x + 3.0 + DROPDOWN / 2.0, y + gs.y / 2.0);
@@ -703,7 +686,7 @@ pub fn pane_tile(
 pub fn pane_tab(ui: &mut Ui, icon: &str, label: &str, on: bool, width: f32) -> Response {
     let t = Tokens::get(ui.ctx());
     let (r, resp) = ui.allocate_exact_size(vec2(width.max(SMALL_W), TILE_H), Sense::click());
-    ribbon_control_bg(ui, r, &resp, on, &t);
+    krub_icons::kit::face(ui, r, 12, &resp, on);
     let ic = Rect::from_center_size(pos2(r.center().x, r.top() + 16.0), vec2(SMALL_ICON, SMALL_ICON));
     icons::paint(ui.painter(), ic, icon, t.icon, t.accent);
     let room = (r.width() - 8.0).max(1.0);
@@ -715,7 +698,7 @@ pub fn pane_tab(ui: &mut Ui, icon: &str, label: &str, on: bool, width: f32) -> R
     };
     let galley = ui.painter().layout_job(job);
     let gs = galley.size();
-    ui.painter().galley(pos2(r.center().x - gs.x / 2.0, r.top() + 30.0), galley, t.text);
+    ui.painter().galley(pos2(r.center().x - gs.x / 2.0, r.top() + 32.0), galley, t.text);
     resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, on, label));
     resp
 }
@@ -782,67 +765,82 @@ pub fn split(
     swatch: Option<Color32>,
     menu: impl FnOnce(&mut Ui, &mut WordApp),
 ) {
-    split_labeled(ui, app, icon, None, tip, id, params, checked, swatch, menu);
+    split_running(ui, app, icon, tip, id, (id, params), checked, swatch, menu);
 }
 
-/// A split button with an optional label after its icon (Table Design's Shading). The button
-/// and its arrow stay on one row, also in a column of small buttons.
-pub fn split_labeled(
+/// A [`split`] about the command `id` (its place on the line, its shortcut) whose icon runs `run`,
+/// a command and its params, which may be another one just now.
+pub fn split_running(
     ui: &mut Ui,
     app: &mut WordApp,
     icon: &str,
-    label: Option<&str>,
     tip: &str,
     id: &str,
-    params: Value,
+    (run, params): (&str, Value),
     checked: bool,
     swatch: Option<Color32>,
     menu: impl FnOnce(&mut Ui, &mut WordApp),
 ) {
-    if !kept_est(ui, id, icon, SMALL_W + 18.0, tip) {
+    if !kept_est(ui, id, icon, one_button::width(line_button().1), tip) {
         return;
     }
     let tip = tl!(tip);
-    // Small buttons carry no text in the two-size ribbon: the label is the tooltip's business.
-    let _ = label;
     let t = Tokens::get(ui.ctx());
-    let text_w = 0.0;
     let (sw, sh, si) = small_size(ui);
-    if !room(ui, sw + 12.0 + ui.spacing().item_spacing.x) {
+    let on_line = line(ui).is_some();
+    let w = if on_line { one_button::width(si) } else { sw + 14.0 };
+    if !room(ui, w + ui.spacing().item_spacing.x) {
         return;
     }
-    let gap = ui.spacing().item_spacing.x;
-    // A row exactly the button's size (`ui.horizontal` would make it a little taller).
-    ui.allocate_ui_with_layout(vec2(sw + text_w + gap + 11.0, sh), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-        let (r, resp) = ui.allocate_exact_size(vec2(sw + text_w, sh), Sense::click());
-        keytip_badge(ui, r, id, tip);
-        let (ar, aresp) = ui.allocate_exact_size(vec2(11.0, sh), Sense::click());
-        ribbon_control_bg(ui, r, &resp, checked, &t);
-        ribbon_control_bg(ui, ar, &aresp, false, &t);
-        let ir = Rect::from_min_size(r.min, vec2(sw, sh));
-        let ic = Rect::from_center_size(ir.center(), vec2(si, si));
-        icons::paint(ui.painter(), ic, icon, t.icon, t.accent);
-        if let Some(sw) = swatch {
-            // Over the icon's own colour bar, outlined so a pale colour still shows.
-            let bar = Rect::from_min_max(pos2(ic.min.x + 2.0, ic.min.y + 16.5), pos2(ic.max.x - 2.0, ic.min.y + 19.0));
-            ui.painter().rect_filled(bar, 0.0, sw);
-            ui.painter().rect_stroke(bar, 0.0, Stroke::new(0.6, t.border_strong), egui::StrokeKind::Inside);
-        }
-        icons::paint(ui.painter(), Rect::from_center_size(ar.center(), vec2(DROPDOWN, DROPDOWN)), "dropdown", t.icon, t.accent);
-        // Named as the large split button's two parts are ("Paste", "Paste options").
-        let on = enabled(app, id) && ui.is_enabled();
-        resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, on, tip));
-        aresp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), format!("{tip} options")));
-        let resp = tooltip(app, resp, tip, id);
-        command_menu(&resp, app, id);
-        if resp.clicked() {
-            run_from_ribbon(app, id, params);
-        }
-        egui::Popup::menu(&aresp).show(|ui| {
-            ui.set_min_width(180.0);
-            menu(ui, app);
-        });
+    // One pill to the eye, two parts to the pointer (owner, 2026-12-23): the icon runs `id` at
+    // once, the chevron opens the menu.
+    let on = enabled(app, run) && ui.is_enabled();
+    let (r, whole) = ui.allocate_exact_size(vec2(w, sh), Sense::hover());
+    let mut parts = one_button::parts(r, si);
+    if !on_line {
+        // The mini toolbar's rows keep their width.
+        let edge = r.max.x - 12.0;
+        parts = one_button::Parts {
+            main: r.with_max_x(edge),
+            arrow: r.with_min_x(edge),
+            icon: pos2(r.min.x + 2.0 + sw / 2.0, r.center().y),
+            mark: pos2(r.max.x - 8.0, r.center().y),
+        };
+    }
+    let one_button::Parts { main: mr, arrow: ar, icon: at, mark } = parts;
+    let resp = ui.interact(mr, whole.id.with("main"), if on { Sense::click() } else { Sense::hover() });
+    let aresp = ui.interact(ar, whole.id.with("options"), Sense::click());
+    keytip_badge(ui, r, id, tip);
+    ribbon_control_bg(ui, r, &resp.union(aresp.clone()), checked, &t);
+    let ic = Rect::from_center_size(at, vec2(si, si));
+    let (c, a) = if on { (t.icon, t.accent) } else { (t.text_disabled, t.text_disabled) };
+    icons::paint(ui.painter(), ic, icon, c, a);
+    if let Some(sw_col) = swatch {
+        // Over the icon's own colour bar, outlined so a pale colour still shows.
+        let bar = Rect::from_min_max(pos2(ic.min.x + 2.0, ic.min.y + 16.5), pos2(ic.max.x - 2.0, ic.min.y + 19.0));
+        ui.painter().rect_filled(bar, 0.0, sw_col);
+        ui.painter().rect_stroke(bar, 0.0, Stroke::new(0.6, t.border_strong), egui::StrokeKind::Inside);
+    }
+    icons::paint(ui.painter(), Rect::from_center_size(mark, vec2(DROPDOWN, DROPDOWN)), "dropdown", t.icon, t.accent);
+    // Named as the large split button's two parts are ("Paste", "Paste options").
+    let options = options_name(tip);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, on, tip));
+    aresp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), &options));
+    let resp = tooltip(app, resp, tip, id);
+    let aresp = aresp.on_hover_text(&options);
+    command_menu(&resp, app, id);
+    if resp.clicked() {
+        run_from_ribbon(app, run, params);
+    }
+    egui::Popup::menu(&aresp).show(|ui| {
+        ui.set_min_width(180.0);
+        menu(ui, app);
     });
+}
+
+/// What the chevron of the split button `name` (already translated) is called.
+fn options_name(name: &str) -> String {
+    crate::i18n::fmt(tl!("{name} options"), &[("name", name)])
 }
 
 /// Whether a menu button whose menu is about command `id` is on ("" = always).
@@ -861,7 +859,7 @@ pub fn menu_button(
     id: &str,
     menu: impl FnOnce(&mut Ui, &mut WordApp),
 ) {
-    if !kept_est(ui, id, icon, SMALL_W + 16.0, tip) {
+    if !kept_est(ui, id, icon, one_button::width(line_button().1), tip) {
         return;
     }
     let (label, tip) = (label.map(|l| tl!(l)), tl!(tip));
@@ -903,14 +901,22 @@ pub fn menu_button(
     } else {
         // Small: icon and drop-down marker only; the name is the tooltip.
         let (sw, sh, si) = small_size(ui);
-        if !room(ui, sw + 10.0) {
+        let on_line = line(ui).is_some();
+        let w = if on_line { one_button::width(si) } else { sw + 10.0 };
+        if !room(ui, w) {
             return;
         }
-        let (r, resp) = ui.allocate_exact_size(vec2(sw + 10.0, sh), Sense::click());
+        let (r, resp) = ui.allocate_exact_size(vec2(w, sh), Sense::click());
+        let (at, mark) = if on_line {
+            let parts = one_button::parts(r, si);
+            (parts.icon, parts.mark)
+        } else {
+            (pos2(r.min.x + sw / 2.0, r.center().y), pos2(r.max.x - 6.0, r.center().y))
+        };
         keytip_badge(ui, r, "menu", tip);
         ribbon_control_bg(ui, r, &resp, false, &t);
-        icons::paint(ui.painter(), Rect::from_center_size(pos2(r.min.x + sw / 2.0, r.center().y), vec2(si, si)), icon, c, a);
-        icons::paint(ui.painter(), Rect::from_center_size(pos2(r.max.x - 6.0, r.center().y), vec2(DROPDOWN, DROPDOWN)), "dropdown", c, c);
+        icons::paint(ui.painter(), Rect::from_center_size(at, vec2(si, si)), icon, c, a);
+        icons::paint(ui.painter(), Rect::from_center_size(mark, vec2(DROPDOWN, DROPDOWN)), "dropdown", c, c);
         resp
     };
     let resp = resp.on_hover_text(tip);
@@ -959,10 +965,7 @@ pub fn big_split(
     // reachable while the command is off (its other items have their own state).
     let aresp = ui.interact(ar, resp.id.with("split-arrow"), Sense::click());
     keytip_badge(ui, r, id, tip);
-    ribbon_control_bg(ui, r, &resp, false, &t);
-    if aresp.hovered() || aresp.is_pointer_button_down_on() {
-        bg(ui, ar, &aresp, false, &t);
-    }
+    ribbon_control_bg(ui, r, &resp.union(aresp.clone()), false, &t);
     icons::paint(ui.painter(), Rect::from_center_size(pos2(r.center().x, r.min.y + BIG_ICON_Y), vec2(BIG_ICON, BIG_ICON)), icon, c, a);
     let lines: Vec<&str> = label.split('\n').collect();
     let label_cx = (r.min.x + ar.min.x) / 2.0;
@@ -975,9 +978,9 @@ pub fn big_split(
     icons::paint(ui.painter(), Rect::from_center_size(pos2(ar.center().x, last_y + 7.0), vec2(DROPDOWN, DROPDOWN)), "dropdown", text, text);
     let name = label.replace('\n', " ");
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, on, &name));
-    aresp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("{name} options")));
+    aresp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, options_name(&name)));
     let resp = tooltip(app, resp, tip, id);
-    let aresp = aresp.on_hover_text(tip);
+    let aresp = aresp.on_hover_text(options_name(&name));
     command_menu(&resp, app, id);
     if on && resp.clicked() {
         run_from_ribbon(app, id, params);
@@ -1091,11 +1094,11 @@ pub fn command_menu(resp: &Response, app: &mut WordApp, id: &str) {
     resp.context_menu(|ui| {
         let known = app.session.registry.get(id).is_some();
         let on_qat = app.session.ribbon.qat().contains(&id);
-        if known && !on_qat && ui.button(tl!("Add to Quick Access Toolbar")).clicked() {
+        if known && !on_qat && crate::ribbon::menu_icon_button(ui, "plus", tl!("Add to Quick Access Toolbar"), "", true, false).clicked() {
             let _ = app.run("tools.customizeRibbon", serde_json::json!({"qatAdd": id}));
             ui.close();
         }
-        if on_qat && ui.button(tl!("Remove from Quick Access Toolbar")).clicked() {
+        if on_qat && crate::ribbon::menu_icon_button(ui, "minus", tl!("Remove from Quick Access Toolbar"), "", true, false).clicked() {
             let _ = app.run("tools.customizeRibbon", serde_json::json!({"qatRemove": id}));
             ui.close();
         }
@@ -1108,11 +1111,11 @@ pub fn command_menu(resp: &Response, app: &mut WordApp, id: &str) {
 
 /// "Customize the Ribbon…" and "Customize Quick Access Toolbar…" (context menus).
 pub fn customize_menu_items(ui: &mut Ui, app: &mut WordApp) {
-    if ui.button(tl!("Customize the Ribbon…")).clicked() {
+    if crate::ribbon::menu_icon_button(ui, "settings", tl!("Customize the Ribbon…"), "", true, false).clicked() {
         crate::dialogs_ribbon::open(app, crate::dialogs_ribbon::Page::Ribbon);
         ui.close();
     }
-    if ui.button(tl!("Customize Quick Access Toolbar…")).clicked() {
+    if crate::ribbon::menu_icon_button(ui, "optionsAdvanced", tl!("Customize Quick Access Toolbar…"), "", true, false).clicked() {
         crate::dialogs_ribbon::open(app, crate::dialogs_ribbon::Page::QuickAccess);
         ui.close();
     }
@@ -1139,9 +1142,11 @@ pub fn row(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
     });
 }
 
-/// Word's standard colour grid (theme colours + tints, standard colours). Returns a picked hex.
-pub fn color_grid(ui: &mut Ui, theme: &[wordcraft_doc::Rgb]) -> Option<String> {
+/// The colour grid: the theme's colours with their tints, then the standard ones. `now` is the
+/// colour set now, which has the ring. Returns a picked hex.
+pub fn color_grid(ui: &mut Ui, theme: &[wordcraft_doc::Rgb], now: Option<wordcraft_doc::Rgb>) -> Option<String> {
     let mut picked = None;
+    let mut chosen = krub_icons::swatch::Chosen::new(now.map(crate::theme::c32));
     ui.label(egui::RichText::new(tl!("Theme Colors")).small().weak());
     let base: Vec<wordcraft_doc::Rgb> = theme.iter().take(10).copied().collect();
     let tint = |c: wordcraft_doc::Rgb, k: f32| {
@@ -1150,43 +1155,61 @@ pub fn color_grid(ui: &mut Ui, theme: &[wordcraft_doc::Rgb]) -> Option<String> {
     };
     let order = [1usize, 0, 3, 2, 4, 5, 6, 7, 8, 9];
     for k in [0.0f32, 0.8, 0.6, 0.4, -0.25, -0.5] {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing = vec2(3.0, if k == 0.0 { 6.0 } else { 0.0 });
-            for i in order {
-                let Some(c) = base.get(i).copied() else { continue };
-                let c = tint(c, k);
-                if swatch(ui, c) {
-                    picked = Some(c.hex());
-                }
-            }
-        });
+        let row: Vec<_> = order.iter().filter_map(|i| base.get(*i)).map(|c| tint(*c, k)).collect();
+        if let Some(c) = swatches(ui, &row, &mut chosen) {
+            picked = Some(c.hex());
+        }
+        if k == 0.0 {
+            ui.add_space(4.0);
+        }
     }
     ui.add_space(4.0);
     ui.label(egui::RichText::new(tl!("Standard Colors")).small().weak());
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing = vec2(3.0, 0.0);
-        for hex in ["C00000", "FF0000", "FFC000", "FFFF00", "92D050", "00B050", "00B0F0", "0070C0", "002060", "7030A0"] {
-            if let Some(c) = wordcraft_doc::Rgb::parse(hex)
-                && swatch(ui, c)
-            {
-                picked = Some(hex.to_string());
+    let standard = ["C00000", "FF0000", "FFC000", "FFFF00", "92D050", "00B050", "00B0F0", "0070C0", "002060", "7030A0"];
+    let row: Vec<_> = standard.iter().filter_map(|hex| wordcraft_doc::Rgb::parse(hex)).collect();
+    if let Some(c) = swatches(ui, &row, &mut chosen) {
+        picked = Some(c.hex());
+    }
+    picked
+}
+
+/// A row of colours in a colour menu; the one that is clicked.
+pub(crate) fn swatches(ui: &mut Ui, colors: &[wordcraft_doc::Rgb], chosen: &mut krub_icons::swatch::Chosen) -> Option<wordcraft_doc::Rgb> {
+    use krub_icons::swatch;
+    let mut picked = None;
+    // As tall as the colours, so the rows are as far apart as the columns.
+    ui.scope(|ui| {
+        ui.spacing_mut().interact_size.y = swatch::CELL;
+        ui.spacing_mut().item_spacing = egui::Vec2::splat(swatch::GAP);
+        ui.horizontal(|ui| {
+            for c in colors {
+                let ink = crate::theme::c32(*c);
+                if swatch::button(ui, swatch::CELL, Some(ink), &format!("#{}", c.hex()), chosen.take(ink)).clicked() {
+                    picked = Some(*c);
+                }
+            }
+        });
+    });
+    ui.add_space(swatch::GAP - ui.spacing().item_spacing.y);
+    picked
+}
+
+/// The highlighters, five in a row; `now` has the ring. Returns the one that is clicked.
+pub(crate) fn highlighters(ui: &mut Ui, id: &str, now: Option<wordcraft_doc::props::Highlight>) -> Option<wordcraft_doc::props::Highlight> {
+    use krub_icons::swatch;
+    let mut picked = None;
+    egui::Grid::new(id).spacing(egui::Vec2::splat(swatch::GAP)).min_row_height(0.0).min_col_width(0.0).show(ui, |ui| {
+        for (i, h) in wordcraft_doc::props::Highlight::ALL.iter().enumerate().skip(1) {
+            let Some(c) = h.rgb().map(crate::theme::c32) else { continue };
+            if swatch::button(ui, swatch::LARGE_CELL, Some(c), tl!(h.name()), now == Some(*h)).clicked() {
+                picked = Some(*h);
+            }
+            if i % 5 == 0 {
+                ui.end_row();
             }
         }
     });
     picked
-}
-
-pub(crate) fn swatch(ui: &mut Ui, c: wordcraft_doc::Rgb) -> bool {
-    let (r, resp) = ui.allocate_exact_size(vec2(15.0, 15.0), Sense::click());
-    ui.painter().rect_filled(r, 0.0, Color32::from_rgb(c.0, c.1, c.2));
-    let t = Tokens::get(ui.ctx());
-    ui.painter().rect_stroke(
-        r,
-        0.0,
-        Stroke::new(if resp.hovered() { 1.5 } else { 0.5 }, if resp.hovered() { t.accent } else { t.border_strong }),
-        egui::StrokeKind::Inside,
-    );
-    resp.on_hover_text(format!("#{}", c.hex())).clicked()
 }
 
 /// A ribbon-style text field with a dropdown list. Returns a chosen/typed value; Enter commits
@@ -1284,9 +1307,6 @@ pub fn font_matches(query: &str, items: &[String]) -> Vec<usize> {
     exact
 }
 
-/// Width of a combo arrow's border, the field's own (the theme's input border is 1 pt).
-const ARROW_BORDER: f32 = 1.0;
-
 /// A searching combo's state between frames.
 #[derive(Clone, Default)]
 struct ComboSearch {
@@ -1349,9 +1369,14 @@ fn combo_impl(
     let search_id = ui.id().with(("combo_search", id));
     let mut text = ui.data_mut(|d| d.get_temp::<String>(edit_id)).unwrap_or_else(|| current.to_string());
     let mut s: ComboSearch = if search { ui.data_mut(|d| d.get_temp(search_id)).unwrap_or_default() } else { ComboSearch::default() };
-    let mut focused = false;
     let t = Tokens::get(ui.ctx());
-    let h = if line(ui).is_some() { line_button().0 } else { SMALL_H };
+    let h = if id.starts_with("pane_") {
+        krub_icons::kit::FIELD_H
+    } else if line(ui).is_some() {
+        line_button().0
+    } else {
+        SMALL_H
+    };
     let (frame_rect, _) = ui.allocate_exact_size(vec2(width, h), Sense::hover());
     note_kept_end(ui, frame_rect.max.x);
     let bg_slot = ui.painter().add(egui::Shape::Noop);
@@ -1402,7 +1427,7 @@ fn combo_impl(
         None => resp,
     };
     keytip_badge(ui, frame_rect, "combo", id);
-    focused = resp.has_focus();
+    let focused = resp.has_focus();
     let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
     let mut reveal = step != 0;
     if search && resp.changed() {
@@ -1447,16 +1472,42 @@ fn combo_impl(
     let ar = Rect::from_min_max(pos2(frame_rect.right() - arrow_w, frame_rect.top()), frame_rect.max);
     let aresp = ui.interact(ar, ui.id().with(("combo_arrow", id)), Sense::click());
     let hovered = resp.hovered() || aresp.hovered() || ui.rect_contains_pointer(frame_rect);
-    let fill = if !focused && aresp.hovered() { t.hover } else { t.input };
+    let in_ribbon = compact(ui);
+    let fill = if !focused && hovered && in_ribbon {
+        t.checked
+    } else if !focused && aresp.hovered() {
+        t.hover
+    } else if in_ribbon && !focused {
+        if t.dark { egui::Color32::from_rgba_unmultiplied(255, 255, 255, 16) } else { egui::Color32::from_rgba_unmultiplied(15, 23, 42, 12) }
+    } else {
+        t.input
+    };
     let stroke = if focused {
         Stroke::new(1.5, t.accent)
+    } else if in_ribbon && hovered {
+        Stroke::new(1.0, t.checked_border)
+    } else if in_ribbon {
+        Stroke::NONE
     } else if hovered {
         Stroke::new(1.0, t.border_strong)
     } else {
         Stroke::new(1.0, t.border)
     };
-    ui.painter().set(bg_slot, egui::epaint::RectShape::new(frame_rect, CornerRadius::same(6), fill, stroke, egui::StrokeKind::Inside));
-    icons::paint(ui.painter(), Rect::from_center_size(ar.center(), vec2(DROPDOWN, DROPDOWN)), "dropdown", if focused { t.accent } else { t.icon }, t.accent);
+    // A pane's box looks like the shared fields beside it.
+    let pane = id.starts_with("pane_").then(|| krub_icons::kit::Colors::of(ui));
+    let (fill, stroke) = match pane {
+        Some(c) => (c.surface, Stroke::new(1.0, if focused || hovered { c.gold_border } else { c.border })),
+        None => (fill, stroke),
+    };
+    let cr = if in_ribbon { CornerRadius::same(16) } else { CornerRadius::same(12) };
+    ui.painter().set(bg_slot, egui::epaint::RectShape::new(frame_rect, cr, fill, stroke, egui::StrokeKind::Inside));
+    icons::paint(
+        ui.painter(),
+        Rect::from_center_size(ar.center(), vec2(DROPDOWN, DROPDOWN)),
+        "dropdown",
+        if focused { t.accent } else { t.icon },
+        t.accent,
+    );
     // The list drops from the box's left edge, as in Word, not from the arrow (#535).
     // A font list stays open while fonts are pinned in it; a pick closes it.
     let close = if search { egui::PopupCloseBehavior::CloseOnClickOutside } else { egui::PopupCloseBehavior::CloseOnClick };
@@ -1579,17 +1630,50 @@ fn font_category(name: &str) -> FontCategory {
     if name.starts_with("TH ") {
         return FontCategory::Sipa;
     }
-    const TLWG: &[&str] = &[
-        "Garuda", "Kinnari", "Laksaman", "Loma", "Lomaputta", "Norasi", "Purisa", "Sawasdee", "Tlwg", "Umpush", "Waree",
-    ];
+    const TLWG: &[&str] = &["Garuda", "Kinnari", "Laksaman", "Loma", "Lomaputta", "Norasi", "Purisa", "Sawasdee", "Tlwg", "Umpush", "Waree"];
     if TLWG.iter().any(|p| name == *p || name.starts_with(p)) {
         return FontCategory::Tlwg;
     }
     const GOOGLE: &[&str] = &[
-        "Anuphan", "Arimo", "Athiti", "Bai Jamjuree", "Caladea", "Carlito", "Chakra Petch", "Charm", "Chonburi", "Cousine",
-        "Fahkwang", "IBM Plex", "Inter", "Itim", "JetBrains Mono", "Kanit", "K2D", "Kodchasan", "KoHo", "Krub", "Lato",
-        "Mali", "Mitr", "Montserrat", "Niramit", "Noto ", "Open Sans", "Pattaya", "Poppins", "Pridi", "Prompt", "Roboto",
-        "Sarabun", "Source Sans", "Sriracha", "Srisakdi", "Taviraj", "Tinos", "Trirong",
+        "Anuphan",
+        "Arimo",
+        "Athiti",
+        "Bai Jamjuree",
+        "Caladea",
+        "Carlito",
+        "Chakra Petch",
+        "Charm",
+        "Chonburi",
+        "Cousine",
+        "Fahkwang",
+        "IBM Plex",
+        "Inter",
+        "Itim",
+        "JetBrains Mono",
+        "Kanit",
+        "K2D",
+        "Kodchasan",
+        "KoHo",
+        "Krub",
+        "Lato",
+        "Mali",
+        "Mitr",
+        "Montserrat",
+        "Niramit",
+        "Noto ",
+        "Open Sans",
+        "Pattaya",
+        "Poppins",
+        "Pridi",
+        "Prompt",
+        "Roboto",
+        "Sarabun",
+        "Source Sans",
+        "Sriracha",
+        "Srisakdi",
+        "Taviraj",
+        "Tinos",
+        "Trirong",
     ];
     if GOOGLE.iter().any(|p| name == *p || name.starts_with(p)) {
         return FontCategory::Google;
@@ -1634,8 +1718,14 @@ pub fn font_list(ui: &mut Ui, width: f32, current: &str, items: &[String], previ
             } else {
                 (t.input, Stroke::new(1.0, t.border), t.text)
             };
-            ui.painter().rect(rect, CornerRadius::same(12), fill, stroke, egui::StrokeKind::Inside);
-            ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, label, if selected { crate::theme::semibold(11.5) } else { crate::theme::regular(11.5) }, text_col);
+            ui.painter().rect(rect, CornerRadius::same((rect.height() * 0.5).round() as u8), fill, stroke, egui::StrokeKind::Inside);
+            ui.painter().text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                label,
+                if selected { crate::theme::semibold(11.5) } else { crate::theme::regular(11.5) },
+                text_col,
+            );
             resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, label));
             if resp.clicked() {
                 active = c;
@@ -2155,10 +2245,9 @@ mod tests {
         assert_eq!(type_into_combo(false, &sizes, "1", &[Enter]).as_deref(), Some("1"));
     }
 
-    /// The field was rounded on all four corners and the arrow on none, so the two looked apart,
-    /// and their borders stood side by side as a double-width divider. The field is rounded only
-    /// on the left, the arrow only on the right, and the arrow's box lies under the field by one
-    /// border width, so a single line divides them; focused or not.
+    /// The field and its arrow are one pill: a single bordered box, rounded the same on every
+    /// corner, holds both, and nothing drawn inside it has a border of its own (no divider);
+    /// focused or not.
     #[test]
     fn combo_field_and_arrow_share_one_outline() {
         let sizes: Vec<String> = ["10", "11", "12"].map(String::from).to_vec();
@@ -2183,27 +2272,13 @@ mod tests {
                 .map(|(i, (rect, c, w))| (i, rect, c, w))
                 .collect();
             out.drop_without_applying_deltas();
-            let corners: Vec<CornerRadius> = boxes.iter().map(|b| b.2).collect();
-            let field = boxes.iter().find(|b| b.2.nw > 0 && b.2.sw == b.2.nw && b.2.ne == 0 && b.2.se == 0);
-            let field = field.unwrap_or_else(|| panic!("focused {focused}: no field rounded on the left only in {corners:?}"));
-            let arrow_corners = CornerRadius { nw: 0, sw: 0, ne: field.2.nw, se: field.2.sw };
-            let arrow = boxes.iter().find(|b| b.2 == arrow_corners);
-            let arrow = arrow.unwrap_or_else(|| panic!("focused {focused}: no arrow rounded on the right only in {corners:?}"));
-            assert!(!corners.iter().any(|c| c.nw > 0 && c.ne > 0), "focused {focused}: a part is still rounded all round: {corners:?}");
-            // One divider as wide as the other borders: the arrow's left border lies exactly under
-            // the field's right border, and the field is painted over it.
-            assert!(field.3 > 0.0 && arrow.3 == field.3, "focused {focused}: borders {} and {} differ", field.3, arrow.3);
-            assert!(
-                (arrow.1.min.x - (field.1.max.x - field.3)).abs() < 0.01,
-                "focused {focused}: arrow {:?} and field {:?} borders stand apart",
-                arrow.1,
-                field.1
-            );
-            assert!(arrow.0 < field.0, "focused {focused}: the arrow's box must be painted under the field");
-            assert!(
-                (arrow.1.min.y - field.1.min.y).abs() < 0.01 && (arrow.1.max.y - field.1.max.y).abs() < 0.01,
-                "focused {focused}: the outlines' tops and bottoms differ"
-            );
+            let pills: Vec<_> = boxes.iter().filter(|b| b.3 > 0.0).collect();
+            let [pill] = pills.as_slice() else { panic!("focused {focused}: one bordered box, not {pills:?}") };
+            assert!(pill.2.nw > 0 && pill.2 == CornerRadius::same(pill.2.nw), "focused {focused}: {:?}", pill.2);
+            assert!((pill.1.width() - 150.0).abs() < 0.01, "focused {focused}: the pill holds the field and the arrow: {:?}", pill.1);
+            for b in &boxes {
+                assert!(pill.1.expand(0.01).contains_rect(b.1), "focused {focused}: {:?} sticks out of the pill {:?}", b.1, pill.1);
+            }
         }
     }
 

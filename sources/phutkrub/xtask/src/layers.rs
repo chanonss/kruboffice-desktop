@@ -225,7 +225,10 @@ pub fn from_metadata(meta: &Value) -> Result<Vec<Crate>, String> {
                 Some("build") => DepKind::Build,
                 _ => DepKind::Normal,
             };
-            let workspace = members.contains(&dname.as_str()) || d["path"].is_string();
+            // The crates the three apps share live in their own repository (chanonss/krub-ui);
+            // the layers hold for them too.
+            let shared = d["source"].as_str().is_some_and(|s| s.contains("chanonss/krub-ui"));
+            let workspace = shared || members.contains(&dname.as_str()) || d["path"].is_string();
             deps.push(Dep { name: dname, kind, workspace });
         }
         out.push(Crate { name, deps });

@@ -544,6 +544,85 @@ pub fn style_edit_preview(
     }
 }
 
+/// `color` moved towards `text` just as far as it takes to read it on `back`.
+fn legible(color: egui::Color32, back: egui::Color32, text: egui::Color32) -> egui::Color32 {
+    (0..=10u8).map(|k| color.lerp_to_gamma(text, f32::from(k) / 10.0)).find(|c| crate::theme::contrast(*c, back) >= 4.5).unwrap_or(text)
+}
+
+/// The pane's colour to read a style's colour on: on glass, with a mid grey page showing through.
+/// Over the very darkest or lightest page a colour may read less well, but it stays a colour.
+fn pane_behind(ui: &Ui, pane: egui::Color32, opacity: f32) -> egui::Color32 {
+    if !krub_icons::kit::on_glass(ui.ctx()) {
+        return pane;
+    }
+    let dark = ui.visuals().dark_mode;
+    let page = krub_glass::tint(dark).lerp_to_gamma(krub_glass::tint(!dark), 0.5);
+    krub_glass::over(krub_glass::tint(dark), krub_glass::tint_alpha(dark, opacity), page)
+}
+
+/// The Styles pane's name of style `id`, in `r`: laid out like document text in the style's font, weight
+/// and lines, at a size that fits a row, in its colour where that can be read on the pane.
+pub(crate) fn style_name_in(app: &mut WordApp, ui: &Ui, r: Rect, id: &str, name: &str, character: bool) {
+    if !ui.is_rect_visible(r) {
+        return;
+    }
+    let ppp = ui.ctx().pixels_per_point();
+    let skey = app.previews.styles_key(&app.session.doc, app.session.rev());
+    let doc = &app.session.doc;
+    let own = CharProps { style: character.then(|| id.to_string()), ..CharProps::default() };
+    let look = doc.styles.resolve_char((!character).then_some(id), &own);
+    let key = format!("style name:{id}:{name}:{skey}:{ppp}:{}", r.width());
+    let tex = app.previews.get_or(ui.ctx(), &key, || {
+        let fit = |pt: f32| Some(if pt.is_finite() { pt.clamp(12.0, 17.0) } else { 12.0 });
+        // Black on white, to be tinted; no fills or lines round it, which would hide the row's gold.
+        let ink = Some(wordcraft_doc::props::TextColor::Rgb(wordcraft_doc::Rgb(0, 0, 0)));
+        let chr = CharProps { size: fit(look.size), size_cs: fit(look.size_cs), color: ink, hidden: Some(false), ..own };
+        let mut p = Paragraph::with_text(name, chr);
+        if !character {
+            p = p.styled(id);
+        }
+        p.props.space_before = Some(0.0);
+        p.props.space_after = Some(0.0);
+        // A line as tall as the row sets every name on the same height.
+        p.props.line_spacing = Some(wordcraft_doc::props::LineSpacing::Exactly(r.height()));
+        p.props.indent_left = Some(0.0);
+        p.props.indent_right = Some(0.0);
+        p.props.indent_first = Some(0.0);
+        p.props.align = Some(wordcraft_doc::Align::Left);
+        p.props.numbering = None;
+        p.props.borders = None;
+        p.props.shading = None;
+        let mut base = Document::new();
+        base.styles = doc.styles.clone();
+        for s in &mut base.styles.styles {
+            s.para.numbering = None;
+            s.para.borders = None;
+            s.para.shading = None;
+            s.chr.shading = None;
+            s.chr.highlight = None;
+            s.chr.border = None;
+        }
+        // One line, however long the name: the row's clip cuts it.
+        let mut img = snippet_blocks(&base, vec![Block::Para(p)], r.width().max(600.0), r.height(), ppp, 0.0, None, false)?;
+        ink_mask(&mut img);
+        Some(img)
+    });
+    let c = krub_icons::kit::Colors::of(ui);
+    let Some(tex) = tex else {
+        return;
+    };
+    let tint = match look.color {
+        wordcraft_doc::props::TextColor::Rgb(k) => {
+            legible(egui::Color32::from_rgb(k.0, k.1, k.2), pane_behind(ui, c.pane, app.ui.glass_opacity), c.text)
+        }
+        wordcraft_doc::props::TextColor::Auto => c.text,
+    };
+    let size = tex.size_vec2() / ppp;
+    let at = Rect::from_min_size(r.min, size);
+    let clip = r.intersect(ui.clip_rect());
+    ui.painter().with_clip_rect(clip).image(tex.id(), at, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), tint);
+}
+
 /// Manage Styles' preview of one style (`ty`: the `styles.manage` type), `size` points wide and
 /// tall: a line of sample text, or a small table for a table style.
 pub fn style_preview(app: &mut WordApp, ui: &mut Ui, id: &str, ty: &str, size: egui::Vec2) {
@@ -649,11 +728,11 @@ pub fn style_gallery(app: &mut WordApp, ui: &mut Ui, state: &Value) {
         ui.painter().with_clip_rect(r).galley(label_pos, galley, t.text);
         // Right-click a tile: the same style actions as the Styles pane.
         resp.context_menu(|ui| {
-            if ui.button(tl!("Update to Match Selection")).clicked() {
+            if crate::ribbon::menu_icon_button(ui, "update", tl!("Update to Match Selection"), "", true, false).clicked() {
                 let _ = app.run("styles.updateToMatch", json!({"style": id}));
                 ui.close();
             }
-            if ui.button(tl!("Modify…")).clicked() {
+            if crate::ribbon::menu_icon_button(ui, "pencil", tl!("Modify…"), "", true, false).clicked() {
                 app.dialog = crate::dialogs::Dialog::modify_style(app, id);
                 ui.close();
             }
@@ -677,7 +756,7 @@ pub fn style_gallery(app: &mut WordApp, ui: &mut Ui, state: &Value) {
 }
 
 /// Style sets shown in the Design tab's gallery, in order.
-const STYLE_SETS: [&str; 7] = ["default", "basic", "lines", "shaded", "casual", "centered", "minimalist"];
+pub(crate) const STYLE_SETS: [&str; 7] = ["default", "basic", "lines", "shaded", "casual", "centered", "minimalist"];
 /// Width of one gallery thumbnail, points.
 const STYLE_SET_W: f32 = 56.0;
 /// Width the whole gallery takes with the ribbon's 1 pt item spacing.
@@ -692,17 +771,7 @@ pub fn style_set_gallery(app: &mut WordApp, ui: &mut Ui) {
         if resp.hovered() {
             ui.painter().rect_filled(r, 3.0, t.hover);
         }
-        let key = format!("set:{name}:{ppp}:{}", crate::i18n::current().code());
-        let tex = app.previews.get_or(ui.ctx(), &key, || {
-            let mut s = wordcraft_engine::Session::new(Document::new());
-            let _ = s.run("design.styleSet", &json!({"name": name}));
-            let blocks = vec![
-                Block::Para(Paragraph::with_text(crate::i18n::tc("preview", "Title"), CharProps::default()).styled("Title")),
-                Block::Para(Paragraph::with_text(tl!("Heading 1"), CharProps::default()).styled("Heading1")),
-                Block::Para(Paragraph::with_text(tl!("Body text in a short paragraph to show spacing."), CharProps::default())),
-            ];
-            snippet_blocks(&s.doc, blocks, 120.0, 110.0, ppp * 0.42, 6.0, None, false)
-        });
+        let tex = style_set_picture(app, ui, name);
         if let Some(h) = tex {
             let sz = h.size_vec2() / ppp;
             let ir = Rect::from_min_size(pos2(r.min.x + 3.0, r.min.y + 3.0), sz.min(vec2(50.0, 60.0)));
@@ -716,11 +785,59 @@ pub fn style_set_gallery(app: &mut WordApp, ui: &mut Ui) {
     }
 }
 
+/// The picture of style set `name`: a title, a heading and some text in it.
+fn style_set_picture(app: &mut WordApp, ui: &Ui, name: &str) -> Option<egui::TextureHandle> {
+    let ppp = ui.ctx().pixels_per_point();
+    let key = format!("set:{name}:{ppp}:{}", crate::i18n::current().code());
+    app.previews.get_or(ui.ctx(), &key, || {
+        let mut s = wordcraft_engine::Session::new(Document::new());
+        let _ = s.run("design.styleSet", &json!({"name": name}));
+        let blocks = vec![
+            Block::Para(Paragraph::with_text(crate::i18n::tc("preview", "Title"), CharProps::default()).styled("Title")),
+            Block::Para(Paragraph::with_text(tl!("Heading 1"), CharProps::default()).styled("Heading1")),
+            Block::Para(Paragraph::with_text(tl!("Body text in a short paragraph to show spacing."), CharProps::default())),
+        ];
+        snippet_blocks(&s.doc, blocks, 120.0, 110.0, ppp * 0.42, 6.0, None, false)
+    })
+}
+
+/// The name of style set `name`, in the interface's language.
+fn style_set_name(name: &str) -> &'static str {
+    let name = match name {
+        "basic" => "Basic",
+        "lines" => "Lines",
+        "shaded" => "Shaded",
+        "casual" => "Casual",
+        "centered" => "Centered",
+        "minimalist" => "Minimalist",
+        _ => "Default",
+    };
+    crate::i18n::tc("style set", name)
+}
+
+/// Style set `name` as a tile of the Design pane, `size` in all.
+pub(crate) fn style_set_tile(app: &mut WordApp, ui: &mut Ui, name: &str, size: egui::Vec2) {
+    let tex = style_set_picture(app, ui, name);
+    let label = style_set_name(name);
+    let resp = krub_icons::parts::preview_tile(ui, size, label, label, false, |ui, r| {
+        let Some(tex) = tex else { return };
+        // The top left of the sample, as large as the tile lets it be.
+        let shown = tex.size_vec2() / ui.ctx().pixels_per_point();
+        let uv = pos2((r.width() / shown.x).min(1.0), (r.height() / shown.y).min(1.0));
+        let t = Tokens::get(ui.ctx());
+        let at = Rect::from_min_size(r.min, vec2(shown.x.min(r.width()), shown.y.min(r.height())));
+        ui.painter().rect_filled(r, 2.0, preview_tint(&t, false));
+        ui.painter().image(tex.id(), at, Rect::from_min_max(pos2(0.0, 0.0), uv), preview_tint(&t, false));
+    });
+    if resp.clicked() {
+        let _ = app.run("design.styleSet", json!({"name": name}));
+    }
+}
+
 /// One table-style thumbnail in `r` (a 5 × 4 sample table drawn in that style); `checked` marks
 /// the caret table's style. `name` is its tooltip and accessible name.
 pub fn table_style_tile(ui: &mut Ui, app: &mut WordApp, style: &str, name: &str, r: Rect, checked: bool) -> Response {
     let t = Tokens::get(ui.ctx());
-    let ppp = ui.ctx().pixels_per_point();
     let resp = ui.interact(r, ui.id().with(("table_style_tile", style)), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, checked, name));
     if checked {
@@ -728,8 +845,16 @@ pub fn table_style_tile(ui: &mut Ui, app: &mut WordApp, style: &str, name: &str,
     } else if resp.hovered() {
         ui.painter().rect_filled(r, 3.0, t.hover);
     }
+    paint_table_style(ui, app, style, r.shrink(5.0));
+    resp.on_hover_text(name)
+}
+
+/// The sample table of [`table_style_tile`] in table style `style`, stretched over `r`.
+pub fn paint_table_style(ui: &Ui, app: &mut WordApp, style: &str, r: Rect) {
+    let t = Tokens::get(ui.ctx());
+    let ppp = ui.ctx().pixels_per_point();
     // The sample is drawn to fill the tile: 100 pt of table plus 2 pt of margin each side.
-    let scale = ((r.width() - 8.0) / 104.0).max(0.1);
+    let scale = ((r.width() + 2.0) / 104.0).max(0.1);
     // Keyed by the style sheet too, so a modified table style redraws.
     let skey = app.previews.styles_key(&app.session.doc, app.session.rev());
     let key = format!("tstyle:{style}:{skey}:{ppp}:{:.2}", scale);
@@ -757,11 +882,8 @@ pub fn table_style_tile(ui: &mut Ui, app: &mut WordApp, style: &str, name: &str,
         Some(img.region(&egui::Rect::from_min_max(pos2(x0 as f32, y0 as f32), pos2(x1 as f32, y1 as f32)), Some(1.0)))
     });
     if let Some(h) = tex {
-        // Stretched to fill the tile, with a small inset.
-        let ir = r.shrink2(vec2(5.0, 5.0));
-        ui.painter().image(h.id(), ir, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), preview_tint(&t, false));
+        ui.painter().image(h.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), preview_tint(&t, false));
     }
-    resp.on_hover_text(name)
 }
 
 #[cfg(test)]
@@ -1054,6 +1176,36 @@ mod tests {
         assert_eq!(img.pixels[0].a(), 0, "paper becomes transparent");
         assert_eq!(img.pixels[1], egui::Color32::from_white_alpha(255), "full ink stays opaque");
         assert_eq!(img.pixels[2].a(), 127, "antialiased ink keeps its coverage");
+    }
+
+    /// The Styles pane's names keep their colour where it reads, and are moved to one that does.
+    #[test]
+    fn a_style_colour_stays_or_becomes_legible() {
+        let (light, dark) = (egui::Color32::from_gray(0xF1), egui::Color32::from_gray(0x24));
+        let navy = egui::Color32::from_rgb(0x0F, 0x47, 0x61);
+        assert_eq!(super::legible(navy, light, egui::Color32::BLACK), navy);
+        let lifted = super::legible(navy, dark, egui::Color32::WHITE);
+        assert!(crate::theme::contrast(lifted, dark) >= 4.5 && lifted != egui::Color32::WHITE, "{lifted:?}");
+    }
+
+    #[test]
+    fn a_style_colour_on_glass_reads_over_a_mid_grey_page() {
+        egui::__run_test_ui(|ui| {
+            for dark in [false, true] {
+                ui.visuals_mut().dark_mode = dark;
+                let pane = krub_glass::tint(dark);
+                assert_eq!(super::pane_behind(ui, pane, 0.5), pane, "a plain pane");
+                krub_icons::kit::draw_on_glass(ui, |ui| {
+                    ui.visuals_mut().dark_mode = dark;
+                    assert_eq!(super::pane_behind(ui, pane, 1.0), pane, "solid at 100%");
+                    let back = super::pane_behind(ui, pane, 0.0);
+                    assert_ne!(back, pane);
+                    let text = if dark { egui::Color32::WHITE } else { egui::Color32::BLACK };
+                    let c = super::legible(egui::Color32::from_gray(0x5A), back, text);
+                    assert!(crate::theme::contrast(c, back) >= 4.5, "dark {dark}: {c:?} on {back:?}");
+                });
+            }
+        });
     }
 
     /// #535: font menu entries drew on a white strip in dark mode. They are now tinted with the

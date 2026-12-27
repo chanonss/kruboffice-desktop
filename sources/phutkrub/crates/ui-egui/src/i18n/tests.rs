@@ -68,6 +68,12 @@ fn missing_on_tabs_and_file() -> Vec<String> {
     for page in crate::backstage::Page::ALL {
         h.state_mut().open_backstage(page);
         h.run_steps(3);
+        for task in [crate::backstage::ExportTask::Handouts, crate::backstage::ExportTask::FileType] {
+            if let Some(bs) = h.state_mut().backstage.as_mut().filter(|b| b.page == crate::backstage::Page::Export) {
+                bs.export = task;
+                h.run_steps(2);
+            }
+        }
     }
     h.state_mut().close_backstage();
     // Every Options category.
@@ -77,17 +83,34 @@ fn missing_on_tabs_and_file() -> Vec<String> {
     }
     h.state_mut().dialog = None;
     // The side panes, with the status bar and title bar drawn around them.
-    // Format Shape's tabs need a shape to format.
+    // The Shape pane's sub-panels need a shape to format.
     let id = h.state_mut().run("shape.insert", serde_json::json!({"preset": "rect", "rect": [80.0, 80.0, 200.0, 120.0]})).unwrap();
     if let Some(id) = id.get("id").and_then(serde_json::Value::as_u64) {
         h.state_mut().run("edit.select", serde_json::json!({"ids": [id]})).unwrap();
     }
-    h.state_mut().ui.pane = Some("format".into());
     for tab in ["fill", "effects", "size", "text"] {
-        h.state_mut().ui.format_tab = tab.into();
+        h.state_mut().run("view.pane", serde_json::json!({"pane": "format", "tab": tab})).unwrap();
         h.run_steps(3);
     }
-    for pane in ["background", "format", "animation", "selection", "comments", "designer", "smartart", "thesaurus", "revisions"] {
+    // Each kind of fill, then the Picture pane's sub-panels.
+    for fill in [
+        serde_json::json!({"gradient": {"stops": [[0, "accent1"], [1, "accent2"]], "angle": 90}}),
+        serde_json::json!({"gradient": {"stops": [[0, "accent1"], [1, "accent2"]], "kind": "radial"}}),
+        serde_json::json!({"pattern": {"preset": "pct25", "fg": "accent1", "bg": "bg1"}}),
+    ] {
+        h.state_mut().run("shape.fill", fill).unwrap();
+        h.state_mut().run("view.pane", serde_json::json!({"pane": "format", "tab": "fill"})).unwrap();
+        h.run_steps(3);
+    }
+    let png = deckcraft_render::Image { width: 2, height: 2, pixels: [40, 120, 200, 255].repeat(4) }.to_png();
+    let data = deckcraft_engine::cmd::base64_encode(&png);
+    h.state_mut().run("insert.picture", serde_json::json!({"data": data, "name": "a.png"})).unwrap();
+    h.state_mut().run("shape.effects", serde_json::json!({"shadow": "outer", "reflection": "half"})).unwrap();
+    for tab in ["picture", "effects", "size"] {
+        h.state_mut().run("view.pane", serde_json::json!({"pane": "format", "tab": tab})).unwrap();
+        h.run_steps(3);
+    }
+    for pane in ["background", "animation", "selection", "comments", "designer", "thesaurus", "revisions"] {
         h.state_mut().ui.pane = Some(pane.into());
         h.run_steps(3);
     }
@@ -134,7 +157,7 @@ fn choosing_thai_shows_the_ribbon_in_thai() {
     set_current(Lang::EN);
 }
 
-/// In Thai, the Format Background pane, the status bar's slide counter and its language name are
+/// In Thai, the Slides pane's Background, the status bar's slide counter and its language name are
 /// Thai: they were English though the ribbon was not.
 #[test]
 fn the_background_pane_and_status_bar_are_in_thai() {
@@ -143,10 +166,10 @@ fn the_background_pane_and_status_bar_are_in_thai() {
     h.state_mut().run("ui.language", serde_json::json!({"value": "th"})).unwrap();
     h.state_mut().ui.pane = Some("background".into());
     h.run_steps(4);
-    for english in ["Format Background", "Solid fill", "Gradient fill", "Follow the layout", "English (United States)"] {
+    for english in ["Background", "Fill type", "Apply to All", "Follow the layout", "English (United States)"] {
         assert!(h.query_all_by_label(english).next().is_none(), "{english} is still English");
     }
-    for thai in ["จัดรูปแบบพื้นหลัง", "สีทึบ", "ตามเค้าโครง"] {
+    for thai in ["พื้นหลัง", "ใช้กับทั้งหมด", "รีเซ็ตพื้นหลัง"] {
         assert!(h.query_all_by_label(thai).next().is_some(), "{thai} is shown");
     }
     assert!(h.query_all_by_label_contains("สไลด์ 1 จาก").next().is_some(), "the slide counter is in Thai");

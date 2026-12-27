@@ -1431,7 +1431,14 @@ fn sectpr_body(w: &mut W, s: &SectionProps, fold: bool) {
             SectionStart::OddPage => "oddPage",
             SectionStart::NextColumn => "nextColumn",
         };
-        w.val("w:type", start);
+        let mut kind = vec![("w:val", start)];
+        if s.turned {
+            kind.push(("kk:turned", "1"));
+        }
+        if let Some(b) = s.turn_break {
+            kind.push(("kk:turnBreak", b.attr()));
+        }
+        w.empty("w:type", &kind);
         // Book fold: the model holds the page, the file the sheet it is folded from (two pages
         // side by side, landscape).
         let page_w = if fold { s.page_w * 2.0 } else { s.page_w };

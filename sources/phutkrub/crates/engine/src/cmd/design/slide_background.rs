@@ -109,6 +109,38 @@ enum BgOp {
     Adjust,
 }
 
+/// The background of what is being edited: the slide, or in the master views the master, layout or
+/// page shown. What `design.background` changes.
+pub fn edited_background(st: &crate::DocState) -> Option<Background> {
+    background_of(&st.doc, &st.selection, None)
+}
+
+/// Which of the twelve background styles (from 1) the slide or master shown has, its own or its
+/// layout's or master's; `None` for any other background.
+pub fn background_style(st: &crate::DocState) -> Option<usize> {
+    use deckcraft_color::SchemeSlot::{Bg1, Bg2, Tx1, Tx2};
+    let inherited = || {
+        let ctx = deckcraft_model::resolve::Ctx::for_slide(&st.doc, st.current_slide()?)?;
+        ctx.layout.and_then(|l| l.background.clone()).or_else(|| ctx.master.background.clone())
+    };
+    let own = edited_background(st);
+    let bg = if own.is_none() && st.selection.target == Target::Slides { inherited() } else { own };
+    let Some(Background::Ref { idx, color }) = bg else { return None };
+    let row = idx.checked_sub(1001).filter(|r| *r < 3)? as usize;
+    let col = [Bg1, Bg2, Tx2, Tx1].into_iter().position(|s| deckcraft_model::ColorRef::scheme(s) == color)?;
+    Some(row * 4 + col + 1)
+}
+
+/// Whether what is being edited hides its master's graphics; `None` where there is nothing behind
+/// it to hide (a master, the notes and handout pages).
+pub fn hides_background_graphics(st: &crate::DocState) -> Option<bool> {
+    match st.selection.target {
+        Target::Slides => st.current_slide().map(|s| !s.show_master_shapes),
+        Target::Layout { master, layout } => st.doc.masters.get(master).and_then(|m| m.layouts.get(layout)).map(|l| !l.show_master_shapes),
+        Target::Master { .. } | Target::Handout | Target::NotesMaster => None,
+    }
+}
+
 fn background_of(doc: &Presentation, sel: &crate::Selection, index: Option<usize>) -> Option<Background> {
     match sel.target {
         Target::Master { master } => doc.masters.get(master).and_then(|m| m.background.clone()),
@@ -291,10 +323,18 @@ fn apply_picture_props(pf: &mut deckcraft_model::style::PictureFill, pp: &Value)
 }
 
 pub(super) fn hide_bg_graphics(s: &mut Session, p: &Value) -> Result<Value> {
+    if hides_background_graphics(s.doc()?).is_none() {
+        return Err(bad("design.hideBackgroundGraphics", "a slide or a layout has background graphics to hide"));
+    }
     s.edit(|doc, sel| {
-        if let Some(sl) = doc.slides.get_mut(sel.slide) {
-            let sl = Arc::make_mut(sl);
-            sl.show_master_shapes = !bool_param(p, "hide").unwrap_or(sl.show_master_shapes);
+        let shows = match sel.target {
+            Target::Layout { master, layout } => {
+                doc.masters.get_mut(master).and_then(|m| Arc::make_mut(m).layouts.get_mut(layout)).map(|l| &mut l.show_master_shapes)
+            }
+            _ => doc.slides.get_mut(sel.slide).map(|sl| &mut Arc::make_mut(sl).show_master_shapes),
+        };
+        if let Some(shows) = shows {
+            *shows = !bool_param(p, "hide").unwrap_or(*shows);
         }
         Ok(())
     })?;

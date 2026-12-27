@@ -1,56 +1,53 @@
 use super::{Key, Language, Modifiers, SheetApp, Ui, json};
 use crate::settings_rows as rows;
 use egui::RichText;
+use krub_icons::file_panel::{self as parts, Tile};
+use krub_icons::file_windows::View;
 
 /// The categories KhitKrub has settings for; Formulas only while a workbook is open.
 const PANES: [&str; 7] = ["general", "display", "formulas", "save", "language", "accessibility", "advanced"];
 
-/// File › Options in the shared KrubOffice layout (`krub_icons::options`) with KhianKrub's
-/// settings rows (OPTS.1, owner 2026-12-07): a search box over the categories on the left, and
-/// the chosen category's settings on the right, each one row (its name and a one-line description
-/// on the left, its control on the right) in rounded cards under gold-barred headings.
+/// The settings panel's content (File › Settings…): a tile for each category, one category's
+/// settings, or what matches a search. The settings are KhianKrub's rows (OPTS.1, owner
+/// 2026-12-07): the name and a one-line description on the left, the control on the right, in
+/// rounded cards under gold-barred headings. Returns the category of a tile that was clicked.
 ///
 /// Each category is one function below, so a new setting goes into its category's function.
 /// Every change runs its command through `run_or_alert`.
-pub(super) fn options(app: &mut SheetApp, ui: &mut Ui, pane: &mut String) {
+pub(super) fn view(app: &mut SheetApp, ui: &mut Ui, view: View) -> Option<String> {
     let lang = app.ui.language;
-    let t = crate::theme::Tokens::get(ui.ctx());
-    let style = krub_icons::options::Style {
-        text: t.text,
-        icon: t.text,
-        selected: t.selected,
-        hover: t.hover,
-        border: t.separator,
-        regular: crate::theme::ui_font(14.0),
-        semibold: crate::theme::ui_bold(14.0),
-        announce: |resp, active, label| resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, active, label)),
-    };
-    let shown = shown_panes(app);
-    let search_id = egui::Id::unique("options_search");
-    let mut search: String = ui.data(|d| d.get_temp(search_id)).unwrap_or_default();
-    krub_icons::options::page_with_search(
-        ui,
-        &style,
-        &shown,
-        |name| category_name(lang, name).to_string(),
-        pane,
-        &mut search,
-        lang.tr("Search settings"),
-        |ui, id, query| {
-            if id == "search" {
-                search_results(app, ui, lang, query);
-                return;
-            }
-            ui.label(RichText::new(category_name(lang, krub_icons::options::name(id))).font(crate::theme::ui_bold(20.0)).color(t.text));
-            ui.add_space(2.0);
+    match view {
+        View::All => tiles(ui, &categories(app, lang)),
+        View::Category(id) => {
             pane_body(app, ui, lang, id);
-            ui.add_space(24.0);
-        },
-    );
-    ui.data_mut(|d| d.insert_temp(search_id, search));
+            None
+        }
+        View::Search(query) => results(app, ui, lang, query),
+    }
 }
 
-fn shown_panes(app: &SheetApp) -> Vec<&'static str> {
+/// The panel's title on the category `id`; empty: every category.
+pub(super) fn title(lang: Language, id: &str) -> &str {
+    if id.is_empty() { lang.tr_or("Settings", "Options") } else { category_name(lang, krub_icons::options::name(id)) }
+}
+
+fn categories(app: &SheetApp, lang: Language) -> Vec<Tile> {
+    shown_panes(app)
+        .into_iter()
+        .map(|id| Tile {
+            id: id.into(),
+            icon: parts::tile_icon(&format!("options/{id}")).unwrap_or("options").into(),
+            label: title(lang, id).into(),
+            live: true,
+        })
+        .collect()
+}
+
+fn tiles(ui: &mut Ui, shown: &[Tile]) -> Option<String> {
+    parts::tiles(ui, shown, parts::COLUMNS, &super::menu::paint_icon, &crate::theme::ui_font(13.0))
+}
+
+pub(super) fn shown_panes(app: &SheetApp) -> Vec<&'static str> {
     let has_workbook = app.session.active().is_some();
     PANES.into_iter().filter(|id| *id != "formulas" || has_workbook).collect()
 }
@@ -67,12 +64,12 @@ fn pane_body(app: &mut SheetApp, ui: &mut Ui, lang: Language, id: &str) {
     }
 }
 
-/// The settings of every category that match `query`, under "Category › Group" headings.
-fn search_results(app: &mut SheetApp, ui: &mut Ui, lang: Language, query: &str) {
-    let t = crate::theme::Tokens::get(ui.ctx());
-    let title = lang.tr("Search results for “{query}”").replace("{query}", query.trim());
-    ui.label(RichText::new(title).font(crate::theme::ui_bold(20.0)).color(t.text));
-    ui.add_space(2.0);
+/// The categories whose names match `query`, and the settings that do, under "Category › Group"
+/// headings. Returns the category of a tile that was clicked.
+fn results(app: &mut SheetApp, ui: &mut Ui, lang: Language, query: &str) -> Option<String> {
+    let q = query.trim().to_lowercase();
+    let found: Vec<Tile> = categories(app, lang).into_iter().filter(|t| t.label.to_lowercase().contains(&q)).collect();
+    let picked = if found.is_empty() { None } else { tiles(ui, &found) };
     rows::reset_search();
     for id in shown_panes(app) {
         rows::set_search(Some((query, category_name(lang, krub_icons::options::name(id)))));
@@ -80,11 +77,12 @@ fn search_results(app: &mut SheetApp, ui: &mut Ui, lang: Language, query: &str) 
     }
     let hits = rows::search_hits();
     rows::reset_search();
-    if hits == 0 {
-        ui.add_space(12.0);
-        ui.label(RichText::new(lang.tr("No settings match. Try another word.")).color(t.text_dim));
+    if hits == 0 && found.is_empty() {
+        let t = crate::theme::Tokens::get(ui.ctx());
+        ui.add_space(4.0);
+        ui.label(RichText::new(lang.tr("No settings match. Try another word.")).color(t.text));
     }
-    ui.add_space(24.0);
+    picked
 }
 
 /// A category's name in the interface language.
@@ -101,7 +99,7 @@ fn category_name(lang: Language, english: &str) -> &str {
     })
 }
 
-/// General: the font and paper new workbooks start in.
+/// General: the font and paper new workbooks start in, and how CSV files are read.
 fn general(app: &mut SheetApp, ui: &mut Ui, lang: Language) {
     rows::group(ui, app, lang.tr("New workbooks"), None, |r, app| {
         r.row(
@@ -117,6 +115,43 @@ fn general(app: &mut SheetApp, ui: &mut Ui, lang: Language) {
             |ui, app| new_sheet_paper(app, ui, lang),
         );
     });
+    rows::group(ui, app, lang.tr("CSV and text files"), None, |r, app| {
+        r.row(
+            app,
+            lang.tr("Date order"),
+            lang.tr("For dates that can be read either way, such as 01/12/2026. When another date in the file shows the order, that order is used."),
+            |ui, app| csv_date_order(app, ui, lang),
+        );
+    });
+}
+
+/// How the ambiguous dates of opened text files are read (`options.csvDateOrder`).
+fn csv_date_order(app: &mut SheetApp, ui: &mut Ui, lang: Language) {
+    use gridcraft_engine::{CsvDateOrder, DayMonth};
+    let day_first = lang.tr("Day/month/year");
+    let month_first = lang.tr("Month/day/year");
+    let system = match app.session.system_day_month.unwrap_or_default() {
+        DayMonth::DayFirst => day_first,
+        DayMonth::MonthFirst => month_first,
+    };
+    let label = |order: CsvDateOrder| match order {
+        CsvDateOrder::System => lang.tr_fill("Same as this computer ({order})", &[("order", system)]),
+        CsvDateOrder::DayFirst => day_first.to_string(),
+        CsvDateOrder::MonthFirst => month_first.to_string(),
+    };
+    let current = app.session.prefs.csv_date_order();
+    craft_ui::ComboBox::from_id_salt("backstage_csv_date_order")
+        .width(fit(ui, 220.0))
+        .selected_text(label(current))
+        .show_ui(ui, |ui| {
+            for order in CsvDateOrder::ALL {
+                if ui.selectable_label(order == current, label(order)).clicked() {
+                    app.run_or_alert("options.csvDateOrder", json!({"order": order.id()}));
+                }
+            }
+        })
+        .response
+        .labelled_by(rows::row_name());
 }
 
 /// The paper new sheets start on (`options.defaultPaper`), from the sizes Page Setup offers.
@@ -129,7 +164,7 @@ fn new_sheet_paper(app: &mut SheetApp, ui: &mut Ui, lang: Language) {
     }
     let shown = if paper.starts_with("Custom") { paper.clone() } else { lang.tr(&paper).to_string() };
     craft_ui::ComboBox::from_id_salt("backstage_default_paper")
-        .width(220.0)
+        .width(fit(ui, 220.0))
         .selected_text(shown)
         .show_ui(ui, |ui| {
             for name in crate::dialogs::PAPERS {
@@ -190,7 +225,7 @@ fn display(app: &mut SheetApp, ui: &mut Ui, lang: Language) {
                 _ => "Light",
             };
             craft_ui::ComboBox::from_id_salt("backstage_theme")
-                .width(220.0)
+                .width(fit(ui, 220.0))
                 .selected_text(lang.tr(current))
                 .show_ui(ui, |ui| {
                     for (value, label) in [("system", "System"), ("light", "Light"), ("dark", "Dark")] {
@@ -216,7 +251,7 @@ fn display(app: &mut SheetApp, ui: &mut Ui, lang: Language) {
                 let native = ui.ctx().native_pixels_per_point().unwrap_or(1.0);
                 let monitor = app.screen.pixels();
                 craft_ui::ComboBox::from_id_salt("backstage_interface_size")
-                    .width(220.0)
+                    .width(fit(ui, 220.0))
                     .selected_text(text(current))
                     .show_ui(ui, |ui| {
                         for v in [100, 75, 90, 110, 125, 150, 175, 200] {
@@ -256,6 +291,15 @@ fn display(app: &mut SheetApp, ui: &mut Ui, lang: Language) {
         }
     });
     rows::group(ui, app, lang.tr("Ribbon"), None, |r, app| {
+        r.tall_row(app, lang.tr("Ribbon style"), lang.tr("Choose how the top ribbon bar is arranged."), |ui, app| {
+            ribbon_style_thumbnails(app, ui, lang);
+        });
+        r.tall_row(
+            app,
+            lang.tr("Toolbar and side panel transparency"),
+            lang.tr("How much of the cells shows through the ribbon, the formula bar and the side panel."),
+            |ui, app| glass_control(app, ui, lang),
+        );
         r.switch(app, lang.tr("Show numbers on ribbon tabs"), "", app.ui.show_ribbon_tab_numbers, |app, v| app.ui.show_ribbon_tab_numbers = v);
         r.switch(
             app,
@@ -302,6 +346,214 @@ fn workbook_name(title: &str) -> String {
     std::path::Path::new(title).file_stem().and_then(std::ffi::OsStr::to_str).unwrap_or(title).to_string()
 }
 
+/// `width`, or less where a narrow window leaves the settings panel less than that.
+fn fit(ui: &Ui, width: f32) -> f32 {
+    let panel = parts::PAGE_W.min(ui.ctx().content_rect().width());
+    width.min((panel - 300.0).max(120.0))
+}
+
+/// The transparency slider under a small picture of what it does: coloured cells under the ribbon.
+fn glass_control(app: &mut SheetApp, ui: &mut Ui, lang: Language) {
+    use egui::{Color32, CornerRadius, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
+    let t = crate::theme::Tokens::get(ui.ctx());
+    let opacity = app.ui.glass_opacity.clamp(0.0, 1.0);
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 8.0;
+        let (card, _) = ui.allocate_exact_size(vec2(fit(ui, 260.0), 84.0), Sense::hover());
+        let p = ui.painter_at(card);
+        p.rect_filled(card, 10.0, t.grid_bg);
+        let colours = [
+            Color32::from_rgb(214, 69, 65),
+            Color32::from_rgb(244, 180, 52),
+            Color32::from_rgb(52, 152, 100),
+            Color32::from_rgb(58, 123, 213),
+            Color32::from_rgb(142, 84, 176),
+        ];
+        let cell = vec2(card.width() / 5.0, card.height() / 4.0);
+        for i in 0..20usize {
+            let (row, col) = (i / 5, i % 5);
+            let Some(c) = colours.get((row * 2 + col) % 5).filter(|_| (row + col) % 3 != 2) else { continue };
+            let at = card.min + vec2(col as f32 * cell.x, row as f32 * cell.y);
+            // The corner cells follow the card's round corners.
+            let round = |r: usize, c: usize| if (row, col) == (r, c) { 10 } else { 0 };
+            let corners = CornerRadius { nw: round(0, 0), ne: round(0, 4), sw: round(3, 0), se: round(3, 4) };
+            p.rect_filled(Rect::from_min_size(at, cell).shrink(0.5), corners, *c);
+        }
+        let tint = krub_glass::tint(t.dark).gamma_multiply(krub_glass::tint_alpha(t.dark, opacity));
+        let bar = Rect::from_min_max(card.min, pos2(card.right(), card.top() + 38.0));
+        p.rect_filled(bar, CornerRadius { nw: 10, ne: 10, sw: 0, se: 0 }, tint);
+        for (x, w) in [(12.0, 60.0), (80.0, 74.0), (162.0, 48.0)] {
+            p.rect_filled(Rect::from_min_size(bar.min + vec2(x, 12.0), vec2(w, 14.0)), 7.0, t.window);
+        }
+        p.rect_stroke(card, 10.0, Stroke::new(1.0, t.separator), StrokeKind::Inside);
+        let mut value = opacity;
+        let setting = krub_glass::Setting {
+            name: lang.tr("Toolbar and side panel transparency"),
+            clear: lang.tr("Clear (see-through)"),
+            solid: lang.tr("Solid (not see-through)"),
+            dim: t.text_dim,
+            accent: t.accent,
+        };
+        if setting.show(ui, &mut value).changed() {
+            app.run_or_alert("view.glassOpacity", json!({"value": value}));
+        }
+    });
+}
+
+/// Ribbon bar style picker (File › Options › Display › Ribbon): 3 visual UI thumbnails.
+fn ribbon_style_thumbnails(app: &mut SheetApp, ui: &mut Ui, lang: Language) {
+    let t = crate::theme::Tokens::get(ui.ctx());
+    let current = app.ui.ribbon_style;
+    let mut picked = None;
+    // On to a second line in a narrow window: a wider row would push the rows below past the edge.
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+        for style in crate::theme::RibbonStyle::ALL {
+            if ribbon_style_card(ui, &t, lang, style, current == style) {
+                picked = Some(style);
+            }
+        }
+    });
+    if let Some(style) = picked {
+        app.run_or_alert("ui.ribbonStyle", json!({"value": style.code()}));
+    }
+}
+
+/// One visual thumbnail card for [`ribbon_style_thumbnails`]. Returns `true` when clicked.
+fn ribbon_style_card(ui: &mut Ui, t: &crate::theme::Tokens, lang: Language, style: crate::theme::RibbonStyle, selected: bool) -> bool {
+    use egui::{CornerRadius, Rect, Stroke, StrokeKind, pos2, vec2};
+    let card_w = 112.0;
+    let card_h = 74.0;
+    let thumb_h = 48.0;
+    let (card, resp) = ui.allocate_exact_size(vec2(card_w, card_h), egui::Sense::click());
+    let label = lang.tr(style.label());
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, selected, label));
+
+    let p = ui.painter();
+    let card_bg = if selected {
+        t.selected.gamma_multiply(0.55)
+    } else if resp.hovered() {
+        t.selected.gamma_multiply(0.35)
+    } else {
+        t.ribbon
+    };
+    let card_stroke = if selected {
+        Stroke::new(1.5, t.selected_border)
+    } else if resp.hovered() {
+        Stroke::new(1.0, t.selected_border)
+    } else {
+        Stroke::new(1.0, t.separator)
+    };
+    p.rect(card, CornerRadius::same(8), card_bg, card_stroke, StrokeKind::Inside);
+
+    let preview = Rect::from_min_size(pos2(card.min.x + 5.0, card.min.y + 5.0), vec2(card_w - 10.0, thumb_h));
+    paint_thumbnail_sheet(p, preview, t);
+    let top_bar = paint_thumbnail_top_bar(p, preview, t, style);
+    paint_thumbnail_ribbon_row(p, preview, top_bar, t, style);
+
+    let text_y = preview.max.y + (card.max.y - preview.max.y) * 0.5;
+    p.text(
+        pos2(card.center().x, text_y),
+        egui::Align2::CENTER_CENTER,
+        label,
+        if selected { crate::theme::ui_bold(11.0) } else { crate::theme::ui_font(11.0) },
+        if selected { t.text } else { t.text_dim },
+    );
+    resp.clicked()
+}
+
+fn paint_thumbnail_sheet(p: &egui::Painter, preview: egui::Rect, t: &crate::theme::Tokens) {
+    use egui::{Color32, CornerRadius, Rect, Stroke, StrokeKind, pos2, vec2};
+    let canvas_bg = if t.dark { Color32::from_rgb(0x18, 0x1C, 0x26) } else { Color32::from_rgb(0xE5, 0xEA, 0xF2) };
+    let sheet_bg = if t.dark { Color32::from_rgb(0x23, 0x28, 0x36) } else { Color32::WHITE };
+    let grid_line = if t.dark { Color32::from_rgb(0x3B, 0x42, 0x56) } else { Color32::from_rgb(0xD8, 0xE0, 0xEA) };
+    p.rect(preview, CornerRadius::same(5), canvas_bg, Stroke::new(0.75, t.separator), StrokeKind::Inside);
+
+    // Mini spreadsheet grid below the ribbon preview.
+    let sheet = Rect::from_min_max(pos2(preview.min.x + 1.0, preview.min.y + 24.0), pos2(preview.max.x - 1.0, preview.max.y - 1.0));
+    p.rect_filled(sheet, CornerRadius { nw: 0, ne: 0, sw: 4, se: 4 }, sheet_bg);
+    for dy in [6.0, 12.0, 18.0] {
+        let y = sheet.min.y + dy;
+        if y < sheet.max.y {
+            p.line_segment([pos2(sheet.min.x, y), pos2(sheet.max.x, y)], Stroke::new(0.6, grid_line));
+        }
+    }
+    for dx in [22.0, 48.0, 74.0] {
+        let x = sheet.min.x + dx;
+        p.line_segment([pos2(x, sheet.min.y), pos2(x, sheet.max.y)], Stroke::new(0.6, grid_line));
+    }
+    p.rect_filled(Rect::from_min_size(pos2(sheet.min.x + 23.0, sheet.min.y + 7.0), vec2(24.0, 4.5)), 1.0, t.accent.gamma_multiply(0.35));
+}
+
+fn paint_thumbnail_top_bar(p: &egui::Painter, preview: egui::Rect, t: &crate::theme::Tokens, style: crate::theme::RibbonStyle) -> egui::Rect {
+    use egui::{Color32, CornerRadius, Rect, pos2, vec2};
+    let top_bar = Rect::from_min_size(preview.min, vec2(preview.width(), 11.0));
+    let top_bg = if style.full_glass() {
+        if t.dark { Color32::from_rgba_unmultiplied(38, 44, 60, 230) } else { Color32::from_rgba_unmultiplied(248, 250, 254, 238) }
+    } else {
+        t.band
+    };
+    p.rect_filled(top_bar, CornerRadius { nw: 5, ne: 5, sw: 0, se: 0 }, top_bg);
+    for (idx, c) in [Color32::from_rgb(255, 95, 87), Color32::from_rgb(254, 188, 46), Color32::from_rgb(40, 200, 64)].into_iter().enumerate() {
+        p.circle_filled(pos2(top_bar.min.x + 5.0 + idx as f32 * 4.2, top_bar.center().y), 1.4, c);
+    }
+    let active_tab =
+        if style.full_glass() { if t.dark { Color32::from_rgba_unmultiplied(255, 255, 255, 64) } else { Color32::WHITE } } else { t.ribbon };
+    let idle_tab = if style.full_glass() {
+        if t.dark { Color32::from_rgba_unmultiplied(255, 255, 255, 80) } else { Color32::from_rgba_unmultiplied(30, 41, 59, 80) }
+    } else {
+        Color32::from_rgba_unmultiplied(255, 255, 255, 115)
+    };
+    p.rect_filled(Rect::from_min_size(pos2(top_bar.min.x + 21.0, top_bar.min.y + 3.0), vec2(15.0, 5.0)), 2.5, active_tab);
+    p.rect_filled(Rect::from_min_size(pos2(top_bar.min.x + 39.0, top_bar.min.y + 3.5), vec2(12.0, 4.0)), 2.0, idle_tab);
+    p.rect_filled(Rect::from_min_size(pos2(top_bar.min.x + 54.0, top_bar.min.y + 3.5), vec2(12.0, 4.0)), 2.0, idle_tab);
+    top_bar
+}
+
+fn paint_thumbnail_ribbon_row(
+    p: &egui::Painter,
+    preview: egui::Rect,
+    top_bar: egui::Rect,
+    t: &crate::theme::Tokens,
+    style: crate::theme::RibbonStyle,
+) {
+    use egui::{Color32, CornerRadius, Rect, Stroke, StrokeKind, pos2, vec2};
+    let pill_bg = if t.dark { Color32::from_rgba_unmultiplied(44, 52, 70, 236) } else { Color32::from_rgba_unmultiplied(255, 255, 255, 236) };
+    let pill_rim = if t.dark { Color32::from_rgba_unmultiplied(255, 255, 255, 42) } else { Color32::from_rgba_unmultiplied(15, 23, 42, 26) };
+    let dot = if t.dark { Color32::from_rgb(203, 213, 225) } else { Color32::from_rgb(71, 85, 105) };
+    if style.has_bubbles() {
+        let y = top_bar.max.y + 2.5;
+        for (dx, w) in [(6.0, 18.0), (27.0, 38.0), (68.0, 26.0)] {
+            let pill = Rect::from_min_size(pos2(preview.min.x + dx, y), vec2(w, 9.5));
+            p.rect(pill, CornerRadius::same(5), pill_bg, Stroke::new(0.6, pill_rim), StrokeKind::Inside);
+            p.circle_filled(pos2(pill.min.x + 5.0, pill.center().y), 1.5, t.accent);
+            if w > 22.0 {
+                p.rect_filled(
+                    Rect::from_min_size(pos2(pill.min.x + 10.0, pill.center().y - 1.5), vec2(w - 18.0, 3.0)),
+                    1.5,
+                    dot.gamma_multiply(0.55),
+                );
+                p.circle_filled(pos2(pill.max.x - 4.5, pill.center().y), 1.5, Color32::from_rgb(245, 158, 11));
+            } else {
+                p.circle_filled(pos2(pill.max.x - 4.5, pill.center().y), 1.5, dot);
+            }
+        }
+    } else {
+        let strip = Rect::from_min_size(pos2(preview.min.x + 1.0, top_bar.max.y), vec2(preview.width() - 2.0, 12.5));
+        p.rect_filled(strip, 0.0, pill_bg);
+        p.line_segment([strip.left_bottom(), strip.right_bottom()], Stroke::new(0.6, pill_rim));
+        let cy = strip.center().y;
+        p.circle_filled(pos2(strip.min.x + 10.0, cy), 1.5, t.accent);
+        p.circle_filled(pos2(strip.min.x + 17.0, cy), 1.5, dot);
+        p.line_segment([pos2(strip.min.x + 23.0, strip.min.y + 2.5), pos2(strip.min.x + 23.0, strip.max.y - 2.5)], Stroke::new(0.6, pill_rim));
+        p.rect_filled(Rect::from_min_size(pos2(strip.min.x + 28.0, cy - 1.5), vec2(22.0, 3.0)), 1.5, dot.gamma_multiply(0.55));
+        p.circle_filled(pos2(strip.min.x + 56.0, cy), 1.5, Color32::from_rgb(245, 158, 11));
+        p.line_segment([pos2(strip.min.x + 63.0, strip.min.y + 2.5), pos2(strip.min.x + 63.0, strip.max.y - 2.5)], Stroke::new(0.6, pill_rim));
+        p.circle_filled(pos2(strip.min.x + 70.0, cy), 1.5, dot);
+        p.circle_filled(pos2(strip.min.x + 77.0, cy), 1.5, dot);
+    }
+}
+
 /// The mouse pointer's arrow, each choice shown beside its name. Right to left: the list, then
 /// the chosen arrow.
 fn pointer_combo(app: &mut SheetApp, ui: &mut Ui, lang: Language) {
@@ -341,7 +593,7 @@ fn formulas(app: &mut SheetApp, ui: &mut Ui, lang: Language) {
             ];
             let shown = MODES.iter().find(|(m, _, _)| *m == calc.mode).map_or("", |(_, _, l)| lang.tr(l));
             craft_ui::ComboBox::from_id_salt("backstage_calc_mode")
-                .width(260.0)
+                .width(fit(ui, 260.0))
                 .selected_text(shown)
                 .show_ui(ui, |ui| {
                     for (mode, id, label) in MODES {
@@ -445,7 +697,7 @@ fn save_folder(r: &mut rows::Rows, app: &mut SheetApp, lang: Language) {
             const CHOICES: [(bool, &str); 2] = [(false, "The folder last used"), (true, "Always this folder")];
             craft_ui::ComboBox::from_id_salt("options_save_folder_choice")
                 .selected_text(lang.tr(CHOICES[usize::from(always)].1))
-                .width(200.0)
+                .width(fit(ui, 200.0))
                 .show_ui(ui, |ui| {
                     for (value, label) in CHOICES {
                         if ui.selectable_label(always == value, lang.tr(label)).clicked() {
@@ -479,7 +731,7 @@ fn language(app: &mut SheetApp, ui: &mut Ui, lang: Language) {
     rows::group(ui, app, lang.tr("Options|Language"), None, |r, app| {
         r.row(app, lang.tr("Interface language"), lang.tr("Menus and commands change; your workbooks don't."), |ui, app| {
             craft_ui::ComboBox::from_id_salt("backstage_language")
-                .width(220.0)
+                .width(fit(ui, 220.0))
                 .selected_text(lang.name())
                 .show_ui(ui, |ui| {
                     for l in crate::i18n::Language::for_picker() {
@@ -496,16 +748,12 @@ fn language(app: &mut SheetApp, ui: &mut Ui, lang: Language) {
 
 /// Accessibility: motion (as KhianKrub's).
 fn accessibility(app: &mut SheetApp, ui: &mut Ui, lang: Language) {
+    let outline = lang.tr("Glide the selection outline to the cell you move to instead of jumping there");
+    let motion = format!("{outline}. {}", lang.tr("The side panel slides in and out."));
     rows::group(ui, app, lang.tr("Motion"), None, |r, app| {
-        r.switch(
-            app,
-            lang.tr("Animations"),
-            lang.tr("Glide the selection outline to the cell you move to instead of jumping there"),
-            app.ui.animations,
-            |app, v| {
-                app.run_or_alert("view.animations", json!({"on": v}));
-            },
-        );
+        r.switch(app, lang.tr("Animations"), &motion, app.ui.animations, |app, v| {
+            app.run_or_alert("view.animations", json!({"on": v}));
+        });
     });
 }
 

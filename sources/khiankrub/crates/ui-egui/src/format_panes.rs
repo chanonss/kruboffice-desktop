@@ -1,313 +1,522 @@
-//! UI experiment (branch `ui-pages-layout`, 2026-11-23; first drawn on `ui-rail-panel`): the
-//! formatting panes of the full-height right panel. With the one-line ribbon, the selection's
-//! Text and Paragraph settings and the Page panel's Page and Design settings are panes made of
-//! sections that fold. They hold what the ribbon line no longer shows (and the everyday commands
-//! again, so a pane is complete on its own). Every control runs the same command as its ribbon
-//! button.
+//! The formatting panes of the right panel: the selection's Text and Paragraph pages, and the
+//! document's Page and Design pages. Text and Paragraph are the pane the KrubOffice apps share
+//! ([`krub_icons::text_pane`]) with a document's further controls; Page and Design are made of the
+//! same controls ([`krub_icons::kit`]). Every control runs the same command as its ribbon button.
 
-use egui::{Ui, vec2};
+use egui::{Color32, Response, Ui, vec2};
+use krub_icons::kit::{self, Field, Pic, Pill, Slot};
+use krub_icons::text_pane::{self, Action, Align, Doc, DocAction, DocPart, Length, Part, State};
 use serde_json::{Value, json};
+use wordcraft_doc::Rgb;
 
 use crate::WordApp;
 use crate::colors::{Remember, Target};
+use crate::numfield::NumField;
 use crate::options::MeasureExt;
-use crate::ribbon::{
-    border_items, bullet_list_items, columns_items, margins_items, mi, orientation_items, saved_list_items, size_menu, underline_sample,
-};
-use crate::widgets::{combo, menu_button, small, split};
+use crate::ribbon::{border_items, bullet_list_items, columns_items, margins_items, mi, saved_list_items, size_menu, underline_sample};
+use crate::widgets::{combo, enabled, menu_enabled};
+
+/// What a field shows when the selection's parts differ.
+const MIXED: &str = "–";
+
+fn thai() -> bool {
+    crate::i18n::current().code() == "th"
+}
 
 /// A section of a pane that folds; open the first time, then as the user left it.
 fn section(ui: &mut Ui, id: &str, title: &str, add: impl FnOnce(&mut Ui)) {
-    // The side panel's section title (gold accent), as the other panes draw theirs.
-    krub_icons::pane_ui::section_ruled(ui, egui::Id::new(("format_pane_section", id)), tl!(title), true, |ui| {
-        ui.spacing_mut().item_spacing = vec2(2.0, 4.0);
-        add(ui);
-    });
+    krub_icons::pane_ui::section(ui, egui::Id::new(("format_pane_section", id)), tl!(title), true, add);
 }
 
-/// A row of buttons that wraps onto the next line in a narrow pane.
-fn buttons(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = vec2(1.0, 2.0);
-        add(ui);
-    });
-}
-
-/// A label on the left and a field on the right.
-fn field(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui)) {
-    ui.horizontal(|ui| {
-        ui.label(egui::RichText::new(tl!(label)).small());
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), add);
-    });
-}
-
-/// The Text pane: font, character formatting, colour and effects.
+/// The Text page: font, character formatting, colour and effects.
 pub fn text(app: &mut WordApp, ui: &mut Ui) {
+    let st = text_state(app);
+    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| text_pane::page(ui, false, &st, &mut Host { app }));
+}
+
+/// The Paragraph page: alignment, lists, spacing, indents, borders and text flow.
+pub fn paragraph(app: &mut WordApp, ui: &mut Ui) {
+    if app.session.doc.para_at(&app.session.sel.focus).is_none() {
+        return;
+    }
+    let st = paragraph_state(app);
+    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| text_pane::page(ui, true, &st, &mut Host { app }));
+}
+
+/// The characters of the selection, as the Text page shows them.
+fn text_state(app: &mut WordApp) -> State {
     let st = app.session.run("format.state", &json!({})).unwrap_or_default();
     let flag = |k: &str| st.get(k).and_then(Value::as_bool).unwrap_or(false);
-    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-        section(ui, "font", "Font", |ui| {
-            let font = st.get("font").and_then(Value::as_str).unwrap_or("").to_string();
-            let warning = app.font_box_warning(&font);
-            let font = app.previews.font_shown(&font);
-            let fams = app.previews.families();
-            let prev = app.previews.font_preview_fn();
-            let w = ui.available_width();
-            if let Some(f) = crate::widgets::font_combo_warned(ui, "pane_font", w, &font, &fams, Some(&*prev), warning.as_deref()) {
-                let _ = if f == crate::widgets::ADD_FONT {
-                    app.run("font.add", json!({}))
-                } else if f == crate::widgets::LOAD_SYSTEM_FONTS {
-                    app.run("font.loadSystem", json!({}))
-                } else {
-                    let f = app.previews.font_stored(&f);
-                    app.run("format.font", json!({"name": f}))
-                };
-            }
-            ui.horizontal(|ui| {
-                let size = st
-                    .get("size")
-                    .and_then(Value::as_f64)
-                    .map(|s| if s.fract() == 0.0 { format!("{s:.0}") } else { format!("{s}") })
-                    .unwrap_or_default();
-                let sizes: Vec<String> =
-                    wordcraft_engine::cmd::format::SIZES.iter().map(|s| if s.fract() == 0.0 { format!("{s:.0}") } else { s.to_string() }).collect();
-                if let Some(v) = combo(ui, "pane_size", 64.0, &size, &sizes, None)
-                    && let Ok(x) = v.trim().parse::<f64>()
-                {
-                    let _ = app.run("format.size", json!({"size": x}));
-                }
-                small(ui, app, "grow", None, "Increase Font Size", "format.growFont", json!({}), false);
-                small(ui, app, "shrink", None, "Decrease Font Size", "format.shrinkFont", json!({}), false);
-                menu_button(ui, app, "case", None, "Change Case", false, "format.changeCase", |ui, app| {
-                    mi(ui, app, "Sentence case.", "format.changeCase", json!({"mode": "sentence"}));
-                    mi(ui, app, "lowercase", "format.changeCase", json!({"mode": "lower"}));
-                    mi(ui, app, "UPPERCASE", "format.changeCase", json!({"mode": "upper"}));
-                    mi(ui, app, "Capitalize Each Word", "format.changeCase", json!({"mode": "title"}));
-                    mi(ui, app, "tOGGLE cASE", "format.changeCase", json!({"mode": "toggle"}));
-                });
-            });
-        });
-        section(ui, "style", "Style", |ui| {
-            buttons(ui, |ui| {
-                small(ui, app, "bold", None, "Bold", "format.bold", json!({}), flag("bold"));
-                small(ui, app, "italic", None, "Italic", "format.italic", json!({}), flag("italic"));
-                split(ui, app, "underline", "Underline", "format.underline", json!({}), flag("underline"), None, |ui, app| {
-                    for (l, s) in
-                        [("Single", "single"), ("Double", "double"), ("Thick", "thick"), ("Dotted", "dotted"), ("Dashed", "dash"), ("Wave", "wave")]
-                    {
-                        underline_sample(ui, app, l, s);
-                    }
-                    mi(ui, app, "Words only", "format.underline", json!({"style": "words"}));
-                });
-                small(ui, app, "strike", None, "Strikethrough", "format.strikethrough", json!({}), flag("strike"));
-                small(ui, app, "subscript", None, "Subscript", "format.subscript", json!({}), flag("subscript"));
-                small(ui, app, "superscript", None, "Superscript", "format.superscript", json!({}), flag("superscript"));
-                small(ui, app, "clear", None, "Clear All Formatting", "format.clear", json!({}), false);
-            });
-        });
-        section(ui, "colour", "Color", |ui| {
-            buttons(ui, |ui| {
-                let fc = app.canvas.last_font_color.clone();
-                let sw = wordcraft_doc::Rgb::parse(&fc).map(crate::theme::c32);
-                split(ui, app, "fontcolor", "Font Color", "format.color", json!({"color": fc}), false, sw, |ui, app| {
-                    mi(ui, app, "Automatic", "format.color", json!({"color": "auto"}));
-                    let theme = app.session.doc.settings.theme_colors.clone();
-                    crate::colors::menu(ui, app, &theme, Target::cmd("format.color").remember(Remember::FontColor));
-                });
-                let hl = app.canvas.last_highlight.clone();
-                split(ui, app, "highlight", "Text Highlight Color", "format.highlight", json!({"color": hl}), false, None, |ui, app| {
-                    for h in wordcraft_doc::props::Highlight::ALL.iter().skip(1) {
-                        if ui.button(h.name()).clicked() {
-                            app.canvas.last_highlight = h.ooxml().to_string();
-                            let _ = app.run("format.highlight", json!({"color": h.ooxml()}));
-                            ui.close();
-                        }
-                    }
-                    mi(ui, app, "No Color", "format.highlight", json!({"color": "none"}));
-                });
-            });
-        });
-        section(ui, "effects", "Effects", |ui| {
-            buttons(ui, |ui| {
-                small(ui, app, "charborder", None, "Character Border", "format.border", json!({}), flag("border"));
-                small(ui, app, "thaiDigits", None, "Thai Digits", "format.thaiDigits", json!({}), false);
-                let typing = app.session.prefs.autocorrect.thai_digits;
-                small(ui, app, "typeThaiDigits", None, "Type Thai Digits", "format.typeThaiDigits", json!({}), typing);
-                menu_button(ui, app, "char-spacing", None, "Character Spacing", false, "", |ui, app| {
-                    for (label, points) in [("Very Tight", -1.5), ("Tight", -0.5), ("Normal", 0.0), ("Loose", 1.0), ("Very Loose", 3.0)] {
-                        mi(ui, app, label, "format.spacing", json!({"points": points}));
-                    }
-                });
-                menu_button(ui, app, "effects", None, "Text Effects and Typography", false, "", |ui, app| {
-                    mi(ui, app, "Outline", "format.outline", json!({}));
-                    mi(ui, app, "Shadow", "format.shadow", json!({}));
-                    mi(ui, app, "Small Caps", "format.smallCaps", json!({}));
-                    mi(ui, app, "All Caps", "format.allCaps", json!({}));
-                    mi(ui, app, "Double Strikethrough", "format.doubleStrikethrough", json!({}));
-                });
-            });
-            ui.add_space(2.0);
-            if ui.button(tl!("Font…")).clicked() {
-                let _ = app.run("format.fontDialog", json!({}));
-            }
-        });
-    });
+    let color = |k: &str| st.get(k).and_then(Value::as_str).and_then(Rgb::parse).map(crate::theme::c32);
+    // No colour set reads the same as several colours without this.
+    let (ink, highlight) = (color("color"), color("highlight"));
+    let color_name = match st.get("color").and_then(Value::as_str) {
+        Some("auto") => tl!("Automatic").to_string(),
+        Some(_) => ink.map_or(MIXED, |c| kit::color_name(c, thai())).to_string(),
+        None => MIXED.to_string(),
+    };
+    let highlight_name = match highlight {
+        Some(c) => named_highlight(c).map_or_else(|| kit::color_name(c, thai()), |h| tl!(h.name())),
+        None => tl!("No Color"),
+    };
+    let underline = st.get("underlineStyle").and_then(Value::as_str).unwrap_or("");
+    let known = UNDERLINES.iter().find(|(_, s)| s.eq_ignore_ascii_case(underline));
+    let doc = Doc {
+        underline: known.filter(|(_, s)| *s != "words").and_then(|(_, s)| crate::line_looks::word_look(s)),
+        underline_name: match known {
+            Some((name, _)) => tl!(name).to_string(),
+            None if flag("underline") => MIXED.to_string(),
+            None => tl!("None").to_string(),
+        },
+        border: flag("border"),
+        type_thai: app.session.prefs.autocorrect.thai_digits,
+        ..Doc::default()
+    };
+    State {
+        live: true,
+        bold: flag("bold"),
+        italic: flag("italic"),
+        underline: flag("underline"),
+        strike: flag("strike"),
+        superscript: flag("superscript"),
+        subscript: flag("subscript"),
+        color: ink,
+        color_name,
+        highlight,
+        highlight_name: highlight_name.to_string(),
+        doc: Some(doc),
+        ..State::default()
+    }
 }
 
-/// The Paragraph pane: alignment, lists, spacing, indents, borders and text flow.
-pub fn paragraph(app: &mut WordApp, ui: &mut Ui) {
-    let rp = app.session.doc.para_at(&app.session.sel.focus).map(|p| app.session.doc.styles.resolve_para(&p.props));
-    let Some(rp) = rp else { return };
-    let align = rp.align.visual(rp.bidi);
+/// The paragraph at the caret, as the Paragraph page shows it.
+fn paragraph_state(app: &WordApp) -> State {
+    use wordcraft_doc::Align as A;
+    let Some(p) = app.session.doc.para_at(&app.session.sel.focus) else { return State::default() };
+    let rp = app.session.doc.styles.resolve_para(&p.props);
     let lists = wordcraft_engine::cmd::para::list_buttons(&app.session.doc, rp.numbering);
-    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-        section(ui, "align", "Alignment", |ui| {
-            use wordcraft_doc::Align as A;
-            buttons(ui, |ui| {
-                small(ui, app, "alignLeft", None, "Align Left", "para.alignLeft", json!({}), align == A::Left);
-                small(ui, app, "alignCenter", None, "Center", "para.alignCenter", json!({}), align == A::Center);
-                small(ui, app, "alignRight", None, "Align Right", "para.alignRight", json!({}), align == A::Right);
-                small(ui, app, "justify", None, "Justify", "para.justify", json!({}), align == A::Justify);
-                small(ui, app, "thaiDistribute", None, "Thai Distribution", "para.thaiDistribute", json!({}), align == A::ThaiDistribute);
-            });
-        });
-        section(ui, "lists", "Lists", |ui| {
-            buttons(ui, |ui| {
-                split(ui, app, "bullets", "Bullets", "para.bullets", json!({}), lists.bullets, None, |ui, app| {
-                    for c in ["•", "○", "▪", "◆", "✓", "–"] {
-                        if ui.button(egui::RichText::new(c).size(16.0)).clicked() {
-                            let _ = app.run("para.bullets", json!({"kind": c}));
-                            ui.close();
-                        }
-                    }
-                    mi(ui, app, "None", "para.bullets", json!({"off": true}));
-                    bullet_list_items(ui, app);
-                });
-                split(ui, app, "numbering", "Numbering", "para.numbering", json!({}), lists.numbering, None, |ui, app| {
-                    for (l, k) in [("1. 2. 3.", "numbered"), ("1) 2) 3)", "numberedParen"), ("A. B. C.", "upperLetter"), ("a) b) c)", "lowerLetter")]
-                    {
-                        mi(ui, app, l, "para.numbering", json!({"kind": k}));
-                    }
-                    ui.separator();
-                    for (l, k) in [("๑. ๒. ๓.", "thaiNumbers"), ("ก. ข. ค.", "thaiLetters"), ("หนึ่ง. สอง. สาม.", "thaiCounting")]
-                    {
-                        mi(ui, app, l, "para.numbering", json!({"kind": k}));
-                    }
-                    ui.separator();
-                    mi(ui, app, "Restart at 1", "para.restartNumbering", json!({}));
-                    mi(ui, app, "None", "para.numbering", json!({"off": true}));
-                });
-                split(ui, app, "multilevel", "Multilevel List", "para.multilevel", json!({}), lists.multilevel, None, |ui, app| {
-                    mi(ui, app, "1. 1.1. 1.1.1.", "para.multilevel", json!({"kind": "legal"}));
-                    mi(ui, app, "I. A. 1. a.", "para.multilevel", json!({"kind": "outline"}));
-                    mi(ui, app, "๑. ๑.๑. ๑.๑.๑.", "para.multilevel", json!({"kind": "thaiLegal"}));
-                    mi(ui, app, "๑. ก. (๑) (ก)", "para.multilevel", json!({"kind": "thaiOutline"}));
-                    saved_list_items(ui, app);
-                });
-                small(ui, app, "outdent", None, "Decrease Indent", "para.outdent", json!({}), false);
-                small(ui, app, "indent", None, "Increase Indent", "para.indent", json!({}), false);
-                small(ui, app, "sort", None, "Sort", "para.sort", json!({}), false);
-            });
-        });
-        let u = crate::options::unit();
-        let k = u.pt_per_unit();
-        const FIELD: egui::Vec2 = egui::Vec2::new(80.0, 20.0);
-        section(ui, "spacing", "Spacing", |ui| {
-            use wordcraft_doc::props::LineSpacing as L;
-            let line = match rp.line_spacing {
-                L::Multiple(m) => format!("{m}"),
-                L::AtLeast(p) => format!("≥ {p} pt"),
-                L::Exactly(p) => format!("{p} pt"),
-            };
-            field(ui, "Line spacing", |ui| {
-                let items: Vec<String> = ["1", "1.15", "1.5", "2", "2.5", "3"].iter().map(|s| s.to_string()).collect();
-                if let Some(v) = combo(ui, "pane_line_spacing", FIELD.x, &line, &items, None)
-                    && let Ok(x) = v.trim().parse::<f64>()
-                {
-                    let _ = app.run("para.lineSpacing", json!({"value": x}));
-                }
-            });
-            let (mut b, mut a) = (rp.space_before, rp.space_after);
-            field(ui, "Before paragraph", |ui| {
-                if ui
-                    .add_sized(FIELD, crate::numfield::NumField::new(&mut b).speed(1.0).range(0.0..=1584.0).suffix(format!(" {}", tl!("pt"))))
-                    .changed()
-                {
-                    let _ = app.run("para.spacing", json!({"before": b}));
-                }
-            });
-            field(ui, "After paragraph", |ui| {
-                if ui
-                    .add_sized(FIELD, crate::numfield::NumField::new(&mut a).speed(1.0).range(0.0..=1584.0).suffix(format!(" {}", tl!("pt"))))
-                    .changed()
-                {
-                    let _ = app.run("para.spacing", json!({"after": a}));
-                }
-            });
-        });
-        section(ui, "indents", "Indents", |ui| {
-            for (label, key, value) in
-                [("Left", "left", rp.indent_left), ("Right", "right", rp.indent_right), ("First line", "firstLine", rp.indent_first)]
-            {
-                let mut v = value / k;
-                field(ui, label, |ui| {
-                    if ui
-                        .add_sized(
-                            FIELD,
-                            crate::numfield::NumField::new(&mut v).speed(3.6 / k).range(-792.0 / k..=1584.0 / k).measure(u).max_decimals(2),
-                        )
-                        .changed()
-                    {
-                        let _ = app.run("para.indents", json!({ key: v * k }));
-                    }
-                });
-            }
-        });
-        section(ui, "borders", "Borders & Shading", |ui| {
-            buttons(ui, |ui| {
-                let swatch = crate::colors::parse(&app.canvas.last_shading).map(|c| egui::Color32::from_rgb(c.0, c.1, c.2));
-                split(ui, app, "shading", "Shading", "para.shading", json!({"color": app.canvas.last_shading.clone()}), false, swatch, |ui, app| {
-                    mi(ui, app, "No Color", "para.shading", json!({"color": null}));
-                    let theme = app.session.doc.settings.theme_colors.clone();
-                    crate::colors::menu(ui, app, &theme, Target::cmd("para.shading").remember(Remember::Shading));
-                });
-                let cmd = if crate::widgets::enabled(app, "table.borders") { "table.borders" } else { "para.borders" };
-                split(ui, app, "borders", "Borders", cmd, json!({"kind": "bottom"}), false, None, border_items);
-            });
-        });
-        section(ui, "flow", "Text Flow", |ui| {
-            for (label, id, on) in [
-                ("Widow/Orphan control", "para.widowControl", rp.widow_control),
-                ("Keep with next", "para.keepNext", rp.keep_next),
-                ("Keep lines together", "para.keepLines", rp.keep_lines),
-                ("Page break before", "para.pageBreakBefore", rp.page_break_before),
+    State {
+        live: true,
+        align: match rp.align.visual(rp.bidi) {
+            A::Left => Some(Align::Left),
+            A::Center => Some(Align::Center),
+            A::Right => Some(Align::Right),
+            A::Justify => Some(Align::Justify),
+            A::ThaiDistribute => Some(Align::Thai),
+            A::Distribute => None,
+        },
+        bullets: lists.bullets,
+        numbering: lists.numbering,
+        doc: Some(Doc {
+            multilevel: lists.multilevel,
+            flow: [rp.widow_control, rp.keep_next, rp.keep_lines, rp.page_break_before],
+            ..Doc::default()
+        }),
+        ..State::default()
+    }
+}
+
+/// The underlines offered: name and command value.
+const UNDERLINES: [(&str, &str); 7] = [
+    ("Single", "single"),
+    ("Double", "double"),
+    ("Thick", "thick"),
+    ("Dotted", "dotted"),
+    ("Dashed", "dash"),
+    ("Wave", "wave"),
+    ("Words only", "words"),
+];
+
+/// The highlighter of colour `c`.
+fn named_highlight(c: Color32) -> Option<wordcraft_doc::props::Highlight> {
+    wordcraft_doc::props::Highlight::ALL.into_iter().find(|h| h.rgb().map(crate::theme::c32) == Some(c))
+}
+
+/// The app behind the shared Text and Paragraph pages.
+struct Host<'a> {
+    app: &'a mut WordApp,
+}
+
+/// The command an action runs.
+fn command(action: Action) -> (&'static str, Value) {
+    let id = match action {
+        Action::Grow => "format.growFont",
+        Action::Shrink => "format.shrinkFont",
+        Action::Clear => "format.clear",
+        Action::Bold => "format.bold",
+        Action::Italic => "format.italic",
+        Action::Underline => "format.underline",
+        Action::Strike => "format.strikethrough",
+        Action::Superscript => "format.superscript",
+        Action::Subscript => "format.subscript",
+        Action::FontDialog => "format.fontDialog",
+        Action::Align(Align::Left) => "para.alignLeft",
+        Action::Align(Align::Center) => "para.alignCenter",
+        Action::Align(Align::Right) => "para.alignRight",
+        Action::Align(Align::Justify) => "para.justify",
+        Action::Align(Align::Thai) => "para.thaiDistribute",
+        Action::Outdent => "para.outdent",
+        Action::Indent => "para.indent",
+        Action::Bullets => "para.bullets",
+        Action::Numbering => "para.numbering",
+        Action::ParagraphDialog => "para.dialog",
+        Action::Doc(DocAction::CharBorder) => "format.border",
+        Action::Doc(DocAction::ThaiDigits) => "format.thaiDigits",
+        Action::Doc(DocAction::TypeThaiDigits) => "format.typeThaiDigits",
+        Action::Doc(DocAction::Multilevel) => "para.multilevel",
+        Action::Doc(DocAction::Sort) => "para.sort",
+        Action::Doc(DocAction::Flow(i, on)) => {
+            let id = ["para.widowControl", "para.keepNext", "para.keepLines", "para.pageBreakBefore"].get(i).copied();
+            return (id.unwrap_or(""), json!({"value": on}));
+        }
+        // A document's pages don't show these.
+        Action::ReplaceFonts | Action::Anchor(_) | Action::Tabs => "",
+    };
+    (id, json!({}))
+}
+
+impl text_pane::Host for Host<'_> {
+    fn tr(&self, english: &str) -> String {
+        // Some names are worded shorter here than on the ribbon.
+        crate::i18n::tc("text pane", english).to_string()
+    }
+
+    fn can(&self, action: Action) -> bool {
+        enabled(self.app, command(action).0)
+    }
+
+    fn can_open(&self, part: Part) -> bool {
+        let by = match part {
+            Part::Case => "format.changeCase",
+            Part::FontColor => "format.color",
+            Part::Highlight => "format.highlight",
+            Part::Spacing => "format.spacing",
+            Part::Bullets => "para.bullets",
+            Part::Numbering => "para.numbering",
+            Part::Doc(DocPart::Underline) => "format.underline",
+            Part::Doc(DocPart::Effects) => "format.outline",
+            Part::Doc(DocPart::Multilevel) => "para.multilevel",
+            Part::Doc(DocPart::Shading) => "para.shading",
+            Part::Doc(DocPart::Borders) => borders_command(self.app),
+            Part::Font | Part::Size | Part::LineSpacing => return true,
+            Part::Columns | Part::Direction | Part::Diagram => return false,
+        };
+        menu_enabled(self.app, by)
+    }
+
+    fn run(&mut self, action: Action) {
+        let (id, params) = command(action);
+        crate::widgets::run_from_ribbon(self.app, id, params);
+    }
+
+    fn menu(&mut self, part: Part, button: &Response) {
+        let app = &mut *self.app;
+        popup(button, |ui| items(ui, app, part));
+    }
+
+    fn length(&mut self, ui: &mut Ui, which: Length, label: egui::Id, width: f32) {
+        let Some(p) = self.app.session.doc.para_at(&self.app.session.sel.focus) else { return };
+        let rp = self.app.session.doc.styles.resolve_para(&p.props);
+        let (command, key, now) = match which {
+            Length::Before => ("para.spacing", "before", rp.space_before),
+            Length::After => ("para.spacing", "after", rp.space_after),
+            Length::Left => ("para.indents", "left", rp.indent_left),
+            Length::Right => ("para.indents", "right", rp.indent_right),
+            Length::First => ("para.indents", "firstLine", rp.indent_first),
+        };
+        let spacing = command == "para.spacing";
+        let unit = crate::options::unit();
+        let k = if spacing { 1.0 } else { unit.pt_per_unit() };
+        let mut v = now / k;
+        let field = NumField::new(&mut v).max_decimals(2).pane(width, [tl!("Increase"), tl!("Decrease")]);
+        let field = if spacing {
+            field.speed(1.0).range(0.0..=1584.0).suffix(format!(" {}", tl!("pt")))
+        } else {
+            field.speed(3.6 / k).range(-792.0 / k..=1584.0 / k).measure(unit)
+        };
+        if ui.add(field).labelled_by(label).changed() {
+            let _ = self.app.run(command, json!({ key: v * k }));
+        }
+    }
+
+    fn typed(&mut self, ui: &mut Ui, part: Part, width: f32) -> bool {
+        match part {
+            Part::Font => font_box(ui, self.app, width),
+            Part::Size => size_box(ui, self.app, width),
+            Part::LineSpacing => line_spacing_box(ui, self.app, width),
+            _ => return false,
+        }
+        true
+    }
+
+    fn context(&mut self, action: Action, control: &Response) {
+        let id = command(action).0;
+        crate::widgets::command_menu(control, self.app, id);
+    }
+}
+
+fn borders_command(app: &WordApp) -> &'static str {
+    if enabled(app, "table.borders") { "table.borders" } else { "para.borders" }
+}
+
+/// The font box, which is typed in and lists the matching families.
+fn font_box(ui: &mut Ui, app: &mut WordApp, width: f32) {
+    let st = app.session.run("format.state", &json!({})).unwrap_or_default();
+    let font = st.get("font").and_then(Value::as_str).unwrap_or("").to_string();
+    let warning = app.font_box_warning(&font);
+    let font = app.previews.font_shown(&font);
+    let families = app.previews.families();
+    let preview = app.previews.font_preview_fn();
+    let picked = crate::widgets::font_combo_warned(ui, "pane_font", width, &font, &families, Some(&*preview), warning.as_deref());
+    if let Some(f) = picked {
+        let _ = if f == crate::widgets::ADD_FONT {
+            app.run("font.add", json!({}))
+        } else if f == crate::widgets::LOAD_SYSTEM_FONTS {
+            app.run("font.loadSystem", json!({}))
+        } else {
+            let f = app.previews.font_stored(&f);
+            app.run("format.font", json!({"name": f}))
+        };
+    }
+}
+
+/// A number without a ".0" it doesn't need.
+fn plain(v: f64) -> String {
+    if v.fract() == 0.0 { format!("{v:.0}") } else { format!("{v}") }
+}
+
+fn size_box(ui: &mut Ui, app: &mut WordApp, width: f32) {
+    let st = app.session.run("format.state", &json!({})).unwrap_or_default();
+    let size = st.get("size").and_then(Value::as_f64).map(plain).unwrap_or_default();
+    let sizes: Vec<String> = wordcraft_engine::cmd::format::SIZES.iter().map(|s| plain(f64::from(*s))).collect();
+    if let Some(v) = combo(ui, "pane_size", width, &size, &sizes, None)
+        && let Ok(x) = v.trim().parse::<f64>()
+    {
+        let _ = app.run("format.size", json!({"size": x}));
+    }
+}
+
+fn line_spacing_box(ui: &mut Ui, app: &mut WordApp, width: f32) {
+    use wordcraft_doc::props::LineSpacing as L;
+    let Some(p) = app.session.doc.para_at(&app.session.sel.focus) else { return };
+    let line = match app.session.doc.styles.resolve_para(&p.props).line_spacing {
+        L::Multiple(m) => format!("{m}"),
+        L::AtLeast(p) => format!("≥ {p} {}", tl!("pt")),
+        L::Exactly(p) => format!("{p} {}", tl!("pt")),
+    };
+    let items = ["1", "1.15", "1.5", "2", "2.5", "3"].map(str::to_string);
+    if let Some(v) = combo(ui, "pane_line_spacing", width, &line, &items, None)
+        && let Ok(x) = v.trim().parse::<f64>()
+    {
+        let _ = app.run("para.lineSpacing", json!({"value": x}));
+    }
+}
+
+/// What the menu of `part` offers.
+fn items(ui: &mut Ui, app: &mut WordApp, part: Part) {
+    let theme = |app: &WordApp| app.session.doc.settings.theme_colors.clone();
+    match part {
+        Part::Case => {
+            for (label, mode) in [
+                ("Sentence case.", "sentence"),
+                ("lowercase", "lower"),
+                ("UPPERCASE", "upper"),
+                ("Capitalize Each Word", "title"),
+                ("tOGGLE cASE", "toggle"),
             ] {
-                let mut v = on;
-                if ui.checkbox(&mut v, tl!(label)).changed() {
-                    let _ = app.run(id, json!({"value": v}));
+                mi(ui, app, label, "format.changeCase", json!({"mode": mode}));
+            }
+        }
+        Part::Spacing => {
+            for (label, points) in [("Very Tight", -1.5), ("Tight", -0.5), ("Normal", 0.0), ("Loose", 1.0), ("Very Loose", 3.0)] {
+                mi(ui, app, label, "format.spacing", json!({"points": points}));
+            }
+        }
+        Part::FontColor => {
+            crate::colors::plain_item(ui, app, "Automatic", "format.color", json!({"color": "auto"}));
+            let theme = theme(app);
+            crate::colors::menu(ui, app, &theme, Target::cmd("format.color").remember(Remember::FontColor));
+        }
+        Part::Highlight => highlights(ui, app),
+        Part::Bullets => {
+            for c in ["•", "○", "▪", "◆", "✓", "–"] {
+                // The tick as every font of ours has it; the list gets the one it always got.
+                if kit::list_row(ui, if c == "✓" { "✔" } else { c }, None, false).clicked() {
+                    let _ = app.run("para.bullets", json!({"kind": c}));
+                    ui.close();
                 }
             }
-            ui.add_space(2.0);
-            if ui.button(tl!("Paragraph…")).clicked() {
-                let _ = app.run("para.dialog", json!({}));
+            mi(ui, app, "None", "para.bullets", json!({"off": true}));
+            bullet_list_items(ui, app);
+        }
+        Part::Numbering => {
+            let numbering = |ui: &mut Ui, app: &mut WordApp, kinds: &[(&str, &str)]| {
+                for (label, kind) in kinds {
+                    mi(ui, app, label, "para.numbering", json!({"kind": kind}));
+                }
+                ui.separator();
+            };
+            numbering(ui, app, &[("1. 2. 3.", "numbered"), ("1) 2) 3)", "numberedParen"), ("A. B. C.", "upperLetter"), ("a) b) c)", "lowerLetter")]);
+            numbering(ui, app, &[("๑. ๒. ๓.", "thaiNumbers"), ("ก. ข. ค.", "thaiLetters"), ("หนึ่ง. สอง. สาม.", "thaiCounting")]);
+            mi(ui, app, "Restart at 1", "para.restartNumbering", json!({}));
+            mi(ui, app, "None", "para.numbering", json!({"off": true}));
+        }
+        Part::Doc(DocPart::Multilevel) => {
+            for (label, kind) in
+                [("1. 1.1. 1.1.1.", "legal"), ("I. A. 1. a.", "outline"), ("๑. ๑.๑. ๑.๑.๑.", "thaiLegal"), ("๑. ก. (๑) (ก)", "thaiOutline")]
+            {
+                mi(ui, app, label, "para.multilevel", json!({"kind": kind}));
             }
-        });
+            saved_list_items(ui, app);
+        }
+        Part::Doc(DocPart::Underline) => {
+            for (label, style) in UNDERLINES {
+                if style == "words" {
+                    mi(ui, app, label, "format.underline", json!({"style": style}));
+                } else {
+                    underline_sample(ui, app, label, style);
+                }
+            }
+        }
+        Part::Doc(DocPart::Effects) => {
+            for (label, id) in [
+                ("Outline", "format.outline"),
+                ("Shadow", "format.shadow"),
+                ("Small Caps", "format.smallCaps"),
+                ("All Caps", "format.allCaps"),
+                ("Double Strikethrough", "format.doubleStrikethrough"),
+            ] {
+                mi(ui, app, label, id, json!({}));
+            }
+        }
+        Part::Doc(DocPart::Shading) => {
+            crate::colors::plain_item(ui, app, "No Color", "para.shading", json!({"color": null}));
+            let theme = theme(app);
+            crate::colors::menu(ui, app, &theme, Target::cmd("para.shading").remember(Remember::Shading));
+        }
+        Part::Doc(DocPart::Borders) => border_items(ui, app),
+        Part::Font | Part::Size | Part::LineSpacing | Part::Columns | Part::Direction | Part::Diagram => {}
+    }
+}
+
+/// The highlighters, each with its colour.
+fn highlights(ui: &mut Ui, app: &mut WordApp) {
+    use wordcraft_doc::props::Highlight;
+    let pick = |ui: &mut Ui, app: &mut WordApp, h: Highlight| {
+        if h != Highlight::None {
+            app.canvas.last_highlight = h.ooxml().to_string();
+        }
+        let _ = app.run("format.highlight", json!({"color": h.ooxml()}));
+        ui.close();
+    };
+    if kit::menu_item(ui, Pic::Draw(&|ui, r, _| krub_icons::swatch::dot(ui, r, None)), tl!("No Color"), false).clicked() {
+        pick(ui, app, Highlight::None);
+    }
+    let now = crate::colors::highlight_now(app);
+    for h in Highlight::ALL {
+        let Some(c) = h.rgb().map(crate::theme::c32) else { continue };
+        if kit::menu_item(ui, Pic::Draw(&|ui, r, _| krub_icons::swatch::dot(ui, r, Some(c))), tl!(h.name()), now == Some(h)).clicked() {
+            pick(ui, app, h);
+        }
+    }
+}
+
+/// The menu of `button`: as wide as it, or as its items need.
+fn popup(button: &Response, add: impl FnOnce(&mut Ui)) {
+    let w = button.rect.width().max(200.0);
+    egui::Popup::menu(button).width(w).show(|ui| {
+        ui.set_min_width(w);
+        add(ui);
     });
 }
 
-/// The Page Setup pane: paper, margins, columns and breaks, header and footer.
+/// A row whose field shows what is set now and opens a menu; `id` decides whether it can.
+fn menu_row(
+    ui: &mut Ui,
+    app: &mut WordApp,
+    (label, name): (&str, &str),
+    shown: &str,
+    swatch: Option<Color32>,
+    id: &str,
+    menu: impl FnOnce(&mut Ui, &mut WordApp),
+) {
+    let on = menu_enabled(app, id);
+    let r = kit::row(ui, tl!(label), |ui, _, w| {
+        let mut field = Field::new(tl!(name), shown).width(w);
+        if swatch.is_some() {
+            field = field.swatch(swatch);
+        }
+        ui.add_enabled(on, |ui: &mut Ui| field.show(ui))
+    });
+    let r = if label == name { r } else { r.on_hover_text(tl!(name)) };
+    if on {
+        popup(&r, |ui| menu(ui, app));
+    }
+}
+
+/// A pill of a grid that runs `id`; `label` may be short for `name`.
+fn pill(ui: &mut Ui, app: &mut WordApp, icon: &str, (label, name): (&str, &str), id: &str, w: f32) {
+    let on = enabled(app, id);
+    let r = ui.add_enabled(on, |ui: &mut Ui| Pill::new(tl!(label)).name(tl!(name)).icon(icon).width(w).show(ui));
+    let r = if label == name { r } else { r.on_hover_text(tl!(name)) };
+    crate::widgets::command_menu(&r, app, id);
+    if r.clicked() {
+        crate::widgets::run_from_ribbon(app, id, json!({}));
+    }
+}
+
+/// A pill of a grid that opens a menu.
+fn pill_menu(ui: &mut Ui, app: &mut WordApp, icon: &str, (label, name): (&str, &str), id: &str, w: f32, menu: impl FnOnce(&mut Ui, &mut WordApp)) {
+    let on = menu_enabled(app, id);
+    let r = ui.add_enabled(on, |ui: &mut Ui| Pill::new(tl!(label)).name(tl!(name)).icon(icon).menu().width(w).show(ui));
+    let r = if label == name { r } else { r.on_hover_text(tl!(name)) };
+    if on {
+        popup(&r, |ui| menu(ui, app));
+    }
+}
+
+/// The Page page: paper, margins, columns and breaks, header and footer.
 pub fn page(app: &mut WordApp, ui: &mut Ui) {
     let sect = wordcraft_engine::cmd::page::sect(&app.session);
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
         section(ui, "paper", "Paper", |ui| {
-            buttons(ui, |ui| {
-                menu_button(ui, app, "size", Some("Size"), "Size", true, "layout.size", size_menu);
-                menu_button(ui, app, "orientation", Some("Orientation"), "Orientation", true, "layout.orientation", orientation_items);
-            });
+            let paper = wordcraft_geom::paper_name(sect.page_w, sect.page_h).map_or(tl!("Custom"), |n| tl!(n));
+            menu_row(ui, app, ("Size", "Size"), paper, None, "layout.size", size_menu);
+            let on = enabled(app, "layout.orientation");
+            let slots =
+                [("Portrait", !sect.landscape), ("Landscape", sect.landscape)].map(|(l, now)| Slot { enabled: on, ..Slot::text(tl!(l), now) });
+            let picked = kit::row(ui, tl!("Orientation"), |ui, _, w| kit::strip(ui, egui::Id::new("page_orientation"), w, &slots));
+            if let Some(i) = picked {
+                let _ = app.run("layout.orientation", json!({"value": if i == 0 { "portrait" } else { "landscape" }}));
+            }
+            let can = enabled(app, "ui.rotatePage");
+            let label = tl!(crate::rotate_page::label(app));
+            let rotate = Pill::new(label)
+                .pic(Pic::Draw(&|ui, r, ink| crate::icons::paint(ui.painter(), r, "rotatePage", ink, ink)))
+                .centred()
+                .on(crate::rotate_page::asking(app))
+                .width(ui.available_width());
+            let r = ui.add_enabled(can, |ui: &mut Ui| rotate.show(ui));
+            let r = r.on_hover_text(tl!("Turns only the page the cursor is on; the other pages stay as they are"));
+            if r.clicked() {
+                crate::widgets::run_from_ribbon(app, "ui.rotatePage", json!({}));
+            }
         });
-        let u = crate::options::unit();
-        let k = u.pt_per_unit();
+        let unit = crate::options::unit();
+        let k = unit.pt_per_unit();
         section(ui, "margins", "Margins", |ui| {
+            let mirrored = app.session.doc.settings.mirror_margins;
+            let preset = match wordcraft_engine::cmd::page::margins_preset_at(&app.session) {
+                Some("normal") => "Normal",
+                Some("narrow") => "Narrow",
+                Some("moderate") => "Moderate",
+                Some("wide") => "Wide",
+                Some("office2003") => "Office 2003 Default",
+                Some("mirrored") => "Mirrored",
+                _ if mirrored => "Mirrored",
+                _ => "Custom",
+            };
+            menu_row(ui, app, ("Preset", "Margins"), tl!(preset), None, "layout.margins", margins_items);
             for (label, key, value) in [
                 ("Top", "top", sect.margin_top),
                 ("Bottom", "bottom", sect.margin_bottom),
@@ -315,109 +524,124 @@ pub fn page(app: &mut WordApp, ui: &mut Ui) {
                 ("Right", "right", sect.margin_right),
             ] {
                 let mut v = value / k;
-                field(ui, label, |ui| {
-                    if ui
-                        .add_sized(
-                            vec2(80.0, 20.0),
-                            crate::numfield::NumField::new(&mut v).speed(3.6 / k).range(0.0..=1584.0 / k).measure(u).max_decimals(2),
-                        )
-                        .changed()
-                    {
-                        let _ = app.run("layout.margins", json!({ key: v * k }));
-                    }
+                let changed = kit::row(ui, tl!(label), |ui, id, w| {
+                    let field = NumField::new(&mut v).speed(3.6 / k).range(0.0..=1584.0 / k).measure(unit).max_decimals(2);
+                    ui.add(field.pane(w, [tl!("Increase"), tl!("Decrease")])).labelled_by(id).changed()
                 });
+                if changed {
+                    let _ = app.run("layout.margins", json!({ key: v * k }));
+                }
             }
-            buttons(ui, |ui| {
-                menu_button(ui, app, "margins", Some("Presets"), "Margins", true, "layout.margins", margins_items);
-            });
         });
         section(ui, "columns", "Columns & Breaks", |ui| {
-            buttons(ui, |ui| {
-                menu_button(ui, app, "columns", Some("Columns"), "Columns", true, "layout.columns", columns_items);
-                menu_button(ui, app, "breaks", Some("Breaks"), "Breaks", true, "layout.break", |ui, app| {
-                    for (l, k) in [("Page", "page"), ("Column", "column"), ("Next Page", "nextPage"), ("Continuous", "continuous")] {
-                        crate::ribbon::pic_item(ui, app, l, None, &crate::ribbon::break_picture(k), "layout.break", json!({"kind": k}));
-                    }
-                });
-            });
+            let columns = match wordcraft_engine::cmd::page::columns_preset_at(&app.session) {
+                Some("one") => "One",
+                Some("two") => "Two",
+                Some("three") => "Three",
+                Some("left") => "Left",
+                Some("right") => "Right",
+                _ => "Custom",
+            };
+            menu_row(ui, app, ("Columns", "Columns"), tl!(columns), None, "layout.columns", columns_items);
+            let w = ui.available_width();
+            pill_menu(ui, app, "breaks", ("Breaks", "Breaks"), "layout.break", w, crate::ribbon::break_items);
         });
         section(ui, "hf", "Header & Footer", |ui| {
+            let w = kit::col_w(ui, 2);
+            kit::grid(ui, |ui| {
+                pill(ui, app, "header", ("Edit Header", "Edit Header"), "insert.header", w);
+                pill(ui, app, "footer", ("Edit Footer", "Edit Footer"), "insert.footer", w);
+            });
             let mut first = sect.title_page;
-            if ui.checkbox(&mut first, tl!("Different first page")).changed() {
+            if kit::check(ui, &mut first, tl!("Different first page")).changed() {
                 let _ = app.run("layout.differentFirstPage", json!({"value": first}));
             }
-            buttons(ui, |ui| {
-                crate::widgets::small_labeled(ui, app, "header", "Edit Header", "insert.header", json!({}), 0.0);
-            });
         });
-        ui.add_space(4.0);
-        if ui.button(tl!("Page Setup…")).clicked() {
+        ui.add_space(8.0);
+        if Pill::new(tl!("Page Setup…")).centred().show(ui).clicked() {
             let _ = app.run("ui.dialog", json!({"name": "pageSetup"}));
         }
     });
 }
 
-/// The Page panel's Design tab: the theme, the document's style set and the page background
-/// (the Design ribbon tab, as a pane).
+/// The document's theme colours as a theme of `THEMES` has them, if one does.
+fn theme_colors_now(app: &WordApp) -> Option<&'static str> {
+    let accent = app.session.doc.settings.theme_colors.get(4)?;
+    wordcraft_engine::cmd::design::THEMES.iter().find(|t| t.3.first() == Some(accent)).map(|t| t.0)
+}
+
+/// The Design page: the theme, the document's style set and the page background.
 pub fn design(app: &mut WordApp, ui: &mut Ui) {
+    use wordcraft_engine::cmd::design::THEMES;
+    let settings = app.session.doc.settings.clone();
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
         section(ui, "theme", "Theme", |ui| {
-            buttons(ui, |ui| {
-                menu_button(ui, app, "themes", Some("Themes"), "Themes", true, "design.themes", |ui, app| {
-                    for (name, ..) in wordcraft_engine::cmd::design::THEMES {
-                        mi(ui, app, name, "design.theme", json!({"name": name}));
-                    }
-                });
-                menu_button(ui, app, "colors", Some("Colors"), "Theme Colors", true, "design.themeColors", |ui, app| {
-                    for (name, ..) in wordcraft_engine::cmd::design::THEMES {
-                        mi(ui, app, name, "design.themeColors", json!({"name": name}));
-                    }
-                });
-                menu_button(ui, app, "fonts", Some("Fonts"), "Theme Fonts", true, "design.themeFonts", |ui, app| {
-                    for (name, h, b, _) in wordcraft_engine::cmd::design::THEMES {
-                        crate::ribbon::mi_text(ui, app, &format!("{}: {h} / {b}", tl!(name)), "design.themeFonts", json!({"heading": h, "body": b}));
-                    }
-                });
+            let theme = THEMES.iter().find(|t| t.0 == settings.theme_name).map_or(settings.theme_name.as_str(), |t| tl!(t.0));
+            menu_row(ui, app, ("Themes", "Themes"), theme, None, "design.themes", |ui, app| {
+                for (name, _, _, colors) in THEMES {
+                    themed(ui, app, name, tl!(name), colors, settings.theme_name == *name, "design.theme");
+                }
+            });
+            let now = theme_colors_now(app);
+            let accent = settings.theme_colors.get(4).copied().map(crate::theme::c32);
+            menu_row(ui, app, ("Colors", "Theme Colors"), now.map_or(tl!("Custom"), |n| tl!(n)), accent, "design.themeColors", |ui, app| {
+                for (name, _, _, colors) in THEMES {
+                    themed(ui, app, name, tl!(name), colors, now == Some(*name), "design.themeColors");
+                }
+            });
+            let fonts = if settings.major_font == settings.minor_font {
+                settings.major_font.clone()
+            } else {
+                format!("{} / {}", settings.major_font, settings.minor_font)
+            };
+            menu_row(ui, app, ("Fonts", "Theme Fonts"), &fonts, None, "design.themeFonts", |ui, app| {
+                for (name, h, b, _) in THEMES {
+                    crate::ribbon::mi_text(ui, app, &format!("{}: {h} / {b}", tl!(name)), "design.themeFonts", json!({"heading": h, "body": b}));
+                }
             });
         });
         section(ui, "styleSet", "Style Set", |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(1.0, 1.0);
-                crate::previews::style_set_gallery(app, ui);
+            let w = kit::col_w(ui, 3);
+            kit::grid(ui, |ui| {
+                for name in crate::previews::STYLE_SETS {
+                    crate::previews::style_set_tile(app, ui, name, vec2(w, 76.0));
+                }
             });
-            buttons(ui, |ui| {
-                menu_button(ui, app, "paraSpacing", Some("Paragraph Spacing"), "Paragraph Spacing", true, "design.paragraphSpacing", |ui, app| {
-                    for (l, v) in [
-                        ("Default", "default"),
-                        ("No Paragraph Space", "none"),
-                        ("Compact", "compact"),
-                        ("Tight", "tight"),
-                        ("Open", "open"),
-                        ("Relaxed", "relaxed"),
-                        ("Double", "double"),
-                    ] {
-                        crate::ribbon::mi_icon(ui, app, l, &format!("paraSpacing_{v}"), "design.paragraphSpacing", json!({"value": v}));
-                    }
-                });
-                crate::widgets::small_labeled(ui, app, "effectsDesign", "Effects", "design.effects", json!({}), 0.0);
-                crate::widgets::small_labeled(ui, app, "setDefault", "Set as Default", "design.setDefault", json!({}), 0.0);
+            let para = &app.session.doc.styles.default_para;
+            let spacing = wordcraft_engine::cmd::design::paragraph_spacing_at(para);
+            let shown = spacing.map_or(tl!("Custom"), crate::ribbon::paragraph_spacing_name);
+            let names = ("Paragraph Spacing", "Paragraph Spacing");
+            menu_row(ui, app, names, shown, None, "design.paragraphSpacing", crate::ribbon::paragraph_spacing_items);
+            let w = kit::col_w(ui, 2);
+            kit::grid(ui, |ui| {
+                pill(ui, app, "effectsDesign", ("Effects", "Effects"), "design.effects", w);
+                pill(ui, app, "setDefault", ("Make Default", "Set as Default"), "design.setDefault", w);
             });
         });
         section(ui, "background", "Page Background", |ui| {
-            buttons(ui, |ui| {
-                menu_button(ui, app, "watermark", Some("Watermark"), "Watermark", true, "design.watermark", |ui, app| {
-                    crate::ribbon::watermark_menu(ui, app);
-                });
-                menu_button(ui, app, "protect", Some("Secrecy and Urgency"), "Secrecy and Urgency", true, "design.officialMarks", |ui, app| {
-                    crate::ribbon::official_marks_menu(ui, app);
-                });
-                menu_button(ui, app, "pageColor", Some("Page Color"), "Page Color", true, "design.pageColor", |ui, app| {
-                    mi(ui, app, "No Color", "design.pageColor", json!({"color": null}));
+            let w = kit::col_w(ui, 2);
+            kit::grid(ui, |ui| {
+                pill_menu(ui, app, "watermark", ("Watermark", "Watermark"), "design.watermark", w, crate::ribbon::watermark_menu);
+                let secrecy = ("Secrecy", "Secrecy and Urgency");
+                pill_menu(ui, app, "protect", secrecy, "design.officialMarks", w, crate::ribbon::official_marks_menu);
+                pill_menu(ui, app, "pageColor", ("Page Color", "Page Color"), "design.pageColor", w, |ui, app| {
+                    crate::colors::plain_item(ui, app, "No Color", "design.pageColor", json!({"color": null}));
                     let theme = app.session.doc.settings.theme_colors.clone();
                     crate::colors::menu(ui, app, &theme, Target::cmd("design.pageColor"));
                 });
-                crate::widgets::small_labeled(ui, app, "pageBorders", "Page Borders", "design.pageBorders", json!({}), 0.0);
+                pill(ui, app, "pageBorders", ("Page Borders…", "Page Borders"), "design.pageBorders", w);
             });
         });
     });
+}
+
+/// A theme in a menu, with its colours; a pick runs `id` with its name.
+fn themed(ui: &mut Ui, app: &mut WordApp, name: &str, label: &str, colors: &[Rgb], on: bool, id: &str) {
+    let colors: Vec<Color32> = colors.iter().map(|c| crate::theme::c32(*c)).collect();
+    let live = enabled(app, id);
+    let r = ui.add_enabled_ui(live, |ui| kit::menu_item(ui, Pic::Draw(&|ui, r, _| krub_icons::swatch::slices(ui, r, &colors)), label, on)).inner;
+    if r.clicked() {
+        crate::widgets::run_from_ribbon(app, id, json!({"name": name}));
+        ui.close();
+    }
 }

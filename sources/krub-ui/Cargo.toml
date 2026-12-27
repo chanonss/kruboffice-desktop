@@ -1,0 +1,29 @@
+# Shared UI code of the KrubOffice apps (KhianKrub, KhitKrub, PhutKrub). See README.md.
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+# KhianKrub runs egui 0.36, KhitKrub and PhutKrub 0.37: each app's own lock file picks its version,
+# and KhianKrub turns on `egui-036` (crates/krub-icons/src/compat.rs).
+egui = { version = ">=0.36, <0.38", default-features = false }
+egui-wgpu = { version = ">=0.36, <0.38", default-features = false }
+serde = { version = "1", features = ["derive", "rc"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+kurbo = "0.13"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+
+# The egui KhitKrub and PhutKrub use. `check.sh` also builds against KhianKrub's 0.36.
+[patch.crates-io]
+egui = { git = "https://github.com/storytold/egui.git", rev = "6d518fc799681571963842f95b55a6b68431b15a" }
+egui-wgpu = { git = "https://github.com/storytold/egui.git", rev = "6d518fc799681571963842f95b55a6b68431b15a" }

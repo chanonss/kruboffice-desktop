@@ -42,11 +42,11 @@ mod show;
 pub use show::page_breaks_shown;
 mod tables;
 
-pub(crate) use cell_paint::paint_border;
 #[cfg(test)]
 pub(crate) use cell_paint::{cell_text_y, rotated_text_pos, wrapped_cell_text_y};
 #[cfg(test)]
 use cell_paint::{center_across_end, display_text, look, numfmt_color, painted_halign};
+pub(crate) use cell_paint::{paint_border, paint_cf_icon};
 pub(crate) use cell_paint::{run_format, runs_one_size};
 pub use editor::validation_arrow;
 #[cfg(test)]
@@ -56,7 +56,6 @@ pub use interact::{follow_link, freeze_handles, point_move};
 pub(crate) use quadrant::{QuadrantPaint, paint_quadrant};
 pub use selection::selection_fill;
 pub(crate) use selection::{SelectionPaintInput, paint_selection};
-pub(crate) use show::horizontal_scrollbar;
 pub use show::show;
 #[cfg(test)]
 use tables::filter_table_range;
@@ -313,6 +312,9 @@ pub struct GridState {
     pub header_add: Option<(Vec<String>, bool)>,
     pub rect: Option<Rect>,
     pub cells_rect: Option<Rect>,
+    /// The window's top edge while the cells run up to it under the see-through ribbon and formula
+    /// bar; `None` while those are docked above the grid.
+    pub under_top: Option<f32>,
     /// Column and row of the clicked header cell, and where to open the menu.
     pub filter_menu: Option<(u32, u32, Pos2)>,
     pub context_menu: Option<Pos2>,
@@ -339,7 +341,7 @@ pub struct GridState {
     pub sheet_group: Option<(u64, Vec<String>)>,
     pub rename_text: String,
     pub list_picker: Option<CellRef>,
-    /// Open task pane: comments, watch, selection, formatChart.
+    /// Open task pane: comments, watch, selection (or, for one frame, the object pane asked for).
     pub pane: Option<String>,
     /// Ink stroke being drawn (sheet points).
     pub ink: Vec<[f32; 2]>,
@@ -380,13 +382,8 @@ pub struct GridState {
     /// (logical position).
     pub placing: Option<gridcraft_engine::model::ControlKind>,
     pub place_start: Option<Pos2>,
-    /// The horizontal scrollbar's track in the sheet tab bar (hit-testing for tests).
+    /// The horizontal scrollbar's track on the grid's bottom edge (hit-testing for tests).
     pub hscroll: Option<Rect>,
-    /// The handle between the sheet tabs and the horizontal scrollbar (hit-testing for tests).
-    pub tab_split: Option<Rect>,
-    /// The share of the tab bar each workbook's tabs (and New sheet) take after the handle was
-    /// dragged, by document uid. A workbook without one gives its tabs up to 60%.
-    pub tab_shares: std::collections::HashMap<u64, f32>,
     /// Ctrl+wheel zoom in progress (see [`WheelZoom`]).
     pub wheel_zoom: Option<WheelZoom>,
     /// A one-finger touch drag in progress: it pans the sheet instead of selecting.

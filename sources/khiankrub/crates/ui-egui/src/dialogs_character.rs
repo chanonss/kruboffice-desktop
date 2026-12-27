@@ -533,7 +533,7 @@ fn position_page(ui: &mut Ui, f: &mut CharForm) {
         ui.add(crate::numfield::NumField::new(&mut f.scale).range(1.0..=600.0).speed(1.0).max_decimals(0));
         ui.end_row();
         ui.label(tl!("Character spacing (pt):"));
-        ui.add(crate::numfield::NumField::new(&mut f.spacing).speed(0.1).range(-20.0..=20.0).spinner());
+        ui.add(crate::numfield::NumField::new(&mut f.spacing).speed(0.1).range(-20.0..=20.0).pane(90.0, [tl!("Increase"), tl!("Decrease")]));
         ui.end_row();
         ui.checkbox(&mut f.kern, tl!("Kerning for fonts (pt) and up:"));
         ui.add_enabled(f.kern, crate::numfield::NumField::new(&mut f.kern_at).range(1.0..=1638.0).speed(0.5));

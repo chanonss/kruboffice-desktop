@@ -97,7 +97,7 @@ fn each_window_keeps_its_own_table_pane() {
 }
 
 /// The one-line ribbon (owner, 2026-12-06): collapsing the ribbon to its tab strip moves the sheet
-/// up by the ribbon's 42 points (one 32-point line and its padding).
+/// up by the capsule ribbon's 52 points, as high as in the other apps (owner, 2026-12-25, on trial: 50 before).
 #[test]
 fn the_ribbon_is_the_krub_office_height() {
     let mut session = Session::new();
@@ -109,5 +109,5 @@ fn the_ribbon_is_the_krub_office_height() {
     h.run_steps(4);
     let collapsed = grid_top(&h);
     // The one-line ribbon (owner, 2026-12-06): one line of buttons and its padding.
-    assert_eq!(open - collapsed, 42.0, "sheet at {open} with the ribbon, {collapsed} without");
+    assert_eq!(open - collapsed, krub_icons::chrome::CAPSULE_RIBBON_H, "sheet at {open} with the ribbon, {collapsed} without");
 }

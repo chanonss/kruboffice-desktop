@@ -303,7 +303,7 @@ fn shape_format_controls_and_effects_are_translated() {
     h.run_steps(4);
     // The Shape pane (owner, 2026-11-16): its sub-panels (2026-11-18), the first one's sections and
     // rows, and the WordArt buttons.
-    for label in ["สีและเส้น", "เอฟเฟกต์", "ขนาดและที่ตั้ง", "พื้นที่", "เส้น", "ความหนา:", "สีเติมข้อความ", "เส้นกรอบข้อความ", "เอฟเฟกต์ข้อความ"]
+    for label in ["สีและเส้น", "เอฟเฟกต์", "ขนาด/จัดเรียง", "การเติม", "เส้น", "ความหนา", "สีเติมข้อความ", "เส้นกรอบข้อความ", "เอฟเฟกต์ข้อความ"]
     {
         assert!(h.query_by_label(label).is_some(), "missing translated control: {label}");
     }
@@ -361,6 +361,16 @@ fn chart_design_controls_are_translated() {
 fn home_menu_labels_are_translated() {
     let th = Lang::from_code("th").unwrap();
     for label in [
+        "Light",
+        "Dark",
+        "Use system setting",
+        "Update to Match Selection",
+        "Add to Quick Access Toolbar",
+        "Remove from Quick Access Toolbar",
+        "Customize the Ribbon…",
+        "Customize Quick Access Toolbar…",
+        "Remove Pen",
+        "Remove from My Lists",
         "Advanced Find…",
         "Go To…",
         "Select All",

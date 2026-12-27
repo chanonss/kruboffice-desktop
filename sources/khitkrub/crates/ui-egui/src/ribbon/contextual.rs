@@ -1,215 +1,85 @@
-use super::controls::{act, anchor_keytip, control_keytip, keytip, menu_items, pane_heading, section};
+use super::controls::{act, anchor_keytip, control_keytip};
 use super::galleries::{paint_table_swatch, table_gallery};
-use super::{Color32, Icon, Sense, SheetApp, Stroke, StrokeKind, Tokens, Ui, big_button, icon_button, json, keytip_table, vec2};
+use super::{Color32, SheetApp, Ui, json};
 
-/// Draws the Table Design tab: rename, resize, remove duplicates, convert to range, slicer, table options and the style strip.
-pub(super) fn table_design(app: &mut SheetApp, ui: &mut Ui) {
-    let Some((tname, header, totals, banded, banded_c, first, last, filter, style)) = app.session.active().and_then(|d| {
-        let sh = d.wb.active()?;
-        let t = sh.table_at(d.selection.active)?;
-        Some((t.name.clone(), t.header_row, t.totals_row, t.banded_rows, t.banded_cols, t.first_col, t.last_col, t.filter_button, t.style.clone()))
+/// The Table pane (owner, 2026-12-22): the styles and their options as in the other two apps'
+/// ([`krub_icons::table_pane`]), then a spreadsheet table's own: name and range, tools, slicers.
+pub(super) fn table_pane(app: &mut SheetApp, ui: &mut Ui) {
+    use krub_icons::table_pane::{gallery, looks, section, shown_styles};
+    let Some((tname, on, style)) = app.session.active().and_then(|d| {
+        let t = d.wb.active()?.table_at(d.selection.active)?;
+        let on = [t.header_row && t.filter_button, t.first_col, t.totals_row, t.last_col, t.banded_rows, t.banded_cols];
+        Some((t.name.clone(), on, t.style.clone()))
     }) else {
         return;
     };
-    pane_heading(ui, "Properties");
-    crate::ribbon_layout::column(ui, |ui| {
-        let label = ui.label(egui::RichText::new(crate::i18n::current(ui.ctx()).tr("Table Name:")).small()).id;
-        let field = egui::Id::unique(("gridcraft.table_name", &tname));
-        if let Some(name) = crate::widgets::committed_text_labelled(ui, field, &tname, Some(120.0), Some(label))
-            && name != tname
-        {
-            act(app, "table.rename", json!({"table": tname, "name": name}));
+    let lang = crate::i18n::current(ui.ctx());
+    let tr = |s: &str| lang.tr(s).to_string();
+    section(ui, "styles", lang.tr("Table Styles"), |ui| {
+        let mut names: Vec<String> = (1..=6).map(|i| format!("TableStyleLight{i}")).collect();
+        if !style.is_empty() && !names.contains(&style) {
+            names.push(style.clone());
         }
-    });
-    let __k = big_button(ui, Icon::Table, "Resize\nTable", "Resize Table", false);
-    control_keytip(app, ui, &__k, "dialog:tableResize");
-    if __k.clicked() {
-        app.open_dialog("tableResize", json!({}));
-    }
-    section(ui, "Tools");
-    let __k = big_button(ui, Icon::Duplicates, "Remove\nDuplicates", "Remove Duplicates", false);
-    control_keytip(app, ui, &__k, "data.removeDuplicates");
-    if __k.clicked() {
-        act(app, "data.removeDuplicates", json!({}));
-    }
-    let __k = big_button(ui, Icon::Table, "Convert\nto Range", "Convert to Range", false);
-    control_keytip(app, ui, &__k, "table.convertToRange");
-    if __k.clicked() {
-        act(app, "table.convertToRange", json!({"table": tname}));
-    }
-    section(ui, "Slicers");
-    if big_button(ui, Icon::Filter, "Insert\nSlicer", "Insert Slicer", false).clicked() {
-        act(app, "table.insertSlicer", json!({"table": tname}));
-    }
-    section(ui, "Table Style Options");
-    // Two rows (two-size ribbon): the rows' options, then the columns'.
-    crate::ribbon_layout::column(ui, |ui| {
-        for (row, items) in [
-            [
-                ("Header Row", "table.headerRow", header && filter),
-                ("Total Row", "table.totalRow", totals),
-                ("Banded Rows", "table.bandedRows", banded),
-            ],
-            [
-                ("First Column", "table.firstColumn", first),
-                ("Last Column", "table.lastColumn", last),
-                ("Banded Columns", "table.bandedColumns", banded_c),
-            ],
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            if row > 0 {
-                ui.add_space(crate::ribbon_layout::ROW_GAP + 4.0);
-            }
-            // In a side pane the row wraps to its width (the Thai names are long).
-            let wrap = crate::widgets::pane_mode();
-            let row_ui = |ui: &mut Ui| {
-                for (label, cmd, v) in items {
-                    let mut on = v;
-                    if ui.checkbox(&mut on, crate::i18n::current(ui.ctx()).tr(label)).changed() {
-                        act(app, cmd, json!({"table": tname, "on": on}));
-                    }
-                }
-            };
-            if wrap {
-                ui.horizontal_wrapped(row_ui);
-            } else {
-                ui.horizontal(row_ui);
-            }
-        }
-    });
-    section(ui, "Table Styles");
-    table_style_strip(app, ui, &tname, &style);
-}
-
-/// The first page of Excel's Table Styles gallery, drawn in the ribbon. The More arrow opens the
-/// full gallery (Light, Medium, Dark) as a popup.
-const RIBBON_TABLE_STYLES: [&str; 7] =
-    ["TableStyleLight1", "TableStyleLight2", "TableStyleLight3", "TableStyleLight4", "TableStyleLight5", "TableStyleLight6", "TableStyleLight7"];
-
-fn table_style_strip(app: &mut SheetApp, ui: &mut Ui, tname: &str, current: &str) {
-    let t = Tokens::get(ui.ctx());
-    ui.add_space(12.0);
-    // In a side pane the tiles wrap to its width.
-    let wrap = crate::widgets::pane_mode();
-    let strip = |ui: &mut Ui| {
-        ui.spacing_mut().item_spacing.x = 3.0;
-        // Borrow the workbook only while painting; the session must be free for `act` afterwards.
-        let clicked = {
+        let current = names.iter().position(|n| *n == style);
+        let shown: Vec<String> = shown_styles(names.len(), current).into_iter().filter_map(|i| names.get(i).cloned()).collect();
+        let now = shown.iter().position(|n| *n == style);
+        // The workbook is borrowed only while painting; the session must be free for `act` after.
+        let (picked, more) = {
             let Some(d) = app.session.active() else { return };
-            let wb = &d.wb;
-            let mut clicked = None;
-            for name in RIBBON_TABLE_STYLES {
-                let (r, resp) = ui.allocate_exact_size(vec2(52.0, 40.0), Sense::click());
-                paint_table_swatch(ui, r, wb, name);
-                if name == current {
-                    ui.painter().rect_stroke(r.expand(2.5), 2.0, Stroke::new(2.0, t.accent), StrokeKind::Outside);
+            gallery(ui, &tr, &shown, now, &mut |ui, r, i| {
+                if let Some(name) = shown.get(i) {
+                    paint_table_swatch(ui, r, &d.wb, name);
                 }
-                if resp.hovered() {
-                    ui.painter().rect_stroke(r.expand(1.0), 2.0, Stroke::new(2.0, Color32::from_rgb(0xE8, 0x7D, 0x2B)), StrokeKind::Outside);
-                }
-                if resp.on_hover_text(name).clicked() {
-                    clicked = Some(name);
-                }
-            }
-            clicked
+            })
         };
-        if let Some(name) = clicked {
+        anchor_keytip(app, ui, &more, &["table.style"]);
+        if let Some(name) = picked.and_then(|i| shown.get(i)) {
             act(app, "table.style", json!({"table": tname, "style": name}));
         }
-        let more = icon_button(ui, Icon::Chevron, t.text_dim, "More Table Styles", vec2(18.0, 40.0));
-        anchor_keytip(app, ui, &more, &["table.style"]);
-        egui::Popup::menu(&more).show(|ui| table_gallery(app, ui, "table.style"));
-    };
-    if wrap {
-        ui.horizontal_wrapped(strip);
-    } else {
-        ui.horizontal(strip);
-    }
-}
-
-pub(super) fn chart_design(app: &mut SheetApp, ui: &mut Ui) {
-    let Some(id) = app.selected_chart() else { return };
-    pane_heading(ui, "Chart Elements and Data");
-    let ae = big_button(ui, Icon::Chart, "Add Chart\nElement", "Add Chart Element", true);
-    for sequence in keytip_table::group_extension(app.keytips.prefix().unwrap_or_default(), &["chart.set"]) {
-        keytip(app, ui, sequence, ae.rect.center_bottom());
-    }
-    egui::Popup::menu(&ae).show(|ui| {
-        menu_items(
-            app,
-            ui,
-            &[
-                ("Legend: Bottom", "chart.set", json!({"chart": id, "legend": "bottom"})),
-                ("Legend: Right", "chart.set", json!({"chart": id, "legend": "right"})),
-                ("Legend: Top", "chart.set", json!({"chart": id, "legend": "top"})),
-                ("Legend: None", "chart.set", json!({"chart": id, "legend": "none"})),
-                ("-", "", json!(null)),
-                ("Data Labels: Show", "chart.set", json!({"chart": id, "dataLabels": true})),
-                ("Data Labels: None", "chart.set", json!({"chart": id, "dataLabels": false})),
-                ("Data Table: With Legend Keys", "chart.addElement", json!({"chart": id, "element": "dataTable", "dataTableKeys": true})),
-                ("Data Table: No Legend Keys", "chart.addElement", json!({"chart": id, "element": "dataTable", "dataTableKeys": false})),
-                ("Data Table: None", "chart.addElement", json!({"chart": id, "element": "dataTable", "on": false})),
-                ("Gridlines: Show", "chart.set", json!({"chart": id, "gridlines": true})),
-                ("Gridlines: None", "chart.set", json!({"chart": id, "gridlines": false})),
-            ],
-        );
-    });
-    let __k = big_button(ui, Icon::Redo, "Switch\nRow/Column", "Switch Row/Column", false);
-    control_keytip(app, ui, &__k, "chart.switchRowColumn");
-    if __k.clicked() {
-        act(app, "chart.switchRowColumn", json!({"chart": id}));
-    }
-    if big_button(ui, Icon::Table, "Select\nData", "Select Data", false).clicked() {
-        app.open_dialog("selectData", json!({"chart": id}));
-    }
-    let ct = big_button(ui, Icon::ChartBar, "Change\nChart Type", "Change Chart Type", true);
-    for sequence in keytip_table::group_extension(
-        app.keytips.prefix().unwrap_or_default(),
-        &["column", "bar", "line", "area", "pie", "doughnut", "scatter", "radar", "waterfall", "funnel", "treemap"],
-    ) {
-        keytip(app, ui, sequence, ct.rect.center_bottom());
-    }
-    egui::Popup::menu(&ct).show(|ui| {
-        for (label, k, s) in [
-            ("Clustered Column", "column", ""),
-            ("Stacked Column", "column", "stacked"),
-            ("Bar", "bar", ""),
-            ("Line", "line", "markers"),
-            ("Area", "area", ""),
-            ("Pie", "pie", ""),
-            ("Doughnut", "doughnut", ""),
-            ("Scatter", "scatter", ""),
-            ("Radar", "radar", ""),
-            ("Waterfall", "waterfall", ""),
-            ("Funnel", "funnel", ""),
-            ("Treemap", "treemap", ""),
-        ] {
-            let lang = crate::i18n::current(ui.ctx());
-            if krub_icons::chart_icons::item(ui, krub_icons::chart_icons::id_for(k, s), lang.tr(label), false, 180.0).clicked() {
-                act(app, "chart.set", json!({"chart": id, "type": k, "subtype": s}));
-                ui.close();
-            }
+        egui::Popup::menu(&more).show(|ui| table_gallery(app, ui, "table.style", false));
+        if let Some((key, on)) = looks(ui, &tr, on) {
+            act(app, &format!("table.{key}"), json!({"table": tname, "on": on}));
         }
     });
-    if big_button(ui, Icon::Settings, "Format\nPane", "Format Chart pane", false).clicked() {
-        app.grid.pane = Some("formatChart".into());
-    }
-    let __k = big_button(ui, Icon::TextBox, "Chart\nTitle", "Edit chart title", false);
-    control_keytip(app, ui, &__k, "chartTitle");
-    if __k.clicked() {
-        app.open_dialog("chartTitle", json!({"chart": id}));
-    }
-    section(ui, "Size");
-    size_group(app, ui);
-    section(ui, "Delete");
-    let __k = big_button(ui, Icon::Delete, "Delete\nChart", "Delete chart", false);
-    control_keytip(app, ui, &__k, "chart.delete");
-    if __k.clicked() {
-        act(app, "chart.delete", json!({"chart": id}));
-        app.selected_object = None;
-    }
+    section(ui, "properties", lang.tr("Properties"), |ui| {
+        let label = lang.tr("Table Name:");
+        krub_icons::kit::row(ui, label.trim_end_matches(':'), |ui, _, w| {
+            let field = egui::Id::unique(("gridcraft.table_name", &tname));
+            if let Some(name) = crate::widgets::committed_pane_text(ui, field, label, &tname, w)
+                && name != tname
+            {
+                act(app, "table.rename", json!({"table": tname, "name": name}));
+            }
+        });
+        let w = krub_icons::kit::col_w(ui, 2);
+        if table_pill(app, ui, "table", "Resize Table", w, "dialog:tableResize") {
+            app.open_dialog("tableResize", json!({}));
+        }
+    });
+    section(ui, "tools", lang.tr("Tools"), |ui| {
+        let w = krub_icons::kit::col_w(ui, 2);
+        krub_icons::kit::grid(ui, |ui| {
+            if table_pill(app, ui, "duplicates", "Remove Duplicates", w, "data.removeDuplicates") {
+                act(app, "data.removeDuplicates", json!({}));
+            }
+            if table_pill(app, ui, "table", "Convert to Range", w, "table.convertToRange") {
+                act(app, "table.convertToRange", json!({"table": tname}));
+            }
+        });
+    });
+    section(ui, "slicers", lang.tr("Slicers"), |ui| {
+        let w = krub_icons::kit::col_w(ui, 2);
+        if table_pill(app, ui, "filter", "Insert Slicer", w, "table.insertSlicer") {
+            act(app, "table.insertSlicer", json!({"table": tname}));
+        }
+    });
+}
+
+/// A pill of the Table pane with the key tip of control `id`; whether it was clicked.
+fn table_pill(app: &SheetApp, ui: &mut Ui, icon: &str, label: &str, width: f32, id: &str) -> bool {
+    let r = krub_icons::kit::Pill::new(crate::i18n::current(ui.ctx()).tr(label)).icon(icon).width(width).show(ui);
+    control_keytip(app, ui, &r, id);
+    r.clicked()
 }
 
 /// Sheet units are 96-dpi pixels; an inch is this many.
@@ -228,93 +98,52 @@ fn metric_sizes(_app: &SheetApp) -> bool {
     true
 }
 
-/// The Size group: Height and Width boxes for the selected floating object, in inches or
-/// centimetres. Typing a size sends `object.move` with the new size in sheet pixels.
-pub(super) fn size_group(app: &mut SheetApp, ui: &mut Ui) {
-    let Some(o) = app.selected_object else { return };
-    let Some(a) = app.session.active().and_then(|d| d.wb.active()).and_then(|sh| sh.object_anchor(o)) else { return };
-    let metric = metric_sizes(app);
-    let per = if metric { PX_PER_INCH / 2.54 } else { PX_PER_INCH };
-    let (suffix, kind) = (
-        if metric { " cm" } else { " in" },
-        match o.kind {
-            gridcraft_engine::model::ObjKind::Chart => "chart",
-            gridcraft_engine::model::ObjKind::Image => "image",
-            gridcraft_engine::model::ObjKind::Slicer => "slicer",
-            _ => "shape",
-        },
-    );
-    crate::ribbon_layout::column(ui, |ui| {
-        for (label, cur, key) in [("Height:", a.height, "height"), ("Width:", a.width, "width")] {
-            let mut v = f64::from(cur) / per;
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new(app.ui.language.tr(label)).small());
-                // Showing a size never changes it: a picture a file made wider than the box's limit
-                // keeps its size until someone types or drags a new one.
-                let r = ui.add(
-                    egui::DragValue::new(&mut v)
-                        .speed(0.01)
-                        .range(0.01..=10000.0 / per)
-                        .clamp_existing_to_range(false)
-                        .fixed_decimals(2)
-                        .suffix(suffix),
-                );
-                if r.changed() {
-                    act(app, "object.move", json!({"kind": kind, "id": o.id, key: v * per}));
-                }
-            });
-        }
-    });
-}
-
-/// Picture Format and Shape Format: the Size group (more groups can join it here).
-pub(super) fn object_format(app: &mut SheetApp, ui: &mut Ui) {
-    pane_heading(ui, "Size");
-    size_group(app, ui);
-}
-
 /// The shadows the shape pane's Shadow menu offers (the first removes it).
-const SHADOWS: [(&str, Option<gridcraft_engine::model::ShapeShadow>); 4] = [
-    ("No Shadow", None),
-    ("Outer shadow", Some(gridcraft_engine::model::ShapeShadow { dist: 3.0, dir: 45.0, blur: 4.0, transparency: 60.0 })),
-    ("Bottom shadow", Some(gridcraft_engine::model::ShapeShadow { dist: 4.0, dir: 90.0, blur: 4.0, transparency: 60.0 })),
-    ("Centered shadow", Some(gridcraft_engine::model::ShapeShadow { dist: 0.0, dir: 0.0, blur: 8.0, transparency: 60.0 })),
+const SHADOWS: [(&str, &str, Option<gridcraft_engine::model::ShapeShadow>); 4] = [
+    ("No Shadow", "pm_shadow_none", None),
+    ("Outer shadow", "pm_shadow_bottom_right", Some(gridcraft_engine::model::ShapeShadow { dist: 3.0, dir: 45.0, blur: 4.0, transparency: 60.0 })),
+    ("Bottom shadow", "pm_shadow_bottom", Some(gridcraft_engine::model::ShapeShadow { dist: 4.0, dir: 90.0, blur: 4.0, transparency: 60.0 })),
+    ("Centered shadow", "pm_shadow_center", Some(gridcraft_engine::model::ShapeShadow { dist: 0.0, dir: 0.0, blur: 8.0, transparency: 60.0 })),
 ];
 
-/// A preview tile of `shadow` under a small card; its name shows on hover.
-fn shadow_tile(ui: &mut Ui, label: &str, selected: bool, shadow: Option<gridcraft_engine::model::ShapeShadow>) -> egui::Response {
-    let t = Tokens::get(ui.ctx());
-    let (rect, resp) = ui.allocate_exact_size(vec2(44.0, 36.0), Sense::click());
-    let name = label.to_string();
-    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, &name));
-    let p = ui.painter();
-    p.rect_filled(rect, 5.0, if resp.hovered() { t.hover } else { t.input_bg });
-    // A light sheet behind the card, so the dark shadow shows in the dark theme too.
-    p.rect_filled(rect.shrink(4.0), 3.0, Color32::from_gray(246));
-    let card = egui::Rect::from_center_size(rect.center() - vec2(1.0, 1.0), vec2(20.0, 14.0));
-    if let Some(sh) = shadow {
-        let a = sh.dir.to_radians();
-        let at = card.translate(vec2(a.cos(), a.sin()) * sh.dist * 1.2);
-        for i in (0..=4).rev() {
-            let k = i as f32 / 4.0;
-            p.rect_filled(at.expand(sh.blur / 2.0 * k), 3.0, Color32::from_black_alpha(45));
-        }
-    }
-    p.rect_filled(card, 2.0, t.accent);
-    p.rect_stroke(
-        rect,
-        5.0,
-        Stroke::new(if selected { 2.0 } else { 1.0 }, if selected { t.accent } else { t.input_border }),
-        egui::StrokeKind::Inside,
-    );
-    resp.on_hover_text(label)
-}
-
-/// KhitKrub's colour boxes, buttons and number boxes for the shared object pane.
+/// KhitKrub's colour fields, shadows and own sections for the shared object panes.
 struct KhitKrub<'a> {
     app: &'a mut SheetApp,
     /// The shape the colour boxes format; `None` for a picture.
     shape: Option<u32>,
+    /// The object: its kind in commands, its id and how it moves and sizes with the cells.
+    kind: &'static str,
+    id: u32,
+    mode: gridcraft_engine::model::AnchorMode,
+}
+
+impl KhitKrub<'_> {
+    fn shape(&self) -> Option<&gridcraft_engine::model::Shape> {
+        let id = self.shape?;
+        self.app.session.active()?.wb.active()?.shapes.iter().find(|x| x.id == id)
+    }
+
+    /// The colour in `slot` now; `None` is no fill or no outline.
+    fn current(&self, slot: krub_icons::shape_pane::Slot) -> Option<Color32> {
+        use gridcraft_engine::model::Color;
+        use krub_icons::shape_pane::Slot;
+        let sp = self.shape()?;
+        let theme = &self.app.session.active()?.wb.theme;
+        let color = match slot {
+            Slot::Fill if sp.format.no_fill => return None,
+            Slot::Line if sp.format.no_line => return None,
+            Slot::Fill => sp.fill,
+            Slot::Line => match sp.line {
+                Color::Auto => return Some(Color32::DARK_GRAY), // pane_guard: the automatic line as the sheet draws it
+                c => c,
+            },
+            Slot::Glow => match sp.format.glow_color {
+                Color::Auto => Color::Theme(4, 0),
+                c => c,
+            },
+        };
+        color.resolve(theme).map(crate::theme::color32)
+    }
 }
 
 impl krub_icons::shape_pane::Host for KhitKrub<'_> {
@@ -328,57 +157,56 @@ impl krub_icons::shape_pane::Host for KhitKrub<'_> {
             // No "none" for a glow: a radius of 0 removes it.
             Slot::Glow => ("glowColor", "", "Glow color"),
         };
-        let r = ui.add_enabled(enabled, egui::Button::new(lang.tr("Color")).min_size(vec2(80.0, 22.0)));
-        let name = lang.tr(name).to_string();
-        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, &name));
+        let current = self.current(slot);
+        let text = current.map_or(lang.tr("None"), |c| krub_icons::kit::color_name(c, lang == crate::i18n::Language::Th));
+        let field = krub_icons::kit::Field::new(lang.tr(name), text).swatch(current);
+        let r = ui.add_enabled_ui(enabled, |ui| field.show(ui)).inner;
         let theme = super::controls::theme_colors(self.app);
         let app = &mut *self.app;
-        egui::Popup::menu(&r).show(|ui| {
-            if let Some(c) = crate::widgets::color_palette(ui, &theme, none) {
-                if c == "none" && slot == Slot::Glow {
-                    return;
+        if enabled {
+            egui::Popup::menu(&r).show(|ui| {
+                if let Some(c) = crate::widgets::color_palette(ui, &theme, none, current) {
+                    if c == "none" && slot == Slot::Glow {
+                        return;
+                    }
+                    let v = if c == "none" { json!(null) } else { json!(c) };
+                    act(app, "shape.format", json!({"id": id, key: v}));
+                    ui.close();
                 }
-                let v = if c == "none" { json!(null) } else { json!(c) };
-                act(app, "shape.format", json!({"id": id, key: v}));
-                ui.close();
-            }
-        });
+            });
+        }
     }
 
     fn shadow(&mut self, ui: &mut Ui) {
+        use krub_icons::kit::{Pic, Tile, col_w, grid};
         let Some(id) = self.shape else { return };
         let lang = crate::i18n::current(ui.ctx());
-        let current = self
-            .app
-            .session
-            .active()
-            .and_then(|d| d.wb.active())
-            .and_then(|sh| sh.shapes.iter().find(|x| x.id == id))
-            .and_then(|sp| sp.format.shadow);
-        let r = ui.button(format!("{} ⏷", lang.tr("Shadow")));
+        let current = self.shape().and_then(|sp| sp.format.shadow);
+        let w = col_w(ui, 3);
         let app = &mut *self.app;
-        egui::Popup::menu(&r).show(|ui| {
-            ui.horizontal(|ui| {
-                for (label, shadow) in SHADOWS {
-                    let on = current.map(|c| (c.dist, c.dir, c.blur)) == shadow.map(|c| (c.dist, c.dir, c.blur));
-                    if shadow_tile(ui, lang.tr(label), on, shadow).clicked() {
-                        act(app, "shape.format", json!({"id": id, "shadow": shadow.map(|c| json!({"dist": c.dist, "dir": c.dir, "blur": c.blur}))}));
-                        ui.close();
-                    }
+        grid(ui, |ui| {
+            for (label, icon, shadow) in SHADOWS {
+                let on = current.map(|c| (c.dist, c.dir, c.blur)) == shadow.map(|c| (c.dist, c.dir, c.blur));
+                if Tile::new(lang.tr(label), Pic::Named(icon)).on(on).width(w).show(ui).clicked() {
+                    act(app, "shape.format", json!({"id": id, "shadow": shadow.map(|c| json!({"dist": c.dist, "dir": c.dir, "blur": c.blur}))}));
                 }
-            });
+            }
         });
     }
 
     fn number(&mut self, ui: &mut Ui, n: krub_icons::shape_pane::Number) -> Option<f32> {
         // Showing a value never changes it: a file can carry an object larger than the box's limit.
         let mut v = n.value;
-        let r = ui
-            .add_enabled(
-                n.enabled,
-                egui::DragValue::new(&mut v).range(n.range).clamp_existing_to_range(false).speed(n.speed).max_decimals(2).suffix(n.suffix),
-            )
-            .labelled_by(n.label);
+        let field = krub_icons::num_field::NumField::new(&mut v)
+            .range(n.range)
+            .clamp_existing_to_range(false)
+            .speed(n.speed)
+            .max_decimals(2)
+            .suffix(n.suffix)
+            .pane(n.width, n.steps);
+        // A chart is drawn again at each size: one edit, one command.
+        let field = if self.kind == "chart" { field.on_commit() } else { field };
+        let r = ui.add_enabled(n.enabled, field).labelled_by(n.label);
         // Enter commits the box. The keys typed with it were the box's: none reaches the grid
         // (Enter would move the active cell, Cmd+A select the sheet, text start a cell edit).
         if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
@@ -388,38 +216,70 @@ impl krub_icons::shape_pane::Host for KhitKrub<'_> {
         r.changed().then_some(v)
     }
 
-    fn button(&mut self, ui: &mut Ui, icon: &str, label: &str, name: &str, width: f32) -> bool {
-        let t = Tokens::get(ui.ctx());
-        let icon = match icon {
-            "flipVertical" => "pm_flip_vertical",
-            "flipHorizontal" => "pm_flip_horizontal",
-            "bringToFront" => "bring-to-front",
-            "sendToBack" => "send-to-back",
-            other => other,
-        };
-        // Exactly the grid column's width (owner, 2026-11-22: pane buttons in even grids); a
-        // label too long for it is cut, the name keeps it whole.
-        let w = width.max(28.0);
-        let galley = ui.painter().layout_no_wrap(label.to_string(), crate::theme::ui_font(11.5), t.text);
-        let (r, resp) = ui.allocate_exact_size(vec2(w, 28.0), Sense::click());
-        if resp.hovered() {
-            ui.painter().rect_filled(r, 4.0, t.hover);
+    fn extra(&mut self, ui: &mut Ui, place: krub_icons::shape_pane::Place) {
+        use krub_icons::shape_pane::Place;
+        match place {
+            Place::Lock => super::lock_button(self.app, ui),
+            Place::SizePosition => self.with_cells(ui),
+            _ => {}
         }
-        let ic = egui::Rect::from_center_size(egui::pos2(r.left() + 14.0, r.center().y), vec2(18.0, 18.0));
-        krub_icons::paint_named(ui.painter(), ic, icon, t.text, true, false);
-        ui.painter().with_clip_rect(r.shrink(2.0)).galley(egui::pos2(r.left() + 28.0, r.center().y - galley.size().y / 2.0), galley, t.text);
-        let name = name.to_string();
-        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
-        resp.clicked()
     }
 }
 
-/// The Picture and Shape panes (owner, 2026-11-16): the object pane shared by the three
-/// KrubOffice apps ([`krub_icons::shape_pane`]). A shape has Area, Line (with its transparency
-/// and arrows) and Position and Size (with rotation, flip and stacking order); a picture, chart or
-/// slicer has Position and Size with the stacking order (it stacks with the shapes). Effects (shadow, glow, soft edges) and Align come with later engine work, so
-/// they aren't shown (no buttons that would do nothing). Then KhitKrub's own Properties: how the
-/// object moves and sizes with the cells.
+impl KhitKrub<'_> {
+    /// KhitKrub's own: how the object moves and sizes with the cells (owner, 2026-11-18).
+    fn with_cells(&mut self, ui: &mut Ui) {
+        use gridcraft_engine::model::AnchorMode;
+        let lang = crate::i18n::current(ui.ctx());
+        let (kind, id, mode) = (self.kind, self.id, self.mode);
+        let app = &mut *self.app;
+        krub_icons::pane_ui::section(ui, krub_icons::pane_ui::id("object_pane_properties"), lang.tr("With the cells"), true, |ui| {
+            for (label, m, value) in [
+                ("Move and size with cells", AnchorMode::MoveAndSize, "moveAndSize"),
+                ("Move but don't size with cells", AnchorMode::MoveOnly, "moveOnly"),
+                ("Don't move or size with cells", AnchorMode::Absolute, "absolute"),
+            ] {
+                if krub_icons::kit::radio(ui, mode == m, lang.tr(label)).clicked() && mode != m {
+                    act(app, "object.setAnchorMode", json!({"kind": kind, "id": id, "mode": value}));
+                }
+            }
+        });
+    }
+}
+
+impl krub_icons::picture_pane::PictureHost for KhitKrub<'_> {
+    /// Compress, and Save as Picture. KhitKrub's pictures have no crop and no picture styles.
+    fn picture(&mut self, ui: &mut Ui) {
+        use krub_icons::picture_pane::{Compress, compress, section};
+        let lang = crate::i18n::current(ui.ctx());
+        let id = self.id;
+        let app = &mut *self.app;
+        section(ui, "compress", lang.tr("Compress"), |ui| {
+            let key = egui::Id::unique("compress_pictures_opts");
+            let (ppi, only_this): (u32, bool) = ui.data(|d| d.get_temp(key)).unwrap_or((220, true));
+            let mut c = Compress { ppi, only_this, delete_cropped: None };
+            if compress(ui, &|s| lang.tr(s).to_string(), &mut c, true) {
+                crate::panes::compress(app, c.ppi, c.only_this, Some(id));
+            }
+            ui.data_mut(|d| d.insert_temp(key, (c.ppi, c.only_this)));
+        });
+        section(ui, "file", lang.tr("Picture file"), |ui| {
+            if krub_icons::kit::Pill::new(lang.tr("Save as Picture…")).icon("save-as").centred().show(ui).clicked() {
+                app.save_picture(id);
+            }
+        });
+    }
+
+    fn as_host(&mut self) -> &mut dyn krub_icons::shape_pane::Host {
+        self
+    }
+}
+
+/// The Picture and Shape panes: the object panes shared by the three KrubOffice apps
+/// ([`krub_icons::shape_pane`], [`krub_icons::picture_pane`]; owner, 2026-12-22). A picture has
+/// Picture (Compress, Save as Picture) and Size and Arrange; a shape Fill and Line, Effects and
+/// Size and Arrange (without Align, which the engine lacks). A chart or slicer stacks with the
+/// shapes, so it has Size and Arrange. The object's tie to the cells is KhitKrub's own section.
 pub(super) fn object_pane(app: &mut SheetApp, ui: &mut Ui) {
     use krub_icons::shape_pane::{Caps, Dash, Edit, Values};
     let Some(o) = app.selected_object else { return };
@@ -467,6 +327,7 @@ pub(super) fn object_pane(app: &mut SheetApp, ui: &mut Ui) {
         size_suffix: if metric { " cm" } else { " in" }.into(),
         size_max: (10000.0 / per) as f32,
         keep_ratio: keep,
+        locked: a.locked,
         ..Values::default()
     };
     if let Some(sp) = &shape {
@@ -500,8 +361,15 @@ pub(super) fn object_pane(app: &mut SheetApp, ui: &mut Ui) {
     }
     let tr = |s: &str| lang.tr(s).to_string();
     let edits = {
-        let mut host = KhitKrub { app: &mut *app, shape: shape.as_ref().map(|s| s.id) };
-        krub_icons::shape_pane::sections(ui, &v, caps, &tr, &mut host)
+        let mut host = KhitKrub { app: &mut *app, shape: shape.as_ref().map(|s| s.id), kind, id: o.id, mode: a.mode };
+        if o.kind == gridcraft_engine::model::ObjKind::Image {
+            krub_icons::picture_pane::show(ui, &v, caps, false, &tr, &mut host)
+        } else if o.kind == gridcraft_engine::model::ObjKind::Chart {
+            // Inside the Chart sub-panel, so without a strip of its own.
+            krub_icons::shape_pane::part(ui, &v, caps, &tr, &mut host, krub_icons::shape_pane::Tab::SizePosition)
+        } else {
+            krub_icons::shape_pane::sections(ui, &v, caps, &tr, &mut host)
+        }
     };
     for edit in edits {
         let fmt = |p: serde_json::Value| -> serde_json::Value {
@@ -514,7 +382,8 @@ pub(super) fn object_pane(app: &mut SheetApp, ui: &mut Ui) {
             Dash::Dotted => "sysDot",
             Dash::Dashed => "dash",
             Dash::LongDash => "lgDash",
-            Dash::DashDot => "dashDot",
+            // The pane offers neither of the last two here (`Caps::more_dashes`).
+            Dash::DashDot | Dash::LongDashDot | Dash::SquareDot => "dashDot",
         };
         match edit {
             Edit::Width(w) | Edit::Height(w) => {
@@ -553,22 +422,4 @@ pub(super) fn object_pane(app: &mut SheetApp, ui: &mut Ui) {
             Edit::Align(_) => {}
         }
     }
-    // KhitKrub's own: how the object moves and sizes with the cells, under Size and Position
-    // with the shared heading (owner, 2026-11-18).
-    if krub_icons::shape_pane::current_tab(ui.ctx(), caps) != krub_icons::shape_pane::Tab::SizePosition {
-        return;
-    }
-    let mode = a.mode;
-    krub_icons::pane_ui::section(ui, krub_icons::pane_ui::id("object_pane_properties"), lang.tr("Properties"), true, |ui| {
-        use gridcraft_engine::model::AnchorMode;
-        for (label, m, value) in [
-            ("Move and size with cells", AnchorMode::MoveAndSize, "moveAndSize"),
-            ("Move but don't size with cells", AnchorMode::MoveOnly, "moveOnly"),
-            ("Don't move or size with cells", AnchorMode::Absolute, "absolute"),
-        ] {
-            if ui.radio(mode == m, lang.tr(label)).clicked() && mode != m {
-                act(app, "object.setAnchorMode", json!({"kind": kind, "id": o.id, "mode": value}));
-            }
-        }
-    });
 }

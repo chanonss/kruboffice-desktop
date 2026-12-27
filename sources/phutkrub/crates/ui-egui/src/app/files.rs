@@ -176,7 +176,7 @@ impl SlideApp {
         self.recent_checked.remove(path);
     }
 
-    /// File › Home and Open › Clear all: empty the Recent list; no file is touched.
+    /// Open Recent and Open › Clear all: empty the Recent list; no file is touched.
     pub fn clear_recent(&mut self) {
         self.ui.recent.clear();
         self.recent_checked.clear();
@@ -324,7 +324,36 @@ impl SlideApp {
         }
     }
 
+    /// Show the presentation when `path` is open already, here or in another running copy of the
+    /// app (SAMEFILE.1): two copies of one file mixed people's edits up, and the last one saved
+    /// replaced the other's. `false`: nothing has it open.
+    pub(crate) fn show_if_open(&mut self, path: &str) -> bool {
+        if let Some(i) = self.session.documents().iter().position(|d| d.path.as_deref() == Some(path)) {
+            self.session.set_active(i);
+            self.note_recent(path);
+            return true;
+        }
+        let elsewhere = self.services.show_open_file.as_ref().is_some_and(|show| show(path));
+        if elsewhere {
+            self.note_recent(path);
+        }
+        elsewhere
+    }
+
+    /// Another copy of the app was asked to open `path`, which this one has: show it here. A
+    /// running slide show stays as it is.
+    pub fn show_requested(&mut self, path: &str) {
+        if self.show.is_none()
+            && let Some(i) = self.session.documents().iter().position(|d| d.path.as_deref() == Some(path))
+        {
+            self.session.set_active(i);
+        }
+    }
+
     pub fn open_path(&mut self, path: &str) -> Result<(), String> {
+        if self.show_if_open(path) {
+            return Ok(());
+        }
         self.session.execute("file.open", &json!({"path": path})).map_err(|e| e.to_string())?;
         self.note_recent(path);
         Ok(())
@@ -521,7 +550,7 @@ impl SlideApp {
             .and_then(|d| d.path.as_deref())
             .and_then(|p| std::path::Path::new(p).parent())
             .filter(|d| !d.as_os_str().is_empty());
-        // Else the folder chosen for new files in File › Options › Save (SAVEDIR.2).
+        // Else the folder chosen for new files in File › Settings › Save (SAVEDIR.2).
         let chosen = self.session.prefs.save_folder.as_deref().map(std::path::Path::new).filter(|d| d.is_dir());
         match own.or(chosen) {
             Some(dir) if std::path::Path::new(name).is_relative() => dir.join(name).to_string_lossy().into_owned(),
@@ -529,7 +558,7 @@ impl SlideApp {
         }
     }
 
-    /// File › Options › Save › Choose Folder…: pick the folder new presentations are saved to.
+    /// File › Settings › Save › Choose Folder…: pick the folder new presentations are saved to.
     pub(crate) fn pick_save_folder(&mut self) {
         let Some(folder) = self.services.pick_open.as_mut().and_then(|pick| pick("folder")) else { return };
         if let Err(e) = self.session.execute("options.saveFolder", &json!({"folder": folder})) {
@@ -679,6 +708,31 @@ impl SlideApp {
         self.run("file.new", json!({}))?;
         self.host_start = self.session.active().map(|d| d.uid);
         Ok(())
+    }
+
+    /// A desktop window always has a presentation: a blank one to start with, and after the last one
+    /// is closed (owner, 2026-12-24). It gives way to the first one opened or created while it is
+    /// still untitled and unchanged. The browser has its start screen instead.
+    pub(super) fn keep_a_presentation(&mut self) {
+        if self.session.active().is_none() {
+            if self.services.browser_recovery.is_none() && self.run("file.new", json!({})).is_ok() {
+                self.blank_start = self.session.active().map(|d| d.uid);
+            }
+            return;
+        }
+        let Some(blank) = self.blank_start else { return };
+        let active = self.session.active().map(|d| d.uid);
+        let docs = self.session.documents();
+        let at = docs.iter().position(|d| d.uid == blank);
+        if at.is_none_or(|i| docs.get(i).is_none_or(|d| d.path.is_some() || d.is_dirty())) {
+            self.blank_start = None;
+        } else if let Some(i) = at.filter(|_| active != Some(blank)) {
+            self.blank_start = None;
+            self.session.close_document(i);
+            if let Some(i) = self.session.documents().iter().position(|d| Some(d.uid) == active) {
+                self.session.set_active(i);
+            }
+        }
     }
 
     /// Act on requests commands left for the UI.

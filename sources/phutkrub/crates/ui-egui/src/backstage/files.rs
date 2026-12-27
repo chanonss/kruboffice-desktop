@@ -1,12 +1,12 @@
 use super::{
-    Align2, Backstage, CONTENT_W, Color32, CornerRadius, Icon, Outcome, Page, Rect, RichText, Sense, SlideApp, Stroke, StrokeKind, Tokens, Ui,
-    arrow_link, dim, heading, icons, json, pos2, search, theme, vec2,
+    Align2, Backstage, CONTENT_W, Color32, CornerRadius, Icon, Rect, RichText, Sense, SlideApp, Stroke, StrokeKind, Tokens, Ui, dim, heading, icons,
+    json, pos2, search, theme, vec2,
 };
 
 /// A new-presentation tile: a theme preview drawn in code (or a blank slide) over its name.
-pub(super) fn tile(ui: &mut Ui, label: &str, theme: Option<&deckcraft_model::Theme>, big: bool) -> egui::Response {
+pub(super) fn tile(ui: &mut Ui, label: &str, theme: Option<&deckcraft_model::Theme>) -> egui::Response {
     let t = Tokens::get(ui.ctx());
-    let thumb_w = if big { 200.0 } else { 160.0 };
+    let thumb_w = 160.0;
     let (rect, resp) = ui.allocate_exact_size(vec2(thumb_w + 16.0, thumb_w * 9.0 / 16.0 + 44.0), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     let p = ui.painter();
@@ -97,9 +97,8 @@ fn deck_tile(ui: &mut Ui, label: &str, theme_name: Option<&str>, title: &str, sl
     resp
 }
 
-/// The built-in themes and the sample deck, filtered by `query` (after a blank presentation when
-/// `blank`); at most `limit` theme tiles. False when nothing matched.
-fn new_tiles(app: &mut SlideApp, ui: &mut Ui, query: &str, limit: usize, blank: bool) -> bool {
+/// The built-in themes and the sample deck, filtered by `query`. False when nothing matched.
+fn new_tiles(app: &mut SlideApp, ui: &mut Ui, query: &str) -> bool {
     let q = query.trim().to_lowercase();
     let themes: Vec<deckcraft_model::Theme> = deckcraft_model::theme::builtin_themes()
         .into_iter()
@@ -111,21 +110,12 @@ fn new_tiles(app: &mut SlideApp, ui: &mut Ui, query: &str, limit: usize, blank: 
     }
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
-        if blank && tile(ui, "Blank Presentation", None, false).clicked() {
-            let _ = app.run("file.new", json!({}));
-        }
-        let mut shown = 0;
         for th in themes {
-            if shown >= limit {
-                break;
-            }
-            if tile(ui, &th.name, Some(&th), false).clicked() {
+            if tile(ui, &th.name, Some(&th)).clicked() {
                 let _ = app.run("file.new", json!({"theme": th.name}));
             }
-            shown += 1;
         }
         if sample
-            && shown < limit
             && sample_tile(ui).clicked()
             && let Err(e) = deckcraft_engine::sample::open_sample(&mut app.session)
         {
@@ -135,15 +125,15 @@ fn new_tiles(app: &mut SlideApp, ui: &mut Ui, query: &str, limit: usize, blank: 
     true
 }
 
-/// Starter decks whose name, summary, theme or a slide title matches `query`, at most `limit` tiles.
-fn template_tiles(app: &mut SlideApp, ui: &mut Ui, query: &str, limit: usize) -> bool {
+/// Starter decks whose name, summary, theme or a slide title matches `query`.
+fn template_tiles(app: &mut SlideApp, ui: &mut Ui, query: &str) -> bool {
     let list = deckcraft_engine::templates::matching(query);
     if list.is_empty() {
         return false;
     }
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
-        for starter in list.into_iter().take(limit) {
+        for starter in list {
             if starter_tile(ui, starter).on_hover_text(starter.summary).clicked() {
                 let _ = app.run("file.new", json!({"template": starter.name}));
             }
@@ -160,8 +150,7 @@ pub fn split_path(path: &str) -> (String, String) {
     (name, folder)
 }
 
-/// Clear all at the end of the Recent heading while the list has presentations (as KhianKrub's and
-/// KhitKrub's File › Home). The files themselves are untouched.
+/// Clear all at the end of the Recent heading while the list has presentations (as in KhianKrub and KhitKrub). The files themselves are untouched.
 fn clear_all(app: &mut SlideApp, ui: &mut Ui) {
     if !app.ui.recent.is_empty()
         && ui.button(tl!("Clear all")).on_hover_text(tl!("Take every presentation off this list. The files stay where they are.")).clicked()
@@ -170,18 +159,17 @@ fn clear_all(app: &mut SlideApp, ui: &mut Ui) {
     }
 }
 
-/// Recent presentations whose name matches `query`, newest first, at most `limit`. Opening one is
+/// Recent presentations whose name matches `query`, newest first. Opening one is
 /// the user's explicit choice. Each row has an ✕ (shown while pointed at) and a right-click menu
 /// to take it off the list; neither touches the file itself.
-fn recent_list(app: &mut SlideApp, ui: &mut Ui, query: &str, limit: usize) {
+fn recent_list(app: &mut SlideApp, ui: &mut Ui, query: &str) {
     let t = Tokens::get(ui.ctx());
     if app.ui.recent.is_empty() {
         dim(ui, tl!("Presentations you open show up here. Use Open to browse for one."));
         return;
     }
     let q = query.trim().to_lowercase();
-    let list: Vec<String> =
-        app.ui.recent.iter().filter(|p| q.is_empty() || split_path(p).0.to_lowercase().contains(&q)).take(limit).cloned().collect();
+    let list: Vec<String> = app.ui.recent.iter().filter(|p| q.is_empty() || split_path(p).0.to_lowercase().contains(&q)).cloned().collect();
     if list.is_empty() {
         dim(ui, &crate::i18n::fmtp(tl!("No recent presentations match “{}”."), &[&(query.trim())]));
         return;
@@ -231,16 +219,16 @@ fn recent_list(app: &mut SlideApp, ui: &mut Ui, query: &str, limit: usize) {
         let mut open = !remove && resp.clicked();
         let mut clear = false;
         resp.context_menu(|ui| {
-            if ui.button(tl!("Open")).clicked() {
+            if crate::widgets::named_icon_menu_item(ui, "open", tl!("Open"), true).clicked() {
                 open = true;
                 ui.close();
             }
-            if ui.button(tl!("Remove from list")).clicked() {
+            if crate::widgets::named_icon_menu_item(ui, "close", tl!("Remove from list"), true).clicked() {
                 remove = true;
                 ui.close();
             }
             ui.separator();
-            if ui.button(tl!("Clear all")).clicked() {
+            if crate::widgets::named_icon_menu_item(ui, "delete", tl!("Clear all"), true).clicked() {
                 clear = true;
                 ui.close();
             }
@@ -307,61 +295,10 @@ pub(super) fn task(ui: &mut Ui, icon: Icon, button: &str, title: &str, detail: &
 
 // ---------------------------------------------------------------- pages
 
-/// Home: PhutKrub's logo, new presentations (the first themes, with a link to New) and recent
-/// presentations (with a link to Open). The same page is the start screen.
-pub(super) fn home(app: &mut SlideApp, ui: &mut Ui, bs: &mut Backstage, out: &mut Outcome) {
-    let t = Tokens::get(ui.ctx());
-    ui.horizontal(|ui| {
-        let (r, _) = ui.allocate_exact_size(vec2(36.0, 36.0), Sense::hover());
-        crate::dialogs::paint_logo(ui.painter(), r);
-        ui.label(RichText::new(tl!("DeckCraft")).font(theme::bold(24.0)).color(t.text));
-    });
-    ui.add_space(18.0);
-    ui.horizontal(|ui| {
-        ui.label(RichText::new(tl!("New")).font(theme::bold(16.0)).color(t.text));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if arrow_link(ui, tl!("More themes")) {
-                out.page = Some(Page::New);
-            }
-        });
-    });
-    ui.add_space(6.0);
-    new_tiles(app, ui, "", 5, true);
-    ui.add_space(22.0);
-    ui.horizontal(|ui| {
-        ui.label(RichText::new(tl!("Templates")).font(theme::bold(16.0)).color(t.text));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if arrow_link(ui, tl!("More templates")) {
-                out.page = Some(Page::New);
-            }
-        });
-    });
-    ui.add_space(6.0);
-    template_tiles(app, ui, "", 3);
-    ui.add_space(22.0);
-    ui.horizontal(|ui| {
-        ui.label(RichText::new(tl!("Recent")).font(theme::bold(16.0)).color(t.text));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            search(ui, &mut bs.query, "Search for a file", 280.0);
-            clear_all(app, ui);
-        });
-    });
-    ui.add_space(6.0);
-    recent_list(app, ui, &bs.query.clone(), 8);
-    if app.ui.recent.len() > 8 {
-        ui.add_space(6.0);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-            if arrow_link(ui, tl!("More presentations")) {
-                out.page = Some(Page::Open);
-            }
-        });
-    }
-}
-
 /// New: a blank presentation, then every theme and starter template, with a search box.
 pub(super) fn new_page(app: &mut SlideApp, ui: &mut Ui, bs: &mut Backstage) {
     let t = Tokens::get(ui.ctx());
-    if tile(ui, "Blank Presentation", None, true).clicked() {
+    if tile(ui, tl!("Blank Presentation"), None).clicked() {
         let _ = app.run("file.new", json!({}));
     }
     ui.add_space(8.0);
@@ -369,14 +306,14 @@ pub(super) fn new_page(app: &mut SlideApp, ui: &mut Ui, bs: &mut Backstage) {
     let (r, _) = ui.allocate_exact_size(vec2(w, 1.0), Sense::hover());
     ui.painter().line_segment([r.left_center(), r.right_center()], Stroke::new(1.0, t.separator));
     ui.add_space(14.0);
-    search(ui, &mut bs.query, "Search for themes and templates", 380.0);
+    search(ui, &mut bs.query, tl!("Search for themes and templates"), 380.0);
     ui.add_space(14.0);
     let q = bs.query.clone();
-    let themes = new_tiles(app, ui, &q, usize::MAX, false);
+    let themes = new_tiles(app, ui, &q);
     let templates = if q.trim().is_empty() || !deckcraft_engine::templates::matching(&q).is_empty() {
         ui.add_space(18.0);
         heading(ui, tl!("Templates"));
-        template_tiles(app, ui, &q, usize::MAX)
+        template_tiles(app, ui, &q)
     } else {
         false
     };
@@ -396,5 +333,5 @@ pub(super) fn open_page(app: &mut SlideApp, ui: &mut Ui, bs: &mut Backstage) {
     });
     ui.add_space(8.0);
     let q = bs.query.clone();
-    recent_list(app, ui, &q, usize::MAX);
+    recent_list(app, ui, &q);
 }

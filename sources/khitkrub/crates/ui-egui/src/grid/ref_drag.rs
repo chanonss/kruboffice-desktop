@@ -26,7 +26,7 @@ pub enum RefGrab {
 /// without `$` and a sheet), not whole rows or columns.
 pub(super) fn grab_at(app: &SheetApp, geo: &Geo, sh: &Sheet, wb: &Workbook, p: Pos2) -> Option<((usize, usize), RangeRef, RefGrab)> {
     let ed = app.editor.as_ref().filter(|ed| ed.is_formula())?;
-    if app.session.active().is_none_or(|d| d.uid != ed.doc) || !geo.cells.contains(p) {
+    if app.session.active().is_none_or(|d| d.uid != ed.doc) || !geo.over_cells(p) {
         return None;
     }
     let origin = wb.sheet(ed.sheet).map_or(sh.name.as_str(), |o| o.name.as_str());

@@ -73,6 +73,11 @@ pub fn text() -> Option<String> {
     open()?.get_text().ok()
 }
 
+/// The files copied in a file manager.
+pub fn files() -> Vec<std::path::PathBuf> {
+    open().and_then(|mut c| c.get().file_list().ok()).unwrap_or_default()
+}
+
 /// The clipboard's HTML (Windows: the fragment of its "HTML Format"), if not too large.
 pub fn html() -> Option<String> {
     open()?.get().html().ok().filter(|h| h.len() <= MAX_PASTE_BYTES)

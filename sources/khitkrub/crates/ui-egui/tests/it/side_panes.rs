@@ -75,9 +75,9 @@ fn typing_after_the_pane_opens_goes_into_the_cell() {
     assert_eq!(value(&h, "A2"), Value::text("Zed"));
 }
 
-/// A shape's pane is the one shared by the three apps (`krub_icons::shape_pane`): Area, Line,
-/// Effect, Position and Size in that order, then KhitKrub's Properties. A change applies at once:
-/// a shadow picked from the menu, the fill transparency typed in.
+/// A shape's pane is the one shared by the three apps (`krub_icons::shape_pane`): Fill, Line,
+/// Effects, Size and Arrange in that order, then KhitKrub's With the cells. A change applies at once:
+/// a shadow picked from the tiles, the fill transparency typed in.
 #[test]
 fn a_shape_pane_has_the_shared_sections() {
     use gridcraft_engine::model::{ObjKind, ObjRef};
@@ -89,36 +89,32 @@ fn a_shape_pane_has_the_shared_sections() {
     h.state_mut().selected_object = Some(shape);
     h.run_steps(3);
     assert_eq!(active_pane(&h.ctx), Some("obj:shape"));
-    // Three sub-panels (owner, 2026-11-18): Fill and Line, Effects, Size and Position.
+    // Three sub-panels (owner, 2026-11-18): Fill and Line, Effects, Size and Arrange.
     use krub_icons::shape_pane::Tab;
     let top = |h: &Harness, label: &str| h.get_by_label(label).rect().top();
-    for tab in ["Fill and Line", "Effects", "Size and Position"] {
+    for tab in ["Fill and Line", "Effects", "Size and Arrange"] {
         assert!(h.query_by_label(tab).is_some(), "the {tab} slot");
     }
-    let order = ["Area", "Line"].map(|l| top(&h, l));
+    let order = ["Fill color", "Line style"].map(|l| h.get_all_by_label(l).last().map(|n| n.rect().top()));
     assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}");
-    for row in ["Fill:", "Line style:", "Thickness:"] {
+    for row in ["Fill color", "Line color"] {
         assert!(h.query_by_label(row).is_some(), "{row}");
     }
     crate::support::show_shape_tab(&mut h, Tab::SizePosition);
-    let order = ["Width:", "Flip:", "Properties"].map(|l| top(&h, l));
-    assert!(order.windows(2).all(|w| w[0] < w[1]), "Size, Arrange, then KhitKrub's Properties: {order:?}");
-    for row in ["Arrange:", "Flip:", "Keep ratio"] {
+    let order = ["Size", "Arrange", "With the cells"].map(|l| top(&h, l));
+    assert!(order.windows(2).all(|w| w[0] < w[1]), "Size, Arrange, then KhitKrub's With the cells: {order:?}");
+    for row in ["Arrange", "Flip", "Keep ratio", "Lock"] {
         assert!(h.query_by_label(row).is_some(), "{row}");
     }
     crate::support::show_shape_tab(&mut h, Tab::Effects);
-    for row in ["Shadow ⏷", "Soft Edges", "Glow"] {
+    for row in ["Shadow", "Soft Edges", "Glow"] {
         assert!(h.query_by_label(row).is_some(), "{row}");
     }
-    // The Shadow menu's tiles set and remove the shadow.
-    h.get_by_label("Shadow ⏷").click();
-    h.run_steps(2);
+    // The Shadow tiles set and remove the shadow.
     h.get_by_label("Bottom shadow").click();
     h.run_steps(2);
     let fmt = |h: &Harness| h.state().session.active().unwrap().wb.active().unwrap().shapes[0].format.clone();
     assert_eq!(fmt(&h).shadow.map(|s| s.dir), Some(90.0));
-    h.get_by_label("Shadow ⏷").click();
-    h.run_steps(2);
     h.get_by_label("No Shadow").click();
     h.run_steps(2);
     assert_eq!(fmt(&h).shadow, None);
@@ -143,7 +139,7 @@ fn enter_in_a_pane_box_does_not_move_the_active_cell() {
     let mut h = harness(session, 3);
     h.state_mut().selected_object = Some(ObjRef::new(ObjKind::Shape, id));
     h.run_steps(3);
-    let boxes: Vec<_> = h.get_all_by_label("Thickness:").filter(|n| n.accesskit_node().role() == egui::accesskit::Role::SpinButton).collect();
+    let boxes: Vec<_> = h.get_all_by_label("Thickness").filter(|n| n.accesskit_node().role() == egui::accesskit::Role::TextInput).collect();
     boxes[0].focus();
     h.run_steps(2);
     h.input_mut().events.push(Event::Key {
@@ -176,7 +172,7 @@ fn typing_and_enter_in_one_frame_stay_in_the_pane_box() {
     let mut h = crate::support::stepped_harness(session);
     h.state_mut().selected_object = Some(ObjRef::new(ObjKind::Shape, id));
     h.run_steps(3);
-    let boxes: Vec<_> = h.get_all_by_label("Thickness:").filter(|n| n.accesskit_node().role() == egui::accesskit::Role::SpinButton).collect();
+    let boxes: Vec<_> = h.get_all_by_label("Thickness").filter(|n| n.accesskit_node().role() == egui::accesskit::Role::TextInput).collect();
     boxes[0].focus();
     h.run_steps(2);
     let key = |key, modifiers| Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
@@ -368,4 +364,107 @@ fn the_rows_pane_steps_the_row_height_and_folds() {
     h.get_all_by_role_and_label(egui::accesskit::Role::Button, "Insert").max_by(|a, b| a.rect().left().total_cmp(&b.rect().left())).unwrap().click();
     h.run_steps(3);
     assert!(h.query_by_label("Insert Sheet Rows").is_none(), "the Insert section folds");
+}
+
+/// The Format Cells pane on `page`.
+fn format_page(page: &str) -> Harness {
+    let mut h = harness(crate::support::blank_session(), 4);
+    h.ctx.data_mut(|d| d.insert_temp(egui::Id::unique("format_cells_pane_page"), page.to_string()));
+    h.state_mut().grid.pane = Some("fmtCells".into());
+    h.run_steps(3);
+    h
+}
+
+/// The pane's control called `label`, not the ribbon's of the same name (the lowest one).
+fn press_in_pane(h: &mut Harness, label: &str) {
+    h.get_all_by_label(label).max_by(|a, b| a.rect().top().total_cmp(&b.rect().top())).unwrap().click();
+    h.run_steps(3);
+}
+
+fn style_of(h: &Harness, cell: &str) -> gridcraft_engine::model::Style {
+    let d = h.state().session.active().unwrap();
+    d.wb.styles.get(d.wb.active().unwrap().style_id(CellRef::parse(cell).unwrap())).clone()
+}
+
+#[test]
+fn the_font_page_sets_size_and_underline() {
+    use gridcraft_engine::model::Underline;
+    let mut h = format_page("Font");
+    press_in_pane(&mut h, "Double");
+    assert_eq!(style_of(&h, "A1").font.underline, Underline::Double);
+    press_in_pane(&mut h, "Double");
+    assert_eq!(style_of(&h, "A1").font.underline, Underline::Double, "a choice, not a switch");
+    press_in_pane(&mut h, "None");
+    assert_eq!(style_of(&h, "A1").font.underline, Underline::None);
+    press_in_pane(&mut h, "Font Size");
+    h.get_by_label("26").click();
+    h.run_steps(3);
+    assert_eq!(style_of(&h, "A1").font.size, 26.0);
+    // Typed, with Enter: the active cell stays.
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Size").click();
+    h.run_steps(3);
+    let key = |key, pressed, modifiers| Event::Key { key, physical_key: None, pressed, repeat: false, modifiers };
+    h.input_mut().events.push(key(egui::Key::A, true, egui::Modifiers::COMMAND));
+    h.run_steps(2);
+    h.input_mut().events.push(Event::Text("33".into()));
+    h.run_steps(2);
+    h.input_mut().events.push(key(egui::Key::Enter, true, egui::Modifiers::NONE));
+    h.run_steps(3);
+    assert_eq!(style_of(&h, "A1").font.size, 33.0);
+    assert_eq!(h.state().session.active().unwrap().selection.active.a1(), "A1");
+}
+
+#[test]
+fn the_alignment_page_aligns_indents_and_wraps() {
+    use gridcraft_engine::model::{HAlign, VAlign};
+    let mut h = format_page("Alignment");
+    press_in_pane(&mut h, "Center");
+    press_in_pane(&mut h, "Top Align");
+    assert_eq!((style_of(&h, "A1").align.h, style_of(&h, "A1").align.v), (HAlign::Center, VAlign::Top));
+    press_in_pane(&mut h, "Increase Indent");
+    assert_eq!(style_of(&h, "A1").align.indent, 1);
+    press_in_pane(&mut h, "Wrap Text");
+    assert!(style_of(&h, "A1").align.wrap);
+    press_in_pane(&mut h, "Orientation");
+    h.get_by_label("Rotate Text Up").click();
+    h.run_steps(3);
+    assert_eq!(style_of(&h, "A1").align.rotation, 90);
+}
+
+/// The Locked box shows the selection's real state: on, off or a dash, also for whole rows and
+/// columns; a click on the dash locks everything, and a protected sheet only shows it.
+#[test]
+fn the_protection_page_shows_the_real_locked_state() {
+    use egui::accesskit::{Role, Toggled};
+    let mut h = format_page("Protection");
+    let state = |h: &Harness| h.get_by_role_and_label(Role::CheckBox, "Locked").accesskit_node().toggled();
+    assert_eq!(state(&h), Some(Toggled::True), "cells start locked");
+    h.get_by_label("Locked").click();
+    h.run_steps(3);
+    assert!(!style_of(&h, "A1").protection.locked);
+    assert_eq!(state(&h), Some(Toggled::False));
+    for mixed in ["A1:B2", "A:A", "1:1", "A1:XFD1048576"] {
+        h.state_mut().run("selection.set", json!({"range": mixed})).unwrap();
+        h.run_steps(3);
+        assert!(!matches!(state(&h), Some(Toggled::True | Toggled::False)), "{mixed}: {:?}", state(&h));
+    }
+    h.state_mut().run("selection.set", json!({"range": "B:C"})).unwrap();
+    h.run_steps(3);
+    assert_eq!(state(&h), Some(Toggled::True));
+    h.get_by_label("Locked").click();
+    h.run_steps(3);
+    assert_eq!(state(&h), Some(Toggled::False), "whole columns");
+    h.get_by_label("Locked").click();
+    h.run_steps(3);
+    assert_eq!(state(&h), Some(Toggled::True), "and back");
+    h.state_mut().run("selection.set", json!({"range": "A1:B2"})).unwrap();
+    h.run_steps(3);
+    h.get_by_label("Locked").click();
+    h.run_steps(3);
+    assert_eq!(state(&h), Some(Toggled::True), "the dash locks everything");
+    h.state_mut().run("review.protectSheet", json!({})).unwrap();
+    h.run_steps(3);
+    h.get_by_label("Locked").click();
+    h.run_steps(3);
+    assert!(style_of(&h, "A1").protection.locked && h.state().message.is_none(), "only shown on a protected sheet");
 }

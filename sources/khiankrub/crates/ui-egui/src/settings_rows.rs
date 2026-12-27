@@ -10,6 +10,7 @@
 use std::cell::RefCell;
 
 use egui::{Align, Color32, Galley, Layout, Rect, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
+use krub_icons::word_wrap::lines;
 use std::sync::Arc;
 
 use crate::WordApp;
@@ -25,6 +26,11 @@ const SUB_INDENT: f32 = 24.0;
 const ROW_MIN_H: f32 = 46.0;
 const SUB_MIN_H: f32 = 40.0;
 const GAP: f32 = 16.0;
+/// The narrowest the name and description may get beside the control before it moves under them.
+const MIN_TEXT_W: f32 = 160.0;
+const STACK_GAP: f32 = 6.0;
+/// The height kept for a control under the text (a list box, a field, buttons).
+const STACK_CTL_H: f32 = 26.0;
 
 struct Search {
     /// Lower-case query.
@@ -238,6 +244,35 @@ impl Rows<'_> {
         self.row(app, title, desc, |_, _| {});
     }
 
+    /// A full-width row with the title and description stacked above `control` (for tall visual
+    /// pickers such as thumbnails that should not be squeezed into the right column).
+    pub fn tall_row(&mut self, app: &mut WordApp, title: &str, desc: &str, control: impl FnOnce(&mut Ui, &mut WordApp)) {
+        if let Some(q) = &self.query
+            && !matches(q, title, desc)
+        {
+            return;
+        }
+        self.hits += 1;
+        let Some(ui) = self.ui.as_deref_mut() else { return };
+        let t = Tokens::get(ui.ctx());
+        if !self.first {
+            let y = ui.cursor().min.y;
+            ui.painter().hline(ui.max_rect().x_range(), y, Stroke::new(1.0, t.border));
+        }
+        self.first = false;
+        let left = PAD_X + if self.sub { SUB_INDENT } else { 0.0 };
+        egui::Frame::NONE.inner_margin(egui::Margin { left: left as i8, right: PAD_X as i8, top: 10, bottom: 12 }).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 4.0;
+            krub_icons::word_wrap::label(ui, title, crate::theme::medium(13.5), t.text);
+            if !desc.is_empty() {
+                krub_icons::word_wrap::label(ui, desc, crate::theme::regular(12.0), t.text_dim);
+            }
+            ui.add_space(4.0);
+            control(ui, app);
+        });
+    }
+
     /// Any widgets under the rows, padded like a row (a list, a field to add to it). Shown only
     /// when not searching.
     pub fn block(&mut self, app: &mut WordApp, add: impl FnOnce(&mut Ui, &mut WordApp)) {
@@ -279,16 +314,23 @@ fn draw_row(ui: &mut Ui, first: bool, sub: bool, title: &str, desc: &str, kind: 
     let top = ui.cursor().min;
     let left = PAD_X + if sub { SUB_INDENT } else { 0.0 };
     let id = ui.id().with(("options_row", title));
-    // The control's width from the last frame decides how wide the text may run.
-    let control_w: f32 = ui.data(|d| d.get_temp(id)).unwrap_or(180.0);
+    // The control's size from the last frame decides how wide the text may run. In a narrow
+    // window, where the text would get less than MIN_TEXT_W beside it, the control goes under
+    // the text instead of past the card's right edge.
+    let measured: Option<f32> = ui.data(|d| d.get_temp(id));
+    let control_w = measured.unwrap_or(180.0);
     let chevron_w = if fold.is_some() { 22.0 } else { 0.0 };
-    let text_w = (full - left - PAD_X - control_w - chevron_w - GAP).max(140.0);
+    let beside = full - left - PAD_X - control_w - chevron_w - GAP;
+    // Only a measured control moves under the text, so a row's first frame never jumps.
+    let stacked = measured.is_some() && beside < MIN_TEXT_W && control_w > 0.5;
+    let text_w = if stacked { (full - left - PAD_X - chevron_w).max(1.0) } else { beside.max(MIN_TEXT_W) };
     let painter = ui.painter().clone();
-    let title_g: Arc<Galley> = painter.layout(title.to_string(), regular(14.0), t.text, text_w);
-    let desc_g: Option<Arc<Galley>> = (!desc.is_empty()).then(|| painter.layout(desc.to_string(), regular(12.0), t.text_dim, text_w));
+    let title_g: Arc<Galley> = painter.layout(lines(ui, title, &regular(14.0), text_w).into_owned(), regular(14.0), t.text, text_w);
+    let desc_g: Option<Arc<Galley>> =
+        (!desc.is_empty()).then(|| painter.layout(lines(ui, desc, &regular(12.0), text_w).into_owned(), regular(12.0), t.text_dim, text_w));
     let text_h = title_g.size().y + desc_g.as_ref().map_or(0.0, |g| g.size().y + 1.0);
     let min_h = if sub { SUB_MIN_H } else { ROW_MIN_H };
-    let h = (text_h + 2.0 * PAD_Y).max(min_h);
+    let h = if stacked { text_h + 2.0 * PAD_Y + STACK_GAP + STACK_CTL_H } else { (text_h + 2.0 * PAD_Y).max(min_h) };
     let rect = Rect::from_min_size(top, vec2(full, h));
     let resp = ui.allocate_rect(rect, if fold.is_some() { Sense::click() } else { Sense::hover() });
     if sub {
@@ -300,7 +342,8 @@ fn draw_row(ui: &mut Ui, first: bool, sub: bool, title: &str, desc: &str, kind: 
     if !first {
         painter.hline(rect.x_range(), rect.top(), Stroke::new(1.0, t.border));
     }
-    let mut y = rect.center().y - text_h / 2.0;
+    let text_top = if stacked { rect.top() + PAD_Y } else { rect.center().y - text_h / 2.0 };
+    let mut y = text_top;
     let x = rect.left() + left;
     let title_h = title_g.size().y;
     painter.galley(pos2(x, y), title_g, t.text);
@@ -309,7 +352,6 @@ fn draw_row(ui: &mut Ui, first: bool, sub: bool, title: &str, desc: &str, kind: 
         painter.galley(pos2(x, y), g, t.text_dim);
     }
     // The title (unless the control carries it) and the description, for assistive technology.
-    let text_top = rect.center().y - text_h / 2.0;
     if kind == Fold::Named {
         let node = ui.interact(Rect::from_min_size(pos2(x, text_top), vec2(text_w, title_h)), id.with("name"), Sense::hover());
         node.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, title));
@@ -326,7 +368,11 @@ fn draw_row(ui: &mut Ui, first: bool, sub: bool, title: &str, desc: &str, kind: 
         let label = crate::i18n::fmt(tl!("{name}: more settings"), &[("name", title)]);
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::CollapsingHeader, true, label.as_str()));
     }
-    let ctl_rect = Rect::from_min_max(pos2(x + text_w.min(full) + GAP, rect.top()), pos2(right - chevron_w, rect.bottom()));
+    let ctl_rect = if stacked {
+        Rect::from_min_max(pos2(x, text_top + text_h + STACK_GAP), pos2(right - chevron_w, rect.bottom() - PAD_Y))
+    } else {
+        Rect::from_min_max(pos2(x + text_w.min(full) + GAP, rect.top()), pos2(right - chevron_w, rect.bottom()))
+    };
     let mut child = ui.new_child(UiBuilder::new().max_rect(ctl_rect).layout(Layout::right_to_left(Align::Center)));
     child.spacing_mut().item_spacing.x = 8.0;
     control(&mut child);

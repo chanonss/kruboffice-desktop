@@ -1,4 +1,4 @@
-//! The settings rows of File › Options (OPTS.1, owner 2026-12-07, after Windows 11 Settings and
+//! The settings rows of File › Settings (OPTS.1, owner 2026-12-07, after Windows 11 Settings and
 //! Chrome Settings): each setting is one row, its name and a one-line description on the left and
 //! its control on the right; rows sit in rounded cards under a heading with KhianKrub's gold bar (copied from KhianKrub's settings_rows.rs, OPTS.1);
 //! sub-settings fold under an expander row.
@@ -10,6 +10,7 @@
 use std::cell::RefCell;
 
 use egui::{Align, Color32, Galley, Layout, Rect, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
+use krub_icons::word_wrap::lines;
 use std::sync::Arc;
 
 use crate::SlideApp as WordApp;
@@ -298,6 +299,35 @@ impl Rows<'_> {
     pub fn info(&mut self, app: &mut WordApp, title: &str, desc: &str) {
         self.row(app, title, desc, |_, _| {});
     }
+
+    /// A full-width row with the title and description stacked above `control` (for tall visual
+    /// pickers such as thumbnails that should not be squeezed into the right column).
+    pub fn tall_row(&mut self, app: &mut WordApp, title: &str, desc: &str, control: impl FnOnce(&mut Ui, &mut WordApp)) {
+        if let Some(q) = &self.query
+            && !matches(q, title, desc)
+        {
+            return;
+        }
+        self.hits += 1;
+        let Some(ui) = self.ui.as_deref_mut() else { return };
+        let t = Ink::get(ui.ctx());
+        if !self.first {
+            let y = ui.cursor().min.y;
+            ui.painter().hline(ui.max_rect().x_range(), y, Stroke::new(1.0, t.border));
+        }
+        self.first = false;
+        let left = PAD_X + if self.sub { SUB_INDENT } else { 0.0 };
+        egui::Frame::NONE.inner_margin(egui::Margin { left: left as i8, right: PAD_X as i8, top: 10, bottom: 12 }).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 4.0;
+            krub_icons::word_wrap::label(ui, title, regular(14.0), t.text);
+            if !desc.is_empty() {
+                krub_icons::word_wrap::label(ui, desc, regular(12.0), t.text_dim);
+            }
+            ui.add_space(4.0);
+            control(ui, app);
+        });
+    }
 }
 
 /// What kind of row [`draw_row`] draws.
@@ -330,8 +360,9 @@ fn draw_row(ui: &mut Ui, first: bool, sub: bool, title: &str, desc: &str, kind: 
     let stacked = measured.is_some() && beside < MIN_TEXT_W && control_w > 0.5;
     let text_w = if stacked { (full - left - PAD_X - chevron_w).max(1.0) } else { beside.max(MIN_TEXT_W) };
     let painter = ui.painter().clone();
-    let title_g: Arc<Galley> = painter.layout(title.to_string(), regular(14.0), t.text, text_w);
-    let desc_g: Option<Arc<Galley>> = (!desc.is_empty()).then(|| painter.layout(desc.to_string(), regular(12.0), t.text_dim, text_w));
+    let title_g: Arc<Galley> = painter.layout(lines(ui, title, &regular(14.0), text_w).into_owned(), regular(14.0), t.text, text_w);
+    let desc_g: Option<Arc<Galley>> =
+        (!desc.is_empty()).then(|| painter.layout(lines(ui, desc, &regular(12.0), text_w).into_owned(), regular(12.0), t.text_dim, text_w));
     let text_h = title_g.size().y + desc_g.as_ref().map_or(0.0, |g| g.size().y + 1.0);
     let min_h = if sub { SUB_MIN_H } else { ROW_MIN_H };
     let h = if stacked { text_h + 2.0 * PAD_Y + STACK_GAP + STACK_CTL_H } else { (text_h + 2.0 * PAD_Y).max(min_h) };

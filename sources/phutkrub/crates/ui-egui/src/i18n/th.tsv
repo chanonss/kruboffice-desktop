@@ -1,6 +1,7 @@
 # Thai (th) interface catalog. Columns, separated by a TAB:
 #   context <TAB> English source <TAB> translation
-#   context    usually empty. `template` words the name of a built-in template or theme, `shapes` a Shapes menu group, where the same
+#   context    usually empty. `template` words the name of a built-in template or theme, `shapes` a Shapes menu group, `animation`
+#              the Animation pane's headings, `seconds` the short unit after a number, where the same
 #              English needs other wording elsewhere; it falls back to the plain entry.
 #   source     the English text exactly as in the code (tl!(...), ribbon labels, command labels)
 #   escapes    \n  \t  \\ inside a column. `{name}` placeholders must appear in both columns, and a
@@ -467,6 +468,7 @@
 	Scheme name	ชื่อชุดสี
 	Screenshot	ภาพหน้าจอ
 	Screenshot (not available yet)	ภาพหน้าจอ (ยังไม่พร้อมใช้งาน)
+	Search commands	ค้นหาคำสั่ง
 	Search commands (⇧⌘P)	ค้นหาคำสั่ง (⇧⌘P)
 	Search commands…	ค้นหาคำสั่ง…
 	Search for a word	ค้นหาคำ
@@ -1833,3 +1835,434 @@ shapes	Freeform: Scribble	รูปอิสระ: ลายเส้น
 	Excepted	ยกเว้นแล้ว
 	Except	ยกเว้น
 	All done. Replaced {count}, skipped {skipped} inside exception words.	เสร็จแล้ว แทนที่ {count} แห่ง · ข้าม {skipped} แห่งที่อยู่ในคำยกเว้น
+	Ribbon style	รูปแบบแถบริบบอน
+	Choose how the top ribbon bar is arranged.	เลือกรูปแบบการจัดวางแถบเครื่องมือด้านบน
+	Grouped capsules	แคปซูล + แถบสี
+	Translucent	โปร่งแสงทั้งแถบ
+	Single bar	แถบเดี่ยว
+	Fill type	ชนิด
+	Styles	สไตล์
+	Increase	เพิ่ม
+	Decrease	ลด
+	Size and Arrange	ขนาด/จัดเรียง
+	Last Fill Color	สีเติมล่าสุด
+	Last Line Color	สีเส้นล่าสุด
+	Edit Shape	แก้ไขรูปร่าง
+	Align with	จัดแนวเทียบกับ
+	The slide	สไลด์
+	Selected objects	วัตถุที่เลือก
+	Margins	ระยะขอบ
+	Left / Right	ซ้าย / ขวา
+	Top / Bottom	บน / ล่าง
+	Do not Autofit	ไม่ปรับ
+	Shrink text on overflow	ย่อข้อความเมื่อล้น
+	Resize shape to fit text	ปรับรูปร่างให้พอดีข้อความ
+	Automatic line	เส้นอัตโนมัติ
+	Type	ชนิด
+	Direction	ทิศทาง
+	Color {}	สีที่ {}
+	Remove stop	ลบจุดสี
+	From center	จากกึ่งกลาง
+	From top left	จากมุมบนซ้าย
+	From top right	จากมุมบนขวา
+	From bottom left	จากมุมล่างซ้าย
+	From bottom right	จากมุมล่างขวา
+	Foreground color	สีพื้นหน้า
+	Background color	สีพื้นหลัง
+	Square dot	จุดสี่เหลี่ยม
+	Long dash dot	ขีดยาวสลับจุด
+	Outer	ด้านนอก
+	Centered	รอบด้าน
+	Inner	ด้านใน
+	Perspective	ทอดเงา
+	No shadow	ไม่มีเงา
+	Outer shadow	เงาด้านนอก
+	Bottom shadow	เงาด้านล่าง
+	Centered shadow	เงารอบด้าน
+	Inner shadow	เงาด้านใน
+	Perspective shadow	เงาทอดเฉียง
+	No glow	ไม่มีแสงเรือง
+	No soft edges	ไม่มีขอบนุ่ม
+	{r} pt soft edges	ขอบนุ่ม {r} pt
+	Brightness	ความสว่าง
+	Contrast	ความเปรียบต่าง
+	Saturation	ความอิ่มสี
+	Compress and Change	บีบอัดและเปลี่ยน
+	Crop every side	ครอบตัดทุกด้าน
+	More Picture Styles	สไตล์เพิ่มเติม
+	High quality (330 ppi)	คุณภาพสูง (330 ppi)
+	Print (220 ppi)	งานพิมพ์ (220 ppi)
+	Web (150 ppi)	เว็บ (150 ppi)
+	E-mail (96 ppi)	อีเมล (96 ppi)
+	Remove More (looser)	ลบมากขึ้น
+	Remove Less (tighter)	ลบน้อยลง
+	Half	ครึ่ง
+	Full	เต็ม
+	Background	พื้นหลัง
+	Bevel Perspective	ขอบเอียง มีมิติ
+	Bevel Rectangle	ขอบเอียง เหลี่ยม
+	Beveled Matte, White	ขอบเอียง สีขาว
+	Beveled Oval, Black	วงรีขอบเอียง สีดำ
+	Center Shadow Rectangle	เงารอบด้าน
+	Compound Frame, Black	กรอบซ้อน สีดำ
+	Customize Toolbar…	ปรับแต่งแถบเครื่องมือ…
+	Double Frame, Black	กรอบคู่ สีดำ
+	Drop Shadow Rectangle	มีเงา
+	Foreground	พื้นหน้า
+	Linear	เส้นตรง
+	Metal Frame	กรอบโลหะ
+	Metal Oval	วงรีโลหะ
+	Metal Rounded Rectangle	กรอบโลหะ มุมมน
+	Miter	มุมแหลม
+	Moderate Frame, Black	กรอบปานกลาง สีดำ
+	Moderate Frame, White	กรอบปานกลาง สีขาว
+	Path	ตามรูปร่าง
+	Perspective Shadow, White	เงาทอดเฉียง สีขาว
+	Radial	วงกลม
+	Rectangular	สี่เหลี่ยม
+	Reflected Bevel, White	ขอบเอียงสะท้อน สีขาว
+	Reflected Rounded Rectangle	มุมมน มีเงาสะท้อน
+	Rotated, White	เอียง สีขาว
+	Rounded Diagonal Corner, White	มุมมนทแยง
+	Simple Frame, Black	กรอบเรียบ สีดำ
+	Simple Frame, White	กรอบเรียบ
+	Snip Diagonal Corner, White	ตัดมุมทแยง
+	Soft Edge Oval	วงรีขอบนุ่ม
+	Soft Edge Rectangle	ขอบนุ่ม
+	Square	เหลี่ยม
+	Thick Matte, Black	กรอบหนา สีดำ
+	Top Left Corner	มุมบนซ้าย
+	Gradient type	แบบไล่ระดับ
+	Rows and Columns	แถว/คอลัมน์
+	Shading and Pen	แรเงาและปากกา
+	Merge and Size	ผสานและขนาด
+	More Styles	สไตล์อื่น
+	Line weight:	น้ำหนักเส้น:
+	Line color:	สีเส้น:
+	Selected cells	เซลล์ที่เลือก
+	Whole table	ทั้งตาราง
+	Click a line to give it the pen's line	คลิกเส้นเพื่อใส่เส้นตามปากกาที่เลือก
+	Mirror type	การสะท้อน
+	Title Slide	สไลด์ชื่อเรื่อง
+	Title and Content	ชื่อเรื่องและเนื้อหา
+	Section Header	หัวข้อส่วน
+	Two Content	เนื้อหาสองส่วน
+	Comparison	เปรียบเทียบ
+	Title Only	ชื่อเรื่องเท่านั้น
+	Blank	ว่าง
+	Content with Caption	เนื้อหาพร้อมคำบรรยาย
+	Picture with Caption	รูปภาพพร้อมคำบรรยาย
+	Title and Vertical Text	ชื่อเรื่องและข้อความแนวตั้ง
+	Vertical Title and Text	ชื่อเรื่องและข้อความแนวตั้งทั้งคู่
+	Layout and Style	เค้าโครงและสไตล์
+	Items	รายการ
+	Add	เพิ่ม
+	More Layouts	เค้าโครงอื่น
+	More Colors	สีอื่น
+	Top left	ซ้ายบน
+	Top right	ขวาบน
+	Bottom left	ซ้ายล่าง
+	Bottom right	ขวาล่าง
+	Simple Fill	สีพื้นเรียบ
+	Subtle Effect	เอฟเฟกต์บางเบา
+	Intense Effect	เอฟเฟกต์เข้ม
+	White Outline	เส้นขอบขาว
+	Polished	ขัดเงา
+	Inset	บุ๋มลง
+	Cartoon	การ์ตูน
+	Powder	ผิวฝุ่น
+	Brick Scene	ก้อนอิฐ
+	Colorful	หลากสี
+	Colorful Range - Accent Colors 2 to 3	หลากสี 2–3
+	Colorful Range - Accent Colors 3 to 4	หลากสี 3–4
+	Colorful Range - Accent Colors 4 to 5	หลากสี 4–5
+	Colorful Range - Accent Colors 5 to 6	หลากสี 5–6
+	Accent 1	สีเน้น 1
+	Accent 2	สีเน้น 2
+	Accent 3	สีเน้น 3
+	Accent 4	สีเน้น 4
+	Accent 5	สีเน้น 5
+	Accent 6	สีเน้น 6
+	Gradient Range - Accent 1	ไล่ระดับ 1
+	Gradient Range - Accent 2	ไล่ระดับ 2
+	Gradient Range - Accent 3	ไล่ระดับ 3
+	Gradient Range - Accent 4	ไล่ระดับ 4
+	Gradient Range - Accent 5	ไล่ระดับ 5
+	Gradient Range - Accent 6	ไล่ระดับ 6
+	Add Shape After	เพิ่มรูปร่างด้านหลัง
+	Add Shape Before	เพิ่มรูปร่างด้านหน้า
+	Add Shape Above	เพิ่มรูปร่างด้านบน
+	Add Shape Below	เพิ่มรูปร่างด้านล่าง
+	Add Assistant	เพิ่มผู้ช่วย
+	Select a comment first.	เลือกข้อคิดเห็นก่อน
+	Chart type	ชนิดแผนภูมิ
+	Bars	แท่ง
+	Pie	วงกลม
+	Doughnut	โดนัท
+	Other types	ชนิดอื่น
+	Arrangement:	แบบ:
+	Scatter	กระจาย
+	Clustered Column	คอลัมน์แบบกลุ่ม
+	Stacked Column	คอลัมน์แบบซ้อน
+	100% Stacked Column	คอลัมน์แบบซ้อน 100%
+	Clustered Bar	แท่งแบบกลุ่ม
+	Stacked Bar	แท่งแบบซ้อน
+	100% Stacked Bar	แท่งแบบซ้อน 100%
+	Line with Markers	เส้นมีเครื่องหมาย
+	Stacked Line	เส้นแบบซ้อน
+	Stacked Area	พื้นที่แบบซ้อน
+	Bubble	ฟอง
+	Radar	เรดาร์
+	Filled Radar	เรดาร์แบบเติมสี
+	Histogram	ฮิสโทแกรม
+	Pareto	พาเรโต
+	Box and Whisker	กล่องและหนวด
+	Waterfall	น้ำตก
+	Treemap	แผนผังต้นไม้
+	Sunburst	ซันเบิร์สต์
+	Data	ข้อมูล
+	All comments	ทั้งหมด
+	Unresolved	ยังไม่แก้
+	Resolved	แก้แล้ว
+	Cell note	บันทึกย่อ
+	Edit	แก้ไข
+	Mark as resolved	แก้แล้ว
+	Write a comment…	เขียนข้อคิดเห็น…
+	No comments yet.	ยังไม่มีข้อคิดเห็น
+	No unresolved comments.	ไม่มีข้อคิดเห็นที่ยังไม่แก้
+	No resolved comments.	ไม่มีข้อคิดเห็นที่แก้แล้ว
+	Page {n}	หน้า {n}
+	Hide	ซ่อน
+	Collapse	ยุบ
+	There is nothing on this slide.	สไลด์นี้ยังไม่มีวัตถุ
+	Case	ตัวพิมพ์
+	Highlight	สีเน้น
+	Decrease Level	ลดระดับ
+	Increase Level	เพิ่มระดับ
+	Line spacing	ระยะบรรทัด
+	Select text or a text box first	เลือกข้อความหรือกล่องข้อความก่อน
+	No Color	ไม่มีสี
+	Sentence case.	ตัวแรกของประโยคเป็นตัวใหญ่
+	lowercase	ตัวพิมพ์เล็กทั้งหมด
+	UPPERCASE	ตัวพิมพ์ใหญ่ทั้งหมด
+	Capitalize Each Word	ตัวแรกของทุกคำเป็นตัวใหญ่
+	tOGGLE cASE	สลับตัวพิมพ์เล็กใหญ่
+animation	Order	ลำดับ
+seconds	s	วิ
+	Start	เริ่ม
+	On Click	เมื่อคลิก
+	With Previous	พร้อมรายการก่อนหน้า
+	After Previous	หลังรายการก่อนหน้า
+	Start On Click	เริ่มเมื่อคลิก
+	Start With Previous	เริ่มพร้อมรายการก่อนหน้า
+	Start After Previous	เริ่มหลังรายการก่อนหน้า
+	Move Effect Up	เลื่อนเอฟเฟกต์ขึ้น
+	Move Effect Down	เลื่อนเอฟเฟกต์ลง
+	Remove Effect	นำเอฟเฟกต์ออก
+	Drag a bar to change its delay, or its right end to change the duration.	ลากแถบเพื่อเปลี่ยนเวลาหน่วง หรือลากปลายขวาเพื่อเปลี่ยนระยะเวลา
+	Shape {}	รูปร่าง {}
+	Start: {}s, End: {}s	เริ่ม: {} วิ, จบ: {} วิ
+	Layout for this slide	เค้าโครงของสไลด์นี้
+	Full-bleed picture, title on a band	รูปเต็มสไลด์ ชื่อเรื่องบนแถบสี
+	Picture left, text right	รูปซ้าย ข้อความขวา
+	Picture right, text left	รูปขวา ข้อความซ้าย
+	Framed picture beside the title	รูปในกรอบข้างชื่อเรื่อง
+	Title column beside the text	ชื่อเรื่องเป็นคอลัมน์ข้างข้อความ
+	Centred title over the text	ชื่อเรื่องกึ่งกลางเหนือข้อความ
+	Text above, title at the foot	ข้อความด้านบน ชื่อเรื่องด้านล่าง
+	No synonyms for "{}".	ไม่พบคำพ้องความหมายของ "{}"
+	Put this word in place of the selected one	แทนที่คำที่เลือกด้วยคำนี้
+	Look this word up	ค้นหาคำนี้
+	Slide inserted after {}	แทรกสไลด์หลังสไลด์ {}
+	Slide {} deleted	ลบสไลด์ {}
+	Slide {} changed	แก้ไขสไลด์ {}
+	{} deleted (only in the deck)	ลบ {} (มีเฉพาะในงานนำเสนอนี้)
+	{} inserted (only in the file)	แทรก {} (มีเฉพาะในไฟล์ที่เทียบ)
+	text	ข้อความ
+	text formatting	รูปแบบข้อความ
+	moved	ย้ายตำแหน่ง
+	resized	ปรับขนาด
+	rotated	หมุน
+	flipped	พลิก
+	shape	รูปร่าง
+	formatting	การจัดรูปแบบ
+	picture	รูปภาพ
+	properties	คุณสมบัติ
+	order of objects	ลำดับของวัตถุ
+	layout	เค้าโครง
+	notes	บันทึกย่อ
+	transition	การเปลี่ยนสไลด์
+	animations	ภาพเคลื่อนไหว
+	background	พื้นหลัง
+	hidden	ซ่อน
+	shown	แสดง
+	Show Slide	แสดงสไลด์
+	{} Slide Master	ต้นแบบสไลด์ {}
+	Title of slide {}	ชื่อเรื่องของสไลด์ {}
+	Toolbar and side panel transparency	ความโปร่งแสงของแถบเครื่องมือและแผงข้าง
+	How much of the slide shows through the ribbon and the side panels.	ปรับว่าจะให้เห็นสไลด์ผ่านริบบิ้นและแผงข้างมากน้อยแค่ไหน
+	Clear (see-through)	ใส (โปร่งแสงมาก)
+	Solid (not see-through)	ทึบ
+	Animation effects	เอฟเฟกต์ภาพเคลื่อนไหว
+	Use system setting	ใช้การตั้งค่าของระบบ
+	Side panels that slide in and out, and menus and buttons that fade in. Off shows every change at once.	แผงข้างเลื่อนเข้าออก และเมนูกับปุ่มค่อย ๆ ปรากฏ หากปิด ทุกการเปลี่ยนแปลงจะแสดงทันที
+	Your system has animation effects turned on.	ระบบของคุณเปิดเอฟเฟกต์ภาพเคลื่อนไหวอยู่
+	Your system has animation effects turned off.	ระบบของคุณปิดเอฟเฟกต์ภาพเคลื่อนไหวอยู่
+	Your system doesn't report an animation setting, so animation effects stay on.	ระบบไม่ได้แจ้งการตั้งค่าภาพเคลื่อนไหว จึงยังเปิดเอฟเฟกต์ภาพเคลื่อนไหวไว้
+	Create New Theme Colors	สร้างชุดสีธีมใหม่
+	Text/Background - Dark 1	ข้อความ/พื้นหลัง - เข้ม 1
+	Text/Background - Light 1	ข้อความ/พื้นหลัง - อ่อน 1
+	Text/Background - Dark 2	ข้อความ/พื้นหลัง - เข้ม 2
+	Text/Background - Light 2	ข้อความ/พื้นหลัง - อ่อน 2
+	Hyperlink	ลิงก์
+	Followed Hyperlink	ลิงก์ที่เปิดแล้ว
+	Header	หัวกระดาษ
+	Footer	ท้ายกระดาษ
+	Date	วันที่
+	Page Number	หมายเลขหน้า
+	Slide Image	ภาพสไลด์
+	Body	เนื้อความ
+	Content	เนื้อหา
+	Media	สื่อ
+	The Eyedropper takes colours from a slide	ตัวดูดสีใช้ได้กับสีบนสไลด์เท่านั้น
+	Eyedropper: click the slide (Esc cancels)	ตัวดูดสี: คลิกสีบนสไลด์ (กด Esc เพื่อยกเลิก)
+	Set Transparent Color: click the colour in the picture (Esc cancels)	กำหนดสีโปร่งใส: คลิกสีในรูปภาพ (กด Esc เพื่อยกเลิก)
+# The File menu and its windows (FILEPANEL.1)
+	All categories	ทุกหมวด
+	Forward	ไปข้างหน้า
+	Search results	ผลการค้นหา
+	Close panel	ปิดแผง
+	Close window	ปิดหน้าต่าง
+	File menu	เมนูไฟล์
+	New from Template	สร้างจากแม่แบบ
+	New from Template…	สร้างจากแม่แบบ…
+	New Blank Presentation	สร้างงานนำเสนอเปล่า
+	Open Recent	เปิดล่าสุด
+	All recent presentations…	งานนำเสนอล่าสุดทั้งหมด…
+	No recent presentations	ยังไม่มีงานนำเสนอล่าสุด
+	Print…	พิมพ์…
+	Presentation information	ข้อมูลงานนำเสนอ
+	Presentation information…	ข้อมูลงานนำเสนอ…
+	Recover drafts…	กู้คืนฉบับร่าง…
+	Settings…	การตั้งค่า…
+	Close File	ปิดไฟล์
+	About PhutKrub	เกี่ยวกับพูดครับ
+	Handouts…	เอกสารแจก…
+	Current slide as a picture	สไลด์นี้เป็นรูปภาพ
+	Every slide as a picture	ทุกสไลด์เป็นรูปภาพ
+	Outline as text	โครงร่างเป็นข้อความ
+	Export options…	ตัวเลือกการส่งออก…
+	Add a category	เพิ่มหมวดหมู่
+	Add a tag	เพิ่มแท็ก
+	Add a title	เพิ่มชื่อเรื่อง
+	Add an author	เพิ่มผู้เขียน
+	Add comments	เพิ่มหมายเหตุ
+	Author	ผู้เขียน
+	Before you share it, check the presentation for things people with disabilities might find hard to read.	ก่อนส่งให้ผู้อื่น ตรวจดูว่ามีส่วนใดที่ผู้พิการอาจอ่านได้ยาก
+	Categories	หมวดหมู่
+	Check for Issues	ตรวจหาปัญหา
+	Company	บริษัท
+	Create PDF	สร้าง PDF
+	Create PDF Document	สร้างเอกสาร PDF
+	DeckCraft Presentation (*.deckcraft)	งานนำเสนอ DeckCraft (*.deckcraft)
+	DeckCraft prints through a PDF: it downloads, ready to print from your browser or PDF viewer.	พูดครับพิมพ์ผ่านไฟล์ PDF ไฟล์จะดาวน์โหลดลงเครื่อง แล้วพิมพ์ได้จากเบราว์เซอร์ หรือโปรแกรมอ่าน PDF
+	DeckCraft prints through a PDF: it opens in your PDF viewer, where you choose the printer.	พูดครับพิมพ์ผ่านไฟล์ PDF ไฟล์จะเปิดในโปรแกรมอ่าน PDF แล้วเลือกเครื่องพิมพ์ที่นั่น
+	DeckCraft's own format: everything is kept	รูปแบบของโปรแกรมเอง เก็บทุกอย่างไว้ครบ
+	Download	ดาวน์โหลด
+	Download the file	ดาวน์โหลดไฟล์
+	Save to the page	บันทึกไปยังหน้าเว็บ
+	Choose where to save	เลือกที่บันทึก
+	Edit Header & Footer	แก้ไขหัวกระดาษและท้ายกระดาษ
+	Every slide as its own compressed picture	ทุกสไลด์ สไลด์ละหนึ่งรูปแบบบีบอัด
+	Every slide as its own picture	ทุกสไลด์ สไลด์ละหนึ่งรูป
+	Full Page Slides	สไลด์เต็มหน้า
+	Notes Pages	หน้าบันทึกย่อ
+	Handouts (1 slide per page)	เอกสารแจก (1 สไลด์ต่อหน้า)
+	Handouts (2 slides per page)	เอกสารแจก (2 สไลด์ต่อหน้า)
+	Handouts (3 slides per page)	เอกสารแจก (3 สไลด์ต่อหน้า)
+	Handouts (4 slides per page)	เอกสารแจก (4 สไลด์ต่อหน้า)
+	Handouts (6 slides per page)	เอกสารแจก (6 สไลด์ต่อหน้า)
+	Handouts (9 slides per page)	เอกสารแจก (9 สไลด์ต่อหน้า)
+	Hidden slides	สไลด์ที่ซ่อน
+	Inspect Presentation	ตรวจสอบงานนำเสนอ
+	JPEG Picture (*.jpg)	รูปภาพ JPEG (*.jpg)
+	JPEG Pictures, all slides (*.jpg)	รูปภาพ JPEG ทุกสไลด์ (*.jpg)
+	Keeps the layout, fonts and pictures	เก็บการจัดวาง ฟอนต์ และรูปภาพไว้เหมือนเดิม
+	Location	ที่อยู่ไฟล์
+	Manage Presentation	จัดการงานนำเสนอ
+	Opens in PowerPoint and other presentation apps	เปิดได้ใน PowerPoint และโปรแกรมนำเสนออื่น
+	Opens on any device with a PDF viewer	เปิดได้ทุกเครื่องที่มีโปรแกรมอ่าน PDF
+	Outline (*.txt)	โครงร่าง (*.txt)
+	Outline/RTF (*.rtf)	โครงร่าง RTF (*.rtf)
+	PNG Picture (*.png)	รูปภาพ PNG (*.png)
+	PNG Pictures, all slides (*.png)	รูปภาพ PNG ทุกสไลด์ (*.png)
+	PDF (*.pdf)	PDF (*.pdf)
+	A fixed copy that keeps its layout on any device	สำเนาที่หน้าตาเหมือนเดิมในทุกเครื่อง
+	Portrait Orientation	แนวตั้ง
+	Landscape Orientation	แนวนอน
+	PowerPoint Presentation (*.pptx)	งานนำเสนอ PowerPoint (*.pptx)
+	Print All Slides	พิมพ์ทุกสไลด์
+	Print Current Slide	พิมพ์สไลด์ปัจจุบัน
+	Custom Range	กำหนดช่วงเอง
+	Print them for your audience	พิมพ์แจกผู้ฟัง
+	Revert	ย้อนกลับไฟล์
+	Search for themes and templates	ค้นหาธีมและแม่แบบ
+	Several slides on each page of a PDF	หลายสไลด์ในแต่ละหน้าของ PDF
+	Specify the company	ระบุบริษัท
+	Specify the subject	ระบุหัวข้อ
+	Subject	หัวข้อ
+	Tags	แท็ก
+	The current slide as a compressed picture	สไลด์ปัจจุบันเป็นรูปภาพแบบบีบอัด
+	The current slide as a picture	สไลด์ปัจจุบันเป็นรูปภาพ
+	The presentation keeps its own file	งานนำเสนอยังอยู่ในไฟล์เดิม
+	The slide titles and bullet text as plain text	ชื่อสไลด์และหัวข้อย่อยเป็นข้อความธรรมดา
+	The slide titles and bullet text for word processors	ชื่อสไลด์และหัวข้อย่อยสำหรับโปรแกรมประมวลผลคำ
+	There are no unsaved changes.	ไม่มีการแก้ไขที่ยังไม่ได้บันทึก
+	This presentation has unsaved changes. Revert goes back to the saved file.	งานนำเสนอนี้มีการแก้ไขที่ยังไม่ได้บันทึก ปุ่มย้อนกลับไฟล์จะกลับไปใช้ไฟล์ที่บันทึกไว้
+	This presentation has never been saved.	งานนำเสนอนี้ยังไม่เคยบันทึก
+	Three a page leaves lines for notes	แบบสามสไลด์ต่อหน้ามีเส้นให้จดบันทึก
+	{} of {}	{} จาก {}
+
+# The macOS menu bar (mac_menu.rs)
+	Slide	สไลด์
+	All Shapes…	รูปร่างทั้งหมด…
+	Icons…	ไอคอน…
+	Diagram…	ไดอะแกรม…
+	QR Code…	คิวอาร์โค้ด…
+	Equation…	สมการ…
+	Symbol…	สัญลักษณ์…
+	Copy Formatting	คัดลอกรูปแบบ
+	Slide Background	พื้นหลังสไลด์
+	Slide Size…	ขนาดสไลด์…
+	New Slide with Layout	สไลด์ใหม่ตามเค้าโครง
+	Play from Start	นำเสนอตั้งแต่ต้น
+	Play from Current Slide	นำเสนอจากสไลด์นี้
+	Custom Slide Show…	นำเสนอแบบกำหนดเอง…
+	Spelling…	การสะกด…
+	Language…	ภาษา…
+	AutoCorrect…	แก้ไขอัตโนมัติ…
+	Previous Comment	ข้อคิดเห็นก่อนหน้า
+	Next Comment	ข้อคิดเห็นถัดไป
+	Check Accessibility…	ตรวจสอบการเข้าถึง…
+	Compress All Pictures	บีบอัดรูปภาพทั้งหมด
+	Report a Problem	แจ้งปัญหา
+	Suggest an Idea	เสนอความคิดเห็น
+	KrubOffice Website	เว็บไซต์ KrubOffice
+	Align Center	กึ่งกลางแนวนอน
+	Align Top	ชิดบน
+	Align Middle	กึ่งกลางแนวตั้ง
+	Align Bottom	ชิดล่าง
+	Straight Segment	ส่วนเส้นตรง
+	Curved Segment	ส่วนเส้นโค้ง
+	Smooth Point	จุดโค้งเรียบ
+	Straight Point	จุดแนวตรง
+	Corner Point	จุดมุม
+	Add Vertical Guide	เพิ่มเส้นไกด์แนวตั้ง
+	Add Horizontal Guide	เพิ่มเส้นไกด์แนวนอน
+	Add to Quick Access Toolbar	เพิ่มลงในแถบเครื่องมือด่วน
+	Low	เบา
+	High	ดัง
+	Mute	ปิดเสียง
+	AutoSave	บันทึกอัตโนมัติ
+	AutoSave: save after every change (presentations saved to a file)	บันทึกอัตโนมัติ: บันทึกทุกครั้งที่มีการแก้ไข (สำหรับงานนำเสนอที่บันทึกเป็นไฟล์แล้ว)
+	Save presentations automatically after changes (once saved to a file).	บันทึกงานนำเสนออัตโนมัติเมื่อมีการแก้ไข (เมื่อเคยบันทึกเป็นไฟล์ไว้แล้ว)

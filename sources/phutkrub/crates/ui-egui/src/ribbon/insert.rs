@@ -66,12 +66,14 @@ pub(super) fn insert(app: &mut SlideApp, ui: &mut Ui) {
     });
     group(ui, |ui| {
         let r = big_button(ui, Icon::Shapes, tl!("Shapes"), enabled(app, "shape.insert"));
+        open_if_asked(app, &r, "shapes");
         egui::Popup::menu(&r).show(|ui| {
             if let Some(p) = shapes_gallery(ui) {
                 app.session.set_tool(deckcraft_engine::ToolKind::Shape { preset: p.to_string() });
             }
         });
         let r = big_button(ui, Icon::Icons, tl!("Icons"), enabled(app, "insert.icon"));
+        open_if_asked(app, &r, "icons");
         egui::Popup::menu(&r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).width(340.0).show(|ui| icon_library(app, ui));
         big(app, ui, Icon::SmartArt, tl!("Diagram"), "app.dialog", json!({"id": "smartart"}));
         let r = big_button(ui, Icon::Chart, tl!("Chart"), enabled(app, "insert.chart"));
@@ -278,7 +280,14 @@ fn paint_icon(p: &egui::Painter, r: Rect, icon: &deckcraft_engine::icons::Icon, 
 
 /// The chart types in the Insert Chart and Change Chart Type menus: the main ones, a separator
 /// (`None`), then the Office 2016 types not already listed.
-pub(super) fn chart_menu_types() -> Vec<Option<deckcraft_model::chart::ChartType>> {
+/// Opens the menu of `button` when the macOS menu bar asked for this gallery.
+fn open_if_asked(app: &mut SlideApp, button: &egui::Response, gallery: &str) {
+    if app.open_gallery.take_if(|g| g == gallery).is_some() {
+        egui::Popup::open_id(&button.ctx, egui::Popup::default_response_id(button));
+    }
+}
+
+pub(crate) fn chart_menu_types() -> Vec<Option<deckcraft_model::chart::ChartType>> {
     use deckcraft_model::chart::ChartType;
     let mut v: Vec<Option<ChartType>> = ChartType::MAIN.iter().copied().map(Some).collect();
     v.push(None);

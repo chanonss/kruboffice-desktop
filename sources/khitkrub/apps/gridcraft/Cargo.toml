@@ -13,6 +13,9 @@ workspace = true
 [dependencies]
 gridcraft-engine = { workspace = true }
 gridcraft-ui-egui = { workspace = true }
+krub-glass = { workspace = true }
+# One window per file across the app's running copies (SAMEFILE.1).
+krub-open-files = { workspace = true }
 gridcraft-sandbox = { workspace = true }
 eframe = { workspace = true, features = ["default_fonts", "wgpu", "accesskit", "wayland", "x11", "clipboard"] }
 egui = { workspace = true }
@@ -50,12 +53,20 @@ arboard = { workspace = true, features = ["image-data", "wayland-data-control"] 
 # feature, at this version.
 wl-clipboard-rs = "0.9"
 
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+# The desktop's animation setting on Linux and the BSDs, read from the XDG settings portal over
+# D-Bus. Already in Cargo.lock through AccessKit, at this version; this adds only its blocking API.
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
+
 [target.'cfg(target_os = "windows")'.dependencies]
 # Blocks on the start-up DirectX 12 adapter probe (`graphics.rs`); already in the tree via eframe.
 pollster = "1"
+# The system's Animation effects setting (Settings › Accessibility › Visual effects), read through
+# the Windows Runtime's UISettings. Already in Cargo.lock through wgpu and AccessKit.
+windows = { version = "0.62", features = ["UI_ViewManagement"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-muda = { version = "0.21", default-features = false }
+krub-mac-menu = { workspace = true }
 # Finder double-click, Open With, Dock drops and `open -a GridCraft file.xlsx` arrive as a
 # kAEOpenDocuments Apple event, which winit 0.30 doesn't handle (#69). This audited crate (also used
 # by PdfCraft and PhotoCraft) registers the handler (Objective-C interop needs unsafe, which our
@@ -65,7 +76,7 @@ fmv-macos-events = "=0.1.0"
 # the window buttons in line with the one bar. Already in Cargo.lock (muda, winit); pinned exactly
 # to the same versions.
 objc2 = "=0.6.5"
-objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSWindow", "NSButton", "NSControl", "NSView"] }
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSWindow", "NSButton", "NSControl", "NSView", "NSWorkspace", "NSAccessibility"] }
 objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSArray"] }
 
 # tests/mac_menu_appkit.rs: reads AppKit's menu bar back. Already in Cargo.lock (muda, winit);

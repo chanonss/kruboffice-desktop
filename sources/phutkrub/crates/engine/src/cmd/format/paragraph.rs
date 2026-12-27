@@ -1,6 +1,6 @@
 use super::{
-    Align, Anchor, AutoFit, Bullet, Result, Session, Spacing, TextDir, Value, bad, bool_or, color_param, current_para, f64_or, f64_param,
-    format_body, format_para, json, ok, on_param, resolve, str_param,
+    Align, Anchor, AutoFit, Bullet, Result, Session, Spacing, TextDir, Value, bad, bool_or, color_param, current_body, current_para, f64_or,
+    f64_param, format_body, format_para, json, ok, on_param, str_param,
 };
 
 pub(super) fn align_to(s: &mut Session, a: Align) -> Result<Value> {
@@ -348,16 +348,7 @@ pub(super) fn direction(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// The edited or first selected shape's columns as drawn: the count and the spacing in points.
 fn current_columns(s: &Session) -> (u32, f64) {
-    let Ok(st) = s.doc() else { return (1, 0.0) };
-    let id = match &st.selection.text {
-        Some(t) if !t.notes => Some(t.shape),
-        _ => st.selection.shapes.first().copied(),
-    };
-    let Some(sh) = id.and_then(|id| st.shape(id)) else { return (1, 0.0) };
-    let body = match crate::cmd::text::ctx_for(&st.doc, &st.selection) {
-        Some(c) => resolve::body(&c, sh),
-        None => sh.text.as_ref().map(|b| b.body.clone()).unwrap_or_default(),
-    };
+    let body = current_body(s);
     (body.columns.unwrap_or(1).clamp(1, 16), body.col_spacing.unwrap_or(0.0).max(0.0))
 }
 

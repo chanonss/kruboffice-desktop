@@ -58,6 +58,11 @@ impl CellStore {
             self.remove(c);
             return;
         }
+        self.set_keeping_blank(c, cell);
+    }
+    /// Stores a cell even when it is blank (used when an empty cell explicitly overrides a
+    /// non-default row or column style back to `StyleId::DEFAULT`).
+    pub fn set_keeping_blank(&mut self, c: CellRef, cell: Cell) {
         let band = Arc::make_mut(self.bands.entry(c.row / BAND).or_default());
         if band.rows.entry(c.row).or_default().insert(c.col, cell).is_none() {
             self.len += 1;

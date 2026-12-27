@@ -39,8 +39,8 @@ ends and are omitted from thumbnails, slide shows and exports.
 | Ribbon tabs: Home, Insert, Draw, Design, Transitions, Animations, Slide Show, Record, Review, View | 10 | 10 | Record tab is a placeholder |
 | Colour menus: theme and standard colours, hex field, Eyedropper | yes (plus a More Colors dialog) | yes: theme and standard colours, hex field and an Eyedropper that takes the colour drawn under the pointer on the slide (#367) | More Colors dialog; Eyedropper only takes colours from the slide, not the rest of the screen |
 | Contextual tabs: Shape Format, Picture Format, Table Design, Table Layout, Chart Design, Chart Format, Video/Audio Format and Playback | yes | most; checklist P0 row partial | Chart Format, media tabs thinner |
-| File tab (Backstage): Home, New, Open, Info, Save, Save As, Print, Share, Export, Close, Account, Options | yes | yes (#76), see [File tab](#file-tab-backstage); no Share (cloud) | Video/GIF/CD exports, templates beyond the built-in themes |
-| Start screen: new, themes, templates, recent, open | yes, the same page as File › Home | yes: File › Home with Home, New, Open, About and Options (#76) | |
+| File tab (Backstage): Home, New, Open, Info, Save, Save As, Print, Share, Export, Close, Account, Options | yes | a menu under the File button and small windows (this fork, FILEPANEL.1), see [File](#file-tab-backstage); no Share (cloud) | Video/GIF/CD exports, templates beyond the built-in themes |
+| Start screen: new, themes, templates, recent, open | yes, the same page as File › Home | this fork: none on the desktop, which opens on a blank presentation; the web keeps a start screen of its own | |
 | Status bar: slide counter, language, notes, comments, views, zoom slider | yes | yes | |
 | Command search (Tell Me) | yes | command palette | |
 | Light / dark appearance | follows the system | light or dark; doesn't follow the system (#41) | 1–2 h |
@@ -48,6 +48,13 @@ ends and are omitted from thumbnails, slide shows and exports.
 | Quick Access Toolbar customization | yes | yes: Customize menu (common commands, reset), right-click any ribbon button to add, right-click a toolbar button to remove; saved with the UI state | done |
 
 ## File tab (Backstage)
+
+**This fork (FILEPANEL.1, owner, 2026-12-24):** there is no full-window File page. **File** (or Alt+F) drops a menu
+(`crates/ui-egui/src/backstage/menu.rs`): New, New from Template…, Open…, Open Recent ›, Save, Save As…, Export ›, Print…,
+Presentation information…, Recover drafts…, Settings…, Search commands…, Check for Updates…, About and Close File. Settings is a
+floating panel with a tile for each category, back, forward and a search; the other pages have a small window each over the slide,
+which stays in use (`backstage.rs`). A change in Settings applies at once. The desktop starts on a blank presentation. The rest of this
+section is PowerPoint's page as observed, and what each page held before; Home is gone.
 
 Observed black-box in PowerPoint for Windows (Microsoft 365, Version 2609, October 2026) on a
 synthetic presentation. Clicking **File** (or Alt+F) replaces the ribbon, slides and status bar with
@@ -184,6 +191,7 @@ consistency is open (#73, #56).
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-24 | minor | Fork: File is a menu, its pages and the settings float over the slide; the desktop starts on a blank presentation (FILEPANEL.1) |
 | 2026-11-02 | trivial | File › About replaces Account; product links, credits and appearance retained |
 | 2026-10-31 | trivial | No Fill hit-testing follows resolved fill instead of the presence of a style (#1621); scores unchanged |
 | 2026-10-29 | trivial | Picture Format: the Picture Styles row shows as many styles as fit beside the groups after it (at least two) and a More arrow with all 24, as the Transitions and Animations galleries do; Crop and Size are in view in the default window (#1232) |

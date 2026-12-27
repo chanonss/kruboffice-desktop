@@ -29,6 +29,14 @@ pub struct Geo {
     pub(super) ci: std::sync::Arc<LineIndex>,
     /// The sheet's used range, from [`SheetLines`].
     pub(super) used: Option<RangeRef>,
+    /// How far before `rect` (logically: left of it and above it) the sheet is also painted: under
+    /// the see-through ribbon and formula bar and, on a right-to-left sheet, under the side panel,
+    /// whose row headings stand beside the panel.
+    pub before: egui::Vec2,
+    /// How much of the cells' right side the side panel (and the gap beside it) covers.
+    pub cover: f32,
+    /// The side panel, which takes the pointer from the cells under it (logical coordinates).
+    pub panel: Option<Rect>,
     /// Page Layout view: cells sit on pages (`scroll` is then in page-layout units).
     pub paper: Option<Arc<gridcraft_engine::paper::PageGrid>>,
 }
@@ -109,6 +117,9 @@ impl Geo {
             ri,
             ci,
             used: lines.used,
+            before: egui::Vec2::ZERO,
+            cover: 0.0,
+            panel: None,
             paper: None,
         }
     }
@@ -134,9 +145,24 @@ impl Geo {
         g.paper = Some(grid);
         g
     }
+    /// The cells no panel covers: where the active cell is brought to and a drag scrolls.
+    pub fn clear(&self) -> Rect {
+        Rect::from_min_max(self.cells.min, pos2((self.cells.right() - self.cover).max(self.cells.left()), self.cells.bottom()))
+    }
+    /// Where the sheet is painted: the cells, and what of it shows under the glass before them.
+    pub fn painted(&self) -> Rect {
+        let edge = |before: f32, outer: f32, cells: f32| if before > 0.0 { outer - before } else { cells };
+        let x = edge(self.before.x, self.rect.left(), self.cells.left());
+        let y = edge(self.before.y, self.rect.top(), self.cells.top());
+        Rect::from_min_max(pos2(x, y), self.cells.max)
+    }
+    /// The point is over the cells' area, not on the panel over it.
+    pub fn over_cells(&self, p: Pos2) -> bool {
+        self.cells.contains(p) && self.panel.is_none_or(|r| !r.contains(p))
+    }
     /// The point is over cells (in Page Layout view: on a page, inside its margins).
     pub fn in_cells(&self, p: Pos2) -> bool {
-        if !self.cells.contains(p) {
+        if !self.over_cells(p) {
             return false;
         }
         match &self.paper {
@@ -263,6 +289,27 @@ impl Geo {
         let c0 = self.ci.at(left).max(self.fc);
         let c1 = self.ci.at(left + ((self.cells.width() - self.frozen_w) / self.z) as f64).min(MAX_COLS - 1);
         (c0, c1)
+    }
+    /// The scrolled rows and columns painted before the grid (see `before`), each with the strip it
+    /// shows in, along its own axis: `None` where nothing is scrolled there.
+    pub(super) fn before_rows(&self) -> Option<((u32, u32), (f32, f32))> {
+        let (y0, y1) = (self.rect.top() - self.before.y, self.rect.top());
+        let at = |y: f32| self.ri.start(self.fr) + f64::from(self.scroll.y) + f64::from((y - self.cells.top() - self.frozen_h) / self.z);
+        let first = self.ri.start(self.fr);
+        (y1 > y0 && at(y1) > first).then(|| ((self.ri.at(at(y0).max(first)).max(self.fr), self.ri.at(at(y1)).max(self.fr)), (y0, y1)))
+    }
+    pub(super) fn before_cols(&self) -> Option<((u32, u32), (f32, f32))> {
+        let (x0, x1) = (self.rect.left() - self.before.x, self.rect.left());
+        let at = |x: f32| self.ci.start(self.fc) + f64::from(self.scroll.x) + f64::from((x - self.cells.left() - self.frozen_w) / self.z);
+        let first = self.ci.start(self.fc);
+        (x1 > x0 && at(x1) > first).then(|| ((self.ci.at(at(x0).max(first)).max(self.fc), self.ci.at(at(x1)).max(self.fc)), (x0, x1)))
+    }
+    /// How far the sheet must scroll at least for its last cell to show whole, clear of the side
+    /// panel.
+    pub(super) fn last_scroll(&self) -> egui::Vec2 {
+        let room = (self.clear().size() - egui::vec2(self.frozen_w, self.frozen_h)) / self.z;
+        let to = |all: f64, frozen: f64, room: f32| (all - frozen - f64::from(room) + 8.0).max(0.0) as f32;
+        egui::vec2(to(self.ci.start(MAX_COLS), self.ci.start(self.fc), room.x), to(self.ri.start(MAX_ROWS), self.ri.start(self.fr), room.y))
     }
     /// Screen areas of the panes (frozen rows/columns or the scrolling part) that hold part of `r`.
     /// The panes share one coordinate system, so a range that is not clipped to these is also drawn

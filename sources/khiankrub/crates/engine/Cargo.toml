@@ -9,8 +9,8 @@ description = "WordCraft engine: session, selection, undo, the command registry 
 workspace = true
 
 [dependencies]
-krub-chart-format = { path = "../krub-chart-format" }
-krub-qr = { path = "../krub-qr" }
+krub-chart-format = { workspace = true }
+krub-qr = { workspace = true }
 krub-thai-find = { path = "../krub-thai-find" }
 wordcraft-geom = { workspace = true }
 wordcraft-doc = { workspace = true }

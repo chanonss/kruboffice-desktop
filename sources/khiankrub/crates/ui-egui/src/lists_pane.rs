@@ -7,12 +7,18 @@
 //! Cursor. It has the shared pane width and section headings.
 
 use egui::{Ui, vec2};
+use krub_icons::kit::{self, Choice, Pic, Pill};
+use krub_icons::parts;
 use serde_json::{Value, json};
 use wordcraft_engine::cmd::citations::LabelMode;
 use wordcraft_engine::cmd::ref_lists::{Kind, ListInfo, leader_name, list_info};
 
 use crate::WordApp;
-use crate::table_pane::{buttons, section};
+
+/// A section of the pane that folds.
+fn section(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui)) {
+    krub_icons::pane_ui::section(ui, egui::Id::new(("lists_pane_section", title)), tl!(title), true, add);
+}
 
 /// The pane's state: whether it is open, the list it shows, settings chosen for lists not in
 /// the document yet (the parameters `references.list` will insert them with), and the list the
@@ -54,14 +60,6 @@ impl ListsPane {
         if let Some(k) = kind {
             self.kind = Kind::ALL.iter().position(|x| *x == k).unwrap_or(0);
         }
-    }
-}
-
-fn kind_name(k: Kind) -> &'static str {
-    match k {
-        Kind::Contents => "Contents",
-        Kind::Figures => "Figures",
-        Kind::Tables => "Tables",
     }
 }
 
@@ -121,21 +119,14 @@ pub fn show(app: &mut WordApp, ui: &mut Ui) {
                 }
             }
         });
-        ui.add_space(6.0);
-        let segments: Vec<krub_icons::pane_ui::Segment> =
-            Kind::ALL.iter().map(|k| krub_icons::pane_ui::Segment { icon: kind_icon(*k), label: tl!(kind_name(*k)).to_string() }).collect();
-        let mut kind = app.lists_pane.kind;
-        krub_icons::pane_ui::segmented_at(ui, egui::Id::new("lists_pane_kind"), &segments, &mut kind);
-        app.lists_pane.kind = kind.min(2);
+        app.lists_pane.kind = app.lists_pane.kind.min(2);
         let kind = Kind::ALL[app.lists_pane.kind];
         let info = infos.get(app.lists_pane.kind).cloned().unwrap_or_else(|| list_info(&mut app.session, kind));
         let cur = shown(&info, &app.lists_pane.pending[app.lists_pane.kind]);
-        ui.add_space(6.0);
         let mut change: Option<(&str, Value)> = None;
         section(ui, "Layout", |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
-                let w = ((ui.available_width() - 6.0) / 2.0).max(60.0);
+            let w = kit::col_w(ui, 2);
+            kit::grid(ui, |ui| {
                 if layout_card(ui, "General", false, !cur.report, w) {
                     change = Some(("layout", json!("general")));
                 }
@@ -145,108 +136,78 @@ pub fn show(app: &mut WordApp, ui: &mut Ui) {
             });
         });
         section(ui, "Settings", |ui| {
-            // Names in one column, the controls one width in the other (owner, 2026-11-22).
-            let name_w = (ui.available_width() * 0.32).floor();
-            let ctl_w = (ui.available_width() - name_w - crate::table_pane::GAP - 8.0).floor().max(60.0);
-            egui::Grid::new("lists_pane_settings").num_columns(2).min_col_width(name_w).spacing(vec2(crate::table_pane::GAP, 6.0)).show(ui, |ui| {
-                if kind == Kind::Contents {
-                    ui.label(tl!("Show levels"));
-                    let mut levels = cur.levels;
-                    egui::ComboBox::from_id_salt("lists_pane_levels").selected_text(levels.to_string()).width(ctl_w).show_ui(ui, |ui| {
-                        for n in 1..=9u8 {
-                            ui.selectable_value(&mut levels, n, n.to_string());
-                        }
-                    });
-                    if levels != cur.levels {
-                        change = Some(("levels", json!(levels)));
-                    }
-                    ui.end_row();
-                } else {
-                    ui.label(tl!("Label"));
-                    let options: &[&str] = if kind == Kind::Tables { &["ตารางที่", "Table"] } else { &["ภาพที่", "Figure"] };
-                    let mut label = cur.label.clone();
-                    egui::ComboBox::from_id_salt("lists_pane_label").selected_text(label.clone()).width(ctl_w).show_ui(ui, |ui| {
-                        for o in options.iter().copied().chain((!options.contains(&cur.label.as_str())).then_some(cur.label.as_str())) {
-                            ui.selectable_value(&mut label, o.to_string(), o);
-                        }
-                    });
-                    if label != cur.label {
-                        change = Some(("label", json!(label)));
-                    }
-                    ui.end_row();
-                    ui.label(tl!("Each line"));
-                    ui.vertical(|ui| {
-                        let example = |mode: LabelMode| match mode {
-                            LabelMode::Full => format!("{} 3.1", cur.label),
-                            LabelMode::Number => "3.1".to_string(),
-                            LabelMode::None => tl!("Title only").to_string(),
-                        };
-                        for (mode, name) in [(LabelMode::Full, "Label and number"), (LabelMode::Number, "Number only"), (LabelMode::None, "Neither")] {
-                            let text = format!("{} ({})", tl!(name), example(mode));
-                            if ui.radio(cur.mode == mode, text).clicked() && cur.mode != mode {
-                                change = Some(("show", json!(mode.name())));
-                            }
-                        }
-                    });
-                    ui.end_row();
-                    if cur.report {
-                        ui.label(tl!("Column heading"));
-                        let mut c = cur.column_heading;
-                        let text = crate::i18n::fmt(tl!("{label} over the numbers"), &[("label", &cur.label)]);
-                        if ui.checkbox(&mut c, text).changed() {
-                            change = Some(("columnHeading", json!(c)));
-                        }
-                        ui.end_row();
+            if kind == Kind::Contents {
+                let levels: Vec<String> = (1..=9u8).map(|n| n.to_string()).collect();
+                let items: Vec<Choice<u8>> = (1..=9u8).zip(&levels).map(|(n, name)| Choice::new(n, name)).collect();
+                if let Some(n) = pick(ui, "Show levels", cur.levels, "", &items) {
+                    change = Some(("levels", json!(n)));
+                }
+            } else {
+                let options: &[&str] = if kind == Kind::Tables { &["ตารางที่", "Table"] } else { &["ภาพที่", "Figure"] };
+                let own = cur.label.as_str();
+                let items: Vec<Choice<&str>> =
+                    options.iter().copied().chain((!options.contains(&own)).then_some(own)).map(|o| Choice::new(o, o)).collect();
+                if let Some(l) = pick(ui, "Label", own, own, &items) {
+                    change = Some(("label", json!(l)));
+                }
+                kit::caption(ui, tl!("Each line"));
+                let example = |mode: LabelMode| match mode {
+                    LabelMode::Full => format!("{} 3.1", cur.label),
+                    LabelMode::Number => "3.1".to_string(),
+                    LabelMode::None => tl!("Title only").to_string(),
+                };
+                for (mode, name) in [(LabelMode::Full, "Label and number"), (LabelMode::Number, "Number only"), (LabelMode::None, "Neither")] {
+                    let text = format!("{} ({})", tl!(name), example(mode));
+                    if kit::radio(ui, cur.mode == mode, &text).clicked() && cur.mode != mode {
+                        change = Some(("show", json!(mode.name())));
                     }
                 }
-                ui.label(tl!("Leader"));
-                let mut leader = leader_name(cur.leader).to_string();
-                let names = [("none", "(none)"), ("dot", "Dots ……"), ("hyphen", "Dashes ------"), ("underscore", "Line ______")];
-                let shown_name = names.iter().find(|(k, _)| *k == leader).map_or(leader.clone(), |(_, n)| tl!(n).to_string());
-                egui::ComboBox::from_id_salt("lists_pane_leader").selected_text(shown_name).width(ctl_w).show_ui(ui, |ui| {
-                    for (k, n) in names {
-                        ui.selectable_value(&mut leader, k.to_string(), tl!(n));
+                if cur.report {
+                    let mut c = cur.column_heading;
+                    let text = crate::i18n::fmt(tl!("{label} over the numbers"), &[("label", &cur.label)]);
+                    if kit::check(ui, &mut c, &text).on_hover_text(tl!("Column heading")).changed() {
+                        change = Some(("columnHeading", json!(c)));
                     }
-                });
-                if leader != leader_name(cur.leader) {
-                    change = Some(("leader", json!(leader)));
                 }
-                ui.end_row();
-            });
+            }
+            let now = leader_name(cur.leader);
+            let names = [("none", "(none)"), ("dot", "Dots ……"), ("hyphen", "Dashes ------"), ("underscore", "Line ______")];
+            let items = names.map(|(k, n)| Choice::new(k, tl!(n)));
+            if let Some(k) = pick(ui, "Leader", now, now, &items) {
+                change = Some(("leader", json!(k)));
+            }
             if cur.report {
-                ui.add_space(4.0);
                 let note = if kind == Kind::Contents {
                     tl!("A centred heading, หน้า over the page numbers, and the heading again with (ต่อ) on each further page. TOC 2 is indented 1.27 cm.")
                 } else {
                     tl!("A centred heading, หน้า over the page numbers, and the heading again with (ต่อ) on each further page.")
                 };
-                ui.label(egui::RichText::new(note).weak().small());
+                kit::caption(ui, note);
             }
-            ui.add_space(4.0);
             // The styles the list is set in: each level of a table of contents, or the entries
             // of a list of figures or tables, in Modify Style.
             let styles: Vec<String> =
                 if kind == Kind::Contents { (1..=cur.levels.max(1)).map(|l| format!("TOC{l}")).collect() } else { vec!["ListEntry".to_string()] };
             let mut modify = None;
-            let full = ui.available_width().floor();
-            buttons(ui, |ui| {
-                let resp = crate::widgets::pane_button(ui, app, "properties", "Modify Style…", "ui.dialog", None, false, styles.len() > 1, full);
-                if styles.len() == 1 {
-                    if resp.clicked() {
-                        modify = styles.first().cloned();
-                    }
-                } else {
-                    egui::Popup::menu(&resp).show(|ui| {
-                        for st in &styles {
-                            let name = app.session.doc.styles.get(st).map_or_else(|| st.clone(), |x| x.name.clone());
-                            if ui.button(name).clicked() {
-                                modify = Some(st.clone());
-                                ui.close();
-                            }
+            let mut pill = Pill::new(tl!("Modify Style…")).icon("properties");
+            if styles.len() > 1 {
+                pill = pill.menu();
+            }
+            let resp = pill.show(ui);
+            if styles.len() > 1 {
+                egui::Popup::menu(&resp).show(|ui| {
+                    ui.set_min_width(180.0);
+                    for st in &styles {
+                        let name = app.session.doc.styles.get(st).map_or_else(|| st.clone(), crate::i18n::style_name);
+                        if kit::list_row(ui, &name, None, false).clicked() {
+                            modify = Some(st.clone());
+                            ui.close();
                         }
-                    });
-                }
-            });
+                    }
+                });
+            } else if resp.clicked() {
+                modify = styles.first().cloned();
+            }
             if let Some(st) = modify
                 && let Some(d) = crate::dialogs::Dialog::modify_style(app, &st)
             {
@@ -271,16 +232,24 @@ pub fn show(app: &mut WordApp, ui: &mut Ui) {
         }
         ui.add_space(8.0);
         // Update and Remove in two even columns; Insert at Cursor across the pane.
-        let (half, full) = (crate::table_pane::col_w(ui, 2), ui.available_width().floor());
-        crate::table_pane::grid(ui, |ui| {
+        let act = |app: &mut WordApp, ui: &mut Ui, icon: &str, label: &str, w: f32, id: &str, params: Value| {
+            let on = crate::widgets::enabled(app, id);
+            let r = ui.add_enabled(on, |ui: &mut Ui| Pill::new(tl!(label)).icon(icon).width(w).show(ui));
+            crate::widgets::command_menu(&r, app, id);
+            if r.clicked() {
+                crate::widgets::run_from_ribbon(app, id, params);
+            }
+            r.clicked()
+        };
+        let (half, full) = (kit::col_w(ui, 2), ui.available_width().floor());
+        kit::grid(ui, |ui| {
             if info.block.is_some() {
-                crate::widgets::pane_button(ui, app, "update", "Update", "references.updateLists", Some(json!({})), false, false, half);
-                crate::widgets::pane_button(ui, app, "delete", "Remove", "references.list", Some(json!({"kind": kind.name(), "remove": true})), false, false, half);
+                act(app, ui, "update", "Update", half, "references.updateLists", json!({}));
+                act(app, ui, "delete", "Remove", half, "references.list", json!({"kind": kind.name(), "remove": true}));
             } else {
                 let mut params = app.lists_pane.pending[app.lists_pane.kind].clone();
                 params.insert("kind".into(), json!(kind.name()));
-                let resp = crate::widgets::pane_button(ui, app, kind_icon(kind), "Insert at Cursor", "references.list", Some(Value::Object(params)), false, false, full);
-                if resp.clicked() {
+                if act(app, ui, kind_icon(kind), "Insert at Cursor", full, "references.list", Value::Object(params)) {
                     app.lists_pane.pending[app.lists_pane.kind].clear();
                 }
             }
@@ -288,12 +257,16 @@ pub fn show(app: &mut WordApp, ui: &mut Ui) {
     });
 }
 
+/// A setting chosen from a list: `now` is the current one, called `other` when it isn't listed.
+/// Returns another one picked.
+fn pick<T: PartialEq + Copy>(ui: &mut Ui, label: &str, now: T, other: &str, items: &[Choice<T>]) -> Option<T> {
+    let label = tl!(label);
+    kit::row(ui, label, |ui, _, w| kit::choose(ui, label, w, Some(now), other, items).1).filter(|v| *v != now)
+}
+
 /// A row of "In This Document": the list's icon and name, and its page or "Not inserted";
 /// `true` when clicked.
 fn list_row(ui: &mut Ui, info: &ListInfo, selected: bool) -> bool {
-    let t = crate::theme::Tokens::get(ui.ctx());
-    let w = ui.available_width();
-    let (r, resp) = ui.allocate_exact_size(vec2(w, 26.0), egui::Sense::click());
     let name = tl!(match info.kind {
         Kind::Contents => "Table of Contents",
         Kind::Figures => "List of Figures",
@@ -303,41 +276,19 @@ fn list_row(ui: &mut Ui, info: &ListInfo, selected: bool) -> bool {
         Some(p) => crate::i18n::fmt(tl!("Page {page}"), &[("page", p)]),
         None => tl!("Not inserted").to_string(),
     };
-    resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, selected, format!("{name}: {status}")));
-    if selected {
-        ui.painter().rect_filled(r, 5.0, t.checked);
-    } else if resp.hovered() {
-        ui.painter().rect_filled(r, 5.0, t.hover);
-    }
-    crate::icons::paint(
-        ui.painter(),
-        egui::Rect::from_center_size(egui::pos2(r.left() + 14.0, r.center().y), vec2(18.0, 18.0)),
-        kind_icon(info.kind),
-        t.icon,
-        t.accent,
-    );
-    ui.painter().text(egui::pos2(r.left() + 30.0, r.center().y), egui::Align2::LEFT_CENTER, name, crate::theme::regular(13.0), t.text);
-    let dim = if info.page.is_some() { t.text_dim } else { t.text_disabled };
-    ui.painter().text(egui::pos2(r.right() - 6.0, r.center().y), egui::Align2::RIGHT_CENTER, status, crate::theme::regular(12.0), dim);
-    resp.clicked()
+    let said = format!("{name}: {status}");
+    let row = parts::ListRow::new(name).said(&said).right(&status).pic(Pic::Named(kind_icon(info.kind))).on(selected);
+    row.show(ui).response.clicked()
 }
 
-/// A layout choice drawn as a small card: its name and a hint of how it looks; `true` when
-/// picked.
+/// A layout choice as a tile: a hint of how its page numbers look, over its name; `true` when
+/// another one is picked.
 fn layout_card(ui: &mut Ui, name: &str, report: bool, on: bool, w: f32) -> bool {
-    let t = crate::theme::Tokens::get(ui.ctx());
-    let (r, resp) = ui.allocate_exact_size(vec2(w, 44.0), egui::Sense::click());
-    resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, on, tl!(name)));
-    let stroke = if on { egui::Stroke::new(2.0, t.accent) } else { egui::Stroke::new(1.0, t.border_strong) };
-    if resp.hovered() && !on {
-        ui.painter().rect_filled(r, 6.0, t.hover);
-    }
-    ui.painter().rect_stroke(r.shrink(1.0), 6.0, stroke, egui::StrokeKind::Inside);
-    let clip = r.shrink(6.0);
-    let p = ui.painter().with_clip_rect(clip);
-    p.text(egui::pos2(r.left() + 8.0, r.top() + 14.0), egui::Align2::LEFT_CENTER, tl!(name), crate::theme::medium(12.0), t.text);
     let hint = if report { "หน้า · (ต่อ)" } else { "1.1 ………… 5" };
-    p.text(egui::pos2(r.left() + 8.0, r.top() + 31.0), egui::Align2::LEFT_CENTER, hint, crate::theme::regular(11.0), t.text_dim);
+    let resp = parts::preview_tile(ui, vec2(w, 58.0), tl!(name), tl!(name), on, |ui, r| {
+        let c = kit::Colors::of(ui);
+        ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, hint, egui::FontId::proportional(11.5), c.muted);
+    });
     resp.clicked() && !on
 }
 

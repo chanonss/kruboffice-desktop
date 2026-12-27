@@ -1,34 +1,53 @@
-use super::controls::act;
-use super::{Align2, Cat, Rect, Sense, SheetApp, Stroke, StrokeKind, Tokens, Ui, json, pos2, theme, vec2};
+use krub_icons::kit;
 
-/// A gallery of table styles drawn as mini tables.
-pub(super) fn table_gallery(app: &mut SheetApp, ui: &mut Ui, cmd: &str) {
-    // In a side pane the gallery fits the pane's width; in its menu, seven to a row.
-    let per_row = if crate::widgets::pane_mode() { pane_columns(ui, 54.0) } else { 7 };
-    if !crate::widgets::pane_mode() {
+use super::controls::act;
+use super::{Align2, Rect, Sense, SheetApp, Stroke, StrokeKind, Tokens, Ui, json, pos2, theme, vec2};
+
+/// A gallery of table styles drawn as mini tables: four to a row in a side `pane`, seven in a menu.
+/// The active cell's table shows which one it has.
+pub(super) fn table_gallery(app: &mut SheetApp, ui: &mut Ui, cmd: &str, pane: bool) {
+    let lang = app.ui.language;
+    if !pane {
         ui.set_width(430.0);
     }
-    let Some(wb) = app.session.active().map(|d| d.wb.clone()) else { return };
+    let w = if pane { kit::col_w(ui, 4) } else { 54.0 };
+    let Some((wb, now)) = app.session.active().map(|d| {
+        let now = d.wb.active().and_then(|sh| sh.table_at(d.selection.active)).map(|t| t.style.clone());
+        (d.wb.clone(), now)
+    }) else {
+        return;
+    };
     for (fam, n) in [("Light", 21u32), ("Medium", 28), ("Dark", 11)] {
-        ui.label(egui::RichText::new(fam).strong());
-        egui::Grid::new(("tg", fam)).spacing(vec2(4.0, 4.0)).show(ui, |ui| {
+        kit::caption(ui, lang.tr(fam));
+        kit::grid(ui, |ui| {
             for i in 1..=n {
                 let name = format!("TableStyle{fam}{i}");
-                let (r, resp) = ui.allocate_exact_size(vec2(54.0, 38.0), Sense::click());
-                paint_table_swatch(ui, r, &wb, &name);
-                if resp.hovered() {
-                    ui.painter().rect_stroke(r.expand(1.5), 2.0, Stroke::new(2.0, Tokens::get(ui.ctx()).cat(Cat::Orange)), StrokeKind::Outside);
-                }
-                if resp.on_hover_text(&name).clicked() {
+                let shown = format!("{} {i}", lang.tr(fam));
+                let on = now.as_deref() == Some(name.as_str());
+                let resp = swatch(ui, vec2(w, 38.0), &shown, on, |ui, r| paint_table_swatch(ui, r, &wb, &name));
+                if resp.on_hover_text(&shown).clicked() {
                     act(app, cmd, json!({"style": name}));
                     ui.close();
-                }
-                if (i as usize).is_multiple_of(per_row) {
-                    ui.end_row();
                 }
             }
         });
     }
+}
+
+/// One choice of a gallery, drawn by `draw`, in a gold frame while it is the current one or under
+/// the pointer.
+fn swatch(ui: &mut Ui, size: egui::Vec2, name: &str, on: bool, draw: impl FnOnce(&Ui, Rect)) -> egui::Response {
+    let (r, resp) = ui.allocate_exact_size(size, Sense::click());
+    let live = ui.is_enabled();
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, live, on, name));
+    if ui.is_rect_visible(r) {
+        draw(ui, r);
+        if on || resp.hovered() || resp.has_focus() {
+            let gold = kit::Colors::of(ui).gold_border;
+            ui.painter().rect_stroke(r.expand(1.5), 3.0, Stroke::new(if on { 2.5 } else { 1.5 }, gold), StrokeKind::Outside);
+        }
+    }
+    resp
 }
 
 pub(super) fn paint_table_swatch(ui: &Ui, r: Rect, wb: &gridcraft_engine::model::Workbook, style: &str) {
@@ -63,13 +82,19 @@ pub(super) fn paint_table_swatch(ui: &Ui, r: Rect, wb: &gridcraft_engine::model:
     p.rect_stroke(r, 0.0, Stroke::new(1.0, t.separator), StrokeKind::Inside);
 }
 
-pub(super) fn cell_style_gallery(app: &mut SheetApp, ui: &mut Ui) {
+/// The built-in cell styles, each drawn as it looks: three to a row in a side `pane`, six in a
+/// menu. The one the active cell looks like is marked.
+pub(super) fn cell_style_gallery(app: &mut SheetApp, ui: &mut Ui, pane: bool) {
     let t = Tokens::get(ui.ctx());
-    let per_row = if crate::widgets::pane_mode() { pane_columns(ui, 82.0) } else { 6 };
-    if !crate::widgets::pane_mode() {
-        ui.set_width(520.0);
+    let lang = app.ui.language;
+    if !pane {
+        ui.set_width(530.0);
     }
-    let Some(wb) = app.session.active().map(|d| d.wb.clone()) else { return };
+    let w = if pane { kit::col_w(ui, 3) } else { 82.0 };
+    let now = super::home::font_style(app);
+    let Some((wb, now)) = app.session.active().map(|d| (d.wb.clone(), gridcraft_engine::cmd::format::cell_style_of(&now, &d.wb.theme))) else {
+        return;
+    };
     let groups: &[(&str, &[&str])] = &[
         ("Good, Bad and Neutral", &["Normal", "Bad", "Good", "Neutral"]),
         ("Data and Model", &["Calculation", "Check Cell", "Explanatory Text", "Input", "Linked Cell", "Note", "Output", "Warning Text"]),
@@ -106,52 +131,49 @@ pub(super) fn cell_style_gallery(app: &mut SheetApp, ui: &mut Ui) {
         ("Number Format", &["Comma", "Comma [0]", "Currency", "Currency [0]", "Percent"]),
     ];
     for (g, names) in groups {
-        ui.label(egui::RichText::new(*g).strong());
-        egui::Grid::new(("csg", *g)).spacing(vec2(4.0, 4.0)).show(ui, |ui| {
-            for (i, n) in names.iter().enumerate() {
+        kit::caption(ui, lang.tr(g));
+        kit::grid(ui, |ui| {
+            for n in *names {
                 let st = gridcraft_engine::cmd::format::builtin_cell_style(n, &wb.theme).unwrap_or_default();
-                let (r, resp) = ui.allocate_exact_size(vec2(82.0, 24.0), Sense::click());
-                let fill = st
-                    .fill
-                    .fg
-                    .resolve(&wb.theme)
-                    .filter(|_| st.fill.pattern != gridcraft_engine::model::PatternType::None)
-                    .map(theme::color32)
-                    .unwrap_or(t.grid_bg);
-                ui.painter().rect_filled(r, 0.0, fill);
-                ui.painter().rect_stroke(r, 0.0, Stroke::new(1.0, t.separator), StrokeKind::Inside);
-                if !st.borders.bottom.is_none() {
-                    let c = st.borders.bottom.color.resolve(&wb.theme).map(theme::color32).unwrap_or(t.cell_text);
-                    ui.painter().line_segment(
-                        [r.left_bottom() + vec2(0.0, -1.5), r.right_bottom() + vec2(0.0, -1.5)],
-                        Stroke::new(st.borders.bottom.style.width(), c),
+                let name = lang.tr(n);
+                let resp = swatch(ui, vec2(w, 26.0), name, now == Some(*n), |ui, r| {
+                    let fill = st
+                        .fill
+                        .fg
+                        .resolve(&wb.theme)
+                        .filter(|_| st.fill.pattern != gridcraft_engine::model::PatternType::None)
+                        .map(theme::color32)
+                        .unwrap_or(t.grid_bg);
+                    ui.painter().rect_filled(r, 2.0, fill);
+                    ui.painter().rect_stroke(r, 2.0, Stroke::new(1.0, t.separator), StrokeKind::Inside);
+                    if !st.borders.bottom.is_none() {
+                        let c = st.borders.bottom.color.resolve(&wb.theme).map(theme::color32).unwrap_or(t.cell_text);
+                        ui.painter().line_segment(
+                            [r.left_bottom() + vec2(0.0, -1.5), r.right_bottom() + vec2(0.0, -1.5)],
+                            Stroke::new(st.borders.bottom.style.width(), c),
+                        );
+                    }
+                    let col = st.font.color.resolve(&wb.theme).map(theme::color32).unwrap_or(t.cell_text);
+                    let fam = theme::cell_family(&st.font.name, st.font.bold, st.font.italic);
+                    // The whole name, smaller where it is long.
+                    let room = r.width() - 8.0;
+                    let mut size = st.font.size.clamp(12.5, 15.0);
+                    let mut g = ui.painter().layout_no_wrap(name.to_string(), egui::FontId::new(size, fam.clone()), col);
+                    if g.size().x > room {
+                        size = (size * room / g.size().x).max(8.0);
+                        g = ui.painter().layout_no_wrap(name.to_string(), egui::FontId::new(size, fam), col);
+                    }
+                    ui.painter().with_clip_rect(r.shrink(1.0)).galley(
+                        Align2::LEFT_CENTER.anchor_size(r.left_center() + vec2(4.0, 0.0), g.size()).min,
+                        g,
+                        col,
                     );
-                }
-                let col = st.font.color.resolve(&wb.theme).map(theme::color32).unwrap_or(t.cell_text);
-                let fam = theme::cell_family(&st.font.name, st.font.bold, st.font.italic);
-                ui.painter().text(
-                    r.left_center() + vec2(4.0, 0.0),
-                    Align2::LEFT_CENTER,
-                    *n,
-                    egui::FontId::new((st.font.size).clamp(10.0, 15.0), fam),
-                    col,
-                );
-                if resp.hovered() {
-                    ui.painter().rect_stroke(r.expand(1.5), 2.0, Stroke::new(2.0, Tokens::get(ui.ctx()).cat(Cat::Orange)), StrokeKind::Outside);
-                }
-                if resp.clicked() {
+                });
+                if resp.on_hover_text(name).clicked() {
                     act(app, "home.cellStyle", json!({"name": n}));
                     ui.close();
-                }
-                if (i + 1).is_multiple_of(per_row) {
-                    ui.end_row();
                 }
             }
         });
     }
-}
-
-/// How many swatches `width` wide fit across a side pane.
-fn pane_columns(ui: &Ui, width: f32) -> usize {
-    (((ui.available_width() + 4.0) / (width + 4.0)).floor() as usize).max(1)
 }

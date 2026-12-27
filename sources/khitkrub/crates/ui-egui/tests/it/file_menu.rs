@@ -1,4 +1,5 @@
-//! The File tab opens the Backstage view, which exposes the file operations without a native menu.
+//! The File button drops a menu, which holds the file operations without a native menu; Settings…
+//! and the other pages open in windows over the sheet.
 
 use std::sync::{Arc, Mutex};
 
@@ -6,23 +7,30 @@ use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use gridcraft_engine::{Session, core::CellRef, core::Value};
 use gridcraft_ui_egui::i18n::Language;
 use gridcraft_ui_egui::{Services, SheetApp};
+use krub_icons::file_windows::{PAGE, SETTINGS};
 
 fn harness(services: Services) -> egui_kittest::Harness<'static, SheetApp> {
     crate::support::services_harness(services, 4)
 }
 
-/// Opens File (the Backstage view) and clicks a navigation entry or page button.
+/// Opens the File menu and clicks one of its rows.
 fn choose(h: &mut egui_kittest::Harness<'static, SheetApp>, label: &str) {
-    if h.state().backstage.is_none() {
-        h.get_by_label("File").click();
-        h.run_steps(3);
-    }
+    h.get_by_label("File").click();
+    h.run_steps(3);
     click(h, label);
 }
 
 fn click(h: &mut egui_kittest::Harness<'static, SheetApp>, label: &str) {
     h.get_by_role_and_label(egui::accesskit::Role::Button, label).click();
     h.run_steps(3);
+}
+
+fn has(h: &egui_kittest::Harness<'static, SheetApp>, label: &str) -> bool {
+    h.query_by_role_and_label(egui::accesskit::Role::Button, label).is_some()
+}
+
+fn window(h: &egui_kittest::Harness<'static, SheetApp>, name: &'static str) -> Option<egui::Rect> {
+    krub_glass::pane_rect(&h.ctx, name)
 }
 
 fn page(h: &egui_kittest::Harness<'static, SheetApp>) -> Option<&'static str> {
@@ -45,21 +53,107 @@ fn new_and_open_from_the_file_tab_keep_the_ribbon_as_it_was() {
     h.run_steps(2);
     h.get_by_label("File").click();
     h.run_steps(3);
-    assert_eq!(page(&h), Some("home"), "the File tab opens the Backstage view on Home");
-    choose(&mut h, "New");
-    assert_eq!(page(&h), Some("new"));
-    click(&mut h, "Blank workbook");
+    assert_eq!(page(&h), None, "File drops a menu and opens no page");
+    for row in ["New Blank Workbook", "New from Template…", "Open…", "Save", "Save As…", "Print…", "Settings…", "Close File"] {
+        assert!(has(&h, row), "{row}");
+    }
+    assert!(h.state().grid.rect.is_some_and(|r| r.height() > 300.0), "the sheet is still drawn");
+    click(&mut h, "New Blank Workbook");
     assert_eq!(h.state().session.documents().len(), 2);
-    assert!(h.state().backstage.is_none(), "creating a workbook returns to the sheet");
-    choose(&mut h, "Open");
+    choose(&mut h, "New from Template…");
+    assert_eq!(page(&h), Some("new"));
+    assert!(window(&h, PAGE).is_some_and(|r| r.width() < 700.0), "in a window of its own");
+    click(&mut h, "Blank workbook");
+    assert_eq!(h.state().session.documents().len(), 3);
+    assert!(h.state().backstage.is_none() && window(&h, PAGE).is_none(), "creating a workbook closes it");
+    choose(&mut h, "Open…");
+    assert_eq!(*opened.lock().unwrap(), 1, "Open… is the platform's file picker");
+    assert_eq!(page(&h), None);
+    h.state_mut().open_backstage(gridcraft_ui_egui::backstage::Page::Open);
+    h.run_steps(3);
     click(&mut h, "Browse…");
-    assert_eq!(*opened.lock().unwrap(), 1, "Browse invokes the platform file picker");
-    assert_eq!(page(&h), Some("open"), "a cancelled pick stays on File › Open");
+    assert_eq!(*opened.lock().unwrap(), 2);
+    assert_eq!(page(&h), Some("open"), "a cancelled pick keeps the window");
     h.key_press(egui::Key::Escape);
     h.run_steps(3);
-    assert!(h.state().backstage.is_none(), "Esc returns to the sheet");
+    assert!(h.state().backstage.is_none(), "Esc closes it");
     assert_eq!(h.state().ui.ribbon_tab, "Data");
     assert!(h.state().ui.ribbon_collapsed);
+}
+
+/// The settings open on every category; Back, Forward and the grid walk between them, and the
+/// search finds settings. Escape clears the search first, then closes.
+#[test]
+fn settings_float_over_the_sheet_with_a_tile_for_each_category() {
+    let mut h = harness(Services::default());
+    let pane = |h: &egui_kittest::Harness<'static, SheetApp>| h.state().backstage.as_ref().map(|b| b.options_pane.clone());
+    choose(&mut h, "Settings…");
+    let r = window(&h, SETTINGS).unwrap();
+    assert!(r.width() < 700.0 && r.height() < 500.0, "a window, not the whole page: {r:?}");
+    assert!(!has(&h, "Close File"), "the menu closed");
+    let sheet = h.state().grid.rect.unwrap();
+    click(&mut h, "Display");
+    assert_eq!(pane(&h).as_deref(), Some("display"));
+    assert_eq!(h.state().grid.rect, Some(sheet), "the sheet stays where it was");
+    click(&mut h, "All categories");
+    click(&mut h, "Language");
+    click(&mut h, "Back");
+    click(&mut h, "Back");
+    assert_eq!(pane(&h).as_deref(), Some("display"));
+    click(&mut h, "Forward");
+    assert_eq!(pane(&h).as_deref(), Some(""));
+    h.ctx.memory_mut(|m| m.request_focus(krub_icons::file_panel::search_id()));
+    h.run_steps(2);
+    h.event(egui::Event::Text("animations".into()));
+    h.run_steps(3);
+    assert!(h.query_by_label("Search results").is_some() && h.query_by_label("Animations").is_some());
+    assert!(h.state().editor.is_none(), "nothing is typed into the sheet");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    assert_eq!(page(&h), Some("options"), "Escape clears the search first");
+    assert!(has(&h, "Display"));
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    assert_eq!(page(&h), None);
+}
+
+/// Keys go to File's window until the sheet is clicked, then to the sheet; the window stays.
+#[test]
+fn the_sheet_can_be_worked_on_while_a_window_is_open() {
+    let mut h = harness(Services::default());
+    choose(&mut h, "Settings…");
+    h.event(egui::Event::Text("5".into()));
+    h.run_steps(2);
+    assert!(h.state().editor.is_none(), "the window has the keyboard");
+    let sheet = h.state().grid.rect.unwrap();
+    let at = egui::pos2(sheet.left() + 120.0, sheet.bottom() - 40.0);
+    assert!(!krub_icons::file_windows::is_at(&h.ctx, at));
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerMoved(at));
+        h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() });
+        h.run_steps(1);
+    }
+    h.run_steps(2);
+    h.event(egui::Event::Text("5".into()));
+    h.run_steps(2);
+    assert!(h.state().editor.is_some(), "typing starts in the clicked cell");
+    assert_eq!(page(&h), Some("options"), "the window stays open");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    assert!(h.state().editor.is_none() && page(&h) == Some("options"), "Escape is the cell's first");
+}
+
+/// Open Recent lists the last ten workbooks, or says there are none.
+#[test]
+fn open_recent_lists_the_last_workbooks() {
+    let mut h = harness(Services::default());
+    h.state_mut().ui.recent = (1..=12).map(|n| format!("/khitkrub-tests/book-{n}.xlsx")).collect();
+    choose(&mut h, "Open Recent");
+    assert!(has(&h, "book-1.xlsx") && has(&h, "book-10.xlsx") && !has(&h, "book-11.xlsx"));
+    click(&mut h, "Clear all");
+    assert!(h.state().ui.recent.is_empty());
+    choose(&mut h, "Open Recent");
+    assert!(h.query_by_label("No recent workbooks yet.").is_some());
 }
 
 /// Esc first cancels the focused File-page field, then closes File on the next press.
@@ -146,7 +240,7 @@ fn save_actions_include_the_cell_draft_and_close_keeps_the_unsaved_prompt() {
     assert_eq!(page(&h), Some("saveAs"), "a workbook without a file saves through Save As");
     click(&mut h, "Download (.xlsx)");
     assert!(h.state().backstage.is_none());
-    choose(&mut h, "Save As");
+    choose(&mut h, "Save As…");
     click(&mut h, "Download (.xlsx)");
     choose(&mut h, "Export");
     click(&mut h, "CSV (Comma delimited)");
@@ -159,15 +253,14 @@ fn save_actions_include_the_cell_draft_and_close_keeps_the_unsaved_prompt() {
     assert!(saved[2].0.ends_with(".csv"));
     assert!(String::from_utf8_lossy(&saved[2].1).contains("123"));
     drop(saved);
-    choose(&mut h, "Close");
-    assert!(h.state().backstage.is_some(), "File stays open while the close decision is pending");
+    choose(&mut h, "Close File");
     assert_eq!(h.state().session.documents().len(), 1);
     assert_eq!(h.state().dialog.as_ref().map(|d| d.name()), Some("saveChanges"));
     assert_eq!(h.state().session.active().unwrap().wb.active().unwrap().value(CellRef::new(0, 0)), Value::Number(123.0));
 }
 
 #[test]
-/// Options opens, named Backstage pages are reachable and accessible, an invalid page errors, and both close and Back leave Backstage.
+/// Options opens, the named pages are reachable and accessible, an invalid page errors, and both `close` and ✕ close the window.
 fn file_options_opens_the_options_page_and_pages_are_reachable_by_command() {
     let mut h = harness(Services::default());
     let r = h.state_mut().run("file.options", serde_json::json!({})).unwrap();
@@ -175,24 +268,25 @@ fn file_options_opens_the_options_page_and_pages_are_reachable_by_command() {
     h.run_steps(3);
     h.check_accessibility();
     assert_eq!(page(&h), Some("options"));
-    click(&mut h, "Info");
-    h.check_accessibility();
-    assert_eq!(page(&h), Some("info"));
-    for id in ["print", "export", "saveAs", "new", "open", "home"] {
+    assert!(window(&h, SETTINGS).is_some());
+    for id in ["info", "recover", "print", "export", "saveAs", "new", "open", "account"] {
         h.state_mut().run("ui.backstage", serde_json::json!({"page": id})).unwrap();
         h.run_steps(2);
         h.check_accessibility();
         assert_eq!(page(&h), Some(id));
+        assert!(window(&h, PAGE).is_some() && window(&h, SETTINGS).is_none(), "{id}: one window at a time");
     }
     assert!(h.state_mut().run("ui.backstage", serde_json::json!({"page": "feedback"})).is_err());
     h.state_mut().run("ui.backstage", serde_json::json!({"page": "close"})).unwrap();
     assert!(h.state().backstage.is_none());
-    // The back arrow returns to the sheet too.
-    h.state_mut().run("ui.backstage", serde_json::json!({})).unwrap();
+    // Without a page it drops the menu.
+    let r = h.state_mut().run("ui.backstage", serde_json::json!({})).unwrap();
+    assert_eq!(r, serde_json::json!({"page": null, "menu": true}));
     h.run_steps(2);
-    click(&mut h, "Back");
     h.check_accessibility();
-    assert!(h.state().backstage.is_none());
+    click(&mut h, "Settings…");
+    click(&mut h, "Close panel");
+    assert!(h.state().backstage.is_none() && window(&h, SETTINGS).is_none());
 }
 
 #[test]
@@ -203,6 +297,7 @@ fn translated_options_headings_show_no_context_prefix() {
         h.state_mut().run("file.options", serde_json::json!({})).unwrap();
         h.run_steps(3);
         assert_eq!(page(&h), Some("options"));
+        // Every category has a tile, named as its own page is.
         for key in ["Options|General", "Options|Save"] {
             let heading = language.tr(key);
             assert!(!heading.contains('|'), "{language:?}: {key} shows its context: {heading}");
@@ -221,10 +316,10 @@ fn translated_options_headings_show_no_context_prefix() {
 
 #[test]
 fn file_about_shows_the_version_and_opens_about() {
-    // About opens directly over File, as in the other KrubOffice apps.
+    // About opens from the menu, as in the other KrubOffice apps.
     let mut h = harness(Services::default());
-    choose(&mut h, "About");
-    assert_eq!(page(&h), Some("home"));
+    choose(&mut h, "About KhitKrub");
+    assert_eq!(page(&h), None);
     assert_eq!(h.state().dialog.as_ref().map(|d| d.name()), Some("about"));
     let contains = |needle: &str| {
         h.query_all_by(|n| n.label().is_some_and(|s| s.contains(needle)) || n.value().is_some_and(|s| s.contains(needle))).next().is_some()
@@ -316,7 +411,8 @@ fn save_as_offers_pdf_and_leaves_the_workbook_file_alone() {
         ..Default::default()
     });
     h.state_mut().run("cell.set", serde_json::json!({"cell": "A1", "input": "42"})).unwrap();
-    choose(&mut h, "Save As");
+    h.state_mut().open_backstage(gridcraft_ui_egui::backstage::Page::SaveAs);
+    h.run_steps(3);
     h.state_mut().backstage.as_mut().unwrap().save_format = "pdf";
     h.run_steps(2);
     click(&mut h, "Browse…");
@@ -573,7 +669,7 @@ fn options_sets_maximum_iterations_and_change_only_while_iteration_is_on() {
     h.state_mut().run("file.options", serde_json::json!({})).unwrap();
     h.run_steps(3);
     // The calculation settings are in the Formulas category.
-    h.get_by_role_and_label(Role::Tab, "Formulas").click();
+    h.query_all_by_role_and_label(Role::Button, "Formulas").last().unwrap().click();
     h.run_steps(3);
     let calc = |h: &egui_kittest::Harness<'static, SheetApp>| h.state().session.active().unwrap().wb.calc.clone();
     // Resolve the field by its accessible name in both the disabled and enabled states.
@@ -841,8 +937,8 @@ fn recent_workbooks_come_off_the_list_one_or_all() {
     h.state_mut().ui.language = Language::En;
     h.state_mut().ui.recent = vec!["/khitkrub-tests/a.xlsx".into(), "/khitkrub-tests/b.xlsx".into(), "/khitkrub-tests/c.xlsx".into()];
     h.run_steps(2);
-    h.get_by_label("File").click();
-    h.run_steps(3);
+    choose(&mut h, "Open Recent");
+    click(&mut h, "All recent workbooks…");
     assert!(h.query_by_label("Remove from list").is_none(), "the ✕ shows only while a row is pointed at");
     h.get_by_label("b.xlsx").hover();
     h.run_steps(2);
@@ -852,4 +948,29 @@ fn recent_workbooks_come_off_the_list_one_or_all() {
     h.get_by_label("Clear all").click();
     h.run_steps(2);
     assert!(h.state().ui.recent.is_empty());
+}
+
+/// SAMEFILE.1: a workbook that is open is shown, not opened a second time: here, or by the other
+/// running copy of the app that has it.
+#[test]
+fn a_workbook_that_is_open_is_shown_and_not_opened_again() {
+    let dir = std::env::temp_dir().join(format!("khitkrub-same-file-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let paths: Vec<String> = ["a.csv", "b.csv", "elsewhere.csv"].iter().map(|n| dir.join(n).to_string_lossy().into_owned()).collect();
+    for p in &paths {
+        std::fs::write(p, "1,2\n").unwrap();
+    }
+    let elsewhere = paths[2].clone();
+    let mut h = harness(Services { show_open_file: Some(Box::new(move |p| p == elsewhere)), ..Default::default() });
+    let app = h.state_mut();
+    app.open_path(&paths[0]);
+    app.open_path(&paths[1]);
+    let open = app.session.documents().len();
+    let active = |app: &SheetApp| app.session.active().and_then(|d| d.path.clone());
+    app.open_path(&paths[2]);
+    assert_eq!((app.session.documents().len(), active(app)), (open, Some(paths[1].clone())), "the other copy shows it");
+    app.show_requested(&paths[0]);
+    assert_eq!((app.session.documents().len(), active(app)), (open, Some(paths[0].clone())), "asked for by another copy");
+    assert!(app.bring_forward);
+    let _ = std::fs::remove_dir_all(&dir);
 }

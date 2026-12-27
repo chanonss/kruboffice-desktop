@@ -6,11 +6,12 @@
 //! width and the shared section headings (`krub_icons::pane_ui`).
 
 use egui::Ui;
+use krub_icons::kit;
 use serde_json::json;
 
 use crate::WordApp;
 use crate::options::MeasureExt as _;
-use crate::table_pane::{GAP, col_w, faces, field, follow, ruled};
+use crate::table_pane::{GAP, col_w, faces, follow, ruled};
 
 const CLOSED: &str = "hf_pane_closed";
 
@@ -77,9 +78,8 @@ pub fn show(app: &mut WordApp, ui: &mut Ui) {
                     run_button(ui, app, "hfPrevious", "Previous Section", "hf.previous", json!({}), false, st.section > 0, w);
                     run_button(ui, app, "hfNext", "Next Section", "hf.next", json!({}), false, st.section + 1 < st.sections, w);
                 });
-                let full = ui.available_width().floor();
                 ui.add_enabled_ui(st.can_link, |ui| {
-                    crate::widgets::pane_button(ui, app, "hfLink", "Link to Previous", "layout.linkToPrevious", Some(json!({})), st.linked, false, full);
+                    crate::widgets::pane_button(ui, app, "hfLink", "Link to Previous", "layout.linkToPrevious", Some(json!({})), st.linked, false, w);
                 })
                 .response
                 .on_hover_text(tl!("Use the previous section's header or footer; turn off to give this section its own"));
@@ -87,25 +87,24 @@ pub fn show(app: &mut WordApp, ui: &mut Ui) {
             ruled(ui, "Options", |ui| {
                 ui.spacing_mut().item_spacing.y = 4.0;
                 let mut first = st.different_first;
-                if ui.checkbox(&mut first, tl!("Different First Page")).changed() {
+                if kit::check(ui, &mut first, tl!("Different First Page")).changed() {
                     let _ = app.run("layout.differentFirstPage", json!({"value": first}));
                 }
                 let mut odd = st.different_odd_even;
-                if ui.checkbox(&mut odd, tl!("Different Odd & Even Pages")).changed() {
+                if kit::check(ui, &mut odd, tl!("Different Odd & Even Pages")).changed() {
                     let _ = app.run("layout.differentOddEven", json!({"value": odd}));
                 }
                 // Landscape pages in a portrait report: the page number turns to where the bound
                 // sheet has it (owner, 2026-11-22).
                 let mut turn = st.turn_on_landscape;
-                if ui
-                    .checkbox(&mut turn, tl!("Turn on Landscape Pages"))
+                if kit::check(ui, &mut turn, tl!("Turn on Landscape Pages"))
                     .on_hover_text(tl!("On a landscape page in a portrait report, the header and footer turn with the page, so when the report is bound the page number sits and reads where it does on every other page"))
                     .changed()
                 {
                     let _ = app.run("hf.turnOnLandscape", json!({"value": turn}));
                 }
                 let mut text = st.show_document_text;
-                if ui.checkbox(&mut text, tl!("Show Document Text")).changed() {
+                if kit::check(ui, &mut text, tl!("Show Document Text")).changed() {
                     let _ = app.run("hf.showDocumentText", json!({"value": text}));
                 }
             });
@@ -121,22 +120,21 @@ pub fn show(app: &mut WordApp, ui: &mut Ui) {
     });
 }
 
-/// Header from Top and Footer from Bottom side by side, each named under its box, in the
-/// options' unit; a drag is one undo step.
+/// Header from Top and Footer from Bottom, a row each, in the options' unit; a drag is one undo step.
 fn position(app: &mut WordApp, ui: &mut Ui, from_top: f32, from_bottom: f32) {
     let unit = crate::options::unit();
     let u = unit.pt_per_unit();
-    let w = col_w(ui, 2);
-    row(ui, |ui| {
-        for (label, key, pt) in [("Header from Top", "header", from_top), ("Footer from Bottom", "footer", from_bottom)] {
-            let mut v = pt / u;
-            let r = field(ui, w, label, crate::numfield::NumField::new(&mut v).speed(0.05).range(0.0..=300.0 / u).measure(unit).max_decimals(2));
-            if r.changed() {
-                if r.dragged() && !r.drag_started() {
-                    app.session.join_next_undo();
-                }
-                let _ = app.run("hf.position", json!({key: (v * u).clamp(0.0, 300.0)}));
+    for (label, key, pt) in [("Header from Top", "header", from_top), ("Footer from Bottom", "footer", from_bottom)] {
+        let mut v = pt / u;
+        let r = kit::row(ui, crate::i18n::tc("text pane", label), |ui, id, w| {
+            let field = crate::numfield::NumField::new(&mut v).speed(0.05).range(0.0..=300.0 / u).measure(unit).max_decimals(2);
+            ui.add(field.pane(w, [tl!("Increase"), tl!("Decrease")])).labelled_by(id).on_hover_text(tl!(label))
+        });
+        if r.changed() {
+            if r.dragged() && !r.drag_started() {
+                app.session.join_next_undo();
             }
+            let _ = app.run("hf.position", json!({key: (v * u).clamp(0.0, 300.0)}));
         }
-    });
+    }
 }

@@ -1,4 +1,4 @@
-//! Format Shape and Format Background ▸ Pattern fill: the preset gallery and the Foreground and
+//! The Shape pane's and Format Background's Pattern fill: the preset gallery and the Foreground and
 //! Background color menus.
 
 use deckcraft_color::Rgba;
@@ -78,8 +78,8 @@ fn pick_hex(h: &mut Harness<'_, SlideApp>, button: &str, hex: &str) {
 fn shape_pattern_fill_picks_a_preset_from_the_gallery() {
     let (s, id) = patterned_shape();
     let mut h = harness(SlideApp::new(s, Services::default()), "format");
-    let _ = h.get_by_label("Pattern fill");
-    assert!(h.query_by_label("Transparency").is_none(), "a pattern has no solid-fill transparency");
+    assert_eq!(crate::panels::pane_tools::chosen(&h, "Fill type").as_deref(), Some("Pattern fill"));
+    assert_eq!(crate::panels::pane_tools::boxes(&h, "Transparency").len(), 1, "a pattern has no solid-fill transparency, only the line has one");
     assert_eq!(crate::fillui::pattern_gallery().count(), 48);
     for name in crate::fillui::pattern_gallery() {
         assert!(deckcraft_render::pattern_presets().any(|p| p == name), "{name}");
@@ -136,15 +136,13 @@ fn pattern_gallery_shows_which_swatch_has_keyboard_focus() {
     assert!(outlined(&h), "the focused swatch is outlined");
 }
 
-/// A solid fill shows its transparency slider and does not expose a pattern gallery.
+/// A solid fill shows its transparency and does not expose a pattern gallery.
 #[test]
 fn shape_solid_fill_keeps_its_transparency_without_a_pattern_gallery() {
     let (mut s, _) = patterned_shape();
     s.execute("shape.fill", &json!({"color": "accent2"})).unwrap();
     let h = harness(SlideApp::new(s, Services::default()), "format");
-    // 0.37 exposes the slider's numeric entry as a SpinButton with the same name; the slider is
-    // the control the user drags.
-    let _ = h.get_by_role_and_label(Role::Slider, "Transparency");
+    assert_eq!(crate::panels::pane_tools::boxes(&h, "Transparency").len(), 2, "the fill's and the line's");
     assert!(h.query_by_label("Foreground color").is_none());
     assert!(h.query_by_label("Zig zag").is_none());
 }

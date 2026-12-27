@@ -4,13 +4,21 @@ members = ["crates/*", "apps/*", "xtask"]
 default-members = ["crates/*", "apps/gridcraft", "apps/gridcraft-cli", "xtask"]
 
 [workspace.package]
-version = "0.19.1"
+version = "0.20.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 rust-version = "1.95"
 repository = "https://github.com/storytold/gridcraft"
 
 [workspace.dependencies]
+# UI code the three KrubOffice apps share (private repository). All these lines take the same
+# revision: packaging/krub-ui.sh sets it.
+krub-chart-format = { path = "../krub-ui/crates/krub-chart-format" }
+krub-glass = { path = "../krub-ui/crates/krub-glass" }
+krub-icons = { path = "../krub-ui/crates/krub-icons", default-features = false, features = ["drawingml-khit"] }
+krub-mac-menu = { path = "../krub-ui/crates/krub-mac-menu" }
+krub-open-files = { path = "../krub-ui/crates/krub-open-files" }
+krub-qr = { path = "../krub-ui/crates/krub-qr" }
 icu_segmenter = { version = "2.3", default-features = false, features = ["compiled_data"] }
 # internal
 gridcraft-core = { path = "crates/core" }
@@ -38,7 +46,6 @@ craft-stream-codecs = { git = "https://github.com/storytold/craft-libs", rev = "
 # Compound files ([MS-CFB]) and password-encrypted OOXML packages ([MS-OFFCRYPTO]).
 # The standard DrawingML shapes (Insert › Shapes, `krub_icons::shape_gallery`).
 craft-drawingml = { git = "https://github.com/storytold/craft-libs", rev = "bb57d422d0bc842cbde430955825553ab7b976f4", version = "0.1.0" }
-kurbo = "0.13"
 craft-cfb = { git = "https://github.com/storytold/craft-libs", rev = "bb57d422d0bc842cbde430955825553ab7b976f4", version = "0.1.0" }
 craft-offcrypto = { git = "https://github.com/storytold/craft-libs", rev = "bb57d422d0bc842cbde430955825553ab7b976f4", version = "0.1.0" }
 # OPC zip packages (parts, relationships, the zip writer) under `crates/xlsx/src/package.rs`.
@@ -79,6 +86,7 @@ ratex-font = "=0.1.16"
 # ui
 egui = "0.37"
 egui_extras = { version = "0.37", default-features = false }
+egui-wgpu = { version = "0.37", default-features = false }
 eframe = { version = "0.37", default-features = false }
 egui_kittest = "0.37"
 rfd = "0.18"

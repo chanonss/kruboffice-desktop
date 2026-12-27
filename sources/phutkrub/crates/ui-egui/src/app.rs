@@ -50,6 +50,7 @@ impl SlideApp {
             last_fill: serde_json::json!("accent1"),
             last_outline: serde_json::json!("tx1"),
             table_pen: serde_json::json!({"width": 1.0}),
+            pen_whole_table: false,
             session,
             services,
             ui: UiState::default(),
@@ -85,6 +86,15 @@ impl SlideApp {
             #[cfg(not(target_arch = "wasm32"))]
             opening_generation: 0,
             canvas_rect: None,
+            canvas_view: None,
+            glass: krub_glass::Glass::default(),
+            sides: krub_glass::Sides::default(),
+            notes_room: 0.0,
+            make_room: krub_glass::MakeRoom::default(),
+            left_gave_way: false,
+            outline_hidden: false,
+            system_animations: None,
+            applied_animations: true,
             eyedropper: None,
             canvas_scale: 1.0,
             slide_rect: None,
@@ -93,7 +103,9 @@ impl SlideApp {
             tab_keys: Default::default(),
             keytip_tabs: Vec::new(),
             integrated_titlebar: false,
+            open_gallery: None,
             backstage: None,
+            file: Default::default(),
             pending_urls: vec![],
             print_previews: files::PrintPreviews::default(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -107,12 +119,14 @@ impl SlideApp {
             fonts_ready: false,
             last_time: 0.0,
             last_recovery: 0.0,
+            last_autosave: 0.0,
             quit_confirmed: false,
             notes_buf: (0, usize::MAX, notes::Draft::default()),
             ui_fonts: uifonts::UiFonts::default(),
             thumb_drag: None,
             selpane: selpane::State::default(),
             align_to: None,
+            format_for: Vec::new(),
             doc_window: None,
             sorter: sorter::State::default(),
             slides_focused: false,
@@ -123,6 +137,7 @@ impl SlideApp {
             font_generation: deckcraft_fonts::FontDb::global().generation(),
             pending_files: Vec::new(),
             host_start: None,
+            blank_start: None,
             ime_tracker: egui::ime_context::ImeContextTracker::new(),
             ime_pending: None,
             ime_frame_viewport: None,
@@ -152,7 +167,7 @@ impl SlideApp {
     }
 
     /// After a save that didn't go through `file.save`: say which fonts it couldn't embed
-    /// (File › Options › Save › Embed fonts in the file), if any.
+    /// (File › Settings › Save › Embed fonts in the file), if any.
     pub fn report_unembedded_fonts(&mut self) {
         if let Some(report) = deckcraft_engine::embed_fonts::take_report() {
             self.set_status(report);
@@ -201,45 +216,49 @@ impl SlideApp {
         (self.session.documents().len(), self.session.active().map(|d| d.uid))
     }
 
-    /// Is the web start screen showing (nothing open, a host that keeps browser drafts, File's Home)?
+    /// Is the web start screen showing (nothing open, a host that keeps browser drafts)?
     pub fn web_start_screen(&self) -> bool {
-        self.services.browser_recovery.is_some()
-            && self.session.active().is_none()
-            && self.backstage.as_ref().is_some_and(|b| matches!(b.page, backstage::Page::Home) || b.page.needs_doc())
+        self.services.browser_recovery.is_some() && self.session.active().is_none()
     }
 
-    /// The File tab's view is open over a presentation (not just the start screen with nothing
-    /// open).
+    /// Whether a page of File shows in its window.
     pub fn backstage_open(&self) -> bool {
-        self.backstage.is_some() && self.session.active().is_some()
+        self.backstage.is_some()
     }
 
-    /// Opens the File tab's view on `page` (keeping its state when it is already open).
+    /// Opens `page` of File in its window over the slide (`Home`: the File menu), keeping its state
+    /// when it is already open.
     pub fn open_backstage(&mut self, page: backstage::Page) {
         let key = self.docs_key();
+        self.file.opens(page == backstage::Page::Home);
         match &mut self.backstage {
+            _ if page == backstage::Page::Home => {}
             Some(b) => b.go(page),
             None => self.backstage = Some(backstage::Backstage::new(page, key)),
         }
     }
 
-    /// Back to the presentation (no effect on the start screen, where nothing is open).
-    pub fn close_backstage(&mut self) {
-        if self.session.active().is_some() {
-            self.backstage = None;
+    /// Opens the settings on the category `pane` (empty: every category).
+    pub fn open_settings(&mut self, pane: &str) {
+        self.open_backstage(backstage::Page::Options);
+        if let Some(b) = self.backstage.as_mut() {
+            b.options_pane = pane.to_string();
         }
     }
 
-    /// Keeps the File tab's view in step with the open presentations: it closes when one is
-    /// opened, created or closed (the result shows), and it is the start screen when none is open.
+    /// Closes File's window, or its menu before it opens.
+    pub fn close_backstage(&mut self) {
+        self.backstage = None;
+        self.file.closes();
+    }
+
+    /// Keeps File's window in step with the open presentations: it closes when one is opened,
+    /// created or closed (the result shows).
     fn sync_backstage(&mut self) {
+        self.keep_a_presentation();
         let key = self.docs_key();
-        let has_doc = self.session.active().is_some();
-        let stale = self.backstage.as_ref().is_some_and(|b| b.docs != key);
-        if has_doc && stale {
-            self.backstage = None;
-        } else if !has_doc && (stale || self.backstage.is_none()) {
-            self.backstage = Some(backstage::Backstage::new(backstage::Page::Home, key));
+        if self.backstage.as_ref().is_some_and(|b| b.docs != key) {
+            self.close_backstage();
         }
     }
 
@@ -361,7 +380,7 @@ impl SlideApp {
         self.media.sync_video_textures(&ctx);
         canvas::trackpad_twist(self, &ctx);
         eyedropper::tick(self, &ctx);
-        self.opening_ui(&ctx);
+        self.opening_keys(&ctx);
         if self.show.is_some() {
             self.anim_preview = None;
             show::ui(self, ui);
@@ -371,16 +390,17 @@ impl SlideApp {
             return;
         }
         self.sync_backstage();
+        backstage::begin(self, &ctx);
         self.keyboard(&ctx);
         self.sync_backstage();
-        // The web start screen has a top bar of its own; there is no window title to show yet.
-        // The ribbon's bar is also the title bar (owner, 2026-11-18); File and an empty window,
-        // which have no ribbon, keep the same bar without tabs.
-        if !self.web_start_screen() && (self.backstage.is_some() || self.session.active().is_none()) {
-            ribbon::title_bar(self, ui);
-        }
-        if self.backstage.is_none() && self.session.active().is_some() {
-            ribbon::show(self, ui);
+        let floating_ribbon = ribbon::floating_top_inset(self) > 0.0;
+        self.glass.begin(&ctx, self.ui.glass_opacity);
+        self.sides = krub_glass::Sides::default();
+        self.notes_room = 0.0;
+        if self.session.active().is_some() {
+            if !floating_ribbon {
+                ribbon::show(self, ui);
+            }
             // Accent colours (style A, owner 2026-11-25), as in KhianKrub: the status bar, the
             // side panels, the slide sorter and the dialogs. Disabled icons stay grey.
             krub_icons::tabler_colour::with_colour(&ctx, !t.flat_icons, || status::status_bar(self, ui));
@@ -390,12 +410,11 @@ impl SlideApp {
             ctx.request_repaint();
         }
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(t.chrome)).show(ui, |ui| {
-            if self.backstage.is_some() {
-                // File tab: the Backstage view replaces everything below the title bar.
-                backstage::show(self, ui);
-                return;
-            }
             if self.session.active().is_none() {
+                // The web start screen has a top bar of its own; there is no window title yet.
+                if self.web_start_screen() {
+                    backstage::web_home(self, ui);
+                }
                 return;
             }
             match self.ui.view {
@@ -404,6 +423,8 @@ impl SlideApp {
                 ViewMode::Outline | ViewMode::Normal | ViewMode::Reading => {
                     // The right-hand dock: the task pane and the panes that follow the selection.
                     krub_icons::tabler_colour::with_colour(&ctx, !t.flat_icons, || panes::show(self, ui));
+                    let right_shown = panes::active_pane(&ctx).is_some();
+                    crate::floating::make_room(self, &ctx, right_shown);
                     if self.ui.view == ViewMode::Outline {
                         sorter::outline_pane(self, ui);
                     } else {
@@ -418,12 +439,20 @@ impl SlideApp {
                 }
             }
         });
+        if floating_ribbon {
+            ribbon::show_floating(self, &ctx);
+        }
+        backstage::show(self, &ctx);
+        crate::floating::keep_windows_above(&ctx, self.dialog.is_some());
         toast::note_missing_fonts(self);
         toast::show(self, &ctx);
         krub_icons::tabler_colour::with_colour(&ctx, !t.flat_icons, || dialogs::show(self, &ctx));
         #[cfg(not(target_arch = "wasm32"))]
         updates_ui::show(self, &ctx);
         menus::palette(self, &ctx);
+        self.opening_ui(&ctx);
+        // After every window of glass.
+        self.glass.finish(&ctx, ui.layer_id(), t.canvas);
         for url in std::mem::take(&mut self.pending_urls) {
             ctx.open_url(egui::OpenUrl::new_tab(url));
         }

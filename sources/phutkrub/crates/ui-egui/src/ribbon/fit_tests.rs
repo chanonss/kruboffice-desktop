@@ -36,7 +36,7 @@ fn ribbon_groups_fit_in_two_rows() {
     h.state_mut().ui.show_draw_tab = true;
     for lang in ["en", "th"] {
         h.state_mut().run("ui.language", json!({"value": lang})).unwrap();
-        for tab in super::TABS {
+        for tab in super::TABS.iter().copied().chain(std::iter::once("Playback")) {
             tall.extend(tall_groups(&mut h, tab, lang));
         }
     }

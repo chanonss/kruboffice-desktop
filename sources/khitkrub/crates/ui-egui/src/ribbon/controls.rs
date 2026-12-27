@@ -4,29 +4,13 @@ pub(super) fn sep(ui: &mut Ui) {
     if crate::widgets::pane_mode() {
         return;
     }
-    let t = Tokens::get(ui.ctx());
-    let (r, _) = ui.allocate_exact_size(vec2(13.0, crate::ribbon_layout::CONTENT_H), Sense::hover());
-    ui.painter().line_segment([pos2(r.center().x, r.top() + 6.0), pos2(r.center().x, r.bottom() - 6.0)], Stroke::new(1.0, t.separator));
-}
-
-/// Where a ribbon group ends: a separator in the ribbon; in a side pane, a heading that starts
-/// the next section on a new line.
-pub(super) fn section(ui: &mut Ui, title: &str) {
-    if crate::widgets::pane_mode() {
-        pane_heading(ui, title);
-    } else {
-        sep(ui);
-    }
-}
-
-/// A section heading in a side pane (nothing in the ribbon, where groups have no names).
-pub(super) fn pane_heading(ui: &mut Ui, title: &str) {
-    if !crate::widgets::pane_mode() {
+    if crate::ribbon_layout::split_capsule(ui) {
         return;
     }
-    ui.end_row();
-    crate::widgets::pane_section_title(ui, title);
-    ui.end_row();
+    let t = Tokens::get(ui.ctx());
+    let color = if t.dark { egui::Color32::from_rgba_unmultiplied(255, 255, 255, 36) } else { egui::Color32::from_rgba_unmultiplied(15, 23, 42, 32) };
+    let (r, _) = ui.allocate_exact_size(vec2(13.0, crate::ribbon_layout::CONTENT_H), Sense::hover());
+    ui.painter().line_segment([pos2(r.center().x, r.top() + 6.0), pos2(r.center().x, r.bottom() - 6.0)], Stroke::new(1.0, color));
 }
 
 pub(super) fn active_style(app: &SheetApp) -> Style {
@@ -273,61 +257,94 @@ fn combo_head(
         ui.separator();
         lower = text.to_lowercase();
     }
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum FontCategory {
-    #[default]
-    All,
-    Sipa,
-    Tlwg,
-    Google,
-    Other,
-}
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    enum FontCategory {
+        #[default]
+        All,
+        Sipa,
+        Tlwg,
+        Google,
+        Other,
+    }
 
-impl FontCategory {
-    const ALL: [Self; 5] = [Self::All, Self::Sipa, Self::Tlwg, Self::Google, Self::Other];
+    impl FontCategory {
+        const ALL: [Self; 5] = [Self::All, Self::Sipa, Self::Tlwg, Self::Google, Self::Other];
 
-    fn pill(self) -> &'static str {
-        match self {
-            Self::All => "ทั้งหมด",
-            Self::Sipa => "SIPA",
-            Self::Tlwg => "TLWG",
-            Self::Google => "Google",
-            Self::Other => "Other",
+        fn pill(self) -> &'static str {
+            match self {
+                Self::All => "ทั้งหมด",
+                Self::Sipa => "SIPA",
+                Self::Tlwg => "TLWG",
+                Self::Google => "Google",
+                Self::Other => "Other",
+            }
+        }
+
+        fn heading(self) -> &'static str {
+            match self {
+                Self::All => "All Fonts",
+                Self::Sipa => "SIPA (ฟอนต์แห่งชาติ)",
+                Self::Tlwg => "TLWG",
+                Self::Google => "Google Fonts",
+                Self::Other => "Other Fonts",
+            }
         }
     }
 
-    fn heading(self) -> &'static str {
-        match self {
-            Self::All => "All Fonts",
-            Self::Sipa => "SIPA (ฟอนต์แห่งชาติ)",
-            Self::Tlwg => "TLWG",
-            Self::Google => "Google Fonts",
-            Self::Other => "Other Fonts",
+    fn font_category(name: &str) -> FontCategory {
+        if name.starts_with("TH ") {
+            return FontCategory::Sipa;
         }
+        const TLWG: &[&str] = &["Garuda", "Kinnari", "Laksaman", "Loma", "Lomaputta", "Norasi", "Purisa", "Sawasdee", "Tlwg", "Umpush", "Waree"];
+        if TLWG.iter().any(|p| name == *p || name.starts_with(p)) {
+            return FontCategory::Tlwg;
+        }
+        const GOOGLE: &[&str] = &[
+            "Anuphan",
+            "Arimo",
+            "Athiti",
+            "Bai Jamjuree",
+            "Caladea",
+            "Carlito",
+            "Chakra Petch",
+            "Charm",
+            "Chonburi",
+            "Cousine",
+            "Fahkwang",
+            "IBM Plex",
+            "Inter",
+            "Itim",
+            "JetBrains Mono",
+            "Kanit",
+            "K2D",
+            "Kodchasan",
+            "KoHo",
+            "Krub",
+            "Lato",
+            "Mali",
+            "Mitr",
+            "Montserrat",
+            "Niramit",
+            "Noto ",
+            "Open Sans",
+            "Pattaya",
+            "Poppins",
+            "Pridi",
+            "Prompt",
+            "Roboto",
+            "Sarabun",
+            "Source Sans",
+            "Sriracha",
+            "Srisakdi",
+            "Taviraj",
+            "Tinos",
+            "Trirong",
+        ];
+        if GOOGLE.iter().any(|p| name == *p || name.starts_with(p)) {
+            return FontCategory::Google;
+        }
+        FontCategory::Other
     }
-}
-
-fn font_category(name: &str) -> FontCategory {
-    if name.starts_with("TH ") {
-        return FontCategory::Sipa;
-    }
-    const TLWG: &[&str] = &[
-        "Garuda", "Kinnari", "Laksaman", "Loma", "Lomaputta", "Norasi", "Purisa", "Sawasdee", "Tlwg", "Umpush", "Waree",
-    ];
-    if TLWG.iter().any(|p| name == *p || name.starts_with(p)) {
-        return FontCategory::Tlwg;
-    }
-    const GOOGLE: &[&str] = &[
-        "Anuphan", "Arimo", "Athiti", "Bai Jamjuree", "Caladea", "Carlito", "Chakra Petch", "Charm", "Chonburi", "Cousine",
-        "Fahkwang", "IBM Plex", "Inter", "Itim", "JetBrains Mono", "Kanit", "K2D", "Kodchasan", "KoHo", "Krub", "Lato",
-        "Mali", "Mitr", "Montserrat", "Niramit", "Noto ", "Open Sans", "Pattaya", "Poppins", "Pridi", "Prompt", "Roboto",
-        "Sarabun", "Source Sans", "Sriracha", "Srisakdi", "Taviraj", "Tinos", "Trirong",
-    ];
-    if GOOGLE.iter().any(|p| name == *p || name.starts_with(p)) {
-        return FontCategory::Google;
-    }
-    FontCategory::Other
-}
 
     let mut active_cat = FontCategory::All;
     if pins.is_some() {
@@ -359,7 +376,7 @@ fn font_category(name: &str) -> FontCategory {
                 } else {
                     (t.ribbon, egui::Stroke::new(1.0, t.ribbon_border), t.text)
                 };
-                ui.painter().rect(rect, egui::CornerRadius::same(12), fill, stroke, egui::StrokeKind::Inside);
+                ui.painter().rect(rect, egui::CornerRadius::same((rect.height() * 0.5).round() as u8), fill, stroke, egui::StrokeKind::Inside);
                 ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, label, font, text_col);
                 if resp.clicked() {
                     active_cat = c;
@@ -386,7 +403,7 @@ fn font_category(name: &str) -> FontCategory {
     if pins.is_some() && active_cat != FontCategory::All {
         let mut nf = Vec::new();
         let mut nm = Vec::new();
-        for (idx, m) in filtered.into_iter().zip(marks.into_iter()) {
+        for (idx, m) in filtered.into_iter().zip(marks) {
             if font_category(items[idx].0) == active_cat {
                 nf.push(idx);
                 nm.push((None, m.1));

@@ -48,10 +48,12 @@ mod xml;
 mod tests;
 
 use gridcraft_core::DateSystem;
-use gridcraft_model::Workbook;
+use gridcraft_model::{CalcSettings, Workbook};
 
 pub use crypto::{DecryptError, check_encryption, decrypt};
-pub use csv::{MAX_CSV_BYTES, read_csv, read_csv_with_report, write_csv, write_csv_limited};
+pub use csv::{
+    DATES_KEPT_AS_TEXT, DATES_READ_DAY_FIRST, DATES_READ_MONTH_FIRST, MAX_CSV_BYTES, read_csv, read_csv_with_report, write_csv, write_csv_limited,
+};
 pub use ods::read_ods;
 pub use package::MAX_PART;
 pub use passthrough::rebase_links;
@@ -85,6 +87,22 @@ impl ReadReport {
         let m = msg.into();
         if self.warnings.len() < 1000 && !self.warnings.contains(&m) {
             self.warnings.push(m);
+        }
+    }
+}
+
+/// Apply the workbook model's iteration limits and report changes to parsed numeric inputs.
+fn import_iteration_limits(calc: &mut CalcSettings, iterations: Option<u32>, change: Option<f64>, report: &mut ReadReport) {
+    if let Some(iterations) = iterations {
+        calc.set_max_iterations(iterations);
+        if calc.max_iterations != iterations {
+            report.warn(format!("Maximum Iterations changed from {iterations} to {} on import.", calc.max_iterations));
+        }
+    }
+    if let Some(change) = change.filter(|value| value.is_finite()) {
+        calc.set_max_change(change);
+        if calc.max_change != change {
+            report.warn(format!("Maximum Change changed from {change} to {} on import.", calc.max_change));
         }
     }
 }
@@ -228,6 +246,24 @@ pub fn write_xlsx_named_with(wb: &Workbook, kind: XlsxKind, book_name: &str, fun
     write::write_xlsx_named_with(wb, kind, Some(book_name), functions)
 }
 
+/// The order of day and month in a numeric date.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DayMonth {
+    /// `31/12/2026`
+    DayFirst,
+    /// `12/31/2026`, as typed input reads.
+    #[default]
+    MonthFirst,
+}
+
+/// How to read the dates of a text file that nothing in the file settles (`01/12/2026`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AmbiguousDates {
+    pub order: DayMonth,
+    /// The person chose this order, so using it is not a guess and gives no warning.
+    pub chosen: bool,
+}
+
 /// CSV import options.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CsvOptions {
@@ -242,6 +278,8 @@ pub struct CsvOptions {
     pub max_used_cells: Option<u64>,
     /// The text encoding; [`TextEncoding::Auto`] guesses (UTF-8, then Thai Windows-874, then Western).
     pub encoding: TextEncoding,
+    /// The reading of dates the file leaves ambiguous.
+    pub dates: AmbiguousDates,
 }
 
 impl Default for CsvOptions {
@@ -253,6 +291,7 @@ impl Default for CsvOptions {
             parse_values: true,
             max_used_cells: None,
             encoding: TextEncoding::Auto,
+            dates: AmbiguousDates::default(),
         }
     }
 }

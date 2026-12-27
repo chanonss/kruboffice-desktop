@@ -106,23 +106,40 @@ fn home_section_menu_enters_wraps_and_closes_from_either_keyboard_trigger() {
     }
 }
 
-/// Shape Effects in the Drawing side panel opens the effects menu, and closes it again (the Shape
-/// pane has its own Effect section).
+/// What Shape Effects' menu held is on the Shape pane's Effects: a shadow and a reflection at one
+/// click, and the bevels in a list (3-D Format, folded at first).
 #[test]
-fn shape_effects_opens_the_effects_menu_from_the_drawing_panel() {
-    let (mut h, _) = harness("Home");
-    let ctx = h.ctx.clone();
-    crate::ribbon::open_side_pane(h.state_mut(), &ctx, crate::ribbon::DRAWING_PANE, 0);
+fn the_effects_menu_is_the_shape_panes_effects_now() {
+    use crate::panels::pane_tools::{choose, chosen, click as click_in_pane};
+    let (mut h, ids) = harness("Shape Format");
+    crate::panels::show_shape_tab(&h.ctx, krub_icons::shape_pane::Tab::Effects);
     h.run_steps(3);
-    assert!(h.query_by_label("Shadow").is_none(), "the menu starts closed");
-    click(&mut h, "Shape Effects");
-    assert!(h.query_by_label("Shadow").is_some(), "clicking Shape Effects opens its menu");
-    click(&mut h, "Shape Effects");
-    assert!(h.query_by_label("Shadow").is_none(), "clicking it again closes the menu");
+    let effects = |h: &Harness<'static, SlideApp>| h.state().session.active().unwrap().shape(ids[0]).unwrap().effects.clone().unwrap_or_default();
+    click_in_pane(&mut h, Role::Button, "Centered shadow");
+    assert!(effects(&h).outer_shadow.is_some());
+    click_in_pane(&mut h, Role::Button, "Half");
+    assert!(effects(&h).reflection.is_some());
+    assert!(h.query_by_role_and_label(Role::ComboBox, "Top bevel").is_none(), "3-D Format starts folded");
+    crate::panels::pane_tools::fold(&mut h, "3-D Format");
+    choose(&mut h, "Top bevel", "Circle");
+    assert!(effects(&h).raw3d.is_some());
+    assert_eq!(chosen(&h, "Top bevel").as_deref(), Some("Circle"));
+    click_in_pane(&mut h, Role::Button, "Reset Effects");
+    let fx = effects(&h);
+    assert!(fx.outer_shadow.is_none() && fx.reflection.is_none() && fx.raw3d.is_none(), "{fx:?}");
 }
 
-/// Text Fill's label and chevron both open its colour menu.
+/// Text Fill on the Shape pane's Text sub-panel opens its colour menu, and closes it again.
 #[test]
-fn shape_format_text_fill_opens_its_colour_menu_from_its_label_and_arrow() {
-    both_halves_open_same_menu("Shape Format", "Text Fill", "More Colors… #");
+fn the_shape_panes_text_fill_opens_its_colour_menu() {
+    let (mut h, _) = harness("Shape Format");
+    crate::panels::show_shape_tab(&h.ctx, krub_icons::shape_pane::Tab::Text);
+    h.run_steps(3);
+    let menu = "More Colors… #";
+    assert!(h.query_by_label(menu).is_none(), "the menu starts closed");
+    for open in [true, false] {
+        h.get_by_role_and_label(Role::ComboBox, "Text Fill").click();
+        h.run_steps(3);
+        assert_eq!(h.query_by_label(menu).is_some(), open);
+    }
 }

@@ -103,7 +103,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("picture.size", "Size", "Picture Format › Size", size).params(r#"{"width"?: pt, "height"?: pt, "lockAspect"?: bool, "scale"?: percent}"#).when(has_sizable),
         CommandSpec::new("picture.crop", "Crop", "Picture Format › Size", crop)
             .params(
-                r#"{"left"?, "top"?, "right"?, "bottom"? (fractions of the source 0–0.45; a side left out is uncropped), "width"?: pt, "height"?: pt (the new display size, in the same undo step; a floating picture also moves by what a left/top crop trims, so the visible part stays put)}"#,
+                r#"{"left"?, "top"?, "right"?, "bottom"? (fractions of the source 0–0.99, at least 0.01 of the width and height stays; a side left out is uncropped), "width"?: pt, "height"?: pt (the new display size, in the same undo step; a floating picture also moves by what a left/top crop trims, so the visible part stays put), "keepScale"?: bool (size the picture so what shows keeps its scale, instead of filling the old size; width/height win)}"#,
             )
             .when(has_picture),
         // Kept for scripts written before every object had alt text: `object.altText` on a picture.
@@ -115,6 +115,9 @@ pub fn specs() -> Vec<CommandSpec> {
         .when(has_picture),
         CommandSpec::new("shape.lock", "Lock", "Shape Format › Arrange", lock)
             .params(r#"{"locked"?: bool} (the selected pictures, shapes, text boxes, groups and charts; toggles without `locked`)"#)
+            .when(has_object),
+        CommandSpec::new("object.delete", "Delete Objects", "Layout › Arrange", delete_objects)
+            .params(r#"{}  (every selected picture, shape, text box, group and chart: the selected one plus those added with select.addObject, as one edit)"#)
             .when(has_object),
         CommandSpec::new("object.altText", "Alt Text", "Shape Format › Accessibility", alt_text)
             .params(r#"{"text"?: string, "title"?: string, "decorative"?: bool} (the selected picture, shape, text box, group or chart)"#)
@@ -1286,6 +1289,25 @@ fn lock(s: &mut Session, v: &Value) -> CmdResult {
     Ok(json!({"locked": to, "objects": picked.len()}))
 }
 
+/// `object.delete`: take out every selected object, last first so the earlier positions hold.
+fn delete_objects(s: &mut Session, _: &Value) -> CmdResult {
+    let picked = picked_objects(s);
+    let mut found: Vec<Pos> = all_objects(s).into_iter().map(|(p, _)| p).filter(|p| picked.contains(p)).collect();
+    if found.is_empty() {
+        // In a header or footer.
+        found = picked.into_iter().take(1).collect();
+    }
+    let at = found.first().cloned().ok_or_else(|| CmdError::Disabled("no picture or shape selected".into()))?;
+    let len = wordcraft_doc::para::OBJ.len_utf8();
+    for pos in found.iter().rev() {
+        s.doc.delete_range(pos, &Pos { off: pos.off + len, ..pos.clone() })?;
+    }
+    s.touch();
+    s.also_selected.clear();
+    s.sel = Selection::caret(s.doc.clamp(&at));
+    Ok(json!({"deleted": found.len()}))
+}
+
 /// Whether the selection's object (or every picked one) is locked: the panes grey their controls.
 pub fn selection_locked(s: &Session) -> bool {
     let picked = picked_objects(s);
@@ -1431,13 +1453,21 @@ fn with_float(s: &mut Session, f: impl Fn(&mut Float)) -> CmdResult {
 /// trims (or restores) — for a flipped picture that's the source's right/bottom — so what stays
 /// visible keeps its place on the page: a crop handle drop is one command.
 fn crop(s: &mut Session, v: &Value) -> CmdResult {
-    let c = [p::f32(v, "left"), p::f32(v, "top"), p::f32(v, "right"), p::f32(v, "bottom")].map(|x| x.unwrap_or(0.0).clamp(0.0, 0.45));
+    let c = wordcraft_geom::crop_limited([p::f32(v, "left"), p::f32(v, "top"), p::f32(v, "right"), p::f32(v, "bottom")].map(|x| x.unwrap_or(0.0)));
     let size = |k: &str| p::f32(v, k).map(|x| x.clamp(1.0, 4000.0));
     let (nw, nh) = (size("width"), size("height"));
+    let keep_scale = p::bool(v, "keepScale").unwrap_or(false);
     with_obj(s, |o| {
         if let InlineObject::Image { crop, w, h, float, .. } = o {
+            // Keeping the scale, the size follows the visible part of the source.
+            let kept = |len: f32, lo: usize, hi: usize| {
+                let was = wordcraft_geom::crop_limited(*crop);
+                let to = len * wordcraft_geom::crop_visible(c[lo], c[hi]) / wordcraft_geom::crop_visible(was[lo], was[hi]);
+                (keep_scale && c != *crop && to.is_finite()).then(|| to.clamp(1.0, 4000.0))
+            };
+            let (nw, nh) = (nw.or(kept(*w, 0, 2)), nh.or(kept(*h, 1, 3)));
             // The source's full size at the new display size (the visible part is 1-lo-hi of it).
-            let full = |len: f32, lo: f32, hi: f32| len / (1.0 - lo - hi).max(0.1);
+            let full = |len: f32, lo: f32, hi: f32| len / wordcraft_geom::crop_visible(lo, hi);
             // Flipped, the source's right (bottom) edge is the one on the page's left (top).
             let (left, top) = (if float.flip_h { 2 } else { 0 }, if float.flip_v { 3 } else { 1 });
             if let Some(nw) = nw {
@@ -2240,7 +2270,9 @@ fn shown_members(group: &InlineObject, [x, y, w, h]: [f32; 4]) -> Vec<([f32; 4],
         .collect()
 }
 
-fn all_objects(s: &Session) -> Vec<(Pos, InlineObject)> {
+/// The pictures, shapes, charts and groups of the body, in document order: the numbers
+/// `select.objects` and `select.addObject` take.
+pub fn all_objects(s: &Session) -> Vec<(Pos, InlineObject)> {
     let mut v = Vec::new();
     for path in s.doc.para_paths(StoryRef::Body) {
         let Some(p) = s.doc.para(StoryRef::Body, &path) else { continue };
@@ -2849,12 +2881,38 @@ mod tests {
         assert_eq!(image(&s), (150.0, 90.0, [0.25, 0.0, 0.0, 0.1]));
         s.run("edit.undo", &json!({})).unwrap();
         assert_eq!(image(&s), (200.0, 100.0, [0.0; 4]));
-        // Clamps: each side at most 0.45; hostile sizes are ignored or clamped, never applied raw.
+        // Clamps: each side at most 0.99; hostile sizes are ignored or clamped, never applied raw.
         s.run("picture.crop", &json!({"left": 9.0, "right": -3.0, "width": "x", "height": -5.0})).unwrap();
         let (w, h, crop) = image(&s);
-        assert_eq!(crop, [0.45, 0.0, 0.0, 0.0]);
+        assert_eq!(crop, [0.99, 0.0, 0.0, 0.0]);
         assert_eq!(w, 200.0);
         assert!(h >= 1.0, "{h}");
+        // Far past half is fine: a small part of the picture can be kept.
+        s.run("picture.crop", &json!({"left": 0.8, "right": 0.1, "bottom": 0.9, "width": 20.0, "height": 10.0})).unwrap();
+        assert_eq!(image(&s), (20.0, 10.0, [0.8, 0.0, 0.1, 0.9]));
+    }
+
+    /// With `keepScale` a crop trims the picture instead of squeezing it, and taking the crop off
+    /// brings the size back; a floating picture's visible part stays in place.
+    #[test]
+    fn a_crop_keeping_the_scale_sizes_the_picture() {
+        let mut s = Session::new(wordcraft_doc::Document::new());
+        let data = super::super::insert::base64_encode(&png(20, 10));
+        s.run("insert.picture", &json!({"data": data})).unwrap();
+        s.run("picture.size", &json!({"width": 200.0, "height": 100.0, "lockAspect": false})).unwrap();
+        s.run("arrange.wrap", &json!({"wrap": "square"})).unwrap();
+        let at = |s: &Session| match selected(s) {
+            Some((_, InlineObject::Image { w, h, float, .. })) => [w, h, float.x, float.y],
+            other => panic!("expected image, got {other:?}"),
+        };
+        let near = |a: [f32; 4], b: [f32; 4]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-2);
+        let [_, _, x, y] = at(&s);
+        s.run("picture.crop", &json!({"left": 0.5, "bottom": 0.8, "keepScale": true})).unwrap();
+        assert!(near(at(&s), [100.0, 20.0, x + 100.0, y]), "{:?}", at(&s));
+        s.run("picture.crop", &json!({"left": 0.5, "right": 0.25, "bottom": 0.8, "keepScale": true})).unwrap();
+        assert!(near(at(&s), [50.0, 20.0, x + 100.0, y]), "{:?}", at(&s));
+        s.run("picture.crop", &json!({"keepScale": true})).unwrap();
+        assert!(near(at(&s), [200.0, 100.0, x, y]), "{:?}", at(&s));
     }
 
     /// Cropping a floating picture's left or top with its new size keeps the visible part where
@@ -3329,6 +3387,25 @@ mod tests {
         // In line with text: not stacked.
         s.run("arrange.wrap", &json!({"wrap": "inline"})).unwrap();
         assert!(s.run("arrange.bringToFront", &json!({})).is_err());
+    }
+
+    /// Delete in the Selection pane takes out every selected object as one edit, and no locked one.
+    #[test]
+    fn object_delete_takes_out_every_selected_object() {
+        let mut s = three_rectangles();
+        let count = |s: &Session| all_objects(s).len();
+        assert_eq!(count(&s), 3);
+        s.run("select.objects", &json!({"index": 2})).unwrap();
+        s.run("select.addObject", &json!({"index": 0})).unwrap();
+        s.run("object.delete", &json!({})).unwrap();
+        assert_eq!((count(&s), s.also_selected.len()), (1, 0));
+        s.run("edit.undo", &json!({})).unwrap();
+        assert_eq!(count(&s), 3, "one undo step");
+        s.run("select.objects", &json!({"index": 0})).unwrap();
+        s.run("shape.lock", &json!({"locked": true})).unwrap();
+        s.run("select.addObject", &json!({"index": 1})).unwrap();
+        assert!(s.run("object.delete", &json!({})).is_err(), "one of them is locked");
+        assert_eq!(count(&s), 3);
     }
 
     /// Three 80 × 40 rectangles at (100, 100), (250, 160) and (420, 130) on a blank page.

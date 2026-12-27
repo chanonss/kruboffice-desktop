@@ -43,7 +43,8 @@ fn the_automate_tab_stays_hidden_until_it_is_turned_on() {
 #[test]
 fn format_cells_tabs_have_other_ways_in_than_launchers() {
     let home = include_str!("../../src/ribbon/home.rs");
-    assert!(home.contains(r#""Format Cell Alignment…", "dialog:formatCells", json!({"tab": "Alignment"})"#));
+    let pane = include_str!("../../src/ribbon/format_cells_pane.rs");
+    assert!(pane.contains(r#""Format Cell Alignment…", "dialog:formatCells", json!({"tab": "Alignment"})"#));
     assert!(home.contains("More Number Formats…") && home.contains(r#"app.open_dialog("formatCells", json!({"tab": "Number"}))"#));
     let keymap = include_str!("../../src/keymap.rs");
     assert!(keymap.contains(r#"Shortcut::Dialog("formatCells", json!({"tab": "Font"}))"#));

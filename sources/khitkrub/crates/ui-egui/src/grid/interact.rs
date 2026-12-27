@@ -740,7 +740,7 @@ fn handle_dragging(app: &mut SheetApp, input: &InteractionInput<'_>) {
         if p.y < geo.cells.top() + edge * 0.5 && !matches!(app.grid.drag, Drag::ResizeRow { .. }) {
             auto.y = -20.0;
         }
-        if p.x > geo.cells.right() - edge {
+        if p.x > geo.clear().right() - edge {
             auto.x = 30.0;
         }
         if p.x < geo.cells.left() + edge * 0.5 && !matches!(app.grid.drag, Drag::ResizeCol { .. }) {
@@ -748,7 +748,7 @@ fn handle_dragging(app: &mut SheetApp, input: &InteractionInput<'_>) {
         }
         let pc = CellRef::new(
             geo.row_at(sh, p.y.clamp(geo.cells.top() + 1.0, geo.cells.bottom() - 1.0)),
-            geo.col_at(sh, p.x.clamp(geo.cells.left() + 1.0, geo.cells.right() - 1.0)),
+            geo.col_at(sh, p.x.clamp(geo.cells.left() + 1.0, geo.clear().right() - 1.0)),
         );
         match app.grid.drag.clone() {
             Drag::Select => {
@@ -770,7 +770,7 @@ fn handle_dragging(app: &mut SheetApp, input: &InteractionInput<'_>) {
                 scroll_by(app, if matches!(drag, Drag::PointRows(_)) { vec2(0.0, auto.y) } else { vec2(auto.x, 0.0) });
             }
             Drag::MoveCols { source, .. } => {
-                let col = geo.col_at(sh, p.x.clamp(geo.cells.left() + 1.0, geo.cells.right() - 1.0));
+                let col = geo.col_at(sh, p.x.clamp(geo.cells.left() + 1.0, geo.clear().right() - 1.0));
                 let midpoint = geo.x(sh, col) + sh.col_width(col) * geo.z * 0.5;
                 let before = (col + u32::from(p.x >= midpoint)).min(MAX_COLS - 1);
                 let before = (!(source.start.col..=source.end.col + 1).contains(&before)).then_some(before);
@@ -1018,7 +1018,7 @@ fn point_header_to(app: &mut SheetApp, geo: &Geo, sh: &Sheet, wb: &Workbook, dra
     // The pointer's end moves with Shift+arrow next; the opposite corner keeps it a whole column or row.
     let (range, pointer, opposite) = match *drag {
         Drag::PointCols(anchor) => {
-            let col = geo.col_at(sh, p.x.clamp(geo.cells.left() + 1.0, geo.cells.right() - 1.0));
+            let col = geo.col_at(sh, p.x.clamp(geo.cells.left() + 1.0, geo.clear().right() - 1.0));
             let range = RangeRef::cols(anchor.min(col), anchor.max(col));
             (range, CellRef::new(range.start.row, col), CellRef::new(range.end.row, anchor))
         }
@@ -1039,7 +1039,7 @@ fn point_header_to(app: &mut SheetApp, geo: &Geo, sh: &Sheet, wb: &Workbook, dra
 fn select_to_pointer(app: &mut SheetApp, geo: &Geo, sh: &Sheet, wb: &Workbook, p: Pos2) {
     let cell = CellRef::new(
         geo.row_at(sh, p.y.clamp(geo.cells.top() + 1.0, geo.cells.bottom() - 1.0)),
-        geo.col_at(sh, p.x.clamp(geo.cells.left() + 1.0, geo.cells.right() - 1.0)),
+        geo.col_at(sh, p.x.clamp(geo.cells.left() + 1.0, geo.clear().right() - 1.0)),
     );
     if let Some(d) = app.dialog.as_mut().filter(|d| d.picks_references()) {
         d.pick_reference(cell, &sh.name, true);
@@ -1232,7 +1232,7 @@ fn freeze_boundary(geo: &Geo, sh: &Sheet, p: Pos2, cols: bool) -> u32 {
         let c = geo.col_at(sh, p.x);
         let (l, r) = (geo.x(sh, c), geo.x_end(sh, c));
         let b = if p.x - l > r - p.x { c.saturating_add(1) } else { c };
-        let room = geo.ci.at((((geo.cells.width() - 40.0) / geo.z).max(0.0)) as f64);
+        let room = geo.ci.at((((geo.clear().width() - 40.0) / geo.z).max(0.0)) as f64);
         b.min(room).min(MAX_COLS - 1)
     } else {
         if p.y <= geo.cells.top() {
@@ -1421,7 +1421,7 @@ fn chart_still_plots(app: &SheetApp, chart: u32, orig: RangeRef) -> bool {
 /// moving edge dropped on its fixed edge keeps one row or column.
 fn chart_data_target(geo: &Geo, sh: &Sheet, orig: RangeRef, corner: crate::objects::Handle, p: Pos2) -> RangeRef {
     let (sx, sy) = corner.sides();
-    let (x, y) = (p.x.clamp(geo.cells.left() + 1.0, geo.cells.right() - 1.0), p.y.clamp(geo.cells.top() + 1.0, geo.cells.bottom() - 1.0));
+    let (x, y) = (p.x.clamp(geo.cells.left() + 1.0, geo.clear().right() - 1.0), p.y.clamp(geo.cells.top() + 1.0, geo.cells.bottom() - 1.0));
     // Gridline `k` is the top (left) edge of row (column) `k`; the last one closes the sheet.
     let row = geo.row_at(sh, y);
     let row_line = nearest_line(geo.y(sh, row), sh.row_height(row) * geo.z, row, y, MAX_ROWS);

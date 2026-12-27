@@ -13,9 +13,9 @@ impl krub_icons::about::Host for Host {
     }
 }
 
-/// Help ▸ About KhitKrub (owner, 2026-11-18): the About dialog shared by the three KrubOffice
-/// apps (`krub_icons::about`), drawn with its own frame. `true` once it closed.
-pub(super) fn window(ctx: &egui::Context, d: &mut Dialog) -> bool {
+/// Help ▸ About KhitKrub (owner, 2026-11-18): the About dialog shared by the KrubOffice apps
+/// (`krub_icons::about`). `true` once it closed.
+pub(super) fn window(ctx: &egui::Context, look: &krub_icons::file_windows::Look, d: &mut Dialog) -> bool {
     let lang = crate::i18n::current(ctx);
     let t = crate::theme::Tokens::get(ctx);
     let build = option_env!("GRIDCRAFT_BUILD_SHA").filter(|s| !s.is_empty()).map(|s| s.get(..8).unwrap_or(s));
@@ -41,7 +41,7 @@ pub(super) fn window(ctx: &egui::Context, d: &mut Dialog) -> bool {
     };
     let names = ["About", "Contributors", "Models", "Licences"];
     let mut tab = names.iter().position(|n| *n == d.tab).unwrap_or(0);
-    let closed = krub_icons::about::show(ctx, &info, &mut tab, &|s: &str| lang.tr(s).to_string(), &mut Host);
+    let closed = krub_icons::about::show(ctx, look, &info, &mut tab, &|s: &str| lang.tr(s).to_string(), &mut Host);
     d.tab = names.get(tab).copied().unwrap_or("About").to_string();
     closed
 }

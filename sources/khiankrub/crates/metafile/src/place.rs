@@ -30,10 +30,12 @@ impl Picture {
     /// The transform that fits the picture into `r` with the crop fractions `crop` (left, top, right,
     /// bottom) removed first: the visible part fills `r`. None for a degenerate size.
     pub fn fit(&self, r: Rect, crop: [f32; 4]) -> Option<Affine> {
-        let [cl, ct, cr, cb] = crop.map(|v| if v.is_finite() { f64::from(v.clamp(0.0, 0.95)) } else { 0.0 });
+        let [cl, ct, cr, cb] = wordcraft_geom::crop_limited(crop);
+        let (vis_w, vis_h) = (f64::from(wordcraft_geom::crop_visible(cl, cr)), f64::from(wordcraft_geom::crop_visible(ct, cb)));
+        let (cl, ct) = (f64::from(cl), f64::from(ct));
         let (w, h) = (f64::from(self.width), f64::from(self.height));
-        let sx = r.width() / (w * (1.0 - cl - cr).max(0.05));
-        let sy = r.height() / (h * (1.0 - ct - cb).max(0.05));
+        let sx = r.width() / (w * vis_w);
+        let sy = r.height() / (h * vis_h);
         (sx.is_finite() && sy.is_finite() && sx > 0.0 && sy > 0.0)
             .then(|| Affine::translate((r.x0 - cl * w * sx, r.y0 - ct * h * sy)) * Affine::scale_non_uniform(sx, sy))
     }

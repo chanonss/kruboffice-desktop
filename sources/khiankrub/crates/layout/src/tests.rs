@@ -8376,3 +8376,63 @@ fn wrapped_line_with_trailing_space_stops_before_space() {
     let hit0 = l.hit(0, px + l0.right + 20.0, py + l0.top + l0.height / 2.0, StoryRef::Body).unwrap();
     assert_eq!(hit0.off, para.clusters[l0.c1 - 1].start, "stops before the trailing wrap space, after the last visible char");
 }
+
+#[test]
+fn table_continued_caption_repeats_short_caption_above_next_page() {
+    let mut d = Document::new();
+    // Caption with a SEQ field: "ตารางที่ 1 สรุปผลการทดลอง"
+    let mut cap = Paragraph::new().styled("Caption");
+    cap.insert_text(0, "ตารางที่ ", &CharProps::default()).unwrap();
+    cap.insert_object(
+        cap.len(),
+        InlineObject::Field {
+            instr: "SEQ ตารางที่ \\* ARABIC".into(),
+            result: "1".into(),
+            locked: false,
+            dirty: false,
+            code: false,
+            form: String::new(),
+        },
+        &CharProps::default(),
+    )
+    .unwrap();
+    cap.insert_text(cap.len(), " สรุปผลการทดลอง", &CharProps::default()).unwrap();
+    assert_eq!(extract_short_caption(&cap).as_deref(), Some("ตารางที่ 1"));
+    d.body.push(Arc::new(Block::Para(cap)));
+
+    // Tall table that spills onto page 2, with continued_caption_suffix enabled.
+    let mut t = Table::new(40, 2, 400.0);
+    t.props.continued_caption_suffix = Some("(ต่อ)".into());
+    for (ri, row) in t.rows.iter_mut().enumerate() {
+        if ri == 0 {
+            row.props.header = true;
+        }
+        row.props.height = Some(30.0);
+        row.props.height_rule = HeightRule::AtLeast;
+        if let Some(cell) = row.cells.first_mut() {
+            cell.blocks = vec![Arc::new(Block::Para(Paragraph::with_text(&format!("Row {ri}"), CharProps::default())))];
+        }
+    }
+    d.body.push(Arc::new(Block::Table(t)));
+
+    let l = lay(&d);
+    assert!(l.pages.len() >= 2, "table should span at least 2 pages");
+    // Page 2 must have a DECOR_STORY continued caption positioned above the first table item.
+    let cap_y = l.pages[1]
+        .items
+        .iter()
+        .find_map(|it| match it {
+            Placed::Lines { story, para, y, .. } if *story == DECOR_STORY && !para.lines.is_empty() => Some(*y),
+            _ => None,
+        })
+        .expect("page 2 should contain a continued table caption");
+    let first_table_y = l.pages[1]
+        .items
+        .iter()
+        .filter_map(|it| match it {
+            Placed::Lines { story, y, .. } if *story == StoryRef::Body => Some(*y),
+            _ => None,
+        })
+        .fold(f32::INFINITY, f32::min);
+    assert!(cap_y < first_table_y, "continued caption ({cap_y}) must be above the continued table ({first_table_y})");
+}

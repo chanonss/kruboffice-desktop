@@ -228,14 +228,32 @@ pub fn apply(app: &mut WordApp, ctx: &egui::Context, target: &Target, hex: &str)
 
 /// The colour a target has now (the dialog's Current swatch).
 fn current_of(app: &mut WordApp, target: &Target) -> Option<Rgb> {
+    use wordcraft_engine::cmd;
     let Target::Run { cmd, .. } = target else { return None };
+    let pens = &app.session.view.draw;
     match cmd.as_str() {
-        "format.color" => {
-            let st = app.session.run("format.state", &json!({})).ok()?;
-            st.get("color").and_then(Value::as_str).and_then(parse)
-        }
+        "format.color" => state_color(app, "color"),
+        "para.shading" => cmd::para::shading(&app.session),
+        "table.shading" => cmd::table::shading(&app.session),
+        "design.pageColor" => app.session.doc.settings.page_color,
+        "draw.pen" => Some(pens.pen.color),
+        "draw.pencil" => Some(pens.pencil.color),
+        "draw.highlighter" => Some(pens.highlighter.color),
+        // An icon's colour is in its pixels, and lassoed ink can have many.
         _ => None,
     }
+}
+
+/// A colour of `format.state`; `None` when there is none or the selection's differ.
+fn state_color(app: &mut WordApp, key: &str) -> Option<Rgb> {
+    let st = app.session.run("format.state", &json!({})).ok()?;
+    st.get(key).and_then(Value::as_str).and_then(parse)
+}
+
+/// The highlighter on the selected text; `None` when there is none or they differ.
+pub fn highlight_now(app: &mut WordApp) -> Option<wordcraft_doc::props::Highlight> {
+    let now = state_color(app, "highlight")?;
+    wordcraft_doc::props::Highlight::ALL.into_iter().find(|h| h.rgb() == Some(now))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -274,21 +292,18 @@ struct FieldRequest(Id, Option<Rgb>);
 struct FieldResult(String);
 
 /// The drop-down's body: theme and standard colours, Recent Colors, More Colors….
-pub fn palette(ui: &mut Ui, theme: &[Rgb]) -> Option<Pick> {
-    let mut picked = crate::widgets::color_grid(ui, theme).map(Pick::Color);
+/// `now` is the colour set now.
+pub fn palette(ui: &mut Ui, theme: &[Rgb], now: Option<Rgb>) -> Option<Pick> {
+    let mut picked = crate::widgets::color_grid(ui, theme, now).map(Pick::Color);
     let recent: Vec<String> = ui.data(|d| d.get_temp::<Vec<String>>(recent_id())).unwrap_or_default();
     let recent = self::recent(&recent);
     if !recent.is_empty() {
         ui.add_space(4.0);
         ui.label(egui::RichText::new(tl!("Recent Colors")).small().weak());
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing = vec2(3.0, 0.0);
-            for c in recent {
-                if crate::widgets::swatch(ui, c) {
-                    picked = Some(Pick::Color(c.hex()));
-                }
-            }
-        });
+        // Without the ring: the colour set now has it above.
+        if let Some(c) = crate::widgets::swatches(ui, &recent, &mut krub_icons::swatch::Chosen::new(None)) {
+            picked = Some(Pick::Color(c.hex()));
+        }
     }
     ui.add_space(2.0);
     ui.separator();
@@ -324,17 +339,28 @@ fn more_item(ui: &mut Ui) -> egui::Response {
     resp
 }
 
+/// The entry of a colour menu that is no colour of the grid, "No Color" or "Automatic", with its
+/// circle; it runs `id`.
+pub fn plain_item(ui: &mut Ui, app: &mut WordApp, label: &str, id: &str, params: serde_json::Value) {
+    let own = (label == "Automatic").then(|| Tokens::get(ui.ctx()).text);
+    let on = crate::widgets::enabled(app, id);
+    if ui.add_enabled_ui(on, |ui| krub_icons::swatch::row(ui, own, tl!(label), false)).inner.clicked() {
+        crate::widgets::run_from_ribbon(app, id, params);
+        ui.close();
+    }
+}
+
 /// A command colour drop-down's body: picks run `target`, More Colors… opens the Colors dialog.
 pub fn menu(ui: &mut Ui, app: &mut WordApp, theme: &[Rgb], target: Target) {
-    match palette(ui, theme) {
+    let now = current_of(app, &target);
+    match palette(ui, theme, now) {
         Some(Pick::Color(hex)) => {
             let ctx = ui.ctx().clone();
             apply(app, &ctx, &target, &hex);
             ui.close();
         }
         Some(Pick::More) => {
-            let current = current_of(app, &target);
-            app.colors = Some(ColorsDialog::new(current, target));
+            app.colors = Some(ColorsDialog::new(now, target));
             ui.close();
         }
         None => {}
@@ -345,7 +371,7 @@ pub fn menu(ui: &mut Ui, app: &mut WordApp, theme: &[Rgb], target: Target) {
 /// More Colors… asks for the Colors dialog, whose answer [`take_field`] collects. `id` must be
 /// the same each frame.
 pub fn field_menu(ui: &mut Ui, theme: &[Rgb], id: Id, value: &mut String) {
-    match palette(ui, theme) {
+    match palette(ui, theme, parse(value)) {
         Some(Pick::Color(hex)) => {
             *value = hex;
             ui.close();
@@ -450,9 +476,13 @@ pub fn show(app: &mut WordApp, ctx: &egui::Context) {
         ctx.data_mut(|m| m.insert_temp(open_flag_id(), false));
         return;
     };
-    let resp = egui::Modal::new(Id::new("wordcraft.colorsDialog")).show(ctx, |ui| body(ui, &mut d));
+    let head = krub_icons::dialog_window::Head { title: tl!("Colors"), close: tl!("Close window") };
+    let look = crate::dialogs::look(app);
+    let resp = krub_icons::dialog_window::modal(ctx, Id::new("wordcraft.colorsDialog"), &look, &head, |ui| {
+        krub_icons::dialog::rim_card(ui, |ui| body(ui, &mut d))
+    });
     let mut done = resp.inner;
-    if done.is_none() && resp.should_close() {
+    if done.is_none() && (resp.closed || resp.outside) {
         done = Some(false);
     }
     match done {
@@ -482,10 +512,7 @@ pub fn finish(app: &mut WordApp, ctx: &egui::Context, d: &ColorsDialog) {
 
 /// The dialog's contents. `Some(true)` for OK, `Some(false)` for Cancel.
 fn body(ui: &mut Ui, d: &mut ColorsDialog) -> Option<bool> {
-    let t = Tokens::get(ui.ctx());
     ui.set_width(430.0);
-    ui.label(egui::RichText::new(tl!("Colors")).font(crate::theme::semibold(14.0)));
-    ui.add_space(6.0);
     ui.horizontal(|ui| {
         for (tab, label) in [(ColorsTab::Standard, "Standard"), (ColorsTab::Custom, "Custom")] {
             if ui.steady_label(d.tab == tab, tl!(label)).clicked() {
@@ -504,7 +531,7 @@ fn body(ui: &mut Ui, d: &mut ColorsDialog) -> Option<bool> {
         });
         ui.vertical(|ui| {
             ui.add_space(110.0);
-            preview(ui, d, &t);
+            preview(ui, d);
         });
     });
     let mut out = None;
@@ -524,39 +551,18 @@ fn body(ui: &mut Ui, d: &mut ColorsDialog) -> Option<bool> {
     out
 }
 
-/// New over Current, as two halves of one swatch.
-fn preview(ui: &mut Ui, d: &ColorsDialog, t: &Tokens) {
-    ui.label(egui::RichText::new(tl!("New")).small());
-    let (r, _) = ui.allocate_exact_size(vec2(64.0, 72.0), Sense::hover());
-    let top = Rect::from_min_max(r.min, pos2(r.max.x, r.center().y));
-    let bottom = Rect::from_min_max(pos2(r.min.x, r.center().y), r.max);
-    ui.painter().rect_filled(top, 0.0, c32(d.color));
-    match d.current {
-        Some(c) => {
-            ui.painter().rect_filled(bottom, 0.0, c32(c));
-        }
-        None => {
-            ui.painter().rect_filled(bottom, 0.0, t.panel);
-            ui.painter().line_segment([bottom.left_bottom(), bottom.right_top()], Stroke::new(1.0, t.text_dim));
-        }
+/// The new colour over the current one.
+fn preview(ui: &mut Ui, d: &ColorsDialog) {
+    for (name, color) in [(crate::i18n::tc("color window", "New"), Some(d.color)), (crate::i18n::tc("color window", "Current"), d.current)] {
+        ui.label(egui::RichText::new(name).small());
+        let (r, _) = ui.allocate_exact_size(vec2(44.0, 44.0), Sense::hover());
+        krub_icons::swatch::dot(ui, r, color.map(c32));
     }
-    ui.painter().rect_stroke(r, 0.0, Stroke::new(1.0, t.border_strong), egui::StrokeKind::Inside);
-    ui.label(egui::RichText::new(tl!("Current")).small());
-}
-
-/// Pointy-top hexagon corners around `c` with radius `s`.
-fn hexagon(c: Pos2, s: f32) -> Vec<Pos2> {
-    (0..6)
-        .map(|i| {
-            let a = (60.0 * i as f32 - 30.0).to_radians();
-            c + vec2(a.cos(), a.sin()) * s
-        })
-        .collect()
 }
 
 fn standard(ui: &mut Ui, d: &mut ColorsDialog) {
     let t = Tokens::get(ui.ctx());
-    ui.label(tl!("Colors:"));
+    ui.label(crate::i18n::tc("color window", "Colors:"));
     let s = 11.0;
     let n = HONEYCOMB_RINGS as f32;
     let size = vec2(3f32.sqrt() * s * (2.0 * n + 1.0) + 2.0, s * (3.0 * n + 2.0) + 2.0);
@@ -568,10 +574,12 @@ fn standard(ui: &mut Ui, d: &mut ColorsDialog) {
         centre + vec2(x, y) * s
     };
     let hit = |p: Pos2, centres: Vec<(Pos2, Rgb)>| centres.into_iter().find(|(c, _)| c.distance(p) < s * 0.9).map(|(_, col)| col);
+    // Leaves room for the ring of the chosen one between two circles.
+    let dot = egui::Vec2::splat(s * 1.6);
     let mut selected = None;
     for &(q, r, col) in &cells {
         let c = at(q, r);
-        ui.painter().add(egui::Shape::convex_polygon(hexagon(c, s), c32(col), Stroke::new(0.5, t.border_strong)));
+        krub_icons::swatch::dot(ui, Rect::from_center_size(c, dot), Some(c32(col)));
         if col == d.color {
             selected = Some(c);
         }
@@ -581,7 +589,7 @@ fn standard(ui: &mut Ui, d: &mut ColorsDialog) {
     {
         d.set_rgb(col);
     }
-    // Greys: one row of hexagons under the honeycomb.
+    // Greys: one row under the honeycomb.
     ui.add_space(6.0);
     let greys = greys();
     let w = 3f32.sqrt() * s;
@@ -590,7 +598,7 @@ fn standard(ui: &mut Ui, d: &mut ColorsDialog) {
     let gat = |i: usize| pos2(x0 + w * i as f32, row.center().y);
     for (i, col) in greys.iter().enumerate() {
         let c = gat(i);
-        ui.painter().add(egui::Shape::convex_polygon(hexagon(c, s), c32(*col), Stroke::new(0.5, t.border_strong)));
+        krub_icons::swatch::dot(ui, Rect::from_center_size(c, dot), Some(c32(*col)));
         if *col == d.color {
             selected = Some(c);
         }
@@ -601,14 +609,13 @@ fn standard(ui: &mut Ui, d: &mut ColorsDialog) {
         d.set_rgb(col);
     }
     if let Some(c) = selected {
-        ui.painter().add(egui::Shape::closed_line(hexagon(c, s), Stroke::new(2.5, Color32::WHITE)));
-        ui.painter().add(egui::Shape::closed_line(hexagon(c, s + 1.5), Stroke::new(1.0, Color32::BLACK)));
+        ui.painter().circle_stroke(c, s, Stroke::new(2.0, t.checked_border));
     }
 }
 
 fn custom(ui: &mut Ui, d: &mut ColorsDialog) {
     let t = Tokens::get(ui.ctx());
-    ui.label(tl!("Colors:"));
+    ui.label(crate::i18n::tc("color window", "Colors:"));
     ui.horizontal(|ui| {
         // Hue across, saturation up; drawn at the middle lightness.
         let (field, fresp) = ui.allocate_exact_size(vec2(280.0, 170.0), Sense::click_and_drag());
@@ -730,10 +737,37 @@ fn custom(ui: &mut Ui, d: &mut ColorsDialog) {
     });
 }
 
+/// The colour of the highlighter saved as `name` (`w:highlight`'s values), for the button to show.
+pub(crate) fn highlight_shown(name: &str) -> Option<egui::Color32> {
+    let highlight = wordcraft_doc::props::Highlight::ALL.into_iter().find(|h| h.ooxml() == name)?;
+    highlight.rgb().map(crate::theme::c32)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use wordcraft_engine::Session;
+
+    /// The ring in the colour menus: the colour set now, and none when the selection's differ.
+    #[test]
+    fn the_menus_know_the_colour_set_now() {
+        let mut app = WordApp::new(Session::new(wordcraft_doc::Document::from_text("one\ntwo")), crate::Services::default());
+        let now = |app: &mut WordApp, cmd: &str| current_of(app, &Target::cmd(cmd));
+        app.run("select.all", json!({})).unwrap();
+        assert_eq!((highlight_now(&mut app), now(&mut app, "para.shading"), now(&mut app, "design.pageColor")), (None, None, None));
+        app.run("format.highlight", json!({"color": "yellow"})).unwrap();
+        app.run("para.shading", json!({"color": "FF0000"})).unwrap();
+        app.run("design.pageColor", json!({"color": "00B050"})).unwrap();
+        assert_eq!(highlight_now(&mut app), Some(wordcraft_doc::props::Highlight::Yellow));
+        assert_eq!(now(&mut app, "para.shading"), parse("FF0000"));
+        assert_eq!(now(&mut app, "design.pageColor"), parse("00B050"));
+        // Another colour on the last paragraph alone: the whole selection is then mixed.
+        app.run("caret.docEnd", json!({})).unwrap();
+        app.run("para.shading", json!({"color": "0070C0"})).unwrap();
+        assert_eq!(now(&mut app, "para.shading"), parse("0070C0"));
+        app.run("select.all", json!({})).unwrap();
+        assert_eq!(now(&mut app, "para.shading"), None);
+    }
 
     #[test]
     fn parse_accepts_hex_short_hex_and_rgb_triples() {

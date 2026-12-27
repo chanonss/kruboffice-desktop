@@ -1,16 +1,18 @@
-//! The File tab (Backstage, #76): a full-window view that replaces the ribbon, slides and status
-//! bar until Esc or the back arrow returns to the presentation. With nothing open it is the start
-//! screen: PowerPoint's start screen and File › Home are the same page.
+//! What the File button opens (owner, 2026-12-24): a menu ([`menu`]), and over the slide the
+//! windows its rows ask for. Settings… is a floating panel with a tile for each category, back,
+//! forward and a search; New from Template, Open, Info, Recover, Save As, Print, Export and About
+//! have a window each. Nothing covers the slide, which can be worked on while a window is open.
+//! The menu and the windows are `krub_icons::file_menu` and `krub_icons::file_windows`, shared by
+//! the KrubOffice apps.
 //!
-//! A side menu on the left picks a page, including Recover and Options; Save, Close and Back
-//! act at once. Every action runs an existing command through
-//! [`SlideApp::run`] or one of the app's file helpers ([`SlideApp::export_as`],
-//! [`SlideApp::print_pdf`], [`SlideApp::save_as_dialog`]); the state here is UI-only and never
-//! saved. Recent presentations are listed by path: nothing on disk is read until one is picked.
-//!
-//! The navigation and device / Drive cards follow the other KrubOffice apps.
+//! Every action runs an existing command through [`SlideApp::run`] or one of the app's file
+//! helpers ([`SlideApp::export_as`], [`SlideApp::print_pdf`], [`SlideApp::save_as_dialog`]); the
+//! state here is UI-only and never saved. Recent presentations are listed by path: nothing on disk
+//! is read until one is picked.
 
-use egui::{Align2, Color32, CornerRadius, Key, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{Align2, Color32, CornerRadius, Key, Modifiers, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use krub_icons::file_panel as parts;
+use krub_icons::file_windows::{self, Go, Look, Windows, Words};
 use serde_json::{Value, json};
 
 use crate::SlideApp;
@@ -20,6 +22,7 @@ use crate::theme::{self, Tokens};
 mod drive;
 mod files;
 mod info;
+pub(crate) mod menu;
 mod print;
 mod web_home;
 
@@ -28,20 +31,20 @@ mod web_home;
 pub(crate) use web_home::url_component as web_home_url_component;
 
 pub use files::split_path;
-use files::{home, new_page, open_page};
+use files::{new_page, open_page};
 use info::{PROPERTIES, about, commit_props, info, save_as};
 pub use info::{SAVE_TYPES, format_bytes};
+pub(crate) use menu::{menu, save_as as save_as_or_ask};
 use print::{export, print};
 pub use print::{print_page_size, print_params, print_slides};
+pub(crate) use web_home::web_home;
 
-/// Width of the side menu.
-pub const NAV_W: f32 = 200.0;
-/// Height of a side-menu entry.
-const ITEM_H: f32 = 38.0;
-/// The widest a page's content grows.
-const CONTENT_W: f32 = 1180.0;
+/// The widest a page's rows get.
+const CONTENT_W: f32 = 760.0;
+/// The windows' top, from the application window's: a little under the ribbon.
+const TOP: f32 = 110.0;
 
-/// A page of the File tab.
+/// A page of File. `Home` is the menu itself; the others open a window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     Home,
@@ -85,15 +88,15 @@ impl Page {
         Page::ALL.into_iter().find(|p| p.id().eq_ignore_ascii_case(id))
     }
 
-    /// Side-menu label and page heading.
+    /// The window's title, in English; translated when drawn.
     pub fn label(self) -> &'static str {
         match self {
             Page::Home => "Home",
-            Page::New => "New",
+            Page::New => "New from Template",
             Page::Open => "Open",
-            Page::Info => "Info",
+            Page::Info => "Presentation information",
             Page::Recover => "Recover",
-            Page::Options => "Options",
+            Page::Options => "Settings",
             Page::SaveAs => "Save As",
             Page::Print => "Print",
             Page::Export => "Export",
@@ -101,78 +104,18 @@ impl Page {
         }
     }
 
-    fn icon(self) -> Icon {
+    fn width(self) -> f32 {
         match self {
-            Page::Home => Icon::Home,
-            Page::New => Icon::NewFile,
-            Page::Open => Icon::OpenFolder,
-            Page::Info => Icon::Info,
-            Page::Recover => Icon::Recent,
-            Page::Options => Icon::Settings,
-            Page::SaveAs => Icon::SaveAs,
-            Page::Print => Icon::Print,
-            Page::Export => Icon::Export,
-            Page::About => Icon::Help,
+            Page::Print => parts::PRINT_W,
+            Page::Recover => parts::SHORT_W,
+            _ => parts::PAGE_W,
         }
     }
 
-    /// Pages about the open presentation (hidden on the start screen).
+    /// Pages about the open presentation (there is none on the web's start screen).
     pub fn needs_doc(self) -> bool {
         matches!(self, Page::Info | Page::SaveAs | Page::Print | Page::Export)
     }
-}
-
-/// A side-menu entry: a page, or an action that runs at once.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Nav {
-    Page(Page),
-    Save,
-    Close,
-    Back,
-}
-
-impl Nav {
-    fn label(self) -> &'static str {
-        match self {
-            Nav::Page(p) => p.label(),
-            Nav::Save => "Save",
-            Nav::Close => "Close",
-            Nav::Back => "Back",
-        }
-    }
-    fn icon(self) -> Icon {
-        match self {
-            Nav::Page(p) => p.icon(),
-            Nav::Save => Icon::Save,
-            Nav::Close => Icon::File,
-            Nav::Back => Icon::BackCircle,
-        }
-    }
-}
-
-/// Enabled side-menu entries in keyboard order, followed by About.
-pub fn entries(has_doc: bool) -> (Vec<Nav>, Vec<Nav>) {
-    entries_for(has_doc, cfg!(target_arch = "wasm32"))
-}
-
-fn entries_for(has_doc: bool, web: bool) -> (Vec<Nav>, Vec<Nav>) {
-    let mut top = vec![Nav::Page(Page::Home), Nav::Page(Page::New), Nav::Page(Page::Open)];
-    if has_doc {
-        top.push(Nav::Page(Page::Info));
-    }
-    top.push(Nav::Page(Page::Recover));
-    if has_doc {
-        if !web {
-            top.push(Nav::Save);
-        }
-        top.extend([Nav::Page(Page::SaveAs), Nav::Page(Page::Print), Nav::Page(Page::Export)]);
-        if !web {
-            top.push(Nav::Close);
-        }
-    }
-    top.push(Nav::Page(Page::Options));
-    top.push(Nav::Back);
-    (top, vec![Nav::Page(Page::About)])
 }
 
 /// Print page: which slides.
@@ -191,20 +134,23 @@ pub enum ExportTask {
     FileType,
 }
 
-/// The File tab's state while it is open.
+/// The page of File that shows in a window.
 #[derive(Clone, Debug)]
 pub struct Backstage {
     pub page: Page,
     /// The open presentations (count, active) when it opened: a change closes it.
     pub docs: (usize, Option<u64>),
-    /// Keyboard focus in the side menu (an index into [`entries`], top then bottom).
-    pub focus: Option<usize>,
-    /// Search text on Home, New and Open.
+    /// Search text on New and Open.
     pub query: String,
-    pub(crate) options: crate::dialogs::Dialog,
+    /// Settings: the category shown (`krub_icons::options::CATEGORIES`); empty: every category.
+    pub options_pane: String,
+    /// Focus at the end of the previous frame, before egui clears it on Esc.
+    text_edit_focused: bool,
     recovery: Option<Value>,
     /// Info: property drafts while a field is being edited.
     props: Vec<String>,
+    /// Info: the field that had the keyboard last.
+    editing: Option<usize>,
     pub print_scope: PrintScope,
     pub print_range: String,
     /// `slides`, `notes`, or `h1`…`h9` (handouts with that many slides a page).
@@ -225,17 +171,17 @@ pub struct Backstage {
 }
 
 impl Backstage {
-    /// Construct the Backstage view at a page with the current document identity, so a replaced deck
-    /// can be detected.
+    /// A window on `page`, with the current document identity, so a replaced deck can be detected.
     pub fn new(page: Page, docs: (usize, Option<u64>)) -> Backstage {
         Backstage {
             page,
             docs,
-            focus: None,
             query: String::new(),
-            options: crate::dialogs::Dialog::new("preferences"),
+            options_pane: String::new(),
+            text_edit_focused: false,
             recovery: None,
             props: vec![String::new(); PROPERTIES.len()],
+            editing: None,
             print_scope: PrintScope::All,
             print_range: String::new(),
             print_layout: "slides",
@@ -252,7 +198,7 @@ impl Backstage {
         }
     }
 
-    /// Show `page`, as a click in the side menu does.
+    /// Show `page` in place of the one that shows.
     pub fn go(&mut self, page: Page) {
         if self.page != page {
             self.query.clear();
@@ -267,215 +213,142 @@ impl Backstage {
 #[derive(Default)]
 struct Outcome {
     close: bool,
-    page: Option<Page>,
 }
 
-/// Runs a side-menu action. Returns the page to show, or None to close the view (Some(current)
-/// leaves it as it is).
-fn act(app: &mut SlideApp, nav: Nav, current: Page) -> Option<Page> {
-    match nav {
-        Nav::Page(Page::About) => {
-            let _ = app.run("app.about", json!({}));
-            Some(current)
-        }
-        Nav::Page(p) => Some(p),
-        Nav::Save => {
-            // A page that keeps the files (`host_save`) saves as the desktop does.
-            let web = app.services.pick_save.is_none() && app.services.download.is_some() && app.services.host_save.is_none();
-            let has_path = app.session.active().is_some_and(|d| d.path.is_some());
-            if !has_path && !web {
-                // A presentation that was never saved goes to Save As first, as in PowerPoint.
-                return Some(Page::SaveAs);
-            }
-            app.save();
-            let saved = app.session.active().is_some_and(|d| !d.is_dirty());
-            if saved || web { None } else { Some(current) }
-        }
-        Nav::Close => {
-            app.close_presentation();
-            Some(current)
-        }
-        Nav::Back => None,
+/// What File keeps besides the page that shows.
+#[derive(Default)]
+pub struct FileUi {
+    windows: Windows,
+    /// Open the menu when the File button is drawn next (Alt+F; a script).
+    ask_menu: bool,
+    /// The menu was open in the last frame.
+    menu: bool,
+    /// What is typed goes to File's window, not to the slide: until the slide is clicked.
+    keys: bool,
+}
+
+impl FileUi {
+    /// The menu, or a window, is to open: the keyboard leaves the slide for a window.
+    pub(crate) fn opens(&mut self, menu: bool) {
+        self.ask_menu = menu;
+        self.keys = !menu;
+    }
+
+    /// The window closed: the keyboard is the slide's again.
+    pub(crate) fn closes(&mut self) {
+        self.ask_menu = false;
+        self.keys = false;
+    }
+
+    /// Whether the menu under the File button is open, or about to be.
+    pub fn menu_open(&self) -> bool {
+        self.ask_menu || self.menu
+    }
+
+    /// Whether the keyboard belongs to File's window rather than the slide.
+    pub(crate) fn has_keys(&self) -> bool {
+        self.keys
     }
 }
 
-/// The File tab's own keys: Esc goes back to the presentation; Up and Down walk the side menu
-/// (a page shows as soon as it has the focus, as in PowerPoint); Enter or Space runs the focused
-/// action. True when the key was used.
-pub fn key(app: &mut SlideApp, key: Key, mods: deckcraft_engine::Mods) -> bool {
-    if mods.cmd || mods.alt || mods.shift {
-        return false;
+/// Before the slide takes its keys: follow which of the slide and File's window was clicked last,
+/// and close the window on Escape. It is left to an open dialog, menu, text field or, once the
+/// slide has the keyboard, what is selected there first.
+pub fn begin(app: &mut SlideApp, ctx: &egui::Context) {
+    app.file.windows.begin(ctx, app.backstage.is_some());
+    let Some(bs) = &app.backstage else {
+        app.file.keys = false;
+        return;
+    };
+    let popup = egui::Popup::is_any_open(ctx);
+    if !popup && let Some(pos) = ctx.input(|i| if i.pointer.any_pressed() { i.pointer.interact_pos() } else { None }) {
+        app.file.keys = file_windows::is_at(ctx, pos);
     }
-    let has_doc = app.session.active().is_some();
-    let web = cfg!(target_arch = "wasm32") || app.services.browser_recovery.is_some() || app.services.google_drive.is_some();
-    let (top, bottom) = entries_for(has_doc, web);
-    let all: Vec<Nav> = top.into_iter().chain(bottom).collect();
-    let Some(bs) = app.backstage.as_mut() else { return false };
-    match key {
-        Key::Escape => {
-            app.close_backstage();
-            true
-        }
-        Key::ArrowDown | Key::ArrowUp => {
-            let cur = bs.focus.or_else(|| all.iter().position(|n| *n == Nav::Page(bs.page)));
-            let n = all.len();
-            let next = match (cur, key == Key::ArrowDown) {
-                (None, _) => 0,
-                (Some(i), true) => (i + 1) % n,
-                (Some(i), false) => (i + n - 1) % n,
-            };
-            bs.focus = Some(next);
-            if let Some(Nav::Page(p)) = all.get(next) {
-                bs.go(*p);
-            }
-            true
-        }
-        Key::Enter | Key::Space => {
-            let Some(nav) = bs.focus.and_then(|i| all.get(i)).copied() else { return false };
-            let current = bs.page;
-            match act(app, nav, current) {
-                None => app.close_backstage(),
-                Some(p) => {
-                    if let Some(bs) = app.backstage.as_mut() {
-                        bs.go(p);
-                    }
-                }
-            }
-            true
-        }
-        _ => false,
+    let on_slide = !app.file.keys && app.session.active().is_some_and(|d| d.selection.text.is_some() || !d.selection.shapes.is_empty());
+    let busy = popup
+        || on_slide
+        || app.dialog.is_some()
+        || app.palette.is_some()
+        || app.opening.is_some()
+        // Esc inside a text field leaves the field; it closes the window only from outside one.
+        || bs.text_edit_focused;
+    if !busy && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) && app.file.windows.escape() {
+        app.close_backstage();
     }
 }
 
-/// Draws the File tab in place of the ribbon, slides and status bar.
-pub fn show(app: &mut SlideApp, ui: &mut Ui) {
+/// How File's windows and the dialogs look: the glass of the ribbon and the side panels.
+pub(crate) fn look(app: &SlideApp) -> Look {
+    Look { glass: app.glass.clone(), opacity: app.ui.glass_opacity, animate: app.animations_on(), top: TOP, title: theme::bold(17.0) }
+}
+
+/// Draws the window of the page that shows, over what is already drawn.
+pub fn show(app: &mut SlideApp, ctx: &egui::Context) {
     let Some(mut bs) = app.backstage.take() else { return };
-    let t = Tokens::get(ui.ctx());
-    let has_doc = app.session.active().is_some();
-    if !has_doc && bs.page.needs_doc() {
-        bs.page = Page::Home;
-    }
-    // The web's start screen (nothing open yet): a page of its own, like an online presentation
-    // app's home, instead of File's sidebar. File › Home inside the editor stays as it is.
-    if !has_doc && bs.page == Page::Home && app.services.browser_recovery.is_some() {
-        app.backstage = Some(bs);
-        web_home::web_home(app, ui);
+    if app.session.active().is_none() && bs.page.needs_doc() {
+        app.file.closes();
         return;
     }
-    let (nav_bg, page_bg) = (t.band, t.chrome);
-    // The side menu is the coral of the band above the ribbon, with the band's colours.
-    let nt = t.on_band();
+    let mut windows = std::mem::take(&mut app.file.windows);
+    let look = look(app);
     let mut out = Outcome::default();
-    let web = cfg!(target_arch = "wasm32") || app.services.browser_recovery.is_some() || app.services.google_drive.is_some();
-    let (top, bottom) = entries_for(true, web);
-    let (enabled_top, _) = entries_for(has_doc, web);
-    egui::Panel::left("backstage_nav").exact_size(NAV_W).resizable(false).frame(egui::Frame::NONE.fill(nav_bg)).show(ui, |ui| {
-        ui.spacing_mut().item_spacing.y = 0.0;
-        theme::band_ui(ui);
-        // The column scrolls when the window is shorter than it (SIZEGUARD.1: at a large
-        // interface size the foot covered Options, so the size could not be set back).
-        let mut first_bottom = 0;
-        krub_icons::ui_size::nav_column(ui, "backstage", |ui, part| {
-            if part == krub_icons::ui_size::NavPart::Bottom {
-                separator(ui, &nt);
-                for (k, nav) in bottom.iter().enumerate() {
-                    if nav_item(ui, *nav, &bs, first_bottom + k, &nt, true, web).clicked() {
-                        bs.focus = None;
-                        commit_props(app, &bs);
-                        match act(app, *nav, bs.page) {
-                            None => out.close = true,
-                            Some(p) => out.page = Some(p),
-                        }
-                    }
-                }
-                ui.add_space(8.0);
-                return;
-            }
-            if app.integrated_titlebar {
-                let (_, drag) = ui.allocate_exact_size(vec2(NAV_W, 28.0), Sense::click_and_drag());
-                if drag.drag_started() {
-                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
-                }
-            }
-            ui.add_space(18.0);
-            let mut index = 0;
-            for nav in &top {
-                if *nav == Nav::Back {
-                    separator(ui, &nt);
-                }
-                let enabled = enabled_top.contains(nav);
-                if nav_item(ui, *nav, &bs, index, &nt, enabled, web).clicked() {
-                    bs.focus = None;
-                    commit_props(app, &bs);
-                    match act(app, *nav, bs.page) {
-                        None => out.close = true,
-                        Some(p) => out.page = Some(p),
-                    }
-                }
-                if enabled {
-                    index += 1;
-                }
-            }
-            first_bottom = index;
+    if bs.page == Page::Options {
+        out.close = settings(app, ctx, &mut windows, &look, &mut bs);
+    } else {
+        // In the browser one Save page offers both places, this device and Google Drive.
+        let title = if menu::web(app) && bs.page == Page::SaveAs { "Save" } else { bs.page.label() };
+        let page = file_windows::Page {
+            id: bs.page.id(),
+            title: tl!(title),
+            close: tl!("Close panel"),
+            width: bs.page.width(),
+            fill: (bs.page == Page::Print).then_some(file_windows::PRINT_H),
+            space: 16,
+        };
+        let closed = windows.page(ctx, &look, &page, |ui| match bs.page {
+            Page::New => new_page(app, ui, &mut bs),
+            Page::Open => open_page(app, ui, &mut bs),
+            Page::Info => info(app, ui, &mut bs),
+            Page::Recover => recovery_page(app, ui, &mut bs),
+            Page::SaveAs => save_as(app, ui, &mut bs, &mut out),
+            Page::Print => print(app, ui, &mut bs),
+            Page::Export => export(app, ui, &mut bs),
+            Page::About => about(app, ui),
+            Page::Home | Page::Options => {}
         });
-    });
-    egui::CentralPanel::default().frame(egui::Frame::NONE.fill(page_bg)).show(ui, |ui| {
-        // Fields, boxes and buttons sit on the page's own colour: outline them, as PowerPoint does.
-        ui.visuals_mut().text_edit_bg_color = Some(t.field_bg);
-        let w = &mut ui.visuals_mut().widgets;
-        w.inactive.bg_fill = t.field_bg;
-        w.inactive.weak_bg_fill = t.field_bg;
-        w.inactive.bg_stroke = Stroke::new(1.0, t.border);
-        w.hovered.bg_stroke = Stroke::new(1.0, t.accent);
-        w.active.bg_stroke = Stroke::new(1.0, t.accent);
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            egui::Frame::NONE.inner_margin(egui::Margin { left: 40, right: 30, top: 30, bottom: 32 }).show(ui, |ui| {
-                // set_max_width can also widen: in a window narrower than CONTENT_W it would push the
-                // page past the right margin and clip the tiles (#1421).
-                ui.set_max_width(ui.available_width().min(CONTENT_W));
-                if bs.page != Page::Home {
-                    let label = if web && bs.page == Page::SaveAs { "Save" } else { bs.page.label() };
-                    ui.label(RichText::new(tl!(label)).font(theme::bold(26.0)).color(t.text));
-                    ui.add_space(16.0);
-                }
-                // Errors raised on a backstage page (a missing recent file, a failed open) would
-                // otherwise vanish: the status bar only draws once the backstage is closed (#172).
-                // A real label, not painted text, so screen readers see it too.
-                if let Some(msg) = app.fresh_status() {
-                    ui.label(RichText::new(&msg).font(theme::font(12.0)).color(t.accent));
-                    ui.add_space(8.0);
-                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
-                }
-                match bs.page {
-                    Page::Home => home(app, ui, &mut bs, &mut out),
-                    Page::New => new_page(app, ui, &mut bs),
-                    Page::Open => open_page(app, ui, &mut bs),
-                    Page::Info => info(app, ui, &mut bs),
-                    Page::Recover => recovery_page(app, ui, &mut bs),
-                    Page::Options => {
-                        crate::dialogs::body::preferences_controls(app, ui, &mut bs.options);
-                        if bs.options.id != "preferences" {
-                            app.dialog = Some(bs.options.clone());
-                            bs.options = crate::dialogs::Dialog::new("preferences");
-                        }
-                    }
-                    Page::SaveAs => save_as(app, ui, &mut bs, &mut out),
-                    Page::Print => print(app, ui, &mut bs),
-                    Page::Export => export(app, ui, &mut bs),
-                    Page::About => about(app, ui),
-                }
-            });
-        });
-    });
-    if let Some(page) = out.page {
-        bs.go(page);
+        out.close |= closed;
     }
-    // A command run from a page may have closed the view itself (a new presentation); keep that.
-    if out.close && has_doc {
+    // The search box is no such field: Escape clears it, then closes.
+    bs.text_edit_focused = ctx.text_edit_focused() && ctx.memory(|m| m.focused()) != Some(parts::search_id());
+    app.file.windows = windows;
+    // A command run from a page may itself have opened another one; keep that.
+    if out.close {
+        commit_props(app, &bs);
         app.backstage = None;
+        app.file.closes();
     } else if app.backstage.is_none() {
         app.backstage = Some(bs);
     }
+}
+
+/// The settings panel, on every category or on one. `true` when its ✕ is pressed.
+fn settings(app: &mut SlideApp, ctx: &egui::Context, windows: &mut Windows, look: &Look, bs: &mut Backstage) -> bool {
+    use crate::dialogs::options;
+    if !options::PANES.contains(&bs.options_pane.as_str()) {
+        bs.options_pane.clear();
+    }
+    let words = Words {
+        search: tl!("Search"),
+        results: tl!("Search results"),
+        buttons: [tl!("Close panel"), tl!("Back"), tl!("Forward"), tl!("All categories")],
+    };
+    let title = options::title(&bs.options_pane);
+    match windows.settings(ctx, look, &words, &bs.options_pane, title, |ui, view| options::view(app, ui, view, &menu::paint_icon)) {
+        Some(Go::Close) => return true,
+        Some(Go::Category(id)) => bs.options_pane = id,
+        None => {}
+    }
+    false
 }
 
 fn recovery_page(app: &mut SlideApp, ui: &mut Ui, bs: &mut Backstage) {
@@ -518,35 +391,6 @@ fn recovery_page(app: &mut SlideApp, ui: &mut Ui, bs: &mut Backstage) {
     }
 }
 
-// ---------------------------------------------------------------- side menu
-
-/// Draw one clickable Backstage navigation row and return its interaction response.
-fn nav_item(ui: &mut Ui, nav: Nav, bs: &Backstage, index: usize, t: &Tokens, enabled: bool, web: bool) -> egui::Response {
-    let (rect, resp) = ui.add_enabled_ui(enabled, |ui| ui.allocate_exact_size(vec2(NAV_W, ITEM_H), Sense::click())).inner;
-    let selected = nav == Nav::Page(bs.page);
-    let label = if nav == Nav::Page(Page::SaveAs) && web { tl!("Save") } else { tl!(nav.label()) };
-    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, selected, label));
-    let p = ui.painter();
-    if selected {
-        p.rect_filled(rect, 0.0, Color32::from_white_alpha(46));
-    } else if resp.hovered() {
-        p.rect_filled(rect, 0.0, Color32::from_white_alpha(26));
-    }
-    if enabled && bs.focus == Some(index) {
-        p.rect_stroke(rect.shrink(2.0), 0.0, Stroke::new(1.0, Color32::WHITE), StrokeKind::Inside);
-    }
-    let ink = if enabled { Color32::WHITE } else { Color32::from_white_alpha(110) };
-    icons::paint_ex(p, Rect::from_center_size(pos2(rect.left() + 32.0, rect.center().y), vec2(18.0, 18.0)), nav.icon(), ink, false, t.flat_icons);
-    p.text(pos2(rect.left() + 50.0, rect.center().y), Align2::LEFT_CENTER, label, theme::font(14.0), ink);
-    resp
-}
-
-fn separator(ui: &mut Ui, t: &Tokens) {
-    let (rect, _) = ui.allocate_exact_size(vec2(NAV_W, 13.0), Sense::hover());
-    let y = rect.center().y;
-    ui.painter().line_segment([pos2(rect.left() + 20.0, y), pos2(rect.right() - 14.0, y)], Stroke::new(1.0, t.separator));
-}
-
 // ---------------------------------------------------------------- shared pieces
 
 fn heading(ui: &mut Ui, text: &str) {
@@ -557,15 +401,7 @@ fn heading(ui: &mut Ui, text: &str) {
 
 fn dim(ui: &mut Ui, text: &str) {
     let t = Tokens::get(ui.ctx());
-    ui.label(RichText::new(text).font(theme::font(12.5)).color(t.text_dim));
-}
-
-/// A link with an arrow (More themes →): true when clicked.
-fn arrow_link(ui: &mut Ui, text: &str) -> bool {
-    let t = Tokens::get(ui.ctx());
-    ui.add(egui::Label::new(RichText::new(format!("{text}  →")).font(theme::font(12.5)).color(t.accent)).sense(Sense::click()))
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .clicked()
+    krub_icons::word_wrap::label(ui, text, theme::font(12.5), t.text_dim);
 }
 
 /// A search box; true when its text changed.
@@ -590,7 +426,7 @@ fn bullets(ui: &mut Ui, items: &[&str]) {
     for b in items {
         ui.horizontal(|ui| {
             ui.add_space(6.0);
-            ui.label(RichText::new(format!("•  {b}")).font(theme::font(12.5)));
+            ui.label(RichText::new(format!("•  {}", tl!(b))).font(theme::font(12.5)));
         });
     }
     ui.add_space(10.0);

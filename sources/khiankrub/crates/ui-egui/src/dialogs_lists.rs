@@ -553,22 +553,14 @@ fn color(ui: &mut Ui, theme: &[wordcraft_doc::Rgb], value: &mut String, none_lab
         let id = ui.id().with("colorField");
         crate::colors::take_field(ui.ctx(), id, value);
         let c = wordcraft_doc::Rgb::parse(value);
-        let (r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
-        let t = Tokens::get(ui.ctx());
-        match c.or(auto) {
-            Some(c) => {
-                ui.painter().rect_filled(r, 2.0, crate::theme::c32(c));
-            }
-            // By author: the first author colours, side by side.
-            None => {
-                for (k, a) in [0u32, 1, 2].iter().enumerate() {
-                    let w = r.width() / 3.0;
-                    let part = egui::Rect::from_min_size(r.min + vec2(w * k as f32, 0.0), vec2(w, r.height()));
-                    ui.painter().rect_filled(part, 0.0, crate::theme::c32(wordcraft_layout::display::revision_color(*a)));
-                }
-            }
-        }
-        ui.painter().rect_stroke(r, 2.0, egui::Stroke::new(1.0, t.border_strong), egui::StrokeKind::Inside);
+        // By author: the first author colours, as slices.
+        let authors = [0u32, 1, 2].map(|a| crate::theme::c32(wordcraft_layout::display::revision_color(a)));
+        let shown = |ui: &Ui, r: egui::Rect, c: Option<wordcraft_doc::Rgb>| match c {
+            Some(c) => krub_icons::swatch::dot(ui, r, Some(crate::theme::c32(c))),
+            None => krub_icons::swatch::slices(ui, r, &authors),
+        };
+        let (r, _) = ui.allocate_exact_size(egui::Vec2::splat(krub_icons::swatch::CHIP), Sense::hover());
+        shown(ui, r, c.or(auto));
         let label = if c.is_some() { value.clone() } else { tl!(none_label).to_string() };
         ui.menu_button(label, |ui| {
             if ui.button(tl!(none_label)).clicked() {

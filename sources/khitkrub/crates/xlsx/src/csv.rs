@@ -9,7 +9,7 @@ use gridcraft_core::parse::{Parsed, parse_input};
 use gridcraft_core::{CellRef, DateSystem, MAX_COLS, MAX_ROWS, Value, col_to_letters};
 use gridcraft_model::{Cell, NumFmt, Sheet, StyleId, Workbook};
 
-use crate::{CsvOptions, IoError, ReadReport};
+use crate::{AmbiguousDates, CsvOptions, DayMonth, IoError, ReadReport};
 
 /// The largest CSV or tab-separated file written (bytes).
 pub const MAX_CSV_BYTES: usize = 512 << 20;
@@ -28,13 +28,14 @@ const DATE_SAMPLE_BYTES: usize = 1 << 20;
 /// What a column's numeric dates say about the order of day and month.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum DateRule {
-    /// No `d/m/y` or `d-m-y` value in the sample: read as typed input does.
+    /// No `d/m/y` or `d-m-y` value in the sample; one further down reads as an ambiguous column's.
     NoDates,
     /// A value reads only month first (`12/31/2026`), none reads only day first.
     MonthFirst,
     /// A value reads only day first (`31/05/2026`), none reads only month first.
     DayFirst,
-    /// Every date is ambiguous (`03/04/2026`): keep the input parser's month-first reading.
+    /// Every date is ambiguous (`03/04/2026`): the file's other columns decide, else
+    /// [`CsvOptions::dates`] ([`ambiguous_order`]).
     Ambiguous,
     /// Values read only day first and values read only month first: the dates stay text.
     Conflict,
@@ -71,18 +72,25 @@ struct NumericDate {
 }
 
 impl NumericDate {
-    /// The field under the column's rule: a date when that reading is valid, else text.
-    fn read(&self, field: &str, rule: DateRule) -> Parsed {
-        let serial = match rule {
-            DateRule::DayFirst => self.day_first,
-            DateRule::MonthFirst | DateRule::Ambiguous => self.month_first,
-            DateRule::Conflict | DateRule::NoDates => None,
+    /// The field under the column's rule: a date when that reading is valid, else text. The date
+    /// shows its day and month in the order the file writes them. `ambiguous` is the order for a
+    /// column that doesn't say.
+    fn read(&self, field: &str, rule: DateRule, ambiguous: DayMonth) -> Parsed {
+        let order = match rule {
+            DateRule::DayFirst => Some(DayMonth::DayFirst),
+            DateRule::MonthFirst => Some(DayMonth::MonthFirst),
+            DateRule::Ambiguous | DateRule::NoDates => Some(ambiguous),
+            DateRule::Conflict => None,
+        };
+        let (serial, date, date_time) = match order {
+            Some(DayMonth::DayFirst) => (self.day_first, "d/m/yyyy", "d/m/yyyy h:mm"),
+            Some(DayMonth::MonthFirst) => (self.month_first, "m/d/yyyy", "m/d/yyyy h:mm"),
+            None => (None, "", ""),
         };
         match serial {
-            Some(serial) => Parsed {
-                value: Value::number(serial + self.time.unwrap_or(0.0)),
-                format: Some(if self.time.is_some() { "m/d/yyyy h:mm" } else { "m/d/yyyy" }),
-            },
+            Some(serial) => {
+                Parsed { value: Value::number(serial + self.time.unwrap_or(0.0)), format: Some(if self.time.is_some() { date_time } else { date }) }
+            }
             None => Parsed { value: Value::text(field), format: None },
         }
     }
@@ -216,32 +224,58 @@ fn infer_date_rules(rows: &[Vec<String>], sys: DateSystem) -> Vec<(DateRule, Dat
     columns.into_iter().map(|c| (DateRule::of(c.day_first, c.month_first, c.ambiguous), c)).collect()
 }
 
-/// Warns when the sample could not choose a date order: an all-ambiguous column keeps the
-/// month-first reading, and a column with both kinds keeps its dates as text.
-fn date_warnings(columns: &[(DateRule, DateEvidence)], report: &mut ReadReport) {
+/// The order an ambiguous date is read in, and whether that is a guess worth a warning. One file
+/// is written by one program: a column that reads only one way (`22/12/2026`) speaks for the
+/// ambiguous ones beside it. Without one, the caller's order is used ([`CsvOptions::dates`]).
+fn ambiguous_order(columns: &[(DateRule, DateEvidence)], dates: AmbiguousDates) -> (DayMonth, bool) {
+    let has = |wanted: DateRule| columns.iter().any(|(rule, _)| *rule == wanted);
+    match (has(DateRule::DayFirst), has(DateRule::MonthFirst), has(DateRule::Conflict)) {
+        (true, false, false) => (DayMonth::DayFirst, false),
+        (false, true, false) => (DayMonth::MonthFirst, false),
+        _ => (dates.order, !dates.chosen),
+    }
+}
+
+/// The warning of columns whose date order was guessed, and of a column that holds both orders.
+/// Front ends match these templates to translate them.
+pub const DATES_READ_DAY_FIRST: &str = "column {column}: every date is ambiguous, so it was read day first ({example})";
+pub const DATES_READ_MONTH_FIRST: &str = "column {column}: every date is ambiguous, so it was read month first ({example})";
+pub const DATES_KEPT_AS_TEXT: &str =
+    "column {column}: it holds both day-first and month-first dates ({day_first} and {month_first}), so its dates stay text";
+
+/// How many columns the warning about guessed dates names.
+const MAX_NAMED_COLUMNS: usize = 5;
+
+/// Warns when the sample could not choose a date order: once for all the ambiguous columns, which
+/// share the `guessed` order (`None`: it was not a guess), and for each column with both kinds,
+/// which keeps its dates as text.
+fn date_warnings(columns: &[(DateRule, DateEvidence)], guessed: Option<DayMonth>, report: &mut ReadReport) {
+    let ambiguous: Vec<_> = columns.iter().enumerate().filter(|(_, (rule, _))| *rule == DateRule::Ambiguous).collect();
+    if let (Some(order), Some((_, (_, first)))) = (guessed, ambiguous.first()) {
+        let mut names: Vec<String> = ambiguous.iter().take(MAX_NAMED_COLUMNS).map(|(col, _)| col_to_letters(*col as u32)).collect();
+        if ambiguous.len() > MAX_NAMED_COLUMNS {
+            names.push("…".into());
+        }
+        let template = if order == DayMonth::DayFirst { DATES_READ_DAY_FIRST } else { DATES_READ_MONTH_FIRST };
+        report.warn(template.replace("{column}", &names.join(", ")).replace("{example}", first.ambiguous_example.as_deref().unwrap_or("a date")));
+    }
     for (col, (rule, evidence)) in columns.iter().enumerate() {
-        match rule {
-            DateRule::Ambiguous => report.warn(format!(
-                "column {}: every date is ambiguous, so it was read month first ({})",
-                col_to_letters(col as u32),
-                evidence.ambiguous_example.as_deref().unwrap_or("a date")
-            )),
-            DateRule::Conflict => report.warn(format!(
-                "column {}: it holds both day-first and month-first dates ({} and {}), so its dates stay text",
-                col_to_letters(col as u32),
-                evidence.day_first_example.as_deref().unwrap_or("a day-first date"),
-                evidence.month_first_example.as_deref().unwrap_or("a month-first date")
-            )),
-            DateRule::NoDates | DateRule::MonthFirst | DateRule::DayFirst => {}
+        if *rule == DateRule::Conflict {
+            report.warn(
+                DATES_KEPT_AS_TEXT
+                    .replace("{column}", &col_to_letters(col as u32))
+                    .replace("{day_first}", evidence.day_first_example.as_deref().unwrap_or("a day-first date"))
+                    .replace("{month_first}", evidence.month_first_example.as_deref().unwrap_or("a month-first date")),
+            );
         }
     }
 }
 
 /// Reads one field with the column's date rule; other values go through typed input.
-fn read_field(field: &str, sys: DateSystem, rule: DateRule) -> Parsed {
+fn read_field(field: &str, sys: DateSystem, rule: DateRule, ambiguous: DayMonth) -> Parsed {
     match numeric_date(field, sys) {
-        Some(date) if rule != DateRule::NoDates => date.read(field, rule),
-        _ => parse_input(field, sys),
+        Some(date) => date.read(field, rule, ambiguous),
+        None => parse_input(field, sys),
     }
 }
 
@@ -260,7 +294,8 @@ pub fn read_csv_with_report(bytes: &[u8], opts: &CsvOptions) -> Result<(Workbook
     }
     let date_columns = if opts.parse_values { infer_date_rules(&sample_records(&text, delim, quote), opts.date_system) } else { vec![] };
     let mut report = ReadReport { encoding, ..ReadReport::default() };
-    date_warnings(&date_columns, &mut report);
+    let (ambiguous, guess) = ambiguous_order(&date_columns, opts.dates);
+    date_warnings(&date_columns, guess.then_some(ambiguous), &mut report);
     let mut wb = Workbook::new();
     wb.date_system = opts.date_system;
     wb.csv_delimiter = u8::try_from(delim).ok();
@@ -289,7 +324,7 @@ pub fn read_csv_with_report(bytes: &[u8], opts: &CsvOptions) -> Result<(Workbook
             used = Some((r0, c0, row, c1));
             let cell = if opts.parse_values {
                 let rule = date_columns.get(col).map_or(DateRule::NoDates, |(rule, _)| *rule);
-                let p = read_field(&f, opts.date_system, rule);
+                let p = read_field(&f, opts.date_system, rule, ambiguous);
                 let style = match p.format {
                     Some(code) => match fmt_cache.iter().find(|(c, _)| *c == code) {
                         Some((_, id)) => *id,

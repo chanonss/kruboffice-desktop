@@ -9,6 +9,9 @@ pub fn paint(p: &Painter, r: Rect, name: &str, c: Color32, _accent: Color32) {
 }
 
 fn paint_ink(p: &Painter, r: Rect, name: &str, c: Color32) {
+    if name == "rotatePage" {
+        return rotate_page(p, r, c);
+    }
     if clipboard_pilot::paint(p, r, name, c) {
         return;
     }
@@ -18,6 +21,33 @@ fn paint_ink(p: &Painter, r: Rect, name: &str, c: Color32) {
     // Arabic Digits' red cross goes grey with the rest of a disabled icon.
     let flat = c == Color32::WHITE || (name == "arabicDigits" && c == crate::theme::Tokens::get(p.ctx()).text_disabled);
     krub_icons::paint_named(p, r, name, c, flat, false);
+}
+
+/// Rotate This Page, our own drawing on a 24-unit grid: an upright page behind, the same page lying
+/// down in front, and the arrow of the turn.
+fn rotate_page(p: &Painter, r: Rect, ink: Color32) {
+    let size = r.width().min(r.height());
+    if !size.is_finite() || size <= 0.5 || !r.center().is_finite() {
+        return;
+    }
+    let k = size / 24.0;
+    let at = |x: f32, y: f32| r.center() + egui::vec2(x - 12.0, y - 12.0) * k;
+    let line = egui::Stroke::new((1.6 * k).max(0.9), ink);
+    let accent = if krub_icons::tabler_colour::enabled(p.ctx()) && ink != crate::theme::Tokens::get(p.ctx()).text_disabled {
+        crate::theme::PAGE_MARK_EDGE
+    } else {
+        ink
+    };
+    // The page lying down, whole; the upright one behind it stops where it is covered.
+    let flat = Rect::from_min_max(at(7.5, 12.5), at(21.5, 21.5));
+    p.rect_stroke(flat, 1.6 * k, line, egui::StrokeKind::Middle);
+    p.line(vec![at(4.7, 18.5), at(4.0, 18.5), at(2.5, 17.0), at(2.5, 4.0), at(4.0, 2.5), at(10.0, 2.5), at(11.5, 4.0), at(11.5, 9.7)], line);
+    // A quarter turn, from the top of one to the top of the other.
+    let turn = egui::Stroke::new(line.width, accent);
+    let arc: Vec<_> =
+        (0..=8).map(|i| (i as f32 / 8.0 * std::f32::consts::FRAC_PI_2).sin_cos()).map(|(s, c)| at(14.5 + 4.0 * s, 8.0 - 4.0 * c)).collect();
+    p.line(arc, turn);
+    p.line(vec![at(16.2, 6.9), at(18.5, 9.2), at(20.8, 6.9)], turn);
 }
 
 /// Original Home ribbon artwork on a 24-unit grid, drawn at the requested display size.

@@ -33,12 +33,11 @@ pub(crate) fn fill(app: &mut WordApp, id: &str, params: &mut Value) -> Option<Re
     if !o.contains_key("text")
         && let Some(text) = app.services.clipboard_text.as_ref().and_then(|f| f()).filter(|t| !t.is_empty())
     {
-        // Picture files copied in a file manager reach us as their paths: paste the pictures,
-        // as Ctrl+V does.
+        // Picture files copied in a file manager reach us as their paths or names: paste the
+        // pictures, as Ctrl+V does.
         if id == "edit.paste"
             && app.session.math.is_none()
-            && paste_picture::names_picture_files(&text)
-            && let Some(r) = paste_picture::paste(app)
+            && let Some(r) = paste_picture::paste_named_files(app, &text)
         {
             return Some(r);
         }

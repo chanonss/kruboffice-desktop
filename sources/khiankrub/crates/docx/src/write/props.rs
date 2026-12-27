@@ -479,6 +479,11 @@ fn tblpr_inner(w: &mut W, t: &TableProps) {
     if let Some(d) = &t.description {
         w.val("w:tblDescription", d);
     }
+    if t.continued_caption_disabled {
+        w.empty("w:krubNoContinuedCaption", &[]);
+    } else if let Some(s) = &t.continued_caption_suffix {
+        w.val("w:krubContinuedCaption", s);
+    }
 }
 
 /// `w:trPr` (when the row has any), with a tracked change last as for [`tblpr`].

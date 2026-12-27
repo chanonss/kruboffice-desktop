@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use deckcraft_engine::Target;
 use deckcraft_geom::Rect;
 use deckcraft_model::{Master, Presentation, ShapeId, Slide};
 use deckcraft_render::{Image, Region, RenderOpts};
@@ -35,6 +36,24 @@ struct Entry {
     stamp: u64,
 }
 
+/// A master, layout, handout or notes page as the canvas shows it.
+struct MasterEntry {
+    /// Held so that its address can't be reused.
+    doc: Arc<Presentation>,
+    target: Target,
+    size: (u32, u32),
+    visible: Region,
+    editing_text: Option<ShapeId>,
+    tex: TextureHandle,
+    region: Region,
+}
+
+struct LayoutPictures {
+    master: Arc<Master>,
+    size: deckcraft_geom::Size,
+    pictures: HashMap<usize, TextureHandle>,
+}
+
 #[derive(Default)]
 pub struct Textures {
     canvas: Option<Entry>,
@@ -54,6 +73,10 @@ pub struct Textures {
     /// SmartArt gallery pictures by layout, style and colours (and, for hover previews, the
     /// outline's hash).
     smartart: HashMap<String, TextureHandle>,
+    /// The canvas in the master views.
+    master: Option<MasterEntry>,
+    /// The first master's layouts drawn small, for the master and slide size held.
+    layouts: Option<LayoutPictures>,
     clock: u64,
     pub last_render_ms: f64,
 }
@@ -62,6 +85,25 @@ impl Textures {
     /// SmartArt gallery pictures cached so far (tests).
     pub fn smartart_cached(&self) -> usize {
         self.smartart.len()
+    }
+
+    /// Layout `li` of the first master drawn small, cached until the master or slide size changes.
+    pub fn layout(&mut self, ctx: &egui::Context, p: &Presentation, li: usize) -> Option<TextureHandle> {
+        let (master, size) = (p.masters.first()?, p.slide_size);
+        if !self.layouts.as_ref().is_some_and(|c| Arc::ptr_eq(&c.master, master) && c.size == size) {
+            self.layouts = Some(LayoutPictures { master: master.clone(), size, pictures: HashMap::new() });
+        }
+        let pictures = &mut self.layouts.as_mut()?.pictures;
+        if let Some(t) = pictures.get(&li) {
+            return Some(t.clone());
+        }
+        let shape = (size.height / size.width.max(1.0)).clamp(0.25, 4.0);
+        let opts =
+            RenderOpts { scale: 192.0 / size.width.max(1.0), edit: true, size: Some((192, (192.0 * shape).round() as u32)), ..Default::default() };
+        let img = deckcraft_render::render_layout(p, 0, Some(li), &opts);
+        let tex = upload_editor(ctx, format!("layout-{li}"), to_color_image(&img, false));
+        pictures.insert(li, tex.clone());
+        Some(tex)
     }
 
     /// A SmartArt layout drawn small for a gallery (`nodes` for a preview of the selected
@@ -342,6 +384,71 @@ impl Textures {
         Some((tex, region))
     }
 
+    /// The canvas picture last drawn, for a zoom gesture to stretch: with the slide's size in its
+    /// pixels and the region it covers. `None` unless it still is slide `index` of `p` as it is now
+    /// and shows all of the slide within `seen` (0 to 1 across and down the slide).
+    pub fn stretched(
+        &self,
+        p: &Presentation,
+        index: usize,
+        editing_text: Option<ShapeId>,
+        seen: egui::Rect,
+    ) -> Option<(TextureHandle, Region, (u32, u32))> {
+        let e = self.canvas.as_ref()?;
+        let slide = p.slides.get(index)?;
+        if !Arc::ptr_eq(&e._slide, slide) || !same(&e._master, &master_of(p, slide)) || e.key.editing_text != editing_text {
+            return None;
+        }
+        let (w, h) = (e.key.size.0.max(1) as f32, e.key.size.1.max(1) as f32);
+        let r = e.region;
+        let has = egui::Rect::from_min_size(egui::pos2(r.x as f32 / w, r.y as f32 / h), egui::vec2(r.w as f32 / w, r.h as f32 / h));
+        let need = seen.intersect(egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)));
+        (!need.is_positive() || has.expand(0.002).contains_rect(need)).then(|| (e.tex.clone(), r, e.key.size))
+    }
+
+    /// The canvas texture in the master views: `target` of `doc`, the page being `size` pixels, and
+    /// the region it covers. Drawn again only when one of them changes.
+    pub fn master(
+        &mut self,
+        ctx: &egui::Context,
+        doc: &Arc<Presentation>,
+        target: Target,
+        size: (u32, u32),
+        visible: Region,
+        editing_text: Option<ShapeId>,
+    ) -> Option<(TextureHandle, Region)> {
+        if let Some(e) = &self.master
+            && Arc::ptr_eq(&e.doc, doc)
+            && (e.target, e.size, e.visible, e.editing_text) == (target, size, visible, editing_text)
+        {
+            return Some((e.tex.clone(), e.region));
+        }
+        let page;
+        let (p, master, layout): (&Presentation, usize, Option<usize>) = match target {
+            Target::Master { master } => (doc, master, None),
+            Target::Layout { master, layout } => (doc, master, Some(layout)),
+            _ => {
+                page = deckcraft_engine::master_page(doc, target)?;
+                (&page, 0, None)
+            }
+        };
+        let scale = size.0 as f64 / p.slide_size.width.max(1.0);
+        let extent = deckcraft_render::layout_extent(p, master, layout);
+        let region = fit_texture(deckcraft_render::pasteboard_region(size, scale, extent, visible), visible, max_side(ctx));
+        let opts = RenderOpts { scale, edit: true, editing_text, offset: region.offset(), size: Some(region.size()), ..Default::default() };
+        let img = to_color_image(&deckcraft_render::render_layout(p, master, layout, &opts), false);
+        self.canvas_renders += 1;
+        let tex = match self.master.take() {
+            Some(mut e) => {
+                replace_editor(ctx, &mut e.tex, img);
+                e.tex
+            }
+            None => upload_editor(ctx, "master-canvas", img),
+        };
+        self.master = Some(MasterEntry { doc: Arc::clone(doc), target, size, visible, editing_text, tex: tex.clone(), region });
+        Some((tex, region))
+    }
+
     /// Cached thumbnails (bounded; soak tests check it).
     pub fn thumb_count(&self) -> usize {
         self.thumbs.len()
@@ -356,6 +463,7 @@ impl Textures {
     /// Force the canvas to re-render next time (fonts loaded, theme changed in place…).
     pub fn invalidate(&mut self) {
         self.canvas = None;
+        self.master = None;
         self.estimate = None;
         self.drawn = None;
         self.thumbs.clear();

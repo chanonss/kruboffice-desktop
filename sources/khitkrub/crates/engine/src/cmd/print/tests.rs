@@ -1456,3 +1456,35 @@ fn page_setup_sets_header_footer_options_and_first_page_number_in_one_step() {
     let pr = s.doc().unwrap().wb.active().unwrap().print.clone();
     assert!(!pr.different_first && pr.hf_scale_with_doc && pr.first_header.is_empty() && pr.first_page_number.is_none());
 }
+
+/// Icon sets print, with the grid's own shapes: the PDF had none at all before.
+#[test]
+fn icon_sets_print() {
+    let fresh = || {
+        let mut s = s();
+        for (cell, v) in [("A1", "1"), ("A2", "2"), ("A3", "3"), ("B1", "Text")] {
+            s.execute("cell.set", json!({"cell": cell, "input": v})).unwrap();
+        }
+        s
+    };
+    let shapes = |set: Option<&str>| {
+        let mut s = fresh();
+        if let Some(set) = set {
+            s.execute("home.conditionalFormat", json!({"range": "A1:A3", "rule": {"type": "iconSet", "set": set}})).unwrap();
+        }
+        let d = s.active().unwrap();
+        let mut cf = Some(crate::cf::CfCache::new());
+        let icons = (0..3).filter(|r| cell_icon(&d.wb, *r, &mut cf)).count();
+        let (pdf, _) = pdf_of(&mut s, json!({}));
+        (icons, pdf.len())
+    };
+    let (none, plain) = shapes(None);
+    let (lights, with_lights) = shapes(Some("3TrafficLights1"));
+    let (symbols, with_symbols) = shapes(Some("3Symbols"));
+    assert_eq!([none, lights, symbols], [0, 3, 3]);
+    assert!(plain < with_lights && with_lights < with_symbols, "{plain} {with_lights} {with_symbols}");
+}
+
+fn cell_icon(wb: &Workbook, row: u32, cf: &mut Option<crate::cf::CfCache>) -> bool {
+    cf.as_mut().and_then(|c| c.look(wb, 0, CellRef::new(row, 0))).is_some_and(|l| l.icon.is_some())
+}

@@ -10,7 +10,7 @@
 use std::fs;
 use std::path::Path;
 
-/// "File" is not a ribbon tab: its sequence opens the Backstage view.
+/// "File" is not a ribbon tab: its sequence drops the File menu.
 const TABS: &[&str] = &["File", "Home", "Insert", "Draw", "Page Layout", "Formulas", "Data", "Review", "View", "Automate"];
 
 /// Commands whose empty-params behaviour depends on the host machine (e.g. the
@@ -290,7 +290,7 @@ fn render_tests(entries: &[Entry], probe: &Probe) -> String {
     for e in entries {
         let body = match e.kind.as_str() {
             "tab" if e.target == "File" => format!(
-                "sequence(&mut h, {seq:?}, false);\n    assert!(h.state().backstage.is_some(), \"{seq} must open the File view\");\n    assert_eq!(h.state().keytips.prefix(), Some({seq:?}));",
+                "sequence(&mut h, {seq:?}, false);\n    assert!(h.state().file.menu_open(), \"{seq} must drop the File menu\");\n    assert_eq!(h.state().keytips.prefix(), Some({seq:?}));",
                 seq = e.seq,
             ),
             "tab" => format!(
@@ -328,7 +328,7 @@ fn render_tests(entries: &[Entry], probe: &Probe) -> String {
                     id = e.target,
                 ),
             },
-            // Options is a Backstage page rather than a dialog box.
+            // Options is a page of File rather than a dialog box.
             "dialog" if e.target == "options" => format!(
                 "sequence(&mut h, {seq:?}, false);\n    assert!(h.state().backstage.is_some(), \"{seq} must open the Options page\");",
                 seq = e.seq,

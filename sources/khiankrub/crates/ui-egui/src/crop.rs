@@ -13,14 +13,13 @@ use egui::{Color32, Painter, Pos2, Rect, Ui, pos2, vec2};
 use serde_json::{Value, json};
 use wordcraft_doc::Pos;
 use wordcraft_doc::para::InlineObject;
+use wordcraft_geom::{MIN_CROP_VISIBLE, crop_limited, crop_visible};
 use wordcraft_layout::DocLayout;
 
 use crate::WordApp;
 use crate::frame::{self, Handle};
 use crate::theme::Tokens;
 
-/// The most of the source one side can crop away (as `picture.crop` clamps).
-const MAX_SIDE: f32 = 0.45;
 /// Pointer travel that turns a press on a handle into a drag (screen points).
 const DRAG_START: f32 = 3.0;
 /// Crop handles: arm length of a corner's L, length of an edge bar, thickness (screen points).
@@ -51,10 +50,11 @@ const MAX_SIZE: f32 = 4000.0;
 /// stops there), unless it was already outside it.
 fn axis(len: f32, lo: f32, hi: f32, grab: i8, d: f32) -> (f32, f32, f32, f32) {
     // The source's full length at this scale; the visible part is 1-lo-hi of it.
-    let full = len / (1.0 - lo - hi).max(0.1);
-    // How far the grabbed side's crop may go: at most MAX_SIDE, and the length within its range.
+    let full = len / crop_visible(lo, hi);
+    // How far the grabbed side's crop may go: a sliver of the source stays, and the length is
+    // within its range.
     let range = |cur: f32, other: f32| {
-        let most = (1.0 - other - MIN_SIZE / full).min(MAX_SIDE).max(cur);
+        let most = (1.0 - other - (MIN_SIZE / full).max(MIN_CROP_VISIBLE)).max(cur);
         let least = (1.0 - other - MAX_SIZE / full).max(0.0).min(cur);
         (least, most)
     };
@@ -87,7 +87,7 @@ pub fn cropped(w: f32, h: f32, crop: [f32; 4], handle: Handle, dx: f32, dy: f32)
 #[allow(clippy::too_many_arguments)]
 pub fn cropped_on_screen(w: f32, h: f32, crop: [f32; 4], flip_h: bool, flip_v: bool, handle: Handle, dx: f32, dy: f32) -> Cropped {
     let fin = |x: f32| if x.is_finite() { x } else { 0.0 };
-    let crop = crop.map(|c| fin(c).clamp(0.0, MAX_SIDE));
+    let crop = crop_limited(crop);
     let (w, h) = (fin(w), fin(h));
     let (dx, dy) = (fin(dx), fin(dy));
     if w <= 0.0 || h <= 0.0 || (dx == 0.0 && dy == 0.0) {
@@ -316,8 +316,8 @@ pub fn paint(app: &WordApp, painter: &Painter, t: &Tokens, layout: &DocLayout, p
     // The crop as it shows: a flipped picture shows its source's right on the left.
     let c = on_screen(c, flip_h, flip_v);
     // The whole source, at the picture's scale, around the visible part.
-    let fw = frame_pt.w / (1.0 - c[0] - c[2]).max(0.1);
-    let fh = frame_pt.h / (1.0 - c[1] - c[3]).max(0.1);
+    let fw = frame_pt.w / crop_visible(c[0], c[2]);
+    let fh = frame_pt.h / crop_visible(c[1], c[3]);
     let full_pt = wordcraft_geom::Rect::new(frame_pt.x - c[0] * fw, frame_pt.y - c[1] * fh, fw, fh);
     let (Some(f), Some(full)) = (screen(pages, scale, page, frame_pt), screen(pages, scale, page, full_pt)) else { return false };
     let tex = source(app, painter.ctx(), &media);
@@ -410,14 +410,25 @@ mod tests {
 
     #[test]
     fn crops_are_clamped_and_never_go_past_the_source() {
-        // At most 0.45 a side.
+        // All but a hundredth of the source.
         let r = cropped(200.0, 100.0, [0.0; 4], H(-1, 0), 1000.0, 0.0);
-        assert!((r.crop[0] - 0.45).abs() < 1e-4 && (r.w - 110.0).abs() < 1e-3 && (r.dx - 90.0).abs() < 1e-3, "{r:?}");
+        assert!((r.crop[0] - 0.99).abs() < 1e-4 && (r.w - 2.0).abs() < 1e-3 && (r.dx - 198.0).abs() < 1e-3, "{r:?}");
+        // The opposite side's crop counts: together they leave a hundredth.
+        let r = cropped(100.0, 100.0, [0.0, 0.0, 0.5, 0.0], H(-1, 0), 1000.0, 0.0);
+        assert!((r.crop[0] - 0.49).abs() < 1e-4 && r.crop[2] == 0.5 && (r.w - 2.0).abs() < 1e-3, "{r:?}");
         // Out past the original edge: back to uncropped, no further.
         let r = cropped(160.0, 100.0, [0.0, 0.0, 0.2, 0.0], H(1, 0), 100.0, 0.0);
         assert!(close(r, Cropped { crop: [0.0; 4], w: 200.0, h: 100.0, dx: 0.0, dy: 0.0 }), "{r:?}");
         let r = cropped(200.0, 90.0, [0.0, 0.1, 0.0, 0.0], H(0, -1), 0.0, -500.0);
         assert!(close(r, Cropped { crop: [0.0; 4], w: 200.0, h: 100.0, dx: 0.0, dy: -10.0 }), "{r:?}");
+    }
+
+    /// Cropping down to a small part of the picture, in several drags from several sides.
+    #[test]
+    fn a_small_part_can_be_cropped_out() {
+        let a = cropped(400.0, 300.0, [0.0; 4], H(1, 1), -300.0, -240.0);
+        let b = cropped(a.w, a.h, a.crop, H(-1, -1), 80.0, 45.0);
+        assert!(close(b, Cropped { crop: [0.2, 0.15, 0.75, 0.8], w: 20.0, h: 15.0, dx: 80.0, dy: 45.0 }), "{a:?} {b:?}");
     }
 
     #[test]
@@ -439,9 +450,9 @@ mod tests {
         assert_eq!(cropped(0.0, 100.0, [0.0; 4], H(-1, 0), 10.0, 0.0), same(0.0, 100.0, [0.0; 4]));
         assert_eq!(cropped(-5.0, 100.0, [0.0; 4], H(1, 1), 10.0, 10.0), same(-5.0, 100.0, [0.0; 4]));
         assert_eq!(cropped(200.0, f32::NAN, [0.0; 4], H(0, 1), 0.0, 10.0), same(200.0, 0.0, [0.0; 4]));
-        // A junk crop reads as uncropped / at most 0.45 a side; a zero drag leaves that be.
-        let r = cropped(200.0, 100.0, [f32::NAN, -1.0, 0.7, 0.0], H(-1, -1), 0.0, 0.0);
-        assert_eq!(r, same(200.0, 100.0, [0.0, 0.0, 0.45, 0.0]));
+        // A junk crop reads as uncropped / at most 0.99 a side; a zero drag leaves that be.
+        let r = cropped(200.0, 100.0, [f32::NAN, -1.0, 7.0, 0.0], H(-1, -1), 0.0, 0.0);
+        assert_eq!(r, same(200.0, 100.0, [0.0, 0.0, 0.99, 0.0]));
     }
 
     /// Sizes stay within what `picture.crop` accepts (1–4000 pt) at the same scale, so the
@@ -601,6 +612,23 @@ mod tests {
         assert!(active(h.state()).is_some(), "crop mode stays on after a drop");
         h.state_mut().run("edit.undo", json!({})).unwrap();
         assert_eq!(image_at(&h, 0), (200.0, 100.0, [0.0; 4]));
+    }
+
+    /// Dragging a side well past the middle keeps cropping, on one side and then the other.
+    #[test]
+    fn a_picture_can_be_cropped_to_a_small_part_with_the_mouse() {
+        let mut h = crop_window(1);
+        for (right, share) in [(true, 0.7), (false, 0.6)] {
+            let r = rect_of(&mut h, 0);
+            let y = r.y + r.h / 2.0;
+            let (from, to) = if right { (r.right(), r.right() - r.w * share) } else { (r.x, r.x + r.w * share) };
+            let (from, to) = (screen(&mut h, from, y), screen(&mut h, to, y));
+            drag(&mut h, from, to);
+            button(&h, to, false);
+            steps(&mut h, 3);
+        }
+        let (w, _, crop) = image_at(&h, 0);
+        assert!((crop[2] - 0.7).abs() < 0.02 && (crop[0] - 0.18).abs() < 0.02 && (w - 24.0).abs() < 2.0, "{w} {crop:?}");
     }
 
     /// A click outside the picture leaves crop mode, keeping the crop.

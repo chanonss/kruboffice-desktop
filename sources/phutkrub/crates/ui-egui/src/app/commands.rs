@@ -16,6 +16,22 @@ impl SlideApp {
     /// Run a command by id (UI commands here, everything else in the engine). Errors show in the
     /// status bar and are returned.
     pub fn run(&mut self, id: &str, params: Value) -> Result<Value, String> {
+        // Review › Delete (also from the toolbar or the command palette) means the selected comment:
+        // without an index the engine clears the whole slide.
+        let the_selected =
+            id == "comment.delete" && params.get("index").is_none_or(Value::is_null) && params.get("all").and_then(Value::as_bool) != Some(true);
+        let params = if the_selected {
+            match self.selected_comment() {
+                Some(index) => json!({"index": index}),
+                None => {
+                    let e = tl!("Select a comment first.").to_string();
+                    self.set_status(e.clone());
+                    return Err(e);
+                }
+            }
+        } else {
+            params
+        };
         let r = if UI_COMMANDS.iter().any(|c| c.0 == id) {
             self.run_ui(id, &params)
         } else if id == "file.save" && self.services.host_save.is_some() && params.get("path").is_none() {
@@ -34,11 +50,22 @@ impl SlideApp {
                     self.pending_copy = Some(t.to_string());
                 }
             }
-            Ok(_) => {}
+            Ok(_) => {
+                if the_selected {
+                    self.ui.comment_focus = None;
+                }
+            }
             Err(e) => self.set_status(e.clone()),
         }
         self.drain_requests();
         r
+    }
+
+    /// The selected comment's index on the current slide, when there is one.
+    pub(crate) fn selected_comment(&self) -> Option<usize> {
+        let (slide, index) = self.ui.comment_focus?;
+        let st = self.session.active()?;
+        (st.selection.slide == slide && index < st.doc.slides.get(slide)?.comments.len()).then_some(index)
     }
 
     fn flag(&mut self, params: &Value, cur: bool) -> bool {
@@ -137,6 +164,29 @@ impl SlideApp {
                 let lang = crate::i18n::Lang::from_pref(&self.ui.language);
                 return Ok(json!({"language": self.ui.language, "effective": lang.code()}));
             }
+            "ui.animations" => {
+                // `system` (follow the system's animation setting), `on` or `off`; no value reads it.
+                if let Some(v) = p.get("value").and_then(Value::as_str) {
+                    match krub_glass::Animations::from_code(v) {
+                        Some(a) => self.ui.animations = a,
+                        None => return Err(format!("unknown animations setting {v:?}; use system, on or off")),
+                    }
+                }
+                self.read_system_animations();
+                return Ok(json!({"animations": self.ui.animations.code(), "enabled": self.animations_on(), "system": self.system_animations}));
+            }
+            "ui.ribbonStyle" => {
+                if let Some(v) = p.get("value").and_then(Value::as_str) {
+                    match theme::RibbonStyle::from_code(v) {
+                        Some(style) => self.ui.ribbon_style = style,
+                        None => {
+                            let codes: Vec<&str> = theme::RibbonStyle::ALL.into_iter().map(theme::RibbonStyle::code).collect();
+                            return Err(format!("unknown ribbon style {v:?}; use one of {codes:?}"));
+                        }
+                    }
+                }
+                return Ok(json!({"style": self.ui.ribbon_style.code()}));
+            }
             "view.fit" => self.ui.zoom = None,
             "review.thesaurusPane" => {
                 let word = match p.get("word").and_then(Value::as_str) {
@@ -214,7 +264,8 @@ impl SlideApp {
                 return self.start_anim_preview(from);
             }
             "app.home" => {
-                let on = self.flag(p, self.backstage_open());
+                // The File menu (its rows open File's windows); off closes a window too.
+                let on = self.flag(p, self.file.menu_open());
                 if on {
                     self.open_backstage(backstage::Page::Home);
                 } else {
@@ -234,7 +285,7 @@ impl SlideApp {
                     return Err(format!("File › {} needs an open presentation", page.label()));
                 }
                 self.open_backstage(page);
-                return Ok(json!({"page": page.id()}));
+                return Ok(json!({"page": self.backstage.as_ref().map(|b| b.page.id()), "menu": self.file.menu_open()}));
             }
             "app.closePresentation" => self.close_presentation(),
             "app.print" => {
@@ -253,12 +304,8 @@ impl SlideApp {
             }
             "app.palette" => self.palette = Some((String::new(), 0)),
             "app.preferences" => {
-                // `{"pane": "advanced"}` opens on an Options category (`krub_icons::options`).
-                let mut d = dialogs::Dialog::new("preferences");
-                if let Some(pane) = p.get("pane").and_then(Value::as_str) {
-                    d.fields.insert("pane".into(), pane.trim().to_string());
-                }
-                self.dialog = Some(d);
+                // `{"pane": "advanced"}` opens on a category (`krub_icons::options`).
+                self.open_settings(p.get("pane").and_then(Value::as_str).unwrap_or("").trim());
             }
             "app.openDialog" => self.pick_and_open(),
             "app.insertPictureDialog" => self.pick_and_insert("picture", "insert.picture"),

@@ -1,4 +1,4 @@
-//! Format Shape ▸ Effects: the Shadow, Glow and Soft Edges preset tiles.
+//! The Shape pane's Effects: the Shadow tiles, and the Glow and Soft Edges radii.
 
 use deckcraft_engine::Session;
 use deckcraft_model::style::Effects;
@@ -33,6 +33,8 @@ fn effects(h: &Harness<'_, SlideApp>) -> Effects {
 }
 
 fn click(h: &mut Harness<'_, SlideApp>, label: &str) {
+    h.get_by_label(label).scroll_to_me();
+    h.run_steps(12);
     h.get_by_label(label).click();
     h.run_steps(3);
 }
@@ -43,8 +45,8 @@ fn preset_tiles_set_shadow_glow_and_soft_edges() {
     click(&mut h, "Bottom shadow");
     let sw = effects(&h).outer_shadow.unwrap();
     assert_eq!((sw.dir, sw.dist), (90.0, 3.0));
-    // The Size slider appears once there is a shadow.
-    assert!(h.query_all_by_label("Size").count() >= 2);
+    // The shadow's own numbers appear once there is a shadow.
+    assert_eq!(crate::panels::pane_tools::boxes(&h, "Size"), ["100%"]);
 
     click(&mut h, "Inner shadow");
     let fx = effects(&h);

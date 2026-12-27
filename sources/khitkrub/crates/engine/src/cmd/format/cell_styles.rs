@@ -173,6 +173,17 @@ pub const CELL_STYLE_NAMES: &[&str] = &[
     "Percent",
 ];
 
+/// The built-in cell style `style` looks like: the formatting [`builtin_cell_style`] leaves, the
+/// number format aside. A workbook keeps the formatting of a cell, not the name of its style.
+pub fn cell_style_of(style: &Style, theme: &Theme) -> Option<&'static str> {
+    CELL_STYLE_NAMES.iter().copied().find(|name| {
+        !ONLY_FORMAT.contains(name) && builtin_cell_style(name, theme).is_some_and(|s| Style { num_fmt: style.num_fmt.clone(), ..s } == *style)
+    })
+}
+
+/// Styles that only change the number format.
+const ONLY_FORMAT: [&str; 5] = ["Comma", "Comma [0]", "Currency", "Currency [0]", "Percent"];
+
 pub(super) fn cell_style(s: &mut Session, p: &Json) -> Result<Json> {
     let name = str_param(p, "name").unwrap_or("Normal").to_string();
     let d = s.doc()?;
@@ -183,8 +194,7 @@ pub(super) fn cell_style(s: &mut Session, p: &Json) -> Result<Json> {
             .map(|(_, s)| s.clone())
             .or_else(|| builtin_cell_style(&name, &d.wb.theme));
     let Some(style) = style else { return Err(bad("home.cellStyle", format!("unknown cell style `{name}`"))) };
-    // Number-format styles only change the number format.
-    let only_fmt = matches!(name.as_str(), "Comma" | "Comma [0]" | "Currency" | "Currency [0]" | "Percent");
+    let only_fmt = ONLY_FORMAT.contains(&name.as_str());
     apply_style(s, p, move |st| {
         if only_fmt {
             st.num_fmt = style.num_fmt.clone();

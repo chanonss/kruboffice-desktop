@@ -183,15 +183,16 @@ fn title_bar_switch_and_file_menu_choose_the_theme() {
     h.run_steps(2);
     assert_appearance(&h, false);
 
-    // File opens Backstage; its Options page holds the Office Theme choice (#331).
+    // File › Settings… holds the theme choice (#331).
     h.get_by_label("File").click();
     h.run_steps(3);
-    h.get_by_role_and_label(egui::accesskit::Role::Button, "Options").click();
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Settings…").click();
     h.run_steps(3);
     // Interface theme is the first list of the Display category.
-    h.get_by_role_and_label(egui::accesskit::Role::Tab, "Display").click();
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Display").click();
     h.run_steps(3);
-    h.get_all_by_role(egui::accesskit::Role::ComboBox).next().expect("theme combo").click();
+    let window = krub_glass::pane_rect(&h.ctx, krub_icons::file_windows::SETTINGS).expect("the settings");
+    h.get_all_by_role(egui::accesskit::Role::ComboBox).find(|n| window.contains_rect(n.rect())).expect("theme combo").click();
     h.run_steps(3);
     h.get_by_label("System").click();
     h.run_steps(3);

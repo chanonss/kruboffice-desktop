@@ -1,7 +1,7 @@
-//! UI-level shortcuts, the command palette, and the menu structure (shared with the native macOS
-//! menu bar in the desktop app).
+//! UI-level shortcuts and the command palette.
 
 use deckcraft_engine::Mods;
+use krub_icons::dialog_window::{self, Fit, Head};
 use serde_json::json;
 
 use crate::SlideApp;
@@ -51,12 +51,9 @@ pub fn ui_shortcut(app: &mut SlideApp, key: egui::Key, m: Mods) -> bool {
             return true;
         }
         (S, true, true, false) => "app.saveAsDialog",
-        // File tab: Alt+F opens it on Home with the keyboard in its side menu; Ctrl+P on Print.
+        // Alt+F drops the File menu; Ctrl+P opens its Print window.
         (F, false, false, true) => {
             app.open_backstage(crate::backstage::Page::Home);
-            if let Some(b) = app.backstage.as_mut() {
-                b.focus = Some(0);
-            }
             return true;
         }
         (P, true, false, false) => {
@@ -90,7 +87,7 @@ pub fn ui_shortcut(app: &mut SlideApp, key: egui::Key, m: Mods) -> bool {
         (F, true, false, false) => "app.find",
         (H, true, false, false) => "app.replace",
         (Num1 | Num2 | Num3 | Num4 | Num5 | Num6 | Num7 | Num8 | Num9, false, false, true) => {
-            if app.session.mac_keys || app.backstage.is_some() || app.session.active().is_some_and(|d| d.selection.text.is_some()) {
+            if app.session.mac_keys || app.file.has_keys() || app.session.active().is_some_and(|d| d.selection.text.is_some()) {
                 return false;
             }
             let idx = match key {
@@ -138,11 +135,15 @@ pub fn palette(app: &mut SlideApp, ctx: &egui::Context) {
     let t = Tokens::get(ctx);
     let mut close = false;
     let mut run: Option<String> = None;
-    egui::Window::new("command_palette")
-        .title_bar(false)
+    let window_id = egui::Id::unique("command_palette");
+    let window = egui::Window::new(tl!("Search commands"))
+        .id(window_id)
         .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 90.0))
-        .fixed_size(egui::vec2(520.0, 380.0))
-        .show(ctx, |ui| {
+        .fixed_size(egui::vec2(520.0, 380.0));
+    let head = Head { title: tl!("Search commands"), close: tl!("Close window") };
+    let look = crate::backstage::look(app);
+    let shown = dialog_window::show(ctx, window, window_id, &look, &head, Fit::Content, |ui| {
+        krub_icons::dialog::rim_card(ui, |ui| {
             let r = ui
                 .add(egui::TextEdit::singleline(&mut query).hint_text(tl!("Search commands…")).desired_width(f32::INFINITY).font(theme::font(15.0)));
             r.request_focus();
@@ -185,6 +186,10 @@ pub fn palette(app: &mut SlideApp, ctx: &egui::Context) {
                 }
             });
         });
+    });
+    if shown.is_some_and(|s| s.closed) {
+        close = true;
+    }
     if let Some(id) = run {
         let _ = app.run(&id, json!({}));
         close = true;
@@ -215,144 +220,6 @@ mod shortcut_glyph_tests {
         });
         output.textures_delta.clear();
     }
-}
-
-/// The application menu tree: (menu, [(label, command id, shortcut)]), "-" = separator. Used by the
-/// native macOS menu bar and as the parity catalogue's live side.
-pub fn menu_tree() -> Vec<(&'static str, Vec<(&'static str, &'static str)>)> {
-    vec![
-        (
-            "File",
-            vec![
-                ("New Presentation", "file.new"),
-                ("Open…", "app.openDialog"),
-                ("-", ""),
-                ("Close", "app.closePresentation"),
-                ("Save", "file.save"),
-                ("Save As…", "app.saveAsDialog"),
-                ("Export…", "app.exportDialog"),
-                ("Print…", "app.print"),
-                ("-", ""),
-                ("Properties", "file.properties"),
-            ],
-        ),
-        (
-            "Edit",
-            vec![
-                ("Undo", "edit.undo"),
-                ("Redo", "edit.redo"),
-                ("-", ""),
-                ("Cut", "edit.cut"),
-                ("Copy", "edit.copy"),
-                ("Paste", "edit.paste"),
-                ("Paste and Match Formatting", "edit.pasteText"),
-                ("Paste Special…", "app.pasteSpecial"),
-                ("-", ""),
-                ("Select All", "edit.selectAll"),
-                ("Duplicate", "edit.duplicate"),
-                ("Delete Slide", "slide.delete"),
-                ("-", ""),
-                ("Find…", "app.find"),
-                ("Replace…", "app.replace"),
-            ],
-        ),
-        (
-            "View",
-            vec![
-                ("Normal", "view.normal"),
-                ("Slide Sorter", "view.sorter"),
-                ("Notes Page", "view.notesPage"),
-                ("Outline View", "view.outline"),
-                ("Reading View", "view.reading"),
-                ("Slide Show", "show.start"),
-                ("-", ""),
-                ("Slide Master", "view.slideMaster"),
-                ("Handout Master", "view.handoutMaster"),
-                ("Notes Master", "view.notesMaster"),
-                ("-", ""),
-                ("Ruler", "view.ruler"),
-                ("Gridlines", "view.gridlines"),
-                ("Guides", "view.guides"),
-                ("Grid Options…", "view.gridOptions"),
-                ("-", ""),
-                ("Zoom…", "view.zoomDialog"),
-                ("Zoom In", "view.zoomIn"),
-                ("Zoom Out", "view.zoomOut"),
-                ("Fit to Window", "view.fit"),
-                ("-", ""),
-                ("New Window", "view.newWindow"),
-            ],
-        ),
-        (
-            "Insert",
-            vec![
-                ("New Slide", "slide.new"),
-                ("Duplicate Slide", "slide.duplicate"),
-                ("-", ""),
-                ("Section", "section.add"),
-                ("Text Box", "insert.textBox"),
-                ("Decorative Text", "insert.wordArt"),
-                ("Date and Time", "insert.dateTime"),
-                ("Slide Number", "insert.slideNumber"),
-                ("-", ""),
-                ("Table…", "insert.table"),
-                ("Chart", "insert.chart"),
-                ("Picture from File…", "app.insertPictureDialog"),
-                ("Photo Album…", "insert.photoAlbum"),
-                ("Edit Photo Album…", "insert.photoAlbumEdit"),
-                ("Audio from File…", "app.insertAudioDialog"),
-                ("Video from File…", "app.insertVideoDialog"),
-            ],
-        ),
-        (
-            "Format",
-            vec![
-                ("Font…", "format.fontDialog"),
-                ("Paragraph…", "format.paragraphDialog"),
-                ("Bold", "format.bold"),
-                ("Italic", "format.italic"),
-                ("Underline", "format.underline"),
-                ("-", ""),
-                ("Align Left", "format.alignLeft"),
-                ("Center", "format.alignCenter"),
-                ("Align Right", "format.alignRight"),
-                ("Justify", "format.justify"),
-                ("Thai Distribution", "format.thaiDistribute"),
-                ("-", ""),
-                ("Size and Position…", "shape.sizePosition"),
-                ("Right-to-Left Text Direction", "format.rtl"),
-            ],
-        ),
-        (
-            "Arrange",
-            vec![
-                ("Bring to Front", "arrange.bringToFront"),
-                ("Send to Back", "arrange.sendToBack"),
-                ("Bring Forward", "arrange.bringForward"),
-                ("Send Backward", "arrange.sendBackward"),
-                ("-", ""),
-                ("Group", "arrange.group"),
-                ("Ungroup", "arrange.ungroup"),
-                ("Regroup", "arrange.regroup"),
-                ("-", ""),
-                ("Rotate Left 90°", "arrange.rotateLeft"),
-                ("Rotate Right 90°", "arrange.rotateRight"),
-                ("Flip Horizontal", "arrange.flipHorizontal"),
-                ("Flip Vertical", "arrange.flipVertical"),
-            ],
-        ),
-        (
-            "Slide Show",
-            vec![
-                ("Play from Start", "show.fromStart"),
-                ("Play from Current Slide", "show.fromCurrent"),
-                ("-", ""),
-                ("Hide Slide", "slide.hide"),
-                ("Set Up Show…", "show.setup"),
-            ],
-        ),
-        ("Help", vec![("About DeckCraft", "app.about"), ("Check for Updates…", "app.checkUpdates"), ("Command Palette", "app.palette")]),
-    ]
 }
 
 #[cfg(test)]

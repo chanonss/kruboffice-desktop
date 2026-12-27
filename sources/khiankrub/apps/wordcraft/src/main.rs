@@ -19,8 +19,6 @@ mod file_dialogs;
 #[cfg(any(target_os = "windows", test))]
 mod graphics;
 mod logging;
-#[cfg(target_os = "macos")]
-mod mac_menu;
 mod print;
 mod region;
 #[cfg(target_os = "macos")]
@@ -34,26 +32,52 @@ use wordcraft_ui_egui::{
 
 /// The app, the restored window geometry (or, with none, the default: no position) until the
 /// first frame that knows the monitor has checked it, the control server's key file (removed on
-/// exit), the file dialogs the app asked for and, on macOS, the documents opened from Finder.
+/// exit), the file dialogs the app asked for, the files the app's windows have open and, on macOS,
+/// the documents opened from Finder.
 struct App(
     WordApp,
     Option<WindowGeometry>,
     Option<control_server::KeyFile>,
     file_dialogs::Launcher,
+    Option<OpenFiles>,
     #[cfg(target_os = "macos")] fmv_macos_events::Inbox,
-    /// The native menu bar (File, Edit, Insert, Format, View, Window, Help).
-    #[cfg(target_os = "macos")]
-    Option<mac_menu::MacMenu>,
+    #[cfg(target_os = "macos")] MenuBar,
 );
+
+/// The files the app's windows have open, each window a process of its own (SAMEFILE.1).
+type OpenFiles = std::rc::Rc<std::cell::RefCell<krub_open_files::OpenFiles>>;
+
+/// List this window's document, and come to the front when another copy of the app was asked to
+/// open it.
+fn share_open_file(open: &OpenFiles, app: &WordApp, ctx: &egui::Context) {
+    let mut open = open.borrow_mut();
+    open.set(app.session.path.as_deref());
+    if !open.requested().is_empty() {
+        // Focus skips a minimized window.
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+    }
+}
+
+/// The macOS menu bar (`None` when AppKit refused it) and the shortcuts it takes from the window.
+#[cfg(target_os = "macos")]
+struct MenuBar(Option<krub_mac_menu::MacMenu>, krub_mac_menu::Keys);
 
 impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         #[cfg(target_os = "macos")]
-        apple_events::poll(&self.4, &mut self.0, ctx);
+        apple_events::poll(&self.5, &mut self.0, ctx);
         // In line with the one bar's tabs and buttons (AppKit puts them higher).
         #[cfg(target_os = "macos")]
         traffic_lights::centre_at(f64::from(wordcraft_ui_egui::chrome::MAC_LIGHTS_CENTRE_Y));
         self.0.logic(ctx);
+        if let Some(open) = &self.4 {
+            share_open_file(open, &self.0, ctx);
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(menu) = &mut self.6.0 {
+            menu.show(wordcraft_ui_egui::mac_menu::bar(&mut self.0));
+        }
         self.3.show(frame);
         // A window that doesn't fit on its screen (the default size on a laptop) shrinks to fit
         // there, so all of the scroll bar can be dragged (#1215). Checked on the frame that first
@@ -104,8 +128,15 @@ impl eframe::App for App {
         // A menu bar choice since the last frame: its key press goes in with this frame's input,
         // so the app handles it as the key; other choices run their command.
         #[cfg(target_os = "macos")]
-        if let Some(menu) = self.5.as_mut() {
-            menu.take_keys(raw, &mut self.0, ctx);
+        {
+            let MenuBar(menu, keys) = &mut self.6;
+            let mut events = Vec::new();
+            for picked in menu.as_mut().map(|m| m.picked(keys)).unwrap_or_default() {
+                events.extend(wordcraft_ui_egui::mac_menu::act(&mut self.0, ctx, picked, keys));
+            }
+            // First: it drops the release of the key the menu took, not the one in `events`.
+            keys.feed(raw);
+            raw.events.extend(events);
         }
         #[cfg(not(target_os = "macos"))]
         let _ = ctx;
@@ -297,6 +328,7 @@ fn services(file_dialog: file_dialogs::Hook, ctx: &egui::Context) -> Services {
         printers: Some(print::discover()),
         print_native: Some(print::submit()),
         clipboard_picture: Some(Box::new(clipboard::picture)),
+        clipboard_files: Some(Box::new(clipboard::files)),
         make_default_app: default_apps::hook(),
         animations_enabled: Some(animations::hook(ctx)),
         clipboard_text: Some(Box::new(clipboard::text)),
@@ -432,7 +464,6 @@ fn main() -> eframe::Result {
     let mut control_port: Option<u16> = std::env::var("WORDCRAFT_CONTROL_PORT").ok().and_then(|p| p.parse().ok());
     let mut files = Vec::new();
     let mut sample = false;
-    let mut new_blank = false;
     let (args, other_files) = text_args();
     // Only macOS (Finder / LaunchServices) adds these; elsewhere `-NS…` could be a real file name.
     let args = if cfg!(target_os = "macos") { without_launch_args(args) } else { args };
@@ -449,7 +480,8 @@ fn main() -> eframe::Result {
                 }
             }
             "--sample" => sample = true,
-            "--new" => new_blank = true,
+            // A new window: a blank document, as with nothing to open.
+            "--new" => {}
             "--version" => {
                 println!("wordcraft {} ({})", env!("CARGO_PKG_VERSION"), build_sha());
                 return Ok(());
@@ -480,6 +512,22 @@ fn main() -> eframe::Result {
                 Err(e) => log::warn!("no log file: {e}"),
             },
             None => logger.no_file(),
+        }
+    }
+    // A file another window has open is shown there, and this copy of the app ends before it opens
+    // a window (SAMEFILE.1). Only the first file opens here; the others get copies of their own.
+    let mut open_files = wordcraft_control_key::settings_dir().filter(|_| prefs_enabled()).and_then(|dir| krub_open_files::OpenFiles::start(&dir));
+    if let Some(open) = &mut open_files
+        && !files.is_empty()
+    {
+        let mut taken = false;
+        files.retain(|f| {
+            taken = taken || !open.claim(std::path::Path::new(f));
+            taken
+        });
+        if files.is_empty() && other_files.is_empty() && !sample {
+            log::info!("already open in another window");
+            return Ok(());
         }
     }
     let mut options = eframe::NativeOptions {
@@ -535,7 +583,16 @@ fn main() -> eframe::Result {
             let mut session = Session::new(doc);
             session.system_region = region;
             let mut app = WordApp::new(session, services(file_dialog, &cc.egui_ctx));
+            app.glass = krub_glass::Glass::new(cc.wgpu_render_state.clone());
             app.tell_about_font_downloads();
+            let open_files = open_files.map(|open| {
+                let ctx = cc.egui_ctx.clone();
+                open.on_request(move || ctx.request_repaint());
+                OpenFiles::new(open.into())
+            });
+            if let Some(open) = open_files.clone() {
+                app.services.show_open_file = Some(Box::new(move |path| open.borrow().show_elsewhere(std::path::Path::new(path))));
+            }
             load_prefs(&mut app);
             // File › Options › General › Show at start picks the side panels (SIDE.2).
             app.show_startup_panels();
@@ -571,12 +628,6 @@ fn main() -> eframe::Result {
                 app = app.with_control(rx);
                 key_file = file;
             }
-            // Nothing to open (no files, no sample, no control channel driving the editor): start
-            // on File › Home, as Word does (#766), unless the Start screen option is off. Files
-            // macOS hands over later open on top of it and close it (`apple_events`).
-            if files.is_empty() && other_files.is_empty() && !sample && !new_blank && control_port.is_none() {
-                app.start_screen();
-            }
             for f in files {
                 if let Err(e) = app.run("file.open", serde_json::json!({"path": f})) {
                     app.report_open_failure(&f, &e);
@@ -585,19 +636,19 @@ fn main() -> eframe::Result {
             for f in other_files {
                 open_non_unicode(&mut app, &f);
             }
+            #[cfg(target_os = "macos")]
+            let menu = krub_mac_menu::MacMenu::install(&cc.egui_ctx, wordcraft_ui_egui::mac_menu::bar(&mut app));
             Ok(Box::new(App(
                 app,
                 // With nothing restored, the window the system placed is checked all the same.
                 Some(restored.unwrap_or_default()),
                 key_file,
                 dialogs,
+                open_files,
                 #[cfg(target_os = "macos")]
                 apple_events.connect(&cc.egui_ctx),
                 #[cfg(target_os = "macos")]
-                {
-                    let ctx = cc.egui_ctx.clone();
-                    mac_menu::MacMenu::install(move || ctx.request_repaint())
-                },
+                MenuBar(menu, krub_mac_menu::Keys::default()),
             )))
         }),
     )

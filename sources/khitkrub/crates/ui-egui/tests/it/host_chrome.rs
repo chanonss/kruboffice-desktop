@@ -44,11 +44,12 @@ fn a_host_can_leave_out_the_title_bar_and_the_file_tab() {
 }
 
 #[test]
-fn without_the_file_tab_the_backstage_view_never_opens() {
+fn without_the_file_tab_no_page_of_file_opens() {
     let mut h = harness(Chrome { title_bar: true, file_tab: false });
     h.state_mut().open_backstage(Page::Home);
     h.run_steps(3);
-    assert!(h.state().backstage.is_none(), "opening Backstage directly is ignored");
+    assert!(h.state().backstage.is_none(), "no page");
+    assert!(!h.state().file.menu_open(), "and no menu");
     h.state_mut().open_backstage(Page::Print);
     h.run_steps(3);
     assert!(h.state().backstage.is_none(), "so is every page, Print and Save As included");
@@ -56,11 +57,11 @@ fn without_the_file_tab_the_backstage_view_never_opens() {
 }
 
 #[test]
-fn turning_the_file_tab_off_closes_an_open_backstage() {
+fn turning_the_file_tab_off_closes_an_open_page() {
     let mut h = harness(Chrome::default());
-    h.state_mut().open_backstage(Page::Home);
+    h.state_mut().open_backstage(Page::Info);
     h.run_steps(3);
-    assert!(h.state().backstage.is_some(), "Backstage opens with the File tab on");
+    assert!(h.state().backstage.is_some(), "a page opens with the File tab on");
     h.state_mut().chrome.file_tab = false;
     h.run_steps(3);
     assert!(h.state().backstage.is_none(), "and closes when the host turns the File tab off");

@@ -98,3 +98,76 @@ fn review_has_a_single_show_comments_button() {
     assert_eq!(buttons_with_tip(&mut h, "New Comment"), 1);
     assert_eq!(buttons_with_tip(&mut h, "Comments pane"), 1);
 }
+
+fn text(h: &Harness, cell: &str) -> Option<gridcraft_engine::model::Comment> {
+    let c = gridcraft_engine::core::CellRef::parse(cell).unwrap();
+    h.state().session.active().unwrap().wb.active().unwrap().comments.get(&c).cloned()
+}
+
+fn press(h: &mut Harness, label: &str) {
+    h.get_by_label(label).click();
+    h.run_steps(3);
+}
+
+fn type_text(h: &mut Harness, text: &str) {
+    h.input_mut().events.push(Event::Text(text.into()));
+    h.run_steps(2);
+}
+
+/// The panel writes, edits, answers, resolves and deletes comments; an edit keeps the replies and a
+/// note stays a note (owner, 2026-12-22).
+#[test]
+fn comments_are_written_and_edited_in_the_pane() {
+    let mut h = harness();
+    h.state_mut().run("review.newNote", json!({"cell": "D4", "text": "a note", "author": "Somchai"})).unwrap();
+    h.state_mut().run("selection.set", json!({"cell": "B2"})).unwrap();
+    h.state_mut().run("review.showComments", json!({"on": true})).unwrap();
+    h.run_steps(3);
+
+    // New Comment writes on the active cell; Escape gives it up.
+    let new = |h: &mut Harness| {
+        h.get_all_by_label("New Comment").max_by(|a, b| a.rect().left().total_cmp(&b.rect().left())).unwrap().click();
+        h.run_steps(3);
+    };
+    new(&mut h);
+    type_text(&mut h, "never mind");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    assert!(text(&h, "B2").is_none());
+    new(&mut h);
+    type_text(&mut h, "check this");
+    press(&mut h, "Save");
+    assert_eq!(text(&h, "B2").map(|c| (c.text, c.threaded)), Some(("check this".into(), true)));
+
+    // Its card is selected, as the active cell's: reply, then edit.
+    press(&mut h, "Reply…");
+    type_text(&mut h, "done");
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    assert_eq!(text(&h, "B2").unwrap().replies.iter().map(|r| r.1.clone()).collect::<Vec<_>>(), ["done"]);
+    press(&mut h, "Edit");
+    type_text(&mut h, " again");
+    press(&mut h, "Save");
+    let c = text(&h, "B2").unwrap();
+    assert!(c.text.contains(" again") && c.replies.len() == 1, "{c:?}");
+    press(&mut h, "Mark as resolved");
+    assert!(text(&h, "B2").unwrap().resolved);
+    // Typing in the panel never reaches the sheet.
+    let v = h.state().session.active().unwrap().wb.active().unwrap().value(gridcraft_engine::core::CellRef::parse("B2").unwrap()).clone();
+    assert!(v.is_empty(), "{v:?}");
+
+    // The filter, and a click on a card goes to its cell.
+    press(&mut h, "Unresolved");
+    assert!(h.query_by_label_contains("check this").is_none());
+    press(&mut h, "Somchai: a note");
+    assert_eq!(h.state().session.active().unwrap().selection.active.a1(), "D4");
+    assert!(h.query_by_label("Mark as resolved").is_none(), "a note is not resolved");
+    press(&mut h, "Edit");
+    type_text(&mut h, "!");
+    press(&mut h, "Save");
+    assert!(text(&h, "D4").is_some_and(|c| !c.threaded && c.text.contains('!') && c.author == "Somchai"));
+    let delete = h.get_all_by_label("Delete").max_by(|a, b| a.rect().left().total_cmp(&b.rect().left())).unwrap();
+    delete.click();
+    h.run_steps(3);
+    assert!(text(&h, "D4").is_none() && text(&h, "B2").is_some());
+}

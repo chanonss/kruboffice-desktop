@@ -224,20 +224,38 @@ fn style_set(s: &mut Session, v: &Value) -> CmdResult {
     sel_result(s)
 }
 
+/// The paragraph spacings: name, points before and after, and lines.
+const PARAGRAPH_SPACINGS: [(&str, f32, f32, f32); 7] = [
+    ("none", 0.0, 0.0, 1.0),
+    ("compact", 0.0, 4.0, 1.0),
+    ("tight", 0.0, 6.0, 1.15),
+    ("open", 0.0, 10.0, 1.15),
+    ("relaxed", 0.0, 6.0, 1.5),
+    ("double", 0.0, 8.0, 2.0),
+    ("default", 0.0, 8.0, 1.15),
+];
+
 fn para_spacing(s: &mut Session, v: &Value) -> CmdResult {
-    let (before, after, line) = match p::req_str(v, "value")? {
-        "none" => (0.0, 0.0, 1.0),
-        "compact" => (0.0, 4.0, 1.0),
-        "tight" => (0.0, 6.0, 1.15),
-        "open" => (0.0, 10.0, 1.15),
-        "relaxed" => (0.0, 6.0, 1.5),
-        "double" => (0.0, 8.0, 2.0),
-        _ => (0.0, 8.0, 1.15),
-    };
+    let name = p::req_str(v, "value")?;
+    let (_, before, after, line) = PARAGRAPH_SPACINGS.iter().copied().find(|(n, ..)| *n == name).unwrap_or(("default", 0.0, 8.0, 1.15));
     s.doc.styles.default_para.space_before = Some(before);
     s.doc.styles.default_para.space_after = Some(after);
     s.doc.styles.default_para.line_spacing = Some(LineSpacing::Multiple(line));
     sel_result(s)
+}
+
+/// The paragraph spacing the document's defaults match (`design.paragraphSpacing`'s value).
+pub fn paragraph_spacing_at(d: &wordcraft_doc::props::ParaProps) -> Option<&'static str> {
+    let near = |a: Option<f32>, b: f32| (a.unwrap_or(0.0) - b).abs() < 0.01;
+    let line = match d.line_spacing {
+        None => 1.0,
+        Some(LineSpacing::Multiple(m)) => m,
+        Some(_) => return None,
+    };
+    let matches = |(_, before, after, lines): &&(&'static str, f32, f32, f32)| {
+        near(d.space_before, *before) && near(d.space_after, *after) && (line - lines).abs() < 0.005
+    };
+    PARAGRAPH_SPACINGS.iter().find(matches).map(|s| s.0)
 }
 
 /// The Thai watermark texts offered first in Design › Watermark: the urgency classes and secrecy

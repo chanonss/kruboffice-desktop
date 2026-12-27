@@ -39,6 +39,7 @@ pub mod protect;
 pub mod ref_lists;
 pub mod references;
 pub mod review;
+pub mod rotate_page;
 pub mod smart_art;
 pub mod speech;
 pub mod stamps;
@@ -81,6 +82,7 @@ pub fn registry() -> Registry {
     v.extend(page_number::specs());
     v.extend(equation::specs());
     v.extend(page::specs());
+    v.extend(rotate_page::specs());
     v.extend(table::specs());
     v.extend(table_style::specs());
     v.extend(table_draw::specs());

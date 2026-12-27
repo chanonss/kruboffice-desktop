@@ -979,9 +979,9 @@ fn draw(ctx: &mut RenderContext, doc: &Document, it: &Draw, view: Affine, visibl
                 return;
             };
             let (pw, ph) = (pm.width().max(1) as f64, pm.height().max(1) as f64);
-            let [cl, ct, cr, cb] = crop.map(|v| if v.is_finite() { v.clamp(0.0, 0.95) as f64 } else { 0.0 });
-            let vis_w = (1.0 - cl - cr).max(0.05);
-            let vis_h = (1.0 - ct - cb).max(0.05);
+            let [cl, ct, cr, cb] = wordcraft_geom::crop_limited(*crop);
+            let (vis_w, vis_h) = (f64::from(wordcraft_geom::crop_visible(cl, cr)), f64::from(wordcraft_geom::crop_visible(ct, cb)));
+            let (cl, ct) = (f64::from(cl), f64::from(ct));
             let sx = r.width() / (pw * vis_w);
             let sy = r.height() / (ph * vis_h);
             ctx.set_transform(view);
@@ -1817,6 +1817,39 @@ mod tests {
         let left = img.pixel((rect.x + rect.w * 0.25) as u32, y);
         assert!(right[0] > 200 && right[1] < 60 && right[2] < 60, "right half should be red: {right:?}");
         assert!(left[..3].iter().all(|c| *c > 200), "left half should be paper, not the grey box: {left:?}");
+    }
+
+    /// A crop far past half shows just the part that's left, filling the frame.
+    #[test]
+    fn a_heavily_cropped_picture_shows_only_the_kept_part() {
+        // Red everywhere but a blue block over 96–98 % across and 2–4 % down: that block is kept.
+        let img = image::RgbaImage::from_fn(200, 200, |x, y| {
+            if (192..196).contains(&x) && (4..8).contains(&y) { image::Rgba([0, 0, 255, 255]) } else { image::Rgba([255, 0, 0, 255]) }
+        });
+        let mut png = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let mut d = Document::new();
+        let media = d.add_media(png.into_inner(), "png");
+        let mut p = wordcraft_doc::Paragraph::new();
+        let crop = [0.96, 0.02, 0.02, 0.96];
+        let obj =
+            wordcraft_doc::para::InlineObject::Image { media, w: 70.0, h: 70.0, alt: String::new(), float: Default::default(), crop, ole: None };
+        p.insert_object(0, obj, &Default::default()).unwrap();
+        d.body = vec![wordcraft_doc::para_block(p)];
+        let l = layout(&d, &mut LayoutCache::new(), &LayoutOptions::default());
+        let opts = RenderOptions::default();
+        let rect = page_display(&d, &l.pages[0], &opts.display)
+            .iter()
+            .find_map(|i| match i {
+                Draw::Image { rect, .. } => Some(*rect),
+                _ => None,
+            })
+            .expect("a picture on the page");
+        let img = render_page(&d, &l.pages[0], 1.0, &opts);
+        for (fx, fy) in [(0.25, 0.25), (0.5, 0.5), (0.75, 0.75)] {
+            let px = img.pixel((rect.x + rect.w * fx) as u32, (rect.y + rect.h * fy) as u32);
+            assert!(px[2] > 200 && px[0] < 60, "blue at {fx},{fy}: {px:?}");
+        }
     }
 
     #[test]

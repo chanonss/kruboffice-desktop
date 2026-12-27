@@ -14,6 +14,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
 
+mod animations;
 #[cfg(target_os = "macos")]
 mod apple_events;
 mod audio;
@@ -35,24 +36,65 @@ use std::rc::Rc;
 use deckcraft_engine::Session;
 use deckcraft_ui_egui::{Services, SlideApp};
 
+/// The files this copy of the app has open, and those of its other running copies (SAMEFILE.1).
+type OpenFiles = Rc<RefCell<krub_open_files::OpenFiles>>;
+
 struct App(
     SlideApp,
+    Option<OpenFiles>,
     /// Files opened from Finder and quit requests (see `apple_events`).
     #[cfg(target_os = "macos")]
     fmv_macos_events::Inbox,
+    #[cfg(target_os = "macos")] MenuBar,
 );
+
+/// The macOS menu bar (`None` when AppKit refused it) and the shortcuts it takes from the window.
+#[cfg(target_os = "macos")]
+#[derive(Default)]
+struct MenuBar(Option<krub_mac_menu::MacMenu>, krub_mac_menu::Keys);
+
+impl App {
+    /// Show the presentations other copies of the app were asked to open, and list the ones open here.
+    fn share_open_files(&mut self, ctx: &egui::Context) {
+        let Some(open) = &self.1 else { return };
+        let mut open = open.borrow_mut();
+        let requested = open.requested();
+        for path in &requested {
+            self.0.show_requested(&path.to_string_lossy());
+        }
+        if !requested.is_empty() {
+            // Focus skips a minimized window.
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
+        open.set(self.0.session.documents().iter().filter_map(|d| d.path.as_deref()).map(Path::new));
+    }
+}
 
 impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         #[cfg(target_os = "macos")]
-        apple_events::poll(&self.1, &mut self.0, ctx);
+        apple_events::poll(&self.2, &mut self.0, ctx);
         // In line with the one bar's tabs and buttons (AppKit puts them higher).
         #[cfg(target_os = "macos")]
         traffic_lights::centre_at(f64::from(deckcraft_ui_egui::ribbon::MAC_LIGHTS_CENTRE_Y));
+        self.share_open_files(ctx);
         self.0.logic(ctx);
+        #[cfg(target_os = "macos")]
+        if let Some(menu) = &mut self.3.0 {
+            menu.show(deckcraft_ui_egui::mac_menu::bar(&mut self.0));
+        }
     }
     /// Forward native raw input to the wrapped application once per pass.
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        #[cfg(target_os = "macos")]
+        {
+            let MenuBar(menu, keys) = &mut self.3;
+            for picked in menu.as_mut().map(|m| m.picked(keys)).unwrap_or_default() {
+                deckcraft_ui_egui::mac_menu::act(&mut self.0, ctx, picked, keys);
+            }
+            keys.feed(raw);
+        }
         self.0.raw_input_hook(ctx, raw);
     }
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -298,7 +340,7 @@ fn main() -> eframe::Result {
         }
         return Ok(());
     }
-    let (control_port, files, sample, show) =
+    let (control_port, mut files, sample, show) =
         match startup(std::env::var("DECKCRAFT_CONTROL_PORT").ok().and_then(|p| p.parse().ok()), std::env::args().skip(1)) {
             Startup::Help => {
                 print!("{USAGE}");
@@ -321,6 +363,19 @@ fn main() -> eframe::Result {
                 logger.stderr_only();
                 log::warn!("no log file: no settings directory (HOME, XDG_CONFIG_HOME or APPDATA is not set)");
             }
+        }
+    }
+    // A file another running copy has open is shown there, and this copy ends before it opens a
+    // window when that was all it was started for (SAMEFILE.1).
+    let mut open_files =
+        config_dir().filter(|_| std::env::var_os("DECKCRAFT_NO_PREFS").is_none()).and_then(|dir| krub_open_files::OpenFiles::start(&dir));
+    if let Some(open) = &mut open_files
+        && !files.is_empty()
+    {
+        files.retain(|f| !open.claim(Path::new(f)));
+        if files.is_empty() && !sample {
+            log::info!("already open in another window");
+            return Ok(());
         }
     }
     let mut options = eframe::NativeOptions {
@@ -376,7 +431,17 @@ fn main() -> eframe::Result {
         Box::new(move |cc| {
             deckcraft_ui_egui::install_ime_pass_hooks(&cc.egui_ctx);
             let mut app = SlideApp::new(Session::new(), services(native_wayland));
+            app.glass = krub_glass::Glass::new(cc.wgpu_render_state.clone());
+            app.services.animations_enabled = Some(animations::hook(&cc.egui_ctx));
             app.open_default_pane();
+            let open_files = open_files.map(|open| {
+                let ctx = cc.egui_ctx.clone();
+                open.on_request(move || ctx.request_repaint());
+                OpenFiles::new(open.into())
+            });
+            if let Some(open) = open_files.clone() {
+                app.services.show_open_file = Some(Box::new(move |path| open.borrow().show_elsewhere(Path::new(path))));
+            }
             // Presenter View asks winit how many displays there are when a show starts.
             #[cfg(all(unix, not(target_os = "macos")))]
             if let Some(window) = cc.winit_window().cloned() {
@@ -413,10 +478,15 @@ fn main() -> eframe::Result {
             if show {
                 app.start_show(0, false);
             }
+            #[cfg(target_os = "macos")]
+            let menu = krub_mac_menu::MacMenu::install(&cc.egui_ctx, deckcraft_ui_egui::mac_menu::bar(&mut app));
             Ok(Box::new(App(
                 app,
+                open_files,
                 #[cfg(target_os = "macos")]
                 apple_events.connect(&cc.egui_ctx),
+                #[cfg(target_os = "macos")]
+                MenuBar(menu, krub_mac_menu::Keys::default()),
             )))
         }),
     )
@@ -445,8 +515,11 @@ mod tests {
         if std::env::var_os("DECKCRAFT_TEST_ON_EXIT").is_some() {
             let mut app = App(
                 SlideApp::new(Session::new(), Services::default()),
+                None,
                 #[cfg(target_os = "macos")]
                 fmv_macos_events::Inbox::default(),
+                #[cfg(target_os = "macos")]
+                MenuBar::default(),
             );
             println!("calling on_exit");
             eframe::App::on_exit(&mut app);

@@ -1152,7 +1152,7 @@ impl Dialog {
                     match name {
                         "watch" => "watch",
                         "selectionPane" => "selection",
-                        _ => "formatChart",
+                        _ => "obj:chart",
                     }
                     .into(),
                 );

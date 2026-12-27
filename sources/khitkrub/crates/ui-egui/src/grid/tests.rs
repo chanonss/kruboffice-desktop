@@ -192,6 +192,34 @@ fn menu_source<'a>(src: &'a str, start: &str, end: &str) -> &'a str {
     &rest[..rest.find(end).unwrap_or_else(|| panic!("{end:?} not after {start:?}"))]
 }
 
+/// Every item of the grid's menus has an icon (owner, 2026-12-25) but the ways to fill by date,
+/// which the shared set has no icons for. The items are read from `menus.rs`.
+#[test]
+fn every_item_of_the_grid_menus_has_an_icon() {
+    let src = include_str!("menus.rs");
+    let lists = [
+        menu_source(src, "fn context_menu(", "let lang ="),
+        menu_source(src, "fn header_menu(", "let lang ="),
+        menu_source(src, "fn insert_copied_item(", "\n}"),
+        menu_source(src, "const FILL_MODES", ";\n\n"),
+        menu_source(src, "const DATE_FILL_MODES", ";\n\n"),
+        menu_source(src, "fn object_menu(", "let lang ="),
+    ];
+    let mut bare = Vec::new();
+    let mut count = 0;
+    for list in lists {
+        for item in list.split("(\"").skip(1).filter_map(|rest| rest.split_once("\")")).map(|(item, _)| item) {
+            let Some((label, action)) = item.split_once("\", \"").filter(|(label, _)| *label != "-") else { continue };
+            count += 1;
+            if super::menus::menu_icon(action).is_none() {
+                bare.push(label);
+            }
+        }
+    }
+    assert!(count > 60, "only {count} items read from menus.rs");
+    assert!(bare.is_empty(), "grid menu items missing icons: {bare:?}");
+}
+
 /// German read "Einfügen" for Paste and "Einfügen…"/"Einfügen" for Insert in the same menu
 /// (#2874): no two items of the cell, row header or column header menu may read alike, ignoring
 /// case and a trailing ellipsis. The items are read from `menus.rs`, so new ones are checked too.

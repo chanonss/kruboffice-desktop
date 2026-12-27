@@ -1,4 +1,4 @@
-//! Format Shape ▸ Effects (#1356): Reflection "None" clears the effect after another preset.
+//! The Shape pane's Effects (#1356): Reflection "None" clears the effect after another preset.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use egui_kittest::Harness;
@@ -31,8 +31,10 @@ fn reflection_none_clears_after_a_second_preset() {
         app,
     );
     h.run_steps(3);
-    // The Shadow row has a "None" too; Reflection's is the later one.
+    // The Reflection strip is the only "None" (the shadow's tile is called "No shadow").
     for preset in ["Tight", "Half", "Full"] {
+        h.get_by_label(preset).scroll_to_me();
+        h.run_steps(12);
         h.get_by_label(preset).click();
         h.run_steps(4);
         assert!(has_reflection(&h), "{preset} adds a reflection");
@@ -43,7 +45,7 @@ fn reflection_none_clears_after_a_second_preset() {
 }
 
 #[test]
-fn reflection_none_stays_cleared_when_a_slider_only_had_focus() {
+fn reflection_none_stays_cleared_when_a_number_only_had_focus() {
     let mut s = Session::with_new();
     s.execute("slide.new", &json!({"layout": "blank"})).unwrap();
     let id = s.execute("shape.insert", &json!({"preset": "rect", "rect": [72.0, 36.0, 144.0, 108.0]})).unwrap()["id"].as_u64().unwrap();
@@ -59,15 +61,16 @@ fn reflection_none_stays_cleared_when_a_slider_only_had_focus() {
         app,
     );
     h.run_steps(3);
+    h.get_by_label("Tight").scroll_to_me();
+    h.run_steps(12);
     h.get_by_label("Tight").click();
     h.run_steps(4);
-    // Focus a reflection slider without editing it, then click "None": the slider's value must not
-    // be written back over the cleared reflection.
-    // The reflection's Size comes before the glow's (the same label).
-    h.get_all_by_role_and_label(egui::accesskit::Role::Slider, "Size").next().unwrap().focus();
-    h.run_steps(4);
-    assert!(h.get_all_by_role_and_label(egui::accesskit::Role::Slider, "Size").next().unwrap().is_focused(), "the reflection size slider has focus");
+    // Focus a reflection number without editing it, then click "None": its value must not be
+    // written back over the cleared reflection.
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Size").focus();
+    h.run_steps(12);
+    assert!(h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Size").is_focused(), "the reflection's size has the focus");
     h.get_all_by_label("None").last().unwrap().click();
     h.run_steps(4);
-    assert!(!has_reflection(&h), "a slider that only had focus does not re-add the reflection");
+    assert!(!has_reflection(&h), "a number that only had focus does not re-add the reflection");
 }

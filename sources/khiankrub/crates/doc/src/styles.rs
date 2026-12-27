@@ -738,6 +738,7 @@ impl StyleSheet {
             id: "TableGrid".into(),
             name: "Table Grid".into(),
             kind: StyleKind::Table,
+            based_on: Some("TableNormal".into()),
             para: ParaProps { space_after: Some(0.0), line_spacing: Some(LineSpacing::Multiple(1.0)), ..para() },
             priority: Some(59),
             builtin: true,
@@ -887,6 +888,16 @@ impl StyleSheet {
             }
         }
     }
+    /// Built-in table styles missing from an imported document, so the Table Styles gallery and
+    /// `table.style` always offer the full built-in set without overwriting the file's own styles.
+    pub fn add_table_gallery(&mut self) {
+        let builtin = StyleSheet::builtin();
+        for b in builtin.styles.iter().filter(|s| s.kind == StyleKind::Table) {
+            if self.get(&b.id).is_none() && self.find(&b.name).is_none() {
+                self.styles.push(b.clone());
+            }
+        }
+    }
     /// Remove style `id` and return it. Styles based on it are rebased onto its own base, and
     /// `next` / `linked` references to it are dropped. Text that uses it is the document's to
     /// retarget ([`crate::Document::restyle`]).
@@ -942,7 +953,15 @@ fn table_styles() -> Vec<Style> {
         ("Purple", Rgb(0x71, 0x2E, 0x8D), Rgb(0xE5, 0xD2, 0xEE)),
     ];
     let mut v = vec![
-        Style { id: "TableNormal".into(), name: "Normal Table".into(), kind: StyleKind::Table, hidden: true, builtin: true, ..Default::default() },
+        Style {
+            id: "TableNormal".into(),
+            name: "Normal Table".into(),
+            kind: StyleKind::Table,
+            hidden: true,
+            builtin: true,
+            table: Some(TableStyleParts { cell_margins: Some([0.0, 5.4, 0.0, 5.4]), ..Default::default() }),
+            ..Default::default()
+        },
         mk(
             "PlainTable1",
             "Plain Table 1",

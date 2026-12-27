@@ -65,12 +65,19 @@ impl SlideApp {
             theme::apply(ctx, &theme::Tokens::for_brightness(self.ui.brightness));
             self.restyle = false;
         }
+        self.read_system_animations();
+        let animate = self.ui.animations.enabled(self.system_animations);
+        if self.applied_animations != animate {
+            theme::apply_animations(ctx, animate);
+            self.applied_animations = animate;
+        }
         self.fonts_ready = true;
         true
     }
 
-    /// AutoRecover on a monotonic deadline, even when nothing is painted.
+    /// Desktop AutoSave and AutoRecover on monotonic deadlines, even when nothing is painted.
     pub(super) fn autosave_if_due(&mut self, ctx: &egui::Context) {
+        self.autosave_file_if_due(ctx);
         if self.session.recovery_dir.is_none() {
             return;
         }
@@ -86,6 +93,37 @@ impl SlideApp {
         }
         if self.session.documents().iter().any(|d| d.is_dirty()) {
             let wait = (every - (monotonic_secs() - self.last_recovery)).clamp(0.5, every);
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait));
+        }
+    }
+
+    /// Desktop AutoSave: save presentations that already have a writable file shortly after changes.
+    fn autosave_file_if_due(&mut self, ctx: &egui::Context) {
+        if cfg!(target_arch = "wasm32") || !self.ui.autosave || self.services.host_save.is_some() || self.drive_file_name().is_some() {
+            return;
+        }
+        if self.show.is_some() {
+            return;
+        }
+        let dirty_file = self.session.active().is_some_and(|d| {
+            d.is_dirty()
+                && d.path.as_deref().is_some_and(|p| {
+                    let lower = p.to_ascii_lowercase();
+                    lower.ends_with(".pptx") || lower.ends_with(".deckcraft") || lower.ends_with(".slidecraft")
+                })
+        });
+        if !dirty_file {
+            return;
+        }
+        const AUTOSAVE_SECS: f64 = 2.0;
+        let now = monotonic_secs();
+        if now - self.last_autosave > AUTOSAVE_SECS {
+            self.last_autosave = now;
+            if let Err(e) = self.session.execute("file.save", &json!({})) {
+                log::warn!("AutoSave failed: {e}");
+            }
+        } else {
+            let wait = (AUTOSAVE_SECS - (now - self.last_autosave)).clamp(0.25, AUTOSAVE_SECS);
             ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait));
         }
     }

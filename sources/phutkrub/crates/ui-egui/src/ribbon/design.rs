@@ -98,11 +98,8 @@ pub(super) fn design(app: &mut SlideApp, ui: &mut Ui) {
                     let (rect, resp) = ui.allocate_exact_size(vec2(220.0, 20.0), Sense::click());
                     let p = ui.painter();
                     for (k, c) in cs.colors.iter().take(10).skip(2).enumerate() {
-                        p.rect_filled(
-                            Rect::from_min_size(rect.min + vec2(k as f32 * 12.0, 3.0), vec2(11.0, 14.0)),
-                            CornerRadius::ZERO,
-                            theme::to_color32(*c),
-                        );
+                        let dot = Rect::from_min_size(rect.min + vec2(k as f32 * 12.0, 4.0), vec2(12.0, 12.0));
+                        krub_icons::swatch::dot(ui, dot, Some(theme::to_color32(*c)));
                     }
                     p.text(rect.min + vec2(104.0, 10.0), Align2::LEFT_CENTER, &cs.name, theme::font(12.0), Tokens::get(ui.ctx()).text);
                     if resp.clicked() {
@@ -145,6 +142,7 @@ pub(super) fn design(app: &mut SlideApp, ui: &mut Ui) {
         egui::Popup::menu(&r).show(|ui| {
             egui::Grid::new("bgstyles").show(ui, |ui| {
                 let sc = scheme(app);
+                let now = app.session.active().and_then(deckcraft_engine::cmd::design::background_style);
                 for i in 1..=12 {
                     let slots = [
                         deckcraft_color::SchemeSlot::Lt1,
@@ -158,9 +156,8 @@ pub(super) fn design(app: &mut SlideApp, ui: &mut Ui) {
                         1 => base.lerp_to_gamma(Color32::GRAY, 0.15),
                         _ => base.lerp_to_gamma(Color32::BLACK, 0.12),
                     };
-                    let (rect, resp) = ui.allocate_exact_size(vec2(48.0, 28.0), Sense::click());
-                    ui.painter().rect(rect, CornerRadius::same(2), shade, Stroke::new(1.0, Tokens::get(ui.ctx()).border), egui::StrokeKind::Inside);
-                    if resp.on_hover_text(crate::i18n::fmt(tl!("Style {i}"), &[("i", &i.to_string())])).clicked() {
+                    let name = crate::i18n::fmt(tl!("Style {i}"), &[("i", &i.to_string())]);
+                    if krub_icons::swatch::button(ui, 34.0, Some(shade), &name, now == Some(i)).clicked() {
                         run(app, "design.background", json!({"style": i, "all": true}));
                         ui.close();
                     }

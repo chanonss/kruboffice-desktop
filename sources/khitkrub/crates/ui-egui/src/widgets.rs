@@ -3,12 +3,15 @@
 
 use egui::{Align2, Color32, Rect, Response, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
+use krub_icons::dialog_window::{self, Head};
+use krub_icons::{one_button, swatch};
+
 use crate::SheetApp;
 pub use crate::code_editor::{Lang, code_editor};
 use crate::i18n;
 use crate::icons::{self, Icon};
 pub use crate::ribbon_layout::{BIG_H, BIG_ICON, BIG_ICON_Y, BIG_LABEL_Y, CONTENT_H, LABEL_PITCH, ROW_GAP, SMALL_H, SMALL_ICON, SMALL_W};
-use crate::theme::{self, Cat, Tokens};
+use crate::theme::{self, Tokens};
 
 /// Translates a label or tooltip for the language of the frame being drawn (English if untranslated).
 /// Ribbon chrome all flows through these widgets, so translating here localises it in one place.
@@ -106,9 +109,12 @@ pub fn named_icon_menu_item(ui: &mut Ui, pic: &str, label: &str, min_width: f32)
     if let Some(rect) = result.rect(atom) {
         let t = Tokens::of(ui);
         let r = rect.shrink(1.0);
-        if !krub_icons::paint_named(ui.painter(), r, pic, t.text, false, false) {
-            krub_icons::line::paint(ui.painter(), r, pic, t.text, false);
-        }
+        // In colour in every menu, as on the ribbon.
+        krub_icons::tabler_colour::with_colour(&ui.ctx().clone(), !t.flat_icons, || {
+            if !krub_icons::paint_named(ui.painter(), r, pic, t.text, false, false) {
+                krub_icons::line::paint(ui.painter(), r, pic, t.text, false);
+            }
+        });
     }
     result.response
 }
@@ -174,18 +180,12 @@ pub fn in_pane<R>(add: impl FnOnce() -> R) -> R {
     r
 }
 
-/// A section title in a side pane (owner, 2026-12-06, as KhianKrub's panes): a short gold bar
-/// before the bold title in the band's colour, across the pane's width, with room above.
-pub fn pane_section_title(ui: &mut Ui, title: &str) {
-    section_head(ui, title, None);
-}
-
-/// A side pane section that folds (owner, 2026-12-06): the heading of [`pane_section_title`] with a
-/// chevron at the right; a click on it folds or opens `add`'s controls. Open at first.
+/// A side pane section that folds (owner, 2026-12-06): a short gold bar
+/// before the bold title in the band's colour, across the pane's width, with a chevron at the right; a click on it folds or opens `add`'s controls. Open at first.
 pub fn pane_section(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui)) {
     let id = egui::Id::unique(("pane_section_open", title));
     let open: bool = ui.data(|d| d.get_temp(id)).unwrap_or(true);
-    if section_head(ui, title, Some(open)).is_some_and(|r| r.clicked()) {
+    if section_head(ui, title, open).clicked() {
         ui.data_mut(|d| d.insert_temp(id, !open));
     }
     if open {
@@ -193,147 +193,34 @@ pub fn pane_section(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui)) {
     }
 }
 
-/// The heading: a hairline above, the gold bar, the bold title, and with `fold` a chevron (down
-/// while open). Returns the heading's response when it folds.
-fn section_head(ui: &mut Ui, title: &str, fold: Option<bool>) -> Option<Response> {
+/// The heading: a hairline above, the gold bar, the bold title, and a chevron (down while open).
+fn section_head(ui: &mut Ui, title: &str, open: bool) -> Response {
     let t = Tokens::get(ui.ctx());
     let text = tr(ui, title).to_string();
     // One full-width allocation (the gap above is inside it), so it works the same in a vertical
     // and a wrapped row and never pushes the pane wider.
     let width = ui.available_width().max(1.0);
-    let sense = if fold.is_some() { Sense::click() } else { Sense::hover() };
-    let (full, resp) = ui.allocate_exact_size(vec2(width, 34.0), sense);
+    let (full, resp) = ui.allocate_exact_size(vec2(width, 34.0), Sense::click());
     // A hairline between sections (Numbers' and LibreOffice's inspectors).
     ui.painter().hline(full.x_range(), full.top() + 4.5, Stroke::new(1.0, t.separator.gamma_multiply(0.6)));
     let rect = Rect::from_min_max(pos2(full.left(), full.bottom() - 22.0), full.max);
     let bar = Rect::from_min_size(pos2(rect.left(), rect.center().y - 8.0), vec2(3.0, 16.0));
-    ui.painter().rect_filled(bar, 1.0, Color32::from_rgb(0xF2, 0xB7, 0x05));
-    let ink = if ui.visuals().dark_mode { ui.visuals().strong_text_color() } else { t.band };
+    ui.painter().rect_filled(bar, 1.0, krub_icons::kit::Colors::of(ui).bar);
+    let ink = krub_icons::kit::Colors::of(ui).heading;
     ui.painter().text(pos2(rect.left() + 10.0, rect.center().y), Align2::LEFT_CENTER, text.clone(), theme::ui_bold(13.0), ink);
-    let open = fold?;
     let chevron = Rect::from_center_size(pos2(rect.right() - 8.0, rect.center().y), vec2(10.0, 10.0));
     paint_icon(ui, chevron, if open { Icon::Chevron } else { Icon::Right }, t.text_dim);
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, open, &text));
-    Some(resp)
+    resp
 }
-
-/// The gap between a side pane's buttons.
-pub const PANE_GAP: f32 = 6.0;
 
 /// The size a side pane button's name is drawn at to fit `room`: 11.5 pt, shrunk down to 9.5 pt.
 pub fn pane_name_size(ui: &Ui, label: &str, room: f32) -> f32 {
-    let wide = ui.painter().layout_no_wrap(label.to_string(), theme::ui_font(11.5), Color32::WHITE).size().x;
+    let wide = ui.painter().layout_no_wrap(label.to_string(), theme::ui_font(11.5), Color32::PLACEHOLDER).size().x;
     if wide > room && wide > 0.0 { (11.5 * room / wide).max(9.5) } else { 11.5 }
-}
-
-/// Whether `label` fits a side pane button `width` wide at 10.5 pt or more (two to a row).
-pub fn pane_name_fits(ui: &Ui, label: &str, width: f32) -> bool {
-    let room = width - SMALL_W - 6.0;
-    let wide = ui.painter().layout_no_wrap(label.to_string(), theme::ui_font(11.5), Color32::WHITE).size().x;
-    wide * 10.5 / 11.5 <= room
-}
-
-/// A side pane button exactly `width` wide (KhianKrub's): the ribbon's face, a picture that `draw`
-/// paints in the square at the left (none when `label` is centred alone), then the name, shrunk to
-/// fit and cut short only below 9.5 pt. Gold while `selected`.
-pub fn pane_face_button(ui: &mut Ui, width: f32, label: &str, selected: bool, draw: impl FnOnce(&Ui, Rect, Color32)) -> Response {
-    pane_face_button_sized(ui, width, label, selected, None, draw)
-}
-
-/// The room a [`pane_face_button`] `width` wide leaves its name.
-pub fn pane_button_room(width: f32) -> f32 {
-    (width.max(SMALL_W) - SMALL_W - 6.0).max(1.0)
-}
-
-/// [`pane_face_button`] with its name at `size` points (one size for a whole grid), else fitted.
-pub fn pane_face_button_sized(
-    ui: &mut Ui,
-    width: f32,
-    label: &str,
-    selected: bool,
-    size: Option<f32>,
-    draw: impl FnOnce(&Ui, Rect, Color32),
-) -> Response {
-    let t = Tokens::get(ui.ctx());
-    let enabled = ui.is_enabled();
-    let ink = if enabled { t.text } else { t.text_disabled };
-    let (r, resp) = ui.allocate_exact_size(vec2(width.max(SMALL_W), SMALL_H), Sense::click());
-    let pressed = resp.is_pointer_button_down_on();
-    let fill = if pressed {
-        t.pressed
-    } else if selected {
-        t.selected
-    } else if resp.hovered() && enabled {
-        t.hover
-    } else {
-        t.ribbon
-    };
-    let border = if selected || pressed { t.selected_border } else { t.separator.gamma_multiply(0.72) };
-    crate::ribbon_layout::control_surface(ui.painter(), r, fill, border, t.text, selected || pressed);
-    draw(ui, Rect::from_center_size(pos2(r.left() + SMALL_W / 2.0, r.center().y), vec2(SMALL_ICON, SMALL_ICON)), ink);
-    if !label.is_empty() {
-        let room = pane_button_room(r.width());
-        let size = size.unwrap_or_else(|| pane_name_size(ui, label, room));
-        let job = egui::text::LayoutJob {
-            wrap: egui::text::TextWrapping::truncate_at_width(room),
-            ..egui::text::LayoutJob::simple_singleline(label.to_string(), theme::ui_font(size), ink)
-        };
-        let galley = ui.painter().layout_job(job);
-        ui.painter().galley(pos2(r.left() + SMALL_W, r.center().y - galley.size().y / 2.0), galley, ink);
-    }
-    let name = label.to_string();
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, &name));
-    resp
-}
-
-/// The room a [`pane_tile`] `width` wide leaves its name.
-pub fn pane_tile_room(width: f32) -> f32 {
-    (width.max(SMALL_W) - 8.0).max(1.0)
-}
-
-/// A side pane tile exactly `width` wide (KhianKrub's pane tiles): the ribbon's face, a picture that
-/// `draw` paints at the top, the name under it (shrunk to fit), and a small chevron when it opens a
-/// menu.
-pub fn pane_tile(ui: &mut Ui, width: f32, label: &str, dropdown: bool, size: Option<f32>, draw: impl FnOnce(&Ui, Rect, Color32)) -> Response {
-    let t = Tokens::get(ui.ctx());
-    let enabled = ui.is_enabled();
-    let ink = if enabled { t.text } else { t.text_disabled };
-    let (r, resp) = ui.allocate_exact_size(vec2(width.max(SMALL_W), 52.0), Sense::click());
-    let pressed = resp.is_pointer_button_down_on() || (dropdown && egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp)));
-    let fill = if pressed {
-        t.pressed
-    } else if resp.hovered() && enabled {
-        t.hover
-    } else {
-        t.ribbon
-    };
-    let border = if pressed { t.selected_border } else { t.separator.gamma_multiply(0.72) };
-    crate::ribbon_layout::control_surface(ui.painter(), r, fill, border, t.text, pressed);
-    draw(ui, Rect::from_center_size(pos2(r.center().x, r.top() + 17.0), vec2(22.0, 22.0)), ink);
-    let room = pane_tile_room(r.width());
-    let size = size.unwrap_or_else(|| pane_name_size(ui, label, room));
-    let job = egui::text::LayoutJob {
-        wrap: egui::text::TextWrapping::truncate_at_width(room),
-        ..egui::text::LayoutJob::simple_singleline(label.to_string(), theme::ui_font(size), ink)
-    };
-    let galley = ui.painter().layout_job(job);
-    let gs = galley.size();
-    ui.painter().galley(pos2(r.center().x - gs.x / 2.0, r.top() + 31.0), galley, ink);
-    if dropdown {
-        // In the top right corner, so the name has the tile's whole width.
-        paint_icon(ui, Rect::from_center_size(pos2(r.right() - 9.0, r.top() + 9.0), vec2(8.0, 8.0)), Icon::Chevron, t.text_dim);
-    }
-    let name = label.to_string();
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, &name));
-    resp
-}
-
-/// [`pane_face_button`] with an icon from the set.
-pub fn pane_icon_button(ui: &mut Ui, icon: Icon, label: &str, width: f32, selected: bool) -> Response {
-    pane_face_button(ui, width, label, selected, |ui, r, ink| paint_icon(ui, r, icon, ink))
 }
 
 /// Whether controls are being drawn in a side pane.
@@ -348,12 +235,8 @@ fn pane_button(ui: &mut Ui, icon: Icon, label: &str, tip: &str, dropdown: bool) 
     let name = tr(ui, label).replace('\n', " ");
     let galley = ui.painter().layout_no_wrap(name.clone(), theme::ui_font(11.5), t.text);
     let arrow = if dropdown { 12.0 } else { 0.0 };
-    let (rect, resp) = ui.allocate_exact_size(vec2(SMALL_W + galley.size().x + 8.0 + arrow, SMALL_H), Sense::click());
-    if resp.is_pointer_button_down_on() {
-        ui.painter().rect_filled(rect, 4.0, t.pressed);
-    } else if resp.hovered() {
-        ui.painter().rect_filled(rect, 4.0, t.hover);
-    }
+    let (rect, resp) = ui.allocate_exact_size(vec2(SMALL_W + galley.size().x + 12.0 + arrow, 28.0), Sense::click());
+    krub_icons::kit::face(ui, rect, 14, &resp, false);
     paint_icon(ui, Rect::from_center_size(pos2(rect.left() + SMALL_W / 2.0, rect.center().y), vec2(SMALL_ICON, SMALL_ICON)), icon, t.text);
     ui.painter().galley(pos2(rect.left() + SMALL_W, rect.center().y - galley.size().y / 2.0), galley, t.text);
     if dropdown {
@@ -419,17 +302,11 @@ pub fn big_split_button(ui: &mut Ui, icon: Icon, label: &str, tip: &str) -> (Res
     let hovered = (main.hovered() || arrow.hovered()) && ui.is_enabled();
     let pressed = main.is_pointer_button_down_on() || arrow.is_pointer_button_down_on();
     if !surface(ui, rect, hovered, pressed, false, &t) {
-        if main.is_pointer_button_down_on() {
+        if pressed {
             ui.painter().rect_filled(rect, 5.0, t.pressed);
         } else if hovered {
             ui.painter().rect_filled(rect, 5.0, t.hover);
         }
-    }
-    // The strip lights on its own, so it reads as a separate target.
-    if arrow.is_pointer_button_down_on() {
-        ui.painter().rect_filled(arrow_rect, 4.0, t.pressed);
-    } else if arrow.hovered() && ui.is_enabled() {
-        ui.painter().rect_filled(arrow_rect, 4.0, t.hover);
     }
     paint_icon(ui, Rect::from_center_size(pos2(rect.center().x, rect.top() + BIG_ICON_Y), vec2(BIG_ICON, BIG_ICON)), icon, t.text);
     paint_big_label(ui, label_rect, &lines, false);
@@ -487,23 +364,24 @@ fn small_surface(ui: &Ui, rect: Rect, response: &Response, selected: bool, t: &T
     surface(ui, rect, response.hovered() && ui.is_enabled(), response.is_pointer_button_down_on(), selected, t)
 }
 
-/// The face every ribbon button sits on (KhianKrub's button style): a light card with a fine outline,
-/// gold when it is on or pressed. `false` outside the ribbon, where the caller paints its own.
+/// Ribbon controls sit borderless inside the translucent capsules (no idle box or outline),
+/// lighting up with the high-contrast gold highlight on hover, press, or active toggle state.
+/// Returns `false` outside the ribbon, where the caller paints its own.
 fn surface(ui: &Ui, rect: Rect, hovered: bool, pressed: bool, selected: bool, t: &Tokens) -> bool {
     if !crate::ribbon_layout::in_ribbon(ui) {
         return false;
     }
     let fill = if pressed {
         t.pressed
-    } else if selected {
+    } else if selected || hovered {
         t.selected
-    } else if hovered {
-        t.hover
     } else {
-        t.ribbon
+        return true;
     };
-    let border = if selected || pressed { t.selected_border } else { t.separator.gamma_multiply(0.72) };
-    crate::ribbon_layout::control_surface(ui.painter(), rect, fill, border, t.text, selected || pressed);
+    let r = rect.shrink(1.0);
+    let radius = egui::CornerRadius::same((r.height() * 0.5).round() as u8);
+    ui.painter().rect_filled(r, radius, fill);
+    ui.painter().rect_stroke(r, radius, Stroke::new(1.0, t.selected_border), StrokeKind::Inside);
     true
 }
 
@@ -522,8 +400,16 @@ pub fn small_button_accent(ui: &mut Ui, icon: Icon, accent: Option<Color32>, lab
     // their accessible name and the tooltip says what they do. Elsewhere (dialogs) it is drawn.
     let text = !crate::ribbon_layout::in_ribbon(ui) && !label.is_empty();
     let tw = if text { ui.painter().layout_no_wrap(label.to_string(), font.clone(), t.text).size().x + 6.0 } else { 0.0 };
-    let w = SMALL_W + tw + if dropdown { 12.0 } else { 0.0 };
+    // On the ribbon's line an icon and its ∨ have the room of a split button's.
+    let one = dropdown && crate::ribbon_layout::on_line(ui);
+    let w = if one { one_button::width(SMALL_ICON) } else { SMALL_W + tw + if dropdown { 12.0 } else { 0.0 } };
     let (rect, resp) = ui.allocate_exact_size(vec2(w, SMALL_H), Sense::click());
+    let (icon_at, mark) = if one {
+        let parts = one_button::parts(rect, SMALL_ICON);
+        (parts.icon, parts.mark)
+    } else {
+        (pos2(rect.left() + SMALL_W / 2.0, rect.center().y), pos2(rect.right() - 7.0, rect.center().y))
+    };
     if small_surface(ui, rect, &resp, false, &t) {
         // The ribbon surface also draws the pressed edge.
     } else if resp.is_pointer_button_down_on() {
@@ -531,7 +417,7 @@ pub fn small_button_accent(ui: &mut Ui, icon: Icon, accent: Option<Color32>, lab
     } else if resp.hovered() {
         ui.painter().rect_filled(rect, 4.0, t.hover);
     }
-    let icon_rect = Rect::from_center_size(pos2(rect.left() + SMALL_W / 2.0, rect.center().y), vec2(SMALL_ICON, SMALL_ICON));
+    let icon_rect = Rect::from_center_size(icon_at, vec2(SMALL_ICON, SMALL_ICON));
     if accent.is_some() && !t.flat_icons {
         mono_when_disabled(ui, || icons::paint_accent(ui.painter(), icon_rect, icon, t.text, accent));
     } else {
@@ -541,7 +427,7 @@ pub fn small_button_accent(ui: &mut Ui, icon: Icon, accent: Option<Color32>, lab
         ui.painter().text(pos2(rect.left() + SMALL_W, rect.center().y), Align2::LEFT_CENTER, label, font, t.text);
     }
     if dropdown {
-        paint_icon(ui, Rect::from_center_size(pos2(rect.right() - 7.0, rect.center().y + 1.0), vec2(10.0, 10.0)), Icon::Chevron, t.text_dim);
+        paint_icon(ui, Rect::from_center_size(mark + vec2(0.0, 1.0), vec2(10.0, 10.0)), Icon::Chevron, t.text_dim);
     }
     // The accessible name is the label, or the tooltip for an icon-only button.
     let name = if label.is_empty() { tr(ui, tip) } else { label };
@@ -581,26 +467,35 @@ pub fn small_toggle_button(ui: &mut Ui, icon: Icon, label: &str, tip: &str, on: 
 /// A split button: main part runs the default action, the arrow opens a menu.
 /// Returns (main clicked, arrow response).
 pub fn split_button(ui: &mut Ui, icon: Icon, accent: Option<Color32>, tip: &str) -> (bool, Response) {
+    split_painted(ui, tip, |ui, main, ink| {
+        paint_icon(ui, Rect::from_center_size(main.center(), vec2(SMALL_ICON, SMALL_ICON)), icon, ink);
+        if let Some(c) = accent {
+            ui.painter().rect_filled(Rect::from_min_size(pos2(main.left() + 4.0, main.bottom() - 5.0), vec2(SMALL_W - 8.0, 3.0)), 0.0, c);
+        }
+    })
+}
+
+/// [`split_button`] with a picture of its own: `paint` draws it in the icon's part, in the ink it
+/// is given. One pill to the eye, two parts to the pointer (owner, 2026-12-23): the icon runs the
+/// action at once, the chevron opens the menu.
+pub fn split_painted(ui: &mut Ui, tip: &str, paint: impl FnOnce(&Ui, Rect, Color32)) -> (bool, Response) {
     let t = Tokens::of(ui);
-    let (rect, _) = ui.allocate_exact_size(vec2(SMALL_W + 13.0, SMALL_H), Sense::hover());
-    let main = Rect::from_min_size(rect.min, vec2(SMALL_W, SMALL_H));
-    let arrow = Rect::from_min_max(pos2(main.right(), rect.top()), rect.max);
-    let m = ui.interact(main, ui.scope_id().with((tip, "main")), Sense::click());
-    let a = ui.interact(arrow, ui.scope_id().with((tip, "arrow")), Sense::click());
-    let hovered = (m.hovered() || a.hovered()) && ui.is_enabled();
+    let (rect, _) = ui.allocate_exact_size(vec2(one_button::width(SMALL_ICON), SMALL_H), Sense::hover());
+    let parts = one_button::parts(rect, SMALL_ICON);
+    let m = ui.interact(parts.main, ui.scope_id().with((tip, "main")), Sense::click());
+    let a = ui.interact(parts.arrow, ui.scope_id().with((tip, "arrow")), Sense::click());
+    let (name, enabled) = (tr(ui, tip), ui.is_enabled());
+    m.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, name));
+    a.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, format!("{name} options")));
+    let hovered = (m.hovered() || a.hovered()) && enabled;
     let pressed = m.is_pointer_button_down_on() || a.is_pointer_button_down_on();
-    if surface(ui, rect, hovered, pressed, false, &t) {
-        ui.painter().line_segment([pos2(main.right(), rect.top() + 3.0), pos2(main.right(), rect.bottom() - 3.0)], Stroke::new(1.0, t.separator));
-    } else if m.hovered() || a.hovered() {
-        ui.painter().rect_filled(rect, 4.0, t.hover);
-        ui.painter().line_segment([pos2(main.right(), rect.top() + 3.0), pos2(main.right(), rect.bottom() - 3.0)], Stroke::new(1.0, t.separator));
+    if !surface(ui, rect, hovered, pressed, false, &t) && hovered {
+        ui.painter().rect_filled(rect, (rect.height() * 0.5).round(), t.hover);
     }
-    paint_icon(ui, Rect::from_center_size(main.center(), vec2(SMALL_ICON, SMALL_ICON)), icon, t.text);
-    if let Some(c) = accent {
-        ui.painter().rect_filled(Rect::from_min_size(pos2(main.left() + 4.0, main.bottom() - 5.0), vec2(SMALL_W - 8.0, 3.0)), 0.0, c);
-    }
-    paint_icon(ui, Rect::from_center_size(arrow.center(), vec2(10.0, 10.0)), Icon::Chevron, t.text_dim);
-    (m.on_hover_text(tip_text(ui, tip)).clicked(), a)
+    paint(ui, Rect::from_center_size(parts.icon, vec2(SMALL_W, SMALL_H)), t.text);
+    paint_icon(ui, Rect::from_center_size(parts.mark, vec2(10.0, 10.0)), Icon::Chevron, t.text_dim);
+    let tip = tip_text(ui, tip);
+    (m.on_hover_text(tip.clone()).clicked(), a.on_hover_text(tip))
 }
 
 /// A small ribbon split button with a label (Error Checking): the icon and label run the default
@@ -611,33 +506,36 @@ pub fn small_split_button(ui: &mut Ui, icon: Icon, label: &str, tip: &str) -> (R
     let label = tr(ui, label);
     let text = !crate::ribbon_layout::in_ribbon(ui);
     let tw = if text { ui.painter().layout_no_wrap(label.to_string(), font.clone(), t.text).size().x + 6.0 } else { 0.0 };
-    let (rect, _) = ui.allocate_exact_size(vec2(SMALL_W + tw + 14.0, SMALL_H), Sense::hover());
-    let main = Rect::from_min_size(rect.min, vec2(SMALL_W + tw, rect.height()));
-    let arrow = Rect::from_min_max(pos2(main.right(), rect.top()), rect.max);
-    let m = ui.interact(main, ui.scope_id().with((tip, "main")), Sense::click());
-    let a = ui.interact(arrow, ui.scope_id().with((tip, "arrow")), Sense::click());
+    let w = if text { SMALL_W + tw + 14.0 } else { one_button::width(SMALL_ICON) };
+    let (rect, _) = ui.allocate_exact_size(vec2(w, SMALL_H), Sense::hover());
+    let mut parts = one_button::parts(rect, SMALL_ICON);
+    if text {
+        let edge = rect.left() + SMALL_W + tw;
+        parts = one_button::Parts {
+            main: rect.with_max_x(edge),
+            arrow: rect.with_min_x(edge),
+            icon: pos2(rect.left() + SMALL_W / 2.0, rect.center().y),
+            mark: pos2((edge + rect.right()) / 2.0, rect.center().y),
+        };
+    }
+    let m = ui.interact(parts.main, ui.scope_id().with((tip, "main")), Sense::click());
+    let a = ui.interact(parts.arrow, ui.scope_id().with((tip, "arrow")), Sense::click());
     let name = label.replace('\n', " ");
     let enabled = ui.is_enabled();
     m.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, &name));
     a.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, format!("{name} options")));
     let hovered = (m.hovered() || a.hovered()) && ui.is_enabled();
     let pressed = m.is_pointer_button_down_on() || a.is_pointer_button_down_on();
-    if surface(ui, rect, hovered, pressed, false, &t) {
-        ui.painter().line_segment([pos2(main.right(), rect.top() + 3.0), pos2(main.right(), rect.bottom() - 3.0)], Stroke::new(1.0, t.separator));
-    } else if m.hovered() || a.hovered() {
-        ui.painter().rect_filled(rect, 4.0, t.hover);
-        for (part, r) in [(&m, main), (&a, arrow)] {
-            if part.is_pointer_button_down_on() {
-                ui.painter().rect_filled(r, 4.0, t.pressed);
-            }
-        }
-        ui.painter().line_segment([pos2(main.right(), rect.top() + 3.0), pos2(main.right(), rect.bottom() - 3.0)], Stroke::new(1.0, t.separator));
+    // One button to the eye: one shape behind both parts, no line before the chevron (owner,
+    // 2026-12-23).
+    if !surface(ui, rect, hovered, pressed, false, &t) && (hovered || pressed) {
+        ui.painter().rect_filled(rect, 4.0, if pressed { t.pressed } else { t.hover });
     }
-    paint_icon(ui, Rect::from_center_size(pos2(rect.left() + SMALL_W / 2.0, rect.center().y), vec2(SMALL_ICON, SMALL_ICON)), icon, t.text);
+    paint_icon(ui, Rect::from_center_size(parts.icon, vec2(SMALL_ICON, SMALL_ICON)), icon, t.text);
     if text {
         ui.painter().text(pos2(rect.left() + SMALL_W, rect.center().y), Align2::LEFT_CENTER, label, font, t.text);
     }
-    paint_icon(ui, Rect::from_center_size(pos2(arrow.center().x, rect.center().y + 1.0), vec2(10.0, 10.0)), Icon::Chevron, t.text_dim);
+    paint_icon(ui, Rect::from_center_size(parts.mark + vec2(0.0, 1.0), vec2(10.0, 10.0)), Icon::Chevron, t.text_dim);
     let tip = tip_text(ui, tip);
     (m.on_hover_text(tip.clone()), a.on_hover_text(tip))
 }
@@ -651,13 +549,25 @@ pub fn committed_text(ui: &mut Ui, id: egui::Id, current: &str, width: Option<f3
 /// [`committed_text`] named for assistive technology by the label `label` (its response id).
 pub fn committed_text_labelled(ui: &mut Ui, id: egui::Id, current: &str, width: Option<f32>, label: Option<egui::Id>) -> Option<String> {
     let width = width.unwrap_or(ui.spacing().text_edit_width);
+    committed(ui, id, current, |ui, text| {
+        let r = ui.add(egui::TextEdit::singleline(text).id(id).desired_width(width));
+        match label {
+            Some(label) => r.labelled_by(label),
+            None => r,
+        }
+    })
+}
+
+/// [`committed_text`] in a pane's rounded box, called `name`.
+pub fn committed_pane_text(ui: &mut Ui, id: egui::Id, name: &str, current: &str, width: f32) -> Option<String> {
+    committed(ui, id, current, |ui, text| krub_icons::kit::text_box(ui, id, name, "", text, width))
+}
+
+/// Keeps what is typed in the text box `id` that `add` draws until the box is left.
+fn committed(ui: &mut Ui, id: egui::Id, current: &str, add: impl FnOnce(&mut Ui, &mut String) -> egui::Response) -> Option<String> {
     let draft = id.with("draft");
     let mut text = ui.data_mut(|d| d.get_temp::<String>(draft)).unwrap_or_else(|| current.to_string());
-    let r = ui.add(egui::TextEdit::singleline(&mut text).id(id).desired_width(width));
-    let r = match label {
-        Some(label) => r.labelled_by(label),
-        None => r,
-    };
+    let r = add(ui, &mut text);
     if r.lost_focus() {
         ui.data_mut(|d| d.remove::<String>(draft));
         return (!ui.input(|i| i.key_pressed(egui::Key::Escape))).then_some(text);
@@ -699,6 +609,35 @@ pub fn remember_color(recent: &mut Vec<String>, hex: &str) {
     recent.truncate(RECENT_COLORS);
 }
 
+/// A row of colours in a colour menu, each `cell` wide; the one that is clicked. `cursor` is where
+/// the arrow keys stand.
+fn swatches(
+    ui: &mut Ui,
+    cell: f32,
+    colors: &[String],
+    shown: &dyn Fn(&str) -> Color32,
+    chosen: &mut swatch::Chosen,
+    cursor: Option<usize>,
+) -> Option<String> {
+    let mut picked = None;
+    // As tall as the colours, so the rows are as far apart as the columns.
+    ui.scope(|ui| {
+        ui.spacing_mut().interact_size.y = cell;
+        ui.spacing_mut().item_spacing = egui::Vec2::splat(swatch::GAP);
+        ui.horizontal(|ui| {
+            for (i, hex) in colors.iter().enumerate() {
+                let ink = shown(hex);
+                let on = chosen.take(ink) || cursor == Some(i);
+                if swatch::button(ui, cell, Some(ink), hex, on).clicked() {
+                    picked = Some(hex.clone());
+                }
+            }
+        });
+    });
+    ui.add_space(swatch::GAP - ui.spacing().item_spacing.y);
+    picked
+}
+
 /// Returns the stable id for the recent-colors cache.
 fn recent_colors_id() -> egui::Id {
     egui::Id::unique("gridcraft.recent_colors")
@@ -721,14 +660,16 @@ impl MoreColors {
 /// returns a picked hex colour, `Some("none")` for No Fill/Automatic. Arrow keys move a highlight
 /// through the swatches and Enter applies; the key events are stripped so the grid behind the popup
 /// does not also react (not while More Colors… is open, whose boxes take the keys).
-pub fn color_palette(ui: &mut Ui, theme_colors: &[u32; 12], none_label: &str) -> Option<String> {
-    palette(ui, theme_colors, none_label, true)
+///
+/// `now` is the colour set now: it has the ring.
+pub fn color_palette(ui: &mut Ui, theme_colors: &[u32; 12], none_label: &str, now: Option<Color32>) -> Option<String> {
+    palette(ui, theme_colors, none_label, now, true)
 }
 
 /// [`color_palette`] without More Colors…, for a menu that closes on any click inside it (a sub-menu
 /// of a context menu), where the picker would vanish as soon as it is used. Recent Colors stays.
-pub fn color_palette_fixed(ui: &mut Ui, theme_colors: &[u32; 12], none_label: &str) -> Option<String> {
-    palette(ui, theme_colors, none_label, false)
+pub fn color_palette_fixed(ui: &mut Ui, theme_colors: &[u32; 12], none_label: &str, now: Option<Color32>) -> Option<String> {
+    palette(ui, theme_colors, none_label, now, false)
 }
 
 /// Shared body of [`color_palette`] and [`color_palette_fixed`]: a 7×10 palette (six tinted theme rows
@@ -740,8 +681,7 @@ pub fn color_palette_fixed(ui: &mut Ui, theme_colors: &[u32; 12], none_label: &s
 /// otherwise the result is the picked hex or `None`. Highlight, picker state and recent colours live in
 /// egui temp storage, and More Colors… OK falls back to the picker colour for an invalid typed hex and
 /// records the result as the newest recent colour (capped at `RECENT_COLORS`).
-fn palette(ui: &mut Ui, theme_colors: &[u32; 12], none_label: &str, more_colors: bool) -> Option<String> {
-    let t = Tokens::of(ui);
+fn palette(ui: &mut Ui, theme_colors: &[u32; 12], none_label: &str, now: Option<Color32>, more_colors: bool) -> Option<String> {
     let mut picked = None;
     const ROWS: usize = 7; // 6 tint rows + 1 standard row
     const COLS: usize = 10;
@@ -820,91 +760,70 @@ fn palette(ui: &mut Ui, theme_colors: &[u32; 12], none_label: &str, more_colors:
         });
         ui.data_mut(|d| d.remove_temp::<Option<(usize, usize)>>(pal_id));
     }
-    if ui.button(none_label).clicked() {
-        picked = Some("none".to_string());
+    // "Automatic" is the text's own colour; the others ("No Fill") are no colour. A glow has none.
+    if !none_label.is_empty() {
+        let name = tr(ui, none_label);
+        let own = (name == tr(ui, "Automatic")).then(|| ui.visuals().text_color());
+        if swatch::row(ui, own, name, false).clicked() {
+            picked = Some("none".to_string());
+        }
     }
-    ui.label(egui::RichText::new("Theme Colors").small());
-    let order = [0usize, 1, 2, 3, 4, 5, 6, 7, 8, 9];
-    let tints = [0.0f64, 0.8, 0.6, 0.4, -0.25, -0.5];
-    // Columns as wide as egui's default (a menu), or narrower where the width is less (a side pane
-    // of fixed width, which a 418-pixel grid would push wider).
-    let col_w = ((ui.available_width() - 18.0) / 10.0).clamp(16.0, ui.spacing().interact_size.x.max(16.0));
-    egui::Grid::new(ui.scope_id().with("theme_grid")).spacing(vec2(2.0, 2.0)).min_col_width(col_w).show(ui, |ui| {
-        for (row, tint) in tints.iter().enumerate() {
-            for (col, &i) in order.iter().enumerate() {
-                let base = theme_colors.get(i).copied().unwrap_or(0);
-                let rgb = [(base >> 16) as u8, (base >> 8) as u8, base as u8];
-                let c = gridcraft_engine::model::style::apply_tint(rgb, *tint);
-                let col32 = Color32::from_rgb(c[0], c[1], c[2]);
-                let (r, resp) = ui.allocate_exact_size(vec2(16.0, 14.0), Sense::click());
-                ui.painter().rect_filled(r, 1.0, col32);
-                ui.painter().rect_stroke(r, 1.0, Stroke::new(1.0, t.separator), StrokeKind::Inside);
-                if resp.hovered() || cur == Some((row, col)) {
-                    ui.painter().rect_stroke(r.expand(1.0), 1.0, Stroke::new(1.5, t.cat(Cat::Orange)), StrokeKind::Outside);
-                }
-                if resp.clicked() {
-                    picked = Some(theme_hex(base, *tint));
-                }
-            }
-            ui.end_row();
+    ui.label(egui::RichText::new(tr(ui, "Theme Colors")).small());
+    let mut chosen = swatch::Chosen::new(now);
+    // Smaller in a side pane narrower than ten of them.
+    let cell = swatch::cell_for(ui.available_width(), COLS);
+    let shown = |hex: &str| parse_hex(hex).map_or(Color32::BLACK, |c| Color32::from_rgb(c[0], c[1], c[2]));
+    for (row, tint) in [0.0f64, 0.8, 0.6, 0.4, -0.25, -0.5].into_iter().enumerate() {
+        let colors: Vec<String> = theme_colors.iter().take(COLS).map(|base| theme_hex(*base, tint)).collect();
+        if let Some(hex) = swatches(ui, cell, &colors, &shown, &mut chosen, cur.filter(|(r, _)| *r == row).map(|(_, c)| c)) {
+            picked = Some(hex);
         }
-    });
-    ui.label(egui::RichText::new("Standard Colors").small());
-    ui.horizontal(|ui| {
-        // Lined up with the grid's columns above.
-        ui.spacing_mut().item_spacing.x = col_w - 16.0 + 2.0;
-        for (col, hex) in std_hex.iter().enumerate() {
-            let c = gridcraft_engine::model::Color::from_hex(hex)
-                .and_then(|c| c.resolve(&Default::default()))
-                .map(theme::color32)
-                .unwrap_or(Color32::BLACK);
-            let (r, resp) = ui.allocate_exact_size(vec2(16.0, 14.0), Sense::click());
-            ui.painter().rect_filled(r, 1.0, c);
-            if resp.hovered() || cur == Some((ROWS - 1, col)) {
-                ui.painter().rect_stroke(r.expand(1.0), 1.0, Stroke::new(1.5, t.cat(Cat::Orange)), StrokeKind::Outside);
-            }
-            if resp.clicked() {
-                picked = Some(hex.to_string());
-            }
+        if row == 0 {
+            ui.add_space(4.0);
         }
-    });
+    }
+    ui.label(egui::RichText::new(tr(ui, "Standard Colors")).small());
+    let standard = std_hex.map(String::from);
+    if let Some(hex) = swatches(ui, cell, &standard, &shown, &mut chosen, cur.filter(|(r, _)| *r == ROWS - 1).map(|(_, c)| c)) {
+        picked = Some(hex);
+    }
     // Recent Colors: the custom colours picked below, newest first.
     let mut recent: Vec<String> = ui.ctx().data(|d| d.get_temp(recent_colors_id())).unwrap_or_default();
     if !recent.is_empty() {
-        ui.label(egui::RichText::new("Recent Colors").small());
-        ui.horizontal(|ui| {
-            // Lined up with the grid's columns above.
-            ui.spacing_mut().item_spacing.x = col_w - 16.0 + 2.0;
-            for hex in &recent {
-                let c = parse_hex(hex).map_or(Color32::BLACK, |c| Color32::from_rgb(c[0], c[1], c[2]));
-                let (r, resp) = ui.allocate_exact_size(vec2(16.0, 14.0), Sense::click());
-                ui.painter().rect_filled(r, 1.0, c);
-                ui.painter().rect_stroke(r, 1.0, Stroke::new(1.0, Color32::from_gray(200)), StrokeKind::Inside);
-                if resp.hovered() {
-                    ui.painter().rect_stroke(r.expand(1.0), 1.0, Stroke::new(1.5, Color32::from_rgb(0xE8, 0x7D, 0x2B)), StrokeKind::Outside);
-                }
-                if resp.on_hover_text(hex).clicked() {
-                    picked = Some(hex.clone());
-                }
-            }
-        });
+        ui.label(egui::RichText::new(tr(ui, "Recent Colors")).small());
+        if let Some(hex) = swatches(ui, cell, &recent, &shown, &mut chosen, None) {
+            picked = Some(hex);
+        }
     }
     if more_colors {
         ui.separator();
     }
-    if more_colors && ui.button("More Colors…").clicked() {
+    if more_colors && ui.button(tr(ui, "More Colors…")).clicked() {
         let start = recent.first().and_then(|h| parse_hex(h)).unwrap_or([0x44, 0x72, 0xC4]);
         more = Some(MoreColors::new(start));
     }
     if let Some(m) = more.as_mut() {
         let mut done = false;
-        // The saturation / value area with its hue bar and egui's red-green-blue boxes, then the hex
-        // box with the new colour beside it.
-        if egui::color_picker::color_picker_hsva_2d(ui, &mut m.hsva, egui::color_picker::Alpha::Opaque) {
+        // Any saturation and brightness of a hue, the hues, red, green and blue as numbers, then the
+        // hex box with the new colour beside it.
+        let names = [tr(ui, "Saturation and brightness"), tr(ui, "Hue")];
+        if swatch::picker(ui, &mut m.hsva, ui.available_width().min(218.0), names) {
             m.hex = hex_of(m.hsva.to_srgb());
         }
+        ui.add_space(4.0);
+        let mut rgb = m.hsva.to_srgb();
+        let mut typed = false;
         ui.horizontal(|ui| {
-            let label = ui.label("Hex");
+            for (prefix, v) in ["R ", "G ", "B "].into_iter().zip(&mut rgb) {
+                typed |= ui.add(egui::DragValue::new(v).prefix(prefix)).changed();
+            }
+        });
+        if typed {
+            m.hsva = egui::ecolor::Hsva::from_srgb(rgb);
+            m.hex = hex_of(rgb);
+        }
+        ui.horizontal(|ui| {
+            let label = ui.label(tr(ui, "Hex"));
             let r = ui.add(egui::TextEdit::singleline(&mut m.hex).desired_width(72.0).char_limit(7)).labelled_by(label.id);
             if r.changed()
                 && let Some(c) = parse_hex(&m.hex)
@@ -912,13 +831,11 @@ fn palette(ui: &mut Ui, theme_colors: &[u32; 12], none_label: &str, more_colors:
                 m.hsva = egui::ecolor::Hsva::from_srgb(c);
             }
             let c = m.hsva.to_srgb();
-            let (sw, _) = ui.allocate_exact_size(vec2(36.0, 18.0), Sense::hover());
-            ui.painter().rect_filled(sw, 1.0, Color32::from_rgb(c[0], c[1], c[2]));
-            ui.painter().rect_stroke(sw, 1.0, Stroke::new(1.0, Color32::from_gray(160)), StrokeKind::Inside);
-            ui.label(egui::RichText::new("New").small());
+            swatch::chip(ui, Some(Color32::from_rgb(c[0], c[1], c[2])));
+            ui.label(egui::RichText::new(tr(ui, "More Colors|New")).small());
         });
         ui.horizontal(|ui| {
-            if ui.button("  OK  ").clicked() {
+            if ui.button(format!("  {}  ", tr(ui, "OK"))).clicked() {
                 // A hex still being typed that is not a colour falls back to the picker's.
                 let c = parse_hex(&m.hex).unwrap_or_else(|| m.hsva.to_srgb());
                 let hex = hex_of(c);
@@ -926,7 +843,7 @@ fn palette(ui: &mut Ui, theme_colors: &[u32; 12], none_label: &str, more_colors:
                 picked = Some(hex);
                 done = true;
             }
-            if ui.button("Cancel").clicked() {
+            if ui.button(tr(ui, "Cancel")).clicked() {
                 done = true;
             }
         });
@@ -946,26 +863,26 @@ pub fn message_box(app: &mut SheetApp, ctx: &egui::Context) {
     let title = app.ui.language.tr(&title).to_owned();
     let msg = app.ui.language.tr_error(&msg);
     let mut close = false;
-    egui::Modal::new(egui::Id::unique("message_box")).show(ctx, |ui| {
-        ui.set_width(380.0);
-        ui.horizontal(|ui| {
-            let (r, _) = ui.allocate_exact_size(vec2(36.0, 36.0), Sense::hover());
-            let t = Tokens::of(ui);
-            ui.painter().circle_filled(r.center(), 16.0, t.warning);
-            ui.painter().text(r.center(), Align2::CENTER_CENTER, "!", theme::ui_bold(20.0), t.on_warning);
-            ui.vertical(|ui| {
-                ui.label(egui::RichText::new(title).strong());
+    let head = Head { title: &title, close: app.ui.language.tr("Close window") };
+    let shown = dialog_window::modal(ctx, egui::Id::unique("message_box"), &crate::backstage::look(app, ctx), &head, |ui| {
+        krub_icons::dialog::rim_card(ui, |ui| {
+            ui.set_width(380.0);
+            ui.horizontal(|ui| {
+                let (r, _) = ui.allocate_exact_size(vec2(36.0, 36.0), Sense::hover());
+                let t = Tokens::of(ui);
+                ui.painter().circle_filled(r.center(), 16.0, t.warning);
+                ui.painter().text(r.center(), Align2::CENTER_CENTER, "!", theme::ui_bold(20.0), t.on_warning);
                 ui.add(egui::Label::new(msg).wrap());
             });
-        });
-        ui.add_space(8.0);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.button("  OK  ").clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter) || i.key_pressed(egui::Key::Escape)) {
-                close = true;
-            }
-        });
+            ui.add_space(8.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("  OK  ").clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter) || i.key_pressed(egui::Key::Escape)) {
+                    close = true;
+                }
+            });
+        })
     });
-    if close {
+    if close || shown.closed {
         app.message = None;
         // Back to the entry the message was about (a validation alert, a formula error), so it can
         // be fixed from the keyboard without clicking the cell again.

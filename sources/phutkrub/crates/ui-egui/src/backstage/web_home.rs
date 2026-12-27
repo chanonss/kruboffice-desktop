@@ -1,7 +1,7 @@
 //! The web start screen (nothing open yet): a top bar (PhutKrub, Open file, Options, the KrubOffice
 //! apps), a greeting, the themes (each with its starter deck, if it has one, as a link under it), then
 //! the drafts kept in this browser. Choosing a tile, link or draft opens it in a new tab (`./?theme=…`, `./?template=…`, `./?draft=…`), so this
-//! page stays where it is. File › Home inside the editor stays as it is.
+//! page stays where it is.
 
 use super::files::tile;
 use super::{Align2, Color32, CornerRadius, Icon, Rect, RichText, Sense, SlideApp, Stroke, Tokens, Ui, icons, json, pos2, theme, vec2};
@@ -68,7 +68,7 @@ fn cloud_button(ui: &mut Ui) -> egui::Response {
     resp
 }
 
-pub(super) fn web_home(app: &mut SlideApp, ui: &mut Ui) {
+pub(crate) fn web_home(app: &mut SlideApp, ui: &mut Ui) {
     let t = Tokens::get(ui.ctx());
     egui::Panel::top("web_home_bar")
         .show_separator_line(false)
@@ -87,7 +87,7 @@ pub(super) fn web_home(app: &mut SlideApp, ui: &mut Ui) {
                     ui.spacing_mut().item_spacing.x = 10.0;
                     app_switcher(ui);
                     if icon_text_button(ui, Icon::Settings, tl!("Options")).clicked() {
-                        let _ = app.run("app.preferences", json!({}));
+                        app.open_backstage(crate::backstage::Page::Options);
                     }
                     if app.services.google_drive.is_some() && cloud_button(ui).clicked() {
                         app.open_backstage(super::Page::Open);
@@ -168,7 +168,7 @@ fn theme_card(ui: &mut Ui, label: &str, th: Option<&deckcraft_model::Theme>, exa
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     ui.scope_builder(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::top_down(egui::Align::Min)), |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
-        out.0 = tile(ui, label, th, false).clicked();
+        out.0 = tile(ui, label, th).clicked();
         ui.allocate_ui_with_layout(vec2(w, 20.0), egui::Layout::top_down(egui::Align::Center), |ui| {
             ui.set_min_size(vec2(w, 20.0));
             if let Some((text, hover)) = example {
@@ -320,25 +320,25 @@ pub(super) fn drive_list(app: &mut SlideApp, ui: &mut Ui) {
         );
         let menu = |ui: &mut Ui, todo: &mut Option<Do>| {
             if let Some(d) = unsaved {
-                if ui.button(tl!("Open with the unsaved changes")).clicked() {
+                if crate::widgets::named_icon_menu_item(ui, "keep-writing", tl!("Open with the unsaved changes"), true).clicked() {
                     *todo = Some(Do::Draft(d.clone()));
                     ui.close();
                 }
-                if ui.button(tl!("Open the Google Drive version")).clicked() {
+                if crate::widgets::named_icon_menu_item(ui, "cloud", tl!("Open the Google Drive version"), true).clicked() {
                     *todo = Some(Do::Drive(f.id.clone(), Some(d.clone())));
                     ui.close();
                 }
-            } else if ui.button(tl!("Open")).clicked() {
+            } else if crate::widgets::named_icon_menu_item(ui, "open", tl!("Open"), true).clicked() {
                 *todo = Some(Do::Drive(f.id.clone(), None));
                 ui.close();
             }
             ui.separator();
-            if ui.button(tl!("Remove from list")).clicked() {
+            if crate::widgets::named_icon_menu_item(ui, "close", tl!("Remove from list"), true).clicked() {
                 *todo = Some(Do::Forget(f.id.clone()));
                 ui.close();
             }
             ui.separator();
-            if ui.button(tl!("Clear all")).clicked() {
+            if crate::widgets::named_icon_menu_item(ui, "delete", tl!("Clear all"), true).clicked() {
                 *todo = Some(Do::ForgetAll);
                 ui.close();
             }
@@ -459,16 +459,16 @@ pub(super) fn drafts_list(app: &mut SlideApp, ui: &mut Ui) {
             ui.painter().circle_filled(pos2(more_rect.center().x, more_rect.center().y + dy), 1.6, t.text);
         }
         let menu = |ui: &mut Ui, action: &mut Option<(DraftAction, String)>| {
-            if ui.button(tl!("Keep working")).clicked() {
+            if crate::widgets::named_icon_menu_item(ui, "keep-writing", tl!("Keep working"), true).clicked() {
                 *action = Some((DraftAction::Open, draft.id.clone()));
                 ui.close();
             }
-            if ui.button(tl!("Download a copy")).clicked() {
+            if crate::widgets::named_icon_menu_item(ui, "download", tl!("Download a copy"), true).clicked() {
                 *action = Some((DraftAction::Download, draft.id.clone()));
                 ui.close();
             }
             ui.separator();
-            if ui.button(tl!("Discard draft…")).clicked() {
+            if crate::widgets::named_icon_menu_item(ui, "delete", tl!("Discard draft…"), true).clicked() {
                 ui.ctx().data_mut(|d| d.insert_temp(confirm_id, draft.id.clone()));
                 ui.close();
             }

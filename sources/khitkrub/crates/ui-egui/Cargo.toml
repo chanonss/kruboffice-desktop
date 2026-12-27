@@ -9,10 +9,12 @@ description = "GridCraft egui frontend (Excel-style UI); swappable — nothing b
 workspace = true
 
 [dependencies]
-krub-chart-format = { path = "../krub-chart-format" }
+krub-chart-format = { workspace = true }
 craft-drawingml = { workspace = true }
-krub-icons = { path = "../krub-icons" }
-krub-qr = { path = "../krub-qr" }
+krub-glass = { workspace = true }
+krub-icons = { workspace = true }
+krub-mac-menu = { workspace = true }
+krub-qr = { workspace = true }
 krub-thai-find = { path = "../krub-thai-find" }
 krub-drive = { path = "../krub-drive" }
 # The shared capture slot (`craft_ui::capture`) comes from the one craft-libs revision every
@@ -41,6 +43,7 @@ web-time = { workspace = true }
 zbus = "=5.19.0"
 
 [dev-dependencies]
+egui-wgpu = { workspace = true }
 egui_kittest = { workspace = true, features = ["wgpu", "snapshot"] }
 epaint_default_fonts = { workspace = true }
 gridcraft-xlsx = { workspace = true, features = ["test-support"] }
@@ -54,6 +57,17 @@ craft-window = { workspace = true }
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # Read the browser's preferred language for the first-run web interface language.
 web-sys = { version = "0.3", features = ["Window", "Navigator", "Performance"] }
+# Its time zone, for the date order of ambiguous CSV dates (`system_dates.rs`).
+js-sys = "0.3"
+wasm-bindgen = "0.2"
+
+# The short date of the system's regional format (`system_dates.rs`), behind safe APIs. Both are
+# already in Cargo.lock at these versions.
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-registry = "0.6.1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSString", "NSFormatter", "NSDateFormatter"] }
 
 [build-dependencies]
 serde_json = { workspace = true }

@@ -490,9 +490,6 @@ name = "bitflags"
 version = "2.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
-dependencies = [
- "serde_core",
-]
 
 [[package]]
 name = "block-buffer"
@@ -765,7 +762,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "117725a109d387c937a1533ce01b450cbde6b88abceea8473c4d7a85853cda3c"
 dependencies = [
  "lazy_static",
- "windows-sys 0.59.0",
+ "windows-sys 0.48.0",
 ]
 
 [[package]]
@@ -886,7 +883,6 @@ dependencies = [
 [[package]]
 name = "craft-print"
 version = "0.1.0"
-source = "git+https://github.com/storytold/craft-libs?rev=d27646a5f7c8b4fc85d9dd3213b8c88b58e0088d#d27646a5f7c8b4fc85d9dd3213b8c88b58e0088d"
 dependencies = [
  "tempfile",
 ]
@@ -1298,8 +1294,6 @@ dependencies = [
 [[package]]
 name = "epaint"
 version = "0.36.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a0ec0308dc23130fc1a7d4623a8534c2ed069c6dc84e258ee4f3de99615aa1a3"
 dependencies = [
  "ahash",
  "bytemuck",
@@ -1674,7 +1668,7 @@ dependencies = [
  "hashbrown 0.17.1",
  "log",
  "peniko",
- "png 0.18.1",
+ "png",
  "skrifa 0.44.0",
  "smallvec",
  "vello_common 0.2.0",
@@ -2121,7 +2115,7 @@ dependencies = [
  "image-webp",
  "moxcms",
  "num-traits",
- "png 0.18.1",
+ "png",
  "tiff",
  "zune-core",
  "zune-jpeg",
@@ -2331,13 +2325,12 @@ dependencies = [
 
 [[package]]
 name = "keyboard-types"
-version = "0.7.0"
+version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b750dcadc39a09dbadd74e118f6dd6598df77fa01df0cfcdc52c28dece74528a"
+checksum = "0fbe853b403ae61a04233030ae8a79d94975281ed9770a1f9e246732b534b28d"
 dependencies = [
  "bitflags 2.13.2",
  "serde",
- "unicode-segmentation",
 ]
 
 [[package]]
@@ -2380,7 +2373,7 @@ dependencies = [
  "imagesize",
  "indexmap",
  "pdf-writer",
- "png 0.18.1",
+ "png",
  "rustc-hash 2.1.3",
  "siphasher",
  "skrifa 0.42.1",
@@ -2411,15 +2404,45 @@ dependencies = [
 ]
 
 [[package]]
-name = "krub-icons"
+name = "krub-glass"
 version = "0.1.0"
+dependencies = [
+ "egui",
+ "egui-wgpu",
+ "serde",
+]
+
+[[package]]
+name = "krub-icons"
+version = "0.2.0"
 dependencies = [
  "craft-drawingml",
  "egui",
+ "icu_segmenter",
  "image",
  "krub-chart-format",
+ "krub-glass",
  "krub-qr",
  "kurbo",
+]
+
+[[package]]
+name = "krub-mac-menu"
+version = "0.1.0"
+dependencies = [
+ "egui",
+ "muda",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+]
+
+[[package]]
+name = "krub-open-files"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.3.4",
+ "log",
 ]
 
 [[package]]
@@ -2591,9 +2614,9 @@ dependencies = [
 
 [[package]]
 name = "muda"
-version = "0.17.2"
+version = "0.21.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7c9fec5a4e89860383d778d10563a605838f8f0b2f9303868937e5ff32e86177"
+checksum = "4340e89c178916e62879c5c36b7f699019369be413e496178a6983ce91b8bc03"
 dependencies = [
  "crossbeam-channel",
  "dpi",
@@ -2602,10 +2625,9 @@ dependencies = [
  "objc2-app-kit 0.3.2",
  "objc2-core-foundation",
  "objc2-foundation 0.3.2",
- "once_cell",
- "png 0.17.16",
+ "png",
  "thiserror 2.0.21",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3113,7 +3135,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7d8fae84b431384b68627d0f9b3b1245fcf9f46f6c0e3dc902e9dce64edd1967"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.48.0",
 ]
 
 [[package]]
@@ -3278,19 +3300,6 @@ name = "plain"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
-
-[[package]]
-name = "png"
-version = "0.17.16"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "82151a2fc869e011c153adc57cf2789ccb8d9906ce52c0b39a6b5697749d7526"
-dependencies = [
- "bitflags 1.3.2",
- "crc32fast",
- "fdeflate",
- "flate2",
- "miniz_oxide 0.8.9",
-]
 
 [[package]]
 name = "png"
@@ -4243,6 +4252,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "tinyvec"
+version = "1.13.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
+
+[[package]]
 name = "tokio"
 version = "1.54.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4408,6 +4423,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3b09c83c3c29d37506a3e260c08c03743a6bb66a9cd432c6934ab501a190571f"
 
 [[package]]
+name = "unicode-normalization"
+version = "0.1.26"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "75cd3fb03d5288b3ba9a1ee103ac7e9cbb59f0b03d64f8ddfcc04dd42758a85d"
+dependencies = [
+ "tinyvec",
+]
+
+[[package]]
 name = "unicode-script"
 version = "0.5.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4480,7 +4504,7 @@ dependencies = [
  "guillotiere",
  "log",
  "peniko",
- "png 0.18.1",
+ "png",
  "smallvec",
  "thiserror 2.0.21",
 ]
@@ -4508,7 +4532,7 @@ dependencies = [
  "glifo 0.3.0",
  "hashbrown 0.17.1",
  "ordered-channel",
- "png 0.18.1",
+ "png",
  "rayon",
  "thread_local",
  "vello_common 0.2.0",
@@ -4970,7 +4994,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.48.0",
 ]
 
 [[package]]
@@ -5076,6 +5100,15 @@ dependencies = [
 
 [[package]]
 name = "windows-sys"
+version = "0.48.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "677d2418bec65e3338edb076e806bc1ec15693c5d0104683f2efe857f61056a9"
+dependencies = [
+ "windows-targets 0.48.5",
+]
+
+[[package]]
+name = "windows-sys"
 version = "0.52.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "282be5f36a8ce781fad8c8ae18fa3f9beff57ec1b52cb3de0789201425d9a33d"
@@ -5108,6 +5141,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
 dependencies = [
  "windows-link",
+]
+
+[[package]]
+name = "windows-targets"
+version = "0.48.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9a2fa6e2155d7247be68c096456083145c183cbbbc2764150dda45a87197940c"
+dependencies = [
+ "windows_aarch64_gnullvm 0.48.5",
+ "windows_aarch64_msvc 0.48.5",
+ "windows_i686_gnu 0.48.5",
+ "windows_i686_msvc 0.48.5",
+ "windows_x86_64_gnu 0.48.5",
+ "windows_x86_64_gnullvm 0.48.5",
+ "windows_x86_64_msvc 0.48.5",
 ]
 
 [[package]]
@@ -5154,6 +5202,12 @@ dependencies = [
 
 [[package]]
 name = "windows_aarch64_gnullvm"
+version = "0.48.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2b38e32f0abccf9987a4e3079dfb67dcd799fb61361e53e2882c3cbaf0d905d8"
+
+[[package]]
+name = "windows_aarch64_gnullvm"
 version = "0.52.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32a4622180e7a0ec044bb555404c800bc9fd9ec262ec147edd5989ccd0c02cd3"
@@ -5166,6 +5220,12 @@ checksum = "a9d8416fa8b42f5c947f8482c43e7d89e73a173cead56d044f6a56104a6d1b53"
 
 [[package]]
 name = "windows_aarch64_msvc"
+version = "0.48.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dc35310971f3b2dbbf3f0690a219f40e2d9afcf64f9ab7cc1be722937c26b4bc"
+
+[[package]]
+name = "windows_aarch64_msvc"
 version = "0.52.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "09ec2a7bb152e2252b53fa7803150007879548bc709c039df7627cabbd05d469"
@@ -5175,6 +5235,12 @@ name = "windows_aarch64_msvc"
 version = "0.53.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b9d782e804c2f632e395708e99a94275910eb9100b2114651e04744e9b125006"
+
+[[package]]
+name = "windows_i686_gnu"
+version = "0.48.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a75915e7def60c94dcef72200b9a8e58e5091744960da64ec734a6c6e9b3743e"
 
 [[package]]
 name = "windows_i686_gnu"
@@ -5202,6 +5268,12 @@ checksum = "fa7359d10048f68ab8b09fa71c3daccfb0e9b559aed648a8f95469c27057180c"
 
 [[package]]
 name = "windows_i686_msvc"
+version = "0.48.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8f55c233f70c4b27f66c523580f78f1004e8b5a8b659e05a4eb49d4166cca406"
+
+[[package]]
+name = "windows_i686_msvc"
 version = "0.52.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "240948bc05c5e7c6dabba28bf89d89ffce3e303022809e73deaefe4f6ec56c66"
@@ -5211,6 +5283,12 @@ name = "windows_i686_msvc"
 version = "0.53.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1e7ac75179f18232fe9c285163565a57ef8d3c89254a30685b57d83a38d326c2"
+
+[[package]]
+name = "windows_x86_64_gnu"
+version = "0.48.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "53d40abd2583d23e4718fddf1ebec84dbff8381c07cae67ff7768bbf19c6718e"
 
 [[package]]
 name = "windows_x86_64_gnu"
@@ -5226,6 +5304,12 @@ checksum = "9c3842cdd74a865a8066ab39c8a7a473c0778a3f29370b5fd6b4b9aa7df4a499"
 
 [[package]]
 name = "windows_x86_64_gnullvm"
+version = "0.48.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0b7b52767868a23d5bab768e390dc5f5c55825b6d30b86c844ff2dc7414044cc"
+
+[[package]]
+name = "windows_x86_64_gnullvm"
 version = "0.52.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "24d5b23dc417412679681396f2b49f3de8c1473deb516bd34410872eff51ed0d"
@@ -5235,6 +5319,12 @@ name = "windows_x86_64_gnullvm"
 version = "0.53.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0ffa179e2d07eee8ad8f57493436566c7cc30ac536a3379fdf008f47f6bb7ae1"
+
+[[package]]
+name = "windows_x86_64_msvc"
+version = "0.48.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ed94fce61571a4006852b7389a063ab983c02eb1bb37b47f8272ce92d06d9538"
 
 [[package]]
 name = "windows_x86_64_msvc"
@@ -5342,7 +5432,7 @@ dependencies = [
 
 [[package]]
 name = "wordcraft"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "arboard",
  "clipboard-win",
@@ -5352,8 +5442,10 @@ dependencies = [
  "egui",
  "fmv-macos-events",
  "getrandom 0.3.4",
+ "krub-glass",
+ "krub-mac-menu",
+ "krub-open-files",
  "log",
- "muda",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
@@ -5376,7 +5468,7 @@ dependencies = [
 
 [[package]]
 name = "wordcraft-cli"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "serde_json",
  "sys-locale",
@@ -5389,11 +5481,11 @@ dependencies = [
 
 [[package]]
 name = "wordcraft-control-key"
-version = "0.26.0"
+version = "0.27.0"
 
 [[package]]
 name = "wordcraft-doc"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "craft-drawingml",
  "icu_segmenter",
@@ -5409,7 +5501,7 @@ dependencies = [
 
 [[package]]
 name = "wordcraft-docbin"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "cfb",
  "chrono",
@@ -5426,7 +5518,7 @@ dependencies = [
 
 [[package]]
 name = "wordcraft-docx"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "aes",
  "base64",
@@ -5450,7 +5542,7 @@ dependencies = [
 
 [[package]]
 name = "wordcraft-engine"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "cfb",
  "encoding_rs",
@@ -5484,7 +5576,7 @@ dependencies = [
 
 [[package]]
 name = "wordcraft-fonts"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "brotli-decompressor",
  "harfrust 0.13.3",
@@ -5499,7 +5591,7 @@ dependencies = [
 
 [[package]]
 name = "wordcraft-formats"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "cfb",
  "chardetng",
@@ -5517,7 +5609,7 @@ dependencies = [
 
 [[package]]
 name = "wordcraft-geom"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -5525,7 +5617,7 @@ dependencies = [
 
 [[package]]
 name = "wordcraft-layout"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "icu_segmenter",
  "image",
@@ -5545,7 +5637,7 @@ dependencies = [
 
 [[package]]
 name = "wordcraft-mcp"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "log",
  "serde_json",
@@ -5557,15 +5649,16 @@ dependencies = [
 
 [[package]]
 name = "wordcraft-metafile"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "kurbo",
  "thiserror 2.0.21",
+ "wordcraft-geom",
 ]
 
 [[package]]
 name = "wordcraft-pdf"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "craft-pdf",
  "hayro-cmap",
@@ -5585,7 +5678,7 @@ dependencies = [
 
 [[package]]
 name = "wordcraft-proof"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "log",
  "miniz_oxide 0.8.9",
@@ -5594,7 +5687,7 @@ dependencies = [
 
 [[package]]
 name = "wordcraft-render"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "image",
  "log",
@@ -5608,16 +5701,19 @@ dependencies = [
 
 [[package]]
 name = "wordcraft-ui-egui"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "craft-ui",
  "egui",
+ "egui-wgpu",
  "egui_kittest",
  "image",
  "js-sys",
  "krub-chart-format",
  "krub-drive",
+ "krub-glass",
  "krub-icons",
+ "krub-mac-menu",
  "krub-qr",
  "krub-thai-find",
  "log",
@@ -5627,6 +5723,7 @@ dependencies = [
  "sys-locale",
  "toml",
  "unicode-bidi",
+ "unicode-normalization",
  "wordcraft-doc",
  "wordcraft-engine",
  "wordcraft-fonts",
@@ -5640,7 +5737,7 @@ dependencies = [
 
 [[package]]
 name = "wordcraft-zotero"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "log",
  "proptest",
@@ -5753,7 +5850,7 @@ checksum = "9440ea3e5aeabb0ac63af70daf835274065238cdd0cec83418f417eae38bacee"
 
 [[package]]
 name = "xtask"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "serde_json",
 ]

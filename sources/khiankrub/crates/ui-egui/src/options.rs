@@ -18,6 +18,9 @@ use crate::WordApp;
 use crate::settings_rows as rows;
 use crate::theme::{Tokens, semibold};
 
+/// The space inside a text field, as tall as the drop-downs beside it.
+pub(crate) const FIELD_MARGIN: egui::Margin = egui::Margin::symmetric(8, 6);
+
 thread_local! {
     // The unit dialogs and the ribbon show lengths in: File › Options › Advanced, copied from the
     // session each frame so dialog code without the app can read it.
@@ -93,49 +96,9 @@ pub const UNITS: [(Unit, &str); 5] = [
     (Unit::Picas, "Picas"),
 ];
 
-/// The Options page: the shared KrubOffice layout (`krub_icons::options`), categories on the
-/// left under a search box, and the chosen one's settings on the right as rows in cards
-/// (OPTS.1, [`crate::settings_rows`]).
-pub fn page(app: &mut WordApp, ui: &mut Ui) {
-    let t = Tokens::get(ui.ctx());
-    ui.label(RichText::new(tl!("Options")).font(semibold(26.0)));
-    ui.add_space(16.0);
-    let style = krub_icons::options::Style {
-        text: t.text,
-        icon: t.icon,
-        selected: t.checked,
-        hover: t.hover,
-        border: t.border,
-        regular: crate::theme::regular(14.0),
-        semibold: semibold(14.0),
-        announce: |resp, active, label| resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, active, label)),
-    };
-    // Agents is reachable by command only (`file.options` with the pane), not from the list.
-    if app.ui.options_pane == "agents" {
-        agents(ui);
-        return;
-    }
-    let search_id = egui::Id::new("options_search");
-    let mut search: String = ui.data(|d| d.get_temp(search_id)).unwrap_or_default();
-    let mut current = app.ui.options_pane.clone();
-    krub_icons::options::page_with_search(ui, &style, &PANES, pane_label, &mut current, &mut search, tl!("Search settings"), |ui, id, query| {
-        if id == "search" {
-            search_results(app, ui, query);
-            return;
-        }
-        let title = pane_label(krub_icons::options::name(id));
-        ui.label(RichText::new(title.as_str()).font(semibold(20.0)));
-        ui.add_space(2.0);
-        pane(app, ui, id);
-        ui.add_space(24.0);
-    });
-    ui.data_mut(|d| d.insert_temp(search_id, search));
-    app.ui.options_pane = current;
-}
-
 /// A category's name in the list. KhianKrub keeps printing with saving and units with the
 /// language (OPTS.1), so those two read "Save and Print" and "Language and Region".
-fn pane_label(english: &str) -> String {
+pub(crate) fn pane_label(english: &str) -> String {
     match english {
         "Save" => tl!("Save and Print").to_string(),
         "Language" => tl!("Language and Region").to_string(),
@@ -143,8 +106,11 @@ fn pane_label(english: &str) -> String {
     }
 }
 
-fn pane(app: &mut WordApp, ui: &mut Ui, id: &str) {
+/// The settings of the category `id`, as rows in cards (OPTS.1, [`crate::settings_rows`]), for the
+/// File panel. Agents is reachable by command only (`file.options` with the pane), not from a tile.
+pub(crate) fn pane(app: &mut WordApp, ui: &mut Ui, id: &str) {
     match id {
+        "agents" => agents(ui),
         "display" => display(app, ui),
         "proofing" => proofing(app, ui),
         "save" => save(app, ui),
@@ -155,10 +121,9 @@ fn pane(app: &mut WordApp, ui: &mut Ui, id: &str) {
     }
 }
 
-/// The settings of every category that match `query`, under "Category › Group" headings.
-fn search_results(app: &mut WordApp, ui: &mut Ui, query: &str) {
-    ui.label(RichText::new(crate::i18n::fmt(tl!("Search results for “{query}”"), &[("query", query.trim())])).font(semibold(20.0)));
-    ui.add_space(2.0);
+/// The settings of every category that match `query`, under "Category › Group" headings. Returns
+/// how many there are.
+pub(crate) fn search_results(app: &mut WordApp, ui: &mut Ui, query: &str) -> usize {
     rows::reset_search();
     for id in krub_icons::options::CATEGORIES {
         if !PANES.contains(&id) {
@@ -169,11 +134,7 @@ fn search_results(app: &mut WordApp, ui: &mut Ui, query: &str) {
     }
     let hits = rows::search_hits();
     rows::reset_search();
-    if hits == 0 {
-        ui.add_space(12.0);
-        ui.label(RichText::new(tl!("No settings match. Try another word.")).color(Tokens::get(ui.ctx()).text_dim));
-    }
-    ui.add_space(24.0);
+    hits
 }
 
 /// Change settings through `file.options` (the command agents use).
@@ -194,7 +155,7 @@ fn general(app: &mut WordApp, ui: &mut Ui) {
     rows::group(ui, app, tl!("User"), None, |r, app| {
         r.row(app, tl!("User name"), tl!("New comments and tracked changes are recorded under this name and these initials."), |ui, app| {
             let mut n = app.session.author.clone();
-            if ui.add(egui::TextEdit::singleline(&mut n).desired_width(240.0)).changed() {
+            if ui.add(egui::TextEdit::singleline(&mut n).margin(FIELD_MARGIN).desired_width(240.0)).changed() {
                 app.session.author = n;
             }
         });
@@ -202,6 +163,7 @@ fn general(app: &mut WordApp, ui: &mut Ui) {
             let mut i = app.session.initials.clone();
             let hint = app.session.user_initials();
             let edit = egui::TextEdit::singleline(&mut i)
+                .margin(FIELD_MARGIN)
                 .desired_width(240.0)
                 .char_limit(wordcraft_engine::cmd::options::MAX_INITIALS_CHARS)
                 .hint_text(hint);
@@ -209,22 +171,21 @@ fn general(app: &mut WordApp, ui: &mut Ui) {
                 set(app, json!({"initials": i}));
             }
         });
-        r.row(app, tl!("Unit name for stamps"), tl!("Written on the stamps from Insert › Stamp."), |ui, app| stamp_unit_box(app, ui, 240.0));
+        r.row(app, tl!("Unit name for stamps"), tl!("Written on the stamps from Insert › Stamp."), |ui, app| stamp_unit_box(app, ui, 240.0, false));
     });
     rows::group(ui, app, tl!("When KhianKrub starts"), None, |r, app| {
-        r.switch(
-            app,
-            tl!("Show the Start screen"),
-            tl!("Opens on File › Home, with a blank document, the templates and your recent documents."),
-            app.ui.start_screen,
-            |app, v| run(app, "ui.startScreen", json!({"value": v})),
-        );
+        // Only the web has one (owner, 2026-12-24).
+        if app.services.browser_recovery.is_some() {
+            r.switch(app, tl!("Show the Start screen"), tl!("Opens on the templates and your drafts."), app.ui.start_screen, |app, v| {
+                run(app, "ui.startScreen", json!({"value": v}))
+            });
+        }
         let remember = app.ui.remember_recent;
         let shown = app.ui.recent_shown();
         let desc = if remember {
             crate::i18n::fmt(tl!("Shows {count} documents"), &[("count", &shown.to_string())])
         } else {
-            tl!("Off, File › Home and Open list no documents, and the list is cleared.").to_string()
+            tl!("Off, File › Open Recent lists no documents, and the list is cleared.").to_string()
         };
         let title = tl!("Remember recently opened documents");
         r.expander(
@@ -310,18 +271,20 @@ fn general(app: &mut WordApp, ui: &mut Ui) {
 }
 
 /// The unit name Insert › Stamp writes into its stamps (STAMP.1), e.g. โรงเรียนบ้านลิมุด: saved
-/// when the box loses focus; an empty box forgets it.
-pub(crate) fn stamp_unit_box(app: &mut WordApp, ui: &mut Ui, width: f32) {
+/// when the box loses focus; an empty box forgets it. In the side `pane` it is the panes' box.
+pub(crate) fn stamp_unit_box(app: &mut WordApp, ui: &mut Ui, width: f32, pane: bool) {
     let saved = app.session.prefs.stamp_unit.clone();
     let id = egui::Id::new("options_stamp_unit");
     let kept = ui.data(|d| d.get_temp::<(Option<String>, String)>(id)).filter(|(was, _)| *was == saved);
     let mut text = kept.map_or_else(|| saved.clone().unwrap_or_default(), |(_, t)| t);
-    let r = ui.add(
-        egui::TextEdit::singleline(&mut text)
-            .desired_width(width)
-            .char_limit(wordcraft_engine::cmd::stamps::MAX_UNIT_CHARS)
-            .hint_text(wordcraft_engine::cmd::stamps::NO_UNIT),
-    );
+    let (max, hint) = (wordcraft_engine::cmd::stamps::MAX_UNIT_CHARS, wordcraft_engine::cmd::stamps::NO_UNIT);
+    let r = if pane {
+        let r = krub_icons::kit::text_box(ui, id.with("pane"), tl!("Unit"), hint, &mut text, width);
+        crate::stamp_pane::cut_to(&mut text, max);
+        r
+    } else {
+        ui.add(egui::TextEdit::singleline(&mut text).margin(FIELD_MARGIN).desired_width(width).char_limit(max).hint_text(hint))
+    };
     if r.lost_focus() && text.trim() != saved.as_deref().unwrap_or("") {
         let v = if text.trim().is_empty() { "auto".to_string() } else { text.trim().to_string() };
         set(app, json!({"stampUnit": v}));
@@ -450,6 +413,17 @@ fn display(app: &mut WordApp, ui: &mut Ui) {
         }
     });
     rows::group(ui, app, tl!("Ribbon and side panels"), None, |r, app| {
+        r.tall_row(app, tl!("Ribbon style"), tl!("Choose how the top ribbon bar is arranged."), |ui, app| {
+            ribbon_style_thumbnails(app, ui);
+        });
+        r.tall_row(
+            app,
+            tl!("Toolbar and side panel transparency"),
+            tl!("How much of the document shows through the ribbon and the side panels."),
+            |ui, app| {
+                glass_translucency_control(app, ui);
+            },
+        );
         r.switch(app, tl!("Show numbers on ribbon tabs"), "", app.ui.show_ribbon_tab_numbers, |app, v| app.ui.show_ribbon_tab_numbers = v);
         r.switch(app, tl!("Center the ribbon tabs"), tl!("Off: they start at the left, as in Word."), app.ui.ribbon_tabs_centered, |app, v| {
             app.ui.ribbon_tabs_centered = v
@@ -556,7 +530,9 @@ fn dictionaries(app: &mut WordApp, ui: &mut Ui) {
     let mut folder = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_else(|| saved.clone());
     ui.label(tl!("Dictionaries folder:"));
     ui.horizontal(|ui| {
-        let r = ui.add(egui::TextEdit::singleline(&mut folder).desired_width(320.0).hint_text(tl!("Not set: the system's usual places")));
+        let r = ui.add(
+            egui::TextEdit::singleline(&mut folder).margin(FIELD_MARGIN).desired_width(320.0).hint_text(tl!("Not set: the system's usual places")),
+        );
         let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         let changed = folder.trim() != saved;
         if ui.add_enabled(changed, egui::Button::new(tl!("Apply"))).clicked() || (enter && changed) {
@@ -634,7 +610,9 @@ fn custom_dictionary(app: &mut WordApp, ui: &mut Ui) {
     let id = egui::Id::new("options_dictionary_new");
     let mut word = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_default();
     ui.horizontal(|ui| {
-        let r = ui.add(egui::TextEdit::singleline(&mut word).desired_width(220.0).char_limit(MAX_WORD_CHARS).hint_text(tl!("New word")));
+        let r = ui.add(
+            egui::TextEdit::singleline(&mut word).margin(FIELD_MARGIN).desired_width(220.0).char_limit(MAX_WORD_CHARS).hint_text(tl!("New word")),
+        );
         let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         let w = word.trim().to_string();
         let ok = !w.is_empty() && !w.chars().any(char::is_whitespace);
@@ -884,7 +862,9 @@ fn band_combos(app: &mut WordApp, ui: &mut Ui) {
         crate::band_motifs::paint_sample(&ui.painter().with_clip_rect(r), r, m);
     };
     let motif = app.ui.band_motif;
-    egui::ComboBox::from_id_salt("band_motif").selected_text(tl!(motif.label())).width(150.0).show_ui(ui, |ui| {
+    // Side by side in a narrow window's card too.
+    let (motif_w, color_w) = if ui.ctx().content_rect().width() < 900.0 { (98.0, 88.0) } else { (150.0, 130.0) };
+    egui::ComboBox::from_id_salt("band_motif").selected_text(tl!(motif.label())).width(motif_w).show_ui(ui, |ui| {
         for m in BandMotif::ALL {
             let resp = ui
                 .horizontal(|ui| {
@@ -897,7 +877,7 @@ fn band_combos(app: &mut WordApp, ui: &mut Ui) {
             }
         }
     });
-    egui::ComboBox::from_id_salt("band_color").selected_text(tl!(color.label())).width(130.0).show_ui(ui, |ui| {
+    egui::ComboBox::from_id_salt("band_color").selected_text(tl!(color.label())).width(color_w).show_ui(ui, |ui| {
         for c in BandColor::ALL {
             let resp = ui
                 .horizontal(|ui| {
@@ -911,6 +891,236 @@ fn band_combos(app: &mut WordApp, ui: &mut Ui) {
         }
     });
     sample(ui, color, motif);
+}
+
+/// Ribbon bar style picker (File › Options › General › Ribbon style): 3 visual UI thumbnails.
+fn glass_translucency_control(app: &mut WordApp, ui: &mut Ui) {
+    use egui::{Color32, CornerRadius, Rect, Sense, Stroke, pos2};
+    let t = Tokens::get(ui.ctx());
+    let opacity = app.ui.glass_opacity.clamp(0.0, 1.0);
+
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 8.0;
+
+        // 1. Live miniature document + translucent ribbon preview card.
+        let card_size = egui::vec2(260.0, 96.0);
+        let (card_rect, _) = ui.allocate_exact_size(card_size, Sense::hover());
+        let p = ui.painter_at(card_rect);
+        let radius = CornerRadius::same(10);
+
+        // Canvas background + white miniature page.
+        p.rect_filled(card_rect, radius, if t.dark { Color32::from_rgb(36, 40, 50) } else { Color32::from_rgb(232, 236, 241) });
+        let page = Rect::from_min_max(pos2(card_rect.min.x + 14.0, card_rect.min.y + 8.0), pos2(card_rect.max.x - 14.0, card_rect.max.y));
+        p.rect_filled(page, CornerRadius::same(3), Color32::WHITE);
+
+        // Mini document content (heading + text lines + blue table header).
+        let text_x = page.min.x + 12.0;
+        let text_w = (page.width() - 24.0).max(20.0);
+        p.rect_filled(
+            Rect::from_min_size(pos2(text_x, page.min.y + 10.0), egui::vec2(text_w * 0.65, 5.0)),
+            CornerRadius::same(2),
+            Color32::from_rgb(30, 58, 138),
+        );
+        for row in 0..3 {
+            let y = page.min.y + 21.0 + row as f32 * 8.0;
+            let w = if row == 2 { text_w * 0.72 } else { text_w };
+            p.rect_filled(Rect::from_min_size(pos2(text_x, y), egui::vec2(w, 3.5)), CornerRadius::same(2), Color32::from_rgb(100, 116, 139));
+        }
+        // Mini table
+        let tbl_top = page.min.y + 48.0;
+        p.rect_filled(Rect::from_min_size(pos2(text_x, tbl_top), egui::vec2(text_w, 10.0)), CornerRadius::same(2), Color32::from_rgb(29, 78, 216));
+        p.rect_filled(
+            Rect::from_min_size(pos2(text_x, tbl_top + 12.0), egui::vec2(text_w, 9.0)),
+            CornerRadius::same(2),
+            Color32::from_rgb(219, 234, 254),
+        );
+        p.rect_filled(
+            Rect::from_min_size(pos2(text_x, tbl_top + 23.0), egui::vec2(text_w, 9.0)),
+            CornerRadius::same(2),
+            Color32::from_rgb(241, 245, 249),
+        );
+
+        // Translucent ribbon overlay responding live to `opacity`.
+        let bar_rect = Rect::from_min_max(card_rect.min, pos2(card_rect.max.x, card_rect.min.y + 46.0));
+        let bar_alpha = ((0.58 + opacity * 0.40) * 255.0).round().clamp(0.0, 255.0) as u8;
+        let bar_fill =
+            if t.dark { Color32::from_rgba_unmultiplied(34, 38, 48, bar_alpha) } else { Color32::from_rgba_unmultiplied(255, 255, 255, bar_alpha) };
+        p.rect_filled(bar_rect, CornerRadius { nw: 10, ne: 10, sw: 0, se: 0 }, bar_fill);
+        p.line_segment([bar_rect.left_bottom(), bar_rect.right_bottom()], Stroke::new(1.0, Color32::from_rgba_unmultiplied(15, 23, 42, 24)));
+
+        // Row 1: active app-colored tab pill + inactive tab indicators.
+        let tab_y = bar_rect.min.y + 7.0;
+        p.rect_filled(Rect::from_min_size(pos2(bar_rect.min.x + 12.0, tab_y), egui::vec2(38.0, 11.0)), CornerRadius::same(6), t.accent);
+        for i in 0..3 {
+            p.rect_filled(
+                Rect::from_min_size(pos2(bar_rect.min.x + 56.0 + i as f32 * 30.0, tab_y + 3.0), egui::vec2(22.0, 5.0)),
+                CornerRadius::same(2),
+                Color32::from_rgba_unmultiplied(100, 116, 139, 140),
+            );
+        }
+
+        // Row 2: 3 translucent grouped capsules.
+        let cap_y = bar_rect.min.y + 23.0;
+        let cap_alpha = ((0.72 + opacity * 0.28) * 255.0).round().clamp(0.0, 255.0) as u8;
+        let cap_fill =
+            if t.dark { Color32::from_rgba_unmultiplied(48, 54, 68, cap_alpha) } else { Color32::from_rgba_unmultiplied(255, 255, 255, cap_alpha) };
+        let cap_stroke = Stroke::new(1.0, Color32::from_rgba_unmultiplied(148, 163, 184, 90));
+        for &(cx, cw) in &[(12.0, 74.0), (92.0, 62.0), (160.0, 86.0)] {
+            let cr = Rect::from_min_size(pos2(bar_rect.min.x + cx, cap_y), egui::vec2(cw, 16.0));
+            p.rect_filled(cr, CornerRadius::same(8), cap_fill);
+            p.rect_stroke(cr, CornerRadius::same(8), cap_stroke, egui::StrokeKind::Inside);
+        }
+
+        // Card border.
+        p.rect_stroke(card_rect, radius, Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
+
+        // 2. The slider.
+        let setting = krub_glass::Setting {
+            name: tl!("Toolbar and side panel transparency"),
+            clear: tl!("Clear (see-through)"),
+            solid: tl!("Solid (not see-through)"),
+            dim: t.text_dim,
+            accent: t.accent,
+        };
+        setting.show(ui, &mut app.ui.glass_opacity);
+    });
+}
+
+fn ribbon_style_thumbnails(app: &mut WordApp, ui: &mut Ui) {
+    use crate::theme::RibbonStyle;
+    use egui::{Color32, Rect, Stroke, pos2};
+    let t = Tokens::get(ui.ctx());
+    let current = app.ui.ribbon_style;
+    let card_w = 112.0;
+    let card_h = 74.0;
+    let thumb_h = 48.0;
+
+    // On to a second line in a narrow window: a wider row would push the rows below past the edge.
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+        for style in RibbonStyle::ALL {
+            let selected = current == style;
+            let (card, resp) = ui.allocate_exact_size(vec2(card_w, card_h), egui::Sense::click());
+            let label = tl!(style.label());
+            resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, selected, label));
+
+            let p = ui.painter();
+            let card_bg = if selected {
+                t.checked.gamma_multiply(0.55)
+            } else if resp.hovered() {
+                t.checked.gamma_multiply(0.35)
+            } else {
+                t.panel
+            };
+            let card_stroke = if selected {
+                Stroke::new(1.5, t.checked_border)
+            } else if resp.hovered() {
+                Stroke::new(1.0, t.checked_border)
+            } else {
+                Stroke::new(1.0, t.border)
+            };
+            p.rect(card, egui::CornerRadius::same(8), card_bg, card_stroke, egui::StrokeKind::Inside);
+
+            // Mini UI preview area inside the card.
+            let preview = Rect::from_min_size(pos2(card.min.x + 5.0, card.min.y + 5.0), vec2(card_w - 10.0, thumb_h));
+            let canvas_bg = if t.dark { Color32::from_rgb(0x18, 0x1C, 0x26) } else { Color32::from_rgb(0xE5, 0xEA, 0xF2) };
+            let page_bg = if t.dark { Color32::from_rgb(0x23, 0x28, 0x36) } else { Color32::WHITE };
+            let page_line = if t.dark { Color32::from_rgb(0x3B, 0x42, 0x56) } else { Color32::from_rgb(0xCB, 0xD5, 0xE1) };
+            p.rect(preview, egui::CornerRadius::same(5), canvas_bg, Stroke::new(0.75, t.border), egui::StrokeKind::Inside);
+
+            // Mini document page peeking under the bar.
+            let page = Rect::from_min_max(pos2(preview.min.x + 12.0, preview.min.y + 20.0), pos2(preview.max.x - 12.0, preview.max.y - 1.0));
+            p.rect_filled(page, egui::CornerRadius { nw: 2, ne: 2, sw: 0, se: 0 }, page_bg);
+            p.rect_filled(
+                Rect::from_min_size(pos2(page.min.x + 5.0, page.min.y + 10.0), vec2(page.width() * 0.55, 3.0)),
+                1.5,
+                Color32::from_rgba_unmultiplied(59, 130, 246, 120),
+            );
+            p.rect_filled(Rect::from_min_size(pos2(page.min.x + 5.0, page.min.y + 16.0), vec2(page.width() - 10.0, 2.0)), 1.0, page_line);
+            p.rect_filled(Rect::from_min_size(pos2(page.min.x + 5.0, page.min.y + 21.0), vec2(page.width() * 0.75, 2.0)), 1.0, page_line);
+
+            // Mini Row 1: Top bar (coloured band vs translucent).
+            let top_bar = Rect::from_min_size(preview.min, vec2(preview.width(), 11.0));
+            let top_bg = if style.full_glass() {
+                if t.dark { Color32::from_rgba_unmultiplied(38, 44, 60, 230) } else { Color32::from_rgba_unmultiplied(248, 250, 254, 238) }
+            } else {
+                t.tab_strip
+            };
+            p.rect_filled(top_bar, egui::CornerRadius { nw: 5, ne: 5, sw: 0, se: 0 }, top_bg);
+            // Mini traffic lights + active/idle tab pills.
+            for (idx, c) in [Color32::from_rgb(255, 95, 87), Color32::from_rgb(254, 188, 46), Color32::from_rgb(40, 200, 64)].into_iter().enumerate()
+            {
+                p.circle_filled(pos2(top_bar.min.x + 5.0 + idx as f32 * 4.2, top_bar.center().y), 1.4, c);
+            }
+            let active_tab =
+                if style.full_glass() { if t.dark { Color32::from_rgba_unmultiplied(255, 255, 255, 64) } else { Color32::WHITE } } else { t.ribbon };
+            let idle_tab = if style.full_glass() {
+                if t.dark { Color32::from_rgba_unmultiplied(255, 255, 255, 80) } else { Color32::from_rgba_unmultiplied(30, 41, 59, 80) }
+            } else {
+                Color32::from_rgba_unmultiplied(255, 255, 255, 115)
+            };
+            p.rect_filled(Rect::from_min_size(pos2(top_bar.min.x + 21.0, top_bar.min.y + 3.0), vec2(15.0, 5.0)), 2.5, active_tab);
+            p.rect_filled(Rect::from_min_size(pos2(top_bar.min.x + 39.0, top_bar.min.y + 3.5), vec2(12.0, 4.0)), 2.0, idle_tab);
+            p.rect_filled(Rect::from_min_size(pos2(top_bar.min.x + 54.0, top_bar.min.y + 3.5), vec2(12.0, 4.0)), 2.0, idle_tab);
+
+            // Mini Row 2: Grouped capsules vs single translucent bar.
+            let pill_bg = if t.dark { Color32::from_rgba_unmultiplied(44, 52, 70, 236) } else { Color32::from_rgba_unmultiplied(255, 255, 255, 236) };
+            let pill_rim = if t.dark { Color32::from_rgba_unmultiplied(255, 255, 255, 42) } else { Color32::from_rgba_unmultiplied(15, 23, 42, 26) };
+            let dot = if t.dark { Color32::from_rgb(203, 213, 225) } else { Color32::from_rgb(71, 85, 105) };
+            if style.has_bubbles() {
+                let y = top_bar.max.y + 3.5;
+                let specs = [(6.0, 18.0), (27.0, 38.0), (68.0, 26.0)];
+                for (dx, w) in specs {
+                    let pill = Rect::from_min_size(pos2(preview.min.x + dx, y), vec2(w, 10.0));
+                    p.rect(pill, egui::CornerRadius::same(5), pill_bg, Stroke::new(0.6, pill_rim), egui::StrokeKind::Inside);
+                    p.circle_filled(pos2(pill.min.x + 5.0, pill.center().y), 1.6, Color32::from_rgb(59, 130, 246));
+                    if w > 22.0 {
+                        p.rect_filled(
+                            Rect::from_min_size(pos2(pill.min.x + 10.0, pill.center().y - 1.5), vec2(w - 18.0, 3.0)),
+                            1.5,
+                            dot.gamma_multiply(0.55),
+                        );
+                        p.circle_filled(pos2(pill.max.x - 4.5, pill.center().y), 1.6, Color32::from_rgb(245, 158, 11));
+                    } else {
+                        p.circle_filled(pos2(pill.max.x - 4.5, pill.center().y), 1.6, dot);
+                    }
+                }
+            } else {
+                let strip = Rect::from_min_size(pos2(preview.min.x + 1.0, top_bar.max.y), vec2(preview.width() - 2.0, 12.0));
+                p.rect_filled(strip, 0.0, pill_bg);
+                p.line_segment([strip.left_bottom(), strip.right_bottom()], Stroke::new(0.6, pill_rim));
+                let cy = strip.center().y;
+                p.circle_filled(pos2(strip.min.x + 10.0, cy), 1.6, Color32::from_rgb(59, 130, 246));
+                p.circle_filled(pos2(strip.min.x + 17.0, cy), 1.6, dot);
+                p.line_segment(
+                    [pos2(strip.min.x + 23.0, strip.min.y + 2.5), pos2(strip.min.x + 23.0, strip.max.y - 2.5)],
+                    Stroke::new(0.6, pill_rim),
+                );
+                p.rect_filled(Rect::from_min_size(pos2(strip.min.x + 28.0, cy - 1.5), vec2(22.0, 3.0)), 1.5, dot.gamma_multiply(0.55));
+                p.circle_filled(pos2(strip.min.x + 56.0, cy), 1.6, Color32::from_rgb(245, 158, 11));
+                p.line_segment(
+                    [pos2(strip.min.x + 63.0, strip.min.y + 2.5), pos2(strip.min.x + 63.0, strip.max.y - 2.5)],
+                    Stroke::new(0.6, pill_rim),
+                );
+                p.circle_filled(pos2(strip.min.x + 70.0, cy), 1.6, dot);
+                p.circle_filled(pos2(strip.min.x + 77.0, cy), 1.6, dot);
+            }
+
+            // Label underneath the thumbnail.
+            let text_y = preview.max.y + (card.max.y - preview.max.y) * 0.5;
+            p.text(
+                pos2(card.center().x, text_y),
+                egui::Align2::CENTER_CENTER,
+                label,
+                if selected { crate::theme::semibold(11.0) } else { crate::theme::medium(11.0) },
+                if selected { t.text } else { t.text_dim },
+            );
+
+            if resp.clicked() {
+                run(app, "ui.ribbonStyle", json!({"value": style.code()}));
+            }
+        }
+    });
 }
 
 /// Interface size (#475, #822): Auto, which keeps the system's display scale and shows the size it
@@ -1163,6 +1373,13 @@ mod tests {
     use crate::theme::Appearance;
     use crate::{Services, UiState, WordApp};
 
+    /// Scrolls the File panel to the control `label` and clicks it.
+    fn press(h: &mut egui_kittest::Harness<'_, WordApp>, label: &str) {
+        h.get_by_label(label).scroll_to_me();
+        h.run_steps(3);
+        h.get_by_label(label).click();
+    }
+
     fn app() -> WordApp {
         WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::new()), Services::default())
     }
@@ -1293,29 +1510,35 @@ mod tests {
             a,
         );
         h.run_steps(4);
-        h.get_by_label("Formatting marks: more settings").click();
+        press(&mut h, "Formatting marks: more settings");
         h.run_steps(3);
-        h.get_by_label("Spaces").click();
+        press(&mut h, "Spaces");
         h.run_steps(2);
         assert!(h.state().session.prefs.marks.spaces, "Display › Spaces");
+        h.get_by_label("All categories").click();
+        h.run_steps(3);
         h.get_by_label("Proofing").click();
         h.run_steps(4);
         assert_eq!(h.state().ui.options_pane, "proofing");
-        h.get_by_label("Ignore words in capitals").click();
+        press(&mut h, "Ignore words in capitals");
         h.run_steps(2);
         assert!(!h.state().session.prefs.ignore_uppercase);
         // #1063: the dictionaries folder and the dictionary each language found, folded away.
         assert!(h.query_by_label("Dictionaries folder:").is_none(), "folded");
-        h.get_by_label("Dictionaries folder: more settings").click();
+        press(&mut h, "Dictionaries folder: more settings");
         h.run_steps(3);
         assert!(h.query_by_label("Dictionaries folder:").is_some());
         assert!(h.query_by_label_contains("Polish: ").is_some(), "the Polish dictionary's line");
+        h.get_by_label("All categories").click();
+        h.run_steps(3);
         h.get_by_label("Advanced").click();
         h.run_steps(4);
-        h.get_by_label("Typing replaces selected text").click();
+        press(&mut h, "Typing replaces selected text");
         h.run_steps(2);
         assert!(!h.state().session.prefs.typing_replaces_selection);
         // Units moved to Language and Region (OPTS.1).
+        h.get_by_label("All categories").click();
+        h.run_steps(3);
         h.get_by_label("Language and Region").click();
         h.run_steps(4);
         assert!(h.query_by_label("Measurement units").is_some());
@@ -1399,7 +1622,7 @@ mod tests {
         );
         h.run_steps(4);
         let search = |h: &mut egui_kittest::Harness<'_, WordApp>, q: &str| {
-            h.ctx.data_mut(|d| d.insert_temp(egui::Id::new("options_search"), q.to_string()));
+            h.state_mut().file_panel.windows.query = q.to_string();
             h.run_steps(4);
         };
         search(&mut h, "spaces");
@@ -1448,10 +1671,17 @@ mod tests {
         assert!(h.query_by_label_contains("Your system has animation effects turned off.").is_none(), "only said while the system is followed");
     }
 
-    /// File › Options › General › Start-up (#766): the checkbox is the `ui.startScreen` setting.
+    /// File › Options › General › Start-up (#766): the checkbox is the `ui.startScreen` setting, on
+    /// the web alone.
     #[test]
     fn general_start_up_turns_the_start_screen_off_and_on() {
-        let mut a = app();
+        let mut desktop = crate::file_panel::tests::harness(app());
+        desktop.state_mut().run("file.options", json!({"pane": "general"})).unwrap();
+        desktop.run_steps(4);
+        assert!(desktop.query_by_label("When KhianKrub starts").is_some(), "the group is there");
+        assert!(desktop.query_by_label("Show the Start screen").is_none(), "but no start screen on the desktop");
+        let mut a = crate::tests::web_app();
+        a.ui.language = "en".into();
         a.run("file.options", json!({"pane": "general"})).unwrap();
         let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_ui_state(
             |ui, app: &mut WordApp| {

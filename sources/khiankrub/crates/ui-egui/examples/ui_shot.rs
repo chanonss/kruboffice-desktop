@@ -58,6 +58,11 @@ fn main() {
     if thai {
         app.session.set_thai_defaults(true);
     }
+    // `"pictures": true` on the first line, with `thai`: Thai text and bright pictures, to look at
+    // the glass of the ribbon and the panels with.
+    if lines.first().is_some_and(|l| l.get("pictures").is_some()) {
+        thai_page_with_pictures(&mut app.session);
+    }
     app.integrated_titlebar = true;
     if let Some(lang) = lines.first().and_then(|l| l.get("lang")).and_then(|v| v.as_str()) {
         app.ui.language = lang.into();
@@ -82,6 +87,13 @@ fn main() {
             open_draft: Box::new(move || open.then_some(true)),
         });
     }
+    // `"glass": 0.0` to `1.0` on the first line: the transparency setting; `"dark": true`: the theme.
+    if let Some(v) = lines.first().and_then(|l| l.get("glass")).and_then(|v| v.as_f64()) {
+        app.ui.glass_opacity = v as f32;
+    }
+    if lines.first().is_some_and(|l| l.get("dark").is_some()) {
+        app.ui.theme = serde_json::from_value(serde_json::json!("dark")).expect("theme");
+    }
     if let Some(which) = lines.first().and_then(|l| l.get("startupPanels")) {
         app.ui.startup_panels = serde_json::from_value(which.clone()).expect("startupPanels");
         app.show_startup_panels();
@@ -91,15 +103,25 @@ fn main() {
     }
     let w = lines.iter().find_map(|l| l.get("width").and_then(|v| v.as_f64())).unwrap_or(1440.0) as f32;
     let h = lines.iter().find_map(|l| l.get("height").and_then(|v| v.as_f64())).unwrap_or(900.0) as f32;
-    let mut harness =
-        egui_kittest::Harness::builder().with_size(egui::vec2(w, h)).with_pixels_per_point(2.0).with_max_steps(1_000_000).wgpu().build_ui_state(
+    // The see-through ribbon and panels blur with the card the picture is drawn by.
+    let card = egui_kittest::wgpu::create_render_state(egui_kittest::wgpu::default_wgpu_setup(), egui_wgpu::RendererOptions::PREDICTABLE);
+    app.glass = krub_glass::Glass::even_in_software(card.clone());
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(w, h))
+        .with_pixels_per_point(2.0)
+        .with_max_steps(1_000_000)
+        .renderer(egui_kittest::wgpu::WgpuTestRenderer::from_render_state(card))
+        .build_ui_state(
             |ui, app: &mut WordApp| {
                 if !READY.load(std::sync::atomic::Ordering::Relaxed) {
                     return;
                 }
                 let ctx = ui.ctx().clone();
                 app.logic(&ctx);
-                app.ui(ui);
+                // To the window's edges, as in the app (the harness leaves a margin).
+                let mut window = ui.new_child(egui::UiBuilder::new().max_rect(ctx.content_rect()));
+                window.set_clip_rect(ctx.content_rect());
+                app.ui(&mut window);
             },
             app,
         );
@@ -125,7 +147,11 @@ fn main() {
             step_n(&mut harness, 4);
         } else if let Some(label) = l.get("click").and_then(|v| v.as_str()) {
             use egui_kittest::kittest::Queryable;
-            harness.get_by_label_contains(label).click();
+            // The control with exactly this name first, else the one whose name contains it.
+            match harness.query_all_by_label(label).last() {
+                Some(n) => n.click(),
+                None => harness.get_by_label_contains(label).click(),
+            }
             step_n(&mut harness, 4);
         } else if let Some([a, b]) = l.get("drag").and_then(|v| serde_json::from_value::<[[f32; 2]; 2]>(v.clone()).ok()) {
             let hold = l.get("hold").and_then(|v| v.as_bool()).unwrap_or(false);
@@ -151,6 +177,16 @@ fn main() {
             step_n(&mut harness, 4);
         } else if let Some([x, y]) = l.get("release").and_then(|v| serde_json::from_value::<[f32; 2]>(v.clone()).ok()) {
             release(&mut harness, egui::pos2(x, y));
+        } else if let Some([x, y]) = l.get("wheel").and_then(|v| serde_json::from_value::<[f32; 2]>(v.clone()).ok()) {
+            // Scrolls the page by so many points.
+            harness.input_mut().events.push(egui::Event::PointerMoved(egui::pos2(w / 2.0, h / 2.0)));
+            harness.input_mut().events.push(egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(-x, -y),
+                phase: egui::TouchPhase::Move,
+                modifiers: Default::default(),
+            });
+            step_n(&mut harness, 12);
         } else if let Some(n) = l.get("steps").and_then(|v| v.as_u64()) {
             step_n(&mut harness, n as usize);
         } else if let Some(ms) = l.get("wait").and_then(|v| v.as_u64()) {
@@ -175,6 +211,28 @@ fn main() {
             step_n(&mut harness, 2);
         }
     }
+}
+
+fn thai_page_with_pictures(s: &mut Session) {
+    let para = "การประชุมเชิงปฏิบัติการครั้งนี้มีวัตถุประสงค์เพื่อทบทวนแผนงานประจำปี และกำหนดแนวทางการดำเนินงานของแต่ละฝ่ายให้สอดคล้องกัน ";
+    let picture = |seed: u32| {
+        let img = image::RgbImage::from_fn(900, 500, |x, y| {
+            let v = (x / 90 + y / 100 + seed) % 6;
+            image::Rgb([[220, 40, 40], [30, 30, 30], [250, 210, 40], [40, 120, 220], [250, 250, 250], [30, 150, 90]][v as usize])
+        });
+        let mut out = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut out, image::ImageFormat::Png).expect("png");
+        wordcraft_engine::cmd::insert::base64_encode(&out.into_inner())
+    };
+    for i in 0..12u32 {
+        s.run("text.insert", &serde_json::json!({"text": format!("{}. {}", i + 1, para.repeat(3))})).expect("text");
+        s.run("text.newParagraph", &serde_json::json!({})).ok();
+        if i % 2 == 0 {
+            s.run("insert.picture", &serde_json::json!({"data": picture(i), "width": 450})).expect("picture");
+            s.run("text.newParagraph", &serde_json::json!({})).ok();
+        }
+    }
+    s.run("caret.set", &serde_json::json!({"pos": {"story": "body", "path": [0], "off": 0}})).ok();
 }
 
 fn step(harness: &mut egui_kittest::Harness<'_, WordApp>) {

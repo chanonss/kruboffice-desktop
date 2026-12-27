@@ -61,8 +61,12 @@ pub(super) fn diagram_dialog(app: &mut SlideApp, ui: &mut Ui, d: &mut Dialog) ->
         Outcome::Open => false,
         Outcome::Cancel => true,
         Outcome::Insert => {
-            let _ = app.run("insert.smartArt", insert_params(&state));
-            app.ui.pane = Some("smartart".into());
+            if app.run("insert.smartArt", insert_params(&state)).is_ok() {
+                // The new diagram opens on its text, the first line ready to type in.
+                app.ui.pane = Some("smartart".into());
+                app.ui.smartart_row = 0;
+                app.ui.smartart_focus = Some(0);
+            }
             true
         }
     }

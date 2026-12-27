@@ -2,7 +2,6 @@
 //! with the most-used formatting controls. It mirrors Word's trigger (selection, not caret),
 //! position (above, clamped to the viewport, flipping below when tight) and dismissal rules.
 
-use crate::widgets::SteadyUi;
 use egui::{Align, CornerRadius, Layout, Order, Rect, Sense, Vec2, pos2};
 use serde_json::{Value, json};
 
@@ -23,17 +22,17 @@ const ROW_H: f32 = widgets::SMALL_H;
 const ROW_GAP: f32 = 2.0;
 /// Horizontal gap between neighbouring controls.
 const SPACING: f32 = 1.0;
-/// The ribbon's widget metrics: a small icon button, a split button (icon part plus its 11 pt
-/// arrow, two allocations), a group divider and the size box.
+/// The ribbon's widget metrics: a small icon button, a split button (one allocation: the icon part
+/// plus 14 pt for its arrow, `widgets::split_running`), a group divider and the size box.
 const BTN_W: f32 = widgets::SMALL_W;
-const SPLIT_W: f32 = widgets::SMALL_W + SPACING + 11.0;
+const SPLIT_W: f32 = widgets::SMALL_W + 14.0;
 const SEP_W: f32 = 9.0;
 const COMBO_SIZE_W: f32 = 52.0;
 /// Gap between the size box and the grow/shrink buttons.
 const GAP: f32 = 3.0;
 /// Row 2, like Word's: B I U S | highlight, font colour | the four alignments, then Thai
-/// Distribution and Change to Arabic Digits. Sixteen allocations, so fifteen gaps; the two
-/// inside the split buttons are counted in `SPLIT_W`.
+/// Distribution and Change to Arabic Digits. Fourteen controls, so thirteen
+/// gaps.
 const ROW2_W: f32 = 10.0 * BTN_W + 2.0 * SPLIT_W + 2.0 * SEP_W + 13.0 * SPACING;
 /// Row 1 (owner, 2026-11-25, draft A of `ui-experiments/mini-toolbar-2026-11-25/`): font, size,
 /// grow, shrink | Format Painter, Clear All Formatting | Bullets, Numbering. The font box no
@@ -156,7 +155,11 @@ pub fn track_dismissal(app: &mut WordApp, ctx: &egui::Context, viewport: Rect) {
     if ctx.layer_id_at(p).is_some_and(|l| l.order >= Order::Foreground) {
         return;
     }
-    app.canvas.mini_dismissed = if viewport.contains(p) {
+    app.canvas.mini_dismissed = if viewport.contains(p)
+        && !crate::ribbon::is_overlay_point(ctx, p)
+        && !crate::panes::is_panel_point(ctx, p)
+        && !crate::file_panel::is_panel_point(ctx, p)
+    {
         // A press in the document starts a new selection, which gets the bar again even when it
         // covers the same text.
         None
@@ -264,7 +267,8 @@ fn content(app: &mut WordApp, ui: &mut egui::Ui, t: &Tokens) {
         sep(ui, t);
 
         let hl = app.canvas.last_highlight.clone();
-        widgets::split(ui, app, "highlight", "Text Highlight Color", "format.highlight", json!({"color": hl}), false, None, |ui, app| {
+        let sw = crate::colors::highlight_shown(&hl);
+        widgets::split(ui, app, "highlight", "Text Highlight Color", "format.highlight", json!({"color": hl}), false, sw, |ui, app| {
             highlight_menu(ui, app);
         });
         let fc = app.canvas.last_font_color.clone();
@@ -295,22 +299,13 @@ fn sep(ui: &mut egui::Ui, t: &Tokens) {
 
 /// Highlight colour grid, matching the ribbon's.
 fn highlight_menu(ui: &mut egui::Ui, app: &mut WordApp) {
-    egui::Grid::new("mini_hl").spacing(Vec2::new(3.0, 3.0)).show(ui, |ui| {
-        for (i, h) in wordcraft_doc::props::Highlight::ALL.iter().enumerate().skip(1) {
-            let Some(c) = h.rgb() else { continue };
-            let (r, resp) = ui.allocate_exact_size(Vec2::new(18.0, 18.0), Sense::click());
-            ui.painter().rect_filled(r, 2.0, egui::Color32::from_rgb(c.0, c.1, c.2));
-            if resp.on_hover_text(h.name()).clicked() {
-                app.canvas.last_highlight = h.ooxml().to_string();
-                let _ = app.run("format.highlight", json!({"color": h.ooxml()}));
-                ui.close();
-            }
-            if i % 5 == 0 {
-                ui.end_row();
-            }
-        }
-    });
-    if ui.steady_label(false, "No Color").clicked() {
+    let now = crate::colors::highlight_now(app);
+    if let Some(h) = widgets::highlighters(ui, "mini_hl", now) {
+        app.canvas.last_highlight = h.ooxml().to_string();
+        let _ = app.run("format.highlight", json!({"color": h.ooxml()}));
+        ui.close();
+    }
+    if krub_icons::swatch::row(ui, None, tl!("No Color"), false).clicked() {
         let _ = app.run("format.highlight", json!({"color": "none"}));
         ui.close();
     }
@@ -319,7 +314,7 @@ fn highlight_menu(ui: &mut egui::Ui, app: &mut WordApp) {
 /// Font colour: Automatic, the colour grid, Recent Colors and More Colors… (#606).
 fn font_color_menu(ui: &mut egui::Ui, app: &mut WordApp) {
     egui::ScrollArea::vertical().max_height(280.0).show(ui, |ui| {
-        if ui.steady_label(false, "Automatic").clicked() {
+        if krub_icons::swatch::row(ui, Some(crate::theme::Tokens::get(ui.ctx()).text), tl!("Automatic"), false).clicked() {
             let _ = app.run("format.color", json!({"color": "auto"}));
             ui.close();
             return;

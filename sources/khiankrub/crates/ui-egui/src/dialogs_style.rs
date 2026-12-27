@@ -816,7 +816,7 @@ fn position_page(ui: &mut Ui, f: &mut StyleForm) {
     heading(ui, "Spacing");
     egui::Grid::new("ms_charsp").num_columns(2).spacing(vec2(10.0, 8.0)).show(ui, |ui| {
         ui.label(tl!("Character spacing (pt):"));
-        ui.add(crate::numfield::NumField::new(&mut f.spacing).speed(0.1).range(-20.0..=20.0).spinner());
+        ui.add(crate::numfield::NumField::new(&mut f.spacing).speed(0.1).range(-20.0..=20.0).pane(90.0, [tl!("Increase"), tl!("Decrease")]));
         ui.end_row();
         ui.checkbox(&mut f.kern, tl!("Kerning for fonts (pt) and up:"));
         ui.add_enabled(f.kern, crate::numfield::NumField::new(&mut f.kern_at).range(1.0..=1638.0).speed(0.5));
@@ -1060,26 +1060,12 @@ fn numbering_page(ui: &mut Ui, f: &mut StyleForm) {
 
 fn highlight_page(ui: &mut Ui, f: &mut StyleForm) {
     heading(ui, "Highlighting");
-    if ui.steady_label(f.highlight == Highlight::None, tl!("No Color")).clicked() {
+    if krub_icons::swatch::row(ui, None, tl!("No Color"), f.highlight == Highlight::None).clicked() {
         f.highlight = Highlight::None;
     }
-    egui::Grid::new("ms_highlight").spacing(vec2(4.0, 4.0)).show(ui, |ui| {
-        for (index, highlight) in Highlight::ALL.iter().enumerate().skip(1) {
-            if let Some(color) = highlight.rgb() {
-                let (rect, response) = ui.allocate_exact_size(vec2(24.0, 24.0), egui::Sense::click());
-                ui.painter().rect_filled(rect.shrink(2.0), 2.0, crate::theme::c32(color));
-                if f.highlight == *highlight {
-                    ui.painter().rect_stroke(rect, 2.0, egui::Stroke::new(1.5, crate::theme::Tokens::get(ui.ctx()).accent), egui::StrokeKind::Inside);
-                }
-                if response.on_hover_text(highlight.name()).clicked() {
-                    f.highlight = *highlight;
-                }
-            }
-            if index % 8 == 0 {
-                ui.end_row();
-            }
-        }
-    });
+    if let Some(h) = crate::widgets::highlighters(ui, "ms_highlight", Some(f.highlight)) {
+        f.highlight = h;
+    }
 }
 
 fn area_page(app: &WordApp, ui: &mut Ui, f: &mut StyleForm) {

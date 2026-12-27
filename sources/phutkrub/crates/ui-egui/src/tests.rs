@@ -173,13 +173,14 @@ fn quick_access_toolbar_adds_removes_resets_and_persists() {
     for id in ["file.save", "show.fromStart"] {
         app.run("app.qat", json!({"add": id})).unwrap();
     }
-    // Home, added back from the Customize menu, goes last: Alt+5 on Windows/Linux opens Backstage.
+    // Home, added back from the Customize menu, goes last: Alt+5 on Windows/Linux drops the File menu.
     app.run("app.qat", json!({"add": "app.home"})).unwrap();
     app.session.mac_keys = false;
-    assert!(!app.backstage_open());
+    assert!(!app.file.menu_open());
     assert!(crate::menus::ui_shortcut(app, egui::Key::Num5, deckcraft_engine::Mods { shift: false, alt: true, cmd: false }));
-    assert!(app.backstage_open());
-    // Disabled while Backstage is open.
+    assert!(app.file.menu_open());
+    // Not while a window of File has the keyboard.
+    app.open_backstage(crate::backstage::Page::Print);
     assert!(!crate::menus::ui_shortcut(app, egui::Key::Num5, deckcraft_engine::Mods { shift: false, alt: true, cmd: false }));
     app.close_backstage();
     // Alt+9 is unassigned when there are only 5 items.
@@ -312,12 +313,12 @@ fn home_shows_the_start_screen_over_the_open_presentation() {
     let title = harness.state().session.active().unwrap().doc.slides[0].shapes[0].id.0;
     harness.state_mut().session.execute("text.edit", &json!({"id": title})).unwrap();
 
-    harness.state_mut().run("app.home", json!({})).unwrap();
+    harness.state_mut().run("app.backstage", json!({"page": "new"})).unwrap();
     harness.run_steps(2);
     assert!(harness.state().backstage_open());
-    assert_eq!(harness.state().session.documents().len(), 1, "Home doesn't create a presentation");
+    assert_eq!(harness.state().session.documents().len(), 1, "the page doesn't create a presentation");
 
-    // Typing on the start screen doesn't reach the presentation behind it; Escape goes back.
+    // Typing in a window of File doesn't reach the presentation behind it; Escape closes it.
     harness.event(egui::Event::Text("a".into()));
     harness.key_press(egui::Key::Backspace);
     harness.run_steps(2);
@@ -327,16 +328,18 @@ fn home_shows_the_start_screen_over_the_open_presentation() {
     harness.run_steps(2);
     assert!(!harness.state().backstage_open());
 
-    // Home again toggles; picking a theme on the start screen (a new presentation) leaves it.
+    // The File menu's command toggles it; a new presentation closes an open window.
     harness.state_mut().run("app.home", json!({})).unwrap();
+    assert!(harness.state().file.menu_open());
     harness.run_steps(2);
-    assert!(harness.state().backstage_open());
-    harness.state_mut().run("app.home", json!({})).unwrap();
-    assert!(!harness.state().backstage_open());
-    harness.state_mut().run("app.home", json!({"on": true})).unwrap();
+    assert!(harness.state().file.menu_open());
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(2);
+    assert!(!harness.state().file.menu_open());
+    harness.state_mut().run("app.backstage", json!({"page": "new"})).unwrap();
     harness.state_mut().run("file.new", json!({})).unwrap();
     harness.run_steps(2);
-    assert!(!harness.state().backstage_open(), "a new presentation leaves Home");
+    assert!(!harness.state().backstage_open(), "a new presentation closes the window");
     assert_eq!(harness.state().session.documents().len(), 2);
 }
 
@@ -441,6 +444,8 @@ fn title_bar_export_opens_the_export_dialog() {
         harness.state_mut().run("app.qat", json!({"remove": id})).unwrap();
     }
     harness.state_mut().run("app.qat", json!({"add": "app.exportDialog"})).unwrap();
+    // Without the "Alt+1" its name has where Alt chooses a toolbar button.
+    harness.state_mut().session.mac_keys = true;
     harness.run_steps(2);
     // Quick access, on the bar's left right after File (owner, 2026-11-18): Export alone.
     let export = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Export").rect();
@@ -617,13 +622,6 @@ fn tab_in_an_edited_list_keeps_the_keyboard() {
     assert_eq!(levels, vec![0, 1, 1], "Tab indents one level; Enter keeps the level");
 }
 
-#[test]
-fn home_needs_an_open_presentation() {
-    let mut app = SlideApp::new(Session::new(), Services::default());
-    app.run("app.home", json!({})).unwrap();
-    assert!(!app.backstage_open(), "with nothing open the start screen shows anyway");
-}
-
 /// View › New Window is a second window on the open presentation. Its slide is its own;
 /// the editor's selection stays where it was. Closing the window leaves the document open.
 #[test]
@@ -729,72 +727,6 @@ fn grid_options_dialog_lists_spacing_and_display() {
     assert!(harness.state().dialog.is_none(), "Cancel closes Grid Options");
     assert!(harness.state().ui.gridlines, "Cancel leaves the grid on");
     assert!((harness.state().session.prefs.grid_spacing - 6.0).abs() < 1e-9);
-}
-
-/// Preferences (#752): Cancel, Esc and the window's close button put back what the dialog
-/// changed while it was open; Done keeps it.
-#[test]
-fn preferences_cancel_restores_the_settings_done_keeps_them() {
-    use egui_kittest::kittest::Queryable;
-    let mut harness = egui_kittest::Harness::builder().with_size(egui::vec2(1200.0, 800.0)).build_ui_state(
-        |ui, app: &mut SlideApp| {
-            app.logic(ui.ctx());
-            app.ui(ui);
-        },
-        SlideApp::new(Session::with_new(), Services::default()),
-    );
-    harness.run_steps(2);
-    let before = harness.state().session.prefs.clone();
-    let dark_before = harness.state().ui.brightness;
-    let change = |harness: &mut egui_kittest::Harness<'static, SlideApp>| {
-        harness.state_mut().run("app.preferences", json!({})).unwrap();
-        harness.run_steps(2);
-        harness.get_by_role_and_label(egui::accesskit::Role::Tab, "Display").click();
-        harness.run_steps(2);
-        crate::dialogs::preferences_tests::pick(harness, "Interface theme", "Dark");
-        harness.get_by_role_and_label(egui::accesskit::Role::Tab, "Advanced").click();
-        harness.run_steps(2);
-        for label in ["Show smart guides", "Snap objects to grid"] {
-            harness
-                .query_all_by_role_and_label(egui::accesskit::Role::CheckBox, label)
-                .next()
-                .unwrap_or_else(|| panic!("no {label} checkbox"))
-                .click_accesskit();
-            harness.run_steps(2);
-        }
-        assert_ne!(harness.state().ui.brightness, dark_before, "the dialog previews the appearance");
-        assert_ne!(harness.state().session.prefs.smart_guides, before.smart_guides);
-    };
-    let unchanged = |harness: &egui_kittest::Harness<'static, SlideApp>, how: &str| {
-        let s = harness.state();
-        assert!(s.dialog.is_none(), "{how} closes Preferences");
-        assert_eq!(s.ui.brightness, dark_before, "{how} restores the appearance");
-        assert_eq!(s.session.prefs.smart_guides, before.smart_guides, "{how} restores smart guides");
-        assert_eq!(s.session.prefs.snap_to_grid, before.snap_to_grid, "{how} restores snap to grid");
-    };
-
-    change(&mut harness);
-    harness
-        .query_all_by_role_and_label(egui::accesskit::Role::Button, "Cancel")
-        .next()
-        .unwrap_or_else(|| panic!("no Cancel button"))
-        .click_accesskit();
-    harness.run_steps(2);
-    unchanged(&harness, "Cancel");
-
-    change(&mut harness);
-    harness.key_press(egui::Key::Escape);
-    harness.run_steps(2);
-    unchanged(&harness, "Esc");
-
-    change(&mut harness);
-    harness.query_all_by_role_and_label(egui::accesskit::Role::Button, "Done").next().unwrap_or_else(|| panic!("no Done button")).click_accesskit();
-    harness.run_steps(2);
-    let s = harness.state();
-    assert!(s.dialog.is_none(), "Done closes Preferences");
-    assert_ne!(s.ui.brightness, dark_before, "Done keeps the appearance");
-    assert_ne!(s.session.prefs.smart_guides, before.smart_guides, "Done keeps smart guides");
-    assert_ne!(s.session.prefs.snap_to_grid, before.snap_to_grid, "Done keeps snap to grid");
 }
 
 /// About dialog: Close and Cancel each close the dialog.
@@ -1056,14 +988,14 @@ fn harness() -> egui_kittest::Harness<'static, SlideApp> {
     )
 }
 
-/// #172: a recent file that no longer exists is marked on File › Home, and clicking it draws
-/// the open error right there (the status bar is hidden while the backstage is open, so the
-/// message used to vanish).
+/// #172: a recent file that no longer exists is marked on File's Open page, and clicking it says
+/// why it can't be opened.
 #[test]
 fn missing_recent_is_marked_and_its_error_shows() {
     let mut harness = harness();
     let missing = "/deckcraft-tests/172/missing.deckcraft";
     harness.state_mut().ui.recent = vec![missing.to_string()];
+    harness.state_mut().run("app.backstage", json!({"page": "open"})).unwrap();
     harness.run_steps(2);
     // The row is labelled with the file's name. Clicking it raises the open error, and the
     // drawn message is a second node that mentions the name (the OS text after it varies).
@@ -1079,7 +1011,7 @@ fn missing_recent_is_marked_and_its_error_shows() {
     }
     harness.run_steps(2);
     assert!(harness.state().toast.is_some(), "the open error was raised");
-    assert!(harness.get_all_by_label_contains("missing.deckcraft").count() >= 2, "the open error is drawn on the page, next to the entry");
+    assert!(harness.get_all_by_label_contains("missing.deckcraft").count() >= 2, "the open error is drawn beside the entry");
 }
 
 /// #172: a Recent entry can be removed from the list.
@@ -1087,6 +1019,7 @@ fn missing_recent_is_marked_and_its_error_shows() {
 fn recent_entry_can_be_removed() {
     let mut harness = harness();
     harness.state_mut().ui.recent = vec!["/deckcraft-tests/172/a.deckcraft".into(), "/deckcraft-tests/172/b.deckcraft".into()];
+    harness.state_mut().run("app.backstage", json!({"page": "open"})).unwrap();
     harness.run_steps(2);
     assert!(harness.query_by_label("Remove from list").is_none(), "the ✕ shows only while a row is pointed at");
     harness.get_by_label("b.deckcraft").hover();
@@ -1826,7 +1759,7 @@ fn interface_size_applies_as_it_is_chosen() {
     harness.run_steps(4);
     crate::dialogs::preferences_tests::pick(&mut harness, "Interface size", "150%");
     assert!((harness.state().ui.ui_scale - 1.5).abs() < 1e-3, "{}", harness.state().ui.ui_scale);
-    assert!(harness.state().dialog.is_some(), "Preferences stays open");
+    assert!(harness.state().backstage_open(), "the settings stay open");
 }
 /// The status bar's zoom slider has no room for a visible label; it still needs an accessible
 /// name, and adding that name must not change the slider's shared control geometry at either
@@ -1870,21 +1803,28 @@ fn preferences_and_format_pane_name_every_input() {
         SlideApp::new(Session::with_new(), Services::default()),
     );
     harness.run_steps(3);
-    harness.state_mut().run("app.preferences", json!({})).unwrap();
-    harness.run_steps(3);
-    harness.check_accessibility();
+    for pane in ["", "general", "display", "proofing", "save", "language", "advanced"] {
+        harness.state_mut().run("app.preferences", json!({"pane": pane})).unwrap();
+        harness.run_steps(3);
+        harness.check_accessibility();
+    }
     harness.key_press(egui::Key::Escape);
     harness.run_steps(2);
-    assert!(harness.state().dialog.is_none(), "Preferences closed before the pane check");
+    assert!(!harness.state().backstage_open(), "the settings closed before the pane check");
 
     harness.state_mut().run("shape.insert", json!({"preset": "rect", "rect": [100, 100, 200, 100]})).unwrap();
     harness.state_mut().ui.pane = Some("format".into());
     harness.state_mut().ui.format_tab = "fill".into();
     harness.run_steps(3);
     harness.check_accessibility();
-    let sliders: Vec<_> = harness.query_all_by_role_and_label(egui::accesskit::Role::Slider, "Transparency").collect();
-    assert_eq!(sliders.len(), 1, "one fill Transparency slider");
-    assert!(sliders[0].rect().width() > 40.0, "the slider keeps room next to its one visible label: {:?}", sliders[0].rect());
+    let boxes: Vec<_> = harness.query_all_by_role_and_label(egui::accesskit::Role::TextInput, "Transparency").collect();
+    assert_eq!(boxes.len(), 2, "the fill's and the line's Transparency");
+    assert!(boxes[0].rect().width() > 40.0, "the box keeps room next to its one visible label: {:?}", boxes[0].rect());
+    for tab in ["effects", "text", "size"] {
+        harness.state_mut().run("view.pane", json!({"pane": "format", "tab": tab})).unwrap();
+        harness.run_steps(3);
+        harness.check_accessibility();
+    }
 }
 
 /// A control `ui.screenshot` is admitted once, issued from a settled real UI pass, completed by
@@ -2610,7 +2550,12 @@ fn the_ribbon_is_the_krub_office_height() {
     // One bar with the tabs (owner, 2026-11-18), then the one-line ribbon (owner, 2026-12-06, as
     // KhianKrub's); the slide area keeps its own 8-point margin under it.
     let bar = krub_icons::chrome::ONE_BAR_H;
-    assert_eq!(top - bar - 8.0, crate::ribbon_layout::RIBBON_H, "slide area at {top}, bar {bar}");
+    // The capsule ribbon has 9 points above its line and 11 below (on trial), the plain one 5.
+    assert_eq!(top - bar - 8.0, crate::ribbon_layout::CONTENT_H + 20.0, "slide area at {top}, bar {bar}");
+    h.state_mut().ui.ribbon_style = crate::theme::RibbonStyle::ClassicGlass;
+    h.run_steps(3);
+    let top = h.state().canvas_rect.expect("the slide area").top();
+    assert_eq!(top - bar - 8.0, crate::ribbon_layout::RIBBON_H, "plain ribbon: slide area at {top}, bar {bar}");
     assert_eq!(crate::ribbon_layout::RIBBON_H, 42.0);
 }
 
@@ -2712,7 +2657,7 @@ fn save_as_offers_the_presentations_own_folder() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// SAVEDIR.2: the folder chosen in File › Options › Save (Choose Folder… asks the host's picker)
+/// SAVEDIR.2: the folder chosen in File › Settings › Save (Choose Folder… asks the host's picker)
 /// is where a new presentation's Save As opens; a saved one still opens in its own folder; `auto`
 /// forgets the choice.
 #[test]
@@ -2785,4 +2730,92 @@ fn a_huge_interface_size_cannot_lock_the_user_out() {
     assert_eq!(app.ui.ui_scale, 0.9, "still waiting");
     frame(&mut app, 17.5, Vec::new());
     assert_eq!((app.ui.ui_scale, app.size_trial), (1.0, None), "went back");
+}
+
+/// Review › Delete deletes the selected comment only. It used to run `comment.delete` without an
+/// index, which clears every comment on the slide.
+#[test]
+fn review_delete_takes_only_the_selected_comment() {
+    let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1600.0, 800.0)).build_ui_state(
+        |ui, app: &mut SlideApp| {
+            app.logic(ui.ctx());
+            app.ui(ui);
+        },
+        SlideApp::new(Session::with_new(), Services::default()),
+    );
+    let left = |app: &SlideApp| app.session.active().unwrap().doc.slides[0].comments.iter().map(|c| c.text.clone()).collect::<Vec<_>>();
+    for text in ["first", "second", "third"] {
+        h.state_mut().run("comment.add", json!({"text": text})).unwrap();
+    }
+    h.state_mut().run("view.tab", json!({"tab": "Review"})).unwrap();
+    h.run_steps(3);
+
+    // Nothing selected: the button is off, and the command by id (toolbar, palette) deletes nothing.
+    assert!(!crate::ribbon::enabled(h.state(), "comment.delete"));
+    assert!(h.state_mut().run("comment.delete", json!({})).is_err());
+    assert_eq!(left(h.state()), ["first", "second", "third"]);
+
+    h.state_mut().ui.comment_focus = Some((0, 1));
+    h.run_steps(2);
+    assert!(crate::ribbon::enabled(h.state(), "comment.delete"));
+    h.get_by_label(crate::i18n::t("Delete")).click();
+    h.run_steps(3);
+    assert_eq!(left(h.state()), ["first", "third"]);
+    assert_eq!(h.state().ui.comment_focus, None);
+    assert!(!crate::ribbon::enabled(h.state(), "comment.delete"));
+
+    // A selection on another slide, or one that is gone, is not a selected comment here.
+    h.state_mut().ui.comment_focus = Some((0, 9));
+    assert!(!crate::ribbon::enabled(h.state(), "comment.delete"));
+    // The explicit forms still work.
+    h.state_mut().run("comment.delete", json!({"all": true})).unwrap();
+    assert!(left(h.state()).is_empty());
+}
+
+/// The Comments pane writes, answers, resolves and deletes the selected thread, on its own slide.
+#[test]
+fn the_comments_pane_works_on_the_selected_thread() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1600.0, 900.0)).build_ui_state(
+        |ui, app: &mut SlideApp| {
+            app.logic(ui.ctx());
+            app.ui(ui);
+        },
+        SlideApp::new(Session::with_new(), Services::default()),
+    );
+    h.state_mut().run("comment.add", json!({"text": "first"})).unwrap();
+    h.state_mut().run("comment.add", json!({"text": "second"})).unwrap();
+    h.state_mut().run("slide.new", json!({})).unwrap();
+    h.state_mut().ui.pane = Some("comments".into());
+    h.run_steps(3);
+    let texts = |h: &egui_kittest::Harness<SlideApp>, slide: usize| {
+        h.state().session.active().unwrap().doc.slides[slide].comments.iter().map(|c| c.text.clone()).collect::<Vec<_>>()
+    };
+    let press = |h: &mut egui_kittest::Harness<SlideApp>, label: &str| {
+        let label = crate::i18n::t(label);
+        h.get_all_by_label(label).max_by(|a, b| a.rect().left().total_cmp(&b.rect().left())).unwrap().click();
+        h.run_steps(3);
+    };
+    // A new one goes on the slide shown.
+    press(&mut h, "New Comment");
+    h.event(egui::Event::Text("third".into()));
+    h.run_steps(2);
+    press(&mut h, "Save");
+    assert_eq!((texts(&h, 0).len(), texts(&h, 1)), (2, vec!["third".to_string()]));
+    assert_eq!(h.state().ui.comment_focus, Some((1, 0)));
+    // A click on a card goes to its slide; the actions are the selected thread's.
+    h.get_by_label_contains(": second").click();
+    h.run_steps(3);
+    assert_eq!(h.state().session.active().unwrap().selection.slide, 0);
+    press(&mut h, "Reply…");
+    h.event(egui::Event::Text("yes".into()));
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    press(&mut h, "Mark as resolved");
+    let c = h.state().session.active().unwrap().doc.slides[0].comments[1].clone();
+    assert!(c.resolved && c.replies.len() == 1 && c.replies[0].text == "yes", "{c:?}");
+    press(&mut h, "Delete");
+    assert_eq!((texts(&h, 0), texts(&h, 1).len()), (vec!["first".to_string()], 1));
+    assert_eq!(h.state().ui.comment_focus, None);
 }

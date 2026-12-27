@@ -2,10 +2,11 @@ use super::geo::Geo;
 use super::menus::is_checkbox;
 use super::{CellRef, Drag, Sheet, SheetApp, json};
 
-/// A dialog, message, open menu or macro question has the keyboard instead of the grid.
+/// A dialog, message, open menu, File's window or macro question has the keyboard instead of the grid.
 fn keyboard_taken(app: &SheetApp) -> bool {
     app.dialog.is_some()
         || app.message.is_some()
+        || app.file.has_keys()
         || app.grid.filter_menu.is_some()
         || app.grid.fill_menu.is_some()
         || matches!(app.grid.drag, Drag::Fill { menu: true, .. })

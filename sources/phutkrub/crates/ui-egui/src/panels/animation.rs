@@ -1,11 +1,16 @@
+use egui::text::{LayoutJob, TextWrapping};
+use krub_icons::kit::{self, Colors, Pic, Pill, Slot};
+use krub_icons::parts::Tone;
+
 use super::{
-    Align2, AnimClass, AnimStart, Color32, CornerRadius, Icon, Rect, Sense, SlideApp, Stroke, Tokens, Ui, animtimeline, icons, json, paint_anim_tile,
-    pos2, run, theme, vec2,
+    Align2, AnimClass, AnimStart, CornerRadius, Icon, Rect, Sense, SlideApp, Stroke, Ui, animtimeline, icons, json, pos2, rows, run, theme, vec2,
 };
+
+/// When an effect starts, as the lists show it.
+const STARTS: [(&str, &str); 3] = [("On Click", "onClick"), ("With Previous", "withPrevious"), ("After Previous", "afterPrevious")];
 
 /// Render the animation pane and route its controls through the engine's animation commands.
 pub(super) fn animation(app: &mut SlideApp, ui: &mut Ui) {
-    let t = Tokens::get(ui.ctx());
     let Some(st) = app.session.active() else { return };
     let Some(slide) = st.current_slide() else { return };
     let anims = slide.animations.clone();
@@ -22,27 +27,89 @@ pub(super) fn animation(app: &mut SlideApp, ui: &mut Ui) {
     // A triggered effect is not on the click sequence, so it can't be played from.
     let eligible = |i: usize| anims.get(i).is_some_and(|a| selected.contains(&a.shape.0)) && tl.start_of(i).is_some();
     let from = pick.filter(|&i| eligible(i)).or_else(|| (0..anims.len()).find(|&i| eligible(i)));
-    ui.horizontal(|ui| {
-        let playing = app.anim_preview_active();
-        let (mark, label) = match (playing, from) {
-            (true, _) => ("■", "Stop"),
-            (false, Some(_)) => ("▶", "Play From"),
-            (false, None) => ("▶", "Play All"),
+    // The effect the pane shows as current and works on: the one clicked, or the shape's first.
+    let on_shape = |i: usize| anims.get(i).is_some_and(|a| selected.contains(&a.shape.0));
+    let chosen = pick.filter(|&i| on_shape(i)).or(from).or_else(|| (0..anims.len()).find(|&i| on_shape(i)));
+    let playing = app.anim_preview_active();
+    let (mark, icon, label) = match (playing, from) {
+        (true, _) => ("■", "stop", "Stop"),
+        (false, Some(_)) => ("▶", "play", "Play From"),
+        (false, None) => ("▶", "play", "Play All"),
+    };
+    let w = ui.available_width();
+    if Pill::new(tl!(label)).name(&format!("{mark} {}", tl!(label))).icon(icon).centred().width(w).show(ui).clicked() {
+        let p = match (playing, from) {
+            (false, Some(i)) => json!({"on": true, "from": i}),
+            _ => json!({"on": !playing}),
         };
-        if ui.button(format!("{mark} {}", tl!(label))).clicked() {
-            let p = match (playing, from) {
-                (false, Some(i)) => json!({"on": true, "from": i}),
-                _ => json!({"on": !playing}),
-            };
-            run(app, "animation.preview", p);
-        }
-    });
-    ui.separator();
+        run(app, "animation.preview", p);
+    }
     if anims.is_empty() {
-        ui.label(egui::RichText::new(tl!("Select an object on the slide and add an animation from the Animations tab.")).color(t.text_dim));
+        ui.add_space(6.0);
+        kit::caption(ui, tl!("Select an object on the slide and add an animation from the Animations tab."));
         return;
     }
-    let bars = animtimeline::bars(anims.len(), &effects);
+    rows::section(ui, "anim-order", crate::i18n::tc("animation", "Order"), true, |ui| {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        order(app, ui, &Order { anims: &anims, effects: &effects, names: &names, selected: &selected, chosen, pick_id });
+        ui.add_space(4.0);
+        kit::caption(ui, tl!("Drag a bar to change its delay, or its right end to change the duration."));
+        ui.add_space(4.0);
+        let slot = |icon, name, enabled| Slot { enabled, ..Slot::icon(Pic::Named(icon), name, false) };
+        let last = anims.len().saturating_sub(1);
+        let slots = [
+            slot("outlineUp", tl!("Move Effect Up"), chosen.is_some_and(|i| i > 0)),
+            slot("outlineDown", tl!("Move Effect Down"), chosen.is_some_and(|i| i < last)),
+            slot("delete", tl!("Remove Effect"), chosen.is_some()),
+        ];
+        let w = ui.available_width();
+        let hit = kit::strip(ui, ui.scope_id().with("anim-moves"), w, &slots);
+        if let (Some(hit), Some(i)) = (hit, chosen) {
+            if hit == 2 {
+                ui.data_mut(|m| m.remove::<usize>(pick_id));
+                run(app, "animation.remove", json!({"index": i}));
+            } else {
+                // The effect moved stays the current one, so it can go on up or down.
+                let to = if hit == 0 { i.saturating_sub(1) } else { i + 1 };
+                ui.data_mut(|m| m.insert_temp(pick_id, to));
+                run(app, "animation.move", json!({"index": i, "to": to}));
+            }
+        }
+    });
+    let Some((i, a)) = chosen.and_then(|i| anims.get(i).map(|a| (i, a))) else { return };
+    rows::section(ui, "anim-timing", "Timing", true, |ui| {
+        let now = match a.start {
+            AnimStart::OnClick => "onClick",
+            AnimStart::WithPrevious => "withPrevious",
+            AnimStart::AfterPrevious => "afterPrevious",
+        };
+        if let Some(v) = rows::choice(ui, "Start", now, &STARTS) {
+            run(app, "animation.timing", json!({"index": i, "start": v}));
+        }
+        let unit = format!(" {}", crate::i18n::tc("seconds", "s"));
+        for (label, key, ms) in [("Duration", "duration", a.duration_ms), ("Delay", "delay", a.delay_ms)] {
+            if let Some(v) = rows::number(ui, label, f64::from(ms) / 1000.0, 0.0..=f64::from(animtimeline::MAX_MS) / 1000.0, 0.25, &unit) {
+                run(app, "animation.timing", json!({"index": i, key: (v * 1000.0).round() as u64}));
+            }
+        }
+    });
+}
+
+/// What the list of effects shows.
+struct Order<'a> {
+    anims: &'a [deckcraft_model::Animation],
+    effects: &'a [deckcraft_anim::EffectTiming],
+    names: &'a [(u32, String)],
+    selected: &'a [u32],
+    chosen: Option<usize>,
+    pick_id: egui::Id,
+}
+
+/// The effects in their order, each with its bar on the timeline, and the seconds under them.
+fn order(app: &mut SlideApp, ui: &mut Ui, o: &Order<'_>) {
+    let c = Colors::of(ui);
+    let Order { anims, effects, names, selected, chosen, pick_id } = *o;
+    let bars = animtimeline::bars(anims.len(), effects);
     let seconds = animtimeline::ruler_seconds(&bars);
     let track_w = (ui.available_width() * 0.45).max(60.0);
     let pps = animtimeline::pixels_per_second(track_w, seconds);
@@ -51,22 +118,22 @@ pub(super) fn animation(app: &mut SlideApp, ui: &mut Ui) {
         if a.start == AnimStart::OnClick {
             click += 1;
         }
-        let name = names.iter().find(|(id, _)| *id == a.shape.0).map(|(_, n)| n.clone()).unwrap_or_else(|| format!("Shape {}", a.shape));
+        let name =
+            names.iter().find(|(id, _)| *id == a.shape.0).map(|(_, n)| n.clone()).unwrap_or_else(|| crate::i18n::fmtp(tl!("Shape {}"), &[&a.shape]));
         let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
-        let sel = selected.contains(&a.shape.0);
-        if sel || resp.hovered() {
-            ui.painter().rect_filled(r, CornerRadius::same(4), if sel { t.selected } else { t.hover });
-        }
-        if from == Some(i) {
-            ui.painter().rect_stroke(r, CornerRadius::same(4), Stroke::new(1.5, t.accent), egui::StrokeKind::Inside);
+        let on = chosen == Some(i);
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, &name));
+        if on || resp.hovered() || selected.contains(&a.shape.0) {
+            let (fill, line) = if on { (c.gold, c.gold_border) } else { (c.track, if resp.hovered() { c.border } else { c.track }) };
+            ui.painter().rect(r, CornerRadius::same(12), fill, Stroke::new(1.0, line), egui::StrokeKind::Inside);
         }
         let p = ui.painter();
         p.text(
-            pos2(r.min.x + 6.0, r.center().y),
+            pos2(r.min.x + 10.0, r.center().y),
             Align2::LEFT_CENTER,
             if a.start == AnimStart::OnClick { click.to_string() } else { String::new() },
             theme::font(12.0),
-            t.text_dim,
+            c.muted,
         );
         let icon = match a.class {
             AnimClass::Entrance => Icon::AnimEntrance,
@@ -74,16 +141,22 @@ pub(super) fn animation(app: &mut SlideApp, ui: &mut Ui) {
             AnimClass::Exit => Icon::AnimExit,
             _ => Icon::AnimPath,
         };
-        icons::paint(p, Rect::from_center_size(pos2(r.min.x + 30.0, r.center().y), vec2(18.0, 18.0)), icon, t.text, false);
-        p.text(pos2(r.min.x + 44.0, r.center().y), Align2::LEFT_CENTER, &name, theme::font(12.5), t.text);
+        icons::paint(p, Rect::from_center_size(pos2(r.min.x + 30.0, r.center().y), vec2(18.0, 18.0)), icon, c.icon, false);
+        let mut job = LayoutJob::simple_singleline(name.clone(), theme::font(12.0), c.text);
+        job.wrap = TextWrapping::truncate_at_width((r.width() - track_w - 6.0 - 44.0 - 6.0).max(12.0));
+        let galley = p.layout_job(job);
+        let cut = galley.elided;
+        p.galley(pos2(r.min.x + 44.0, r.center().y - galley.size().y / 2.0), galley, c.text);
+        let resp = if cut { resp.on_hover_text(&name) } else { resp };
         // Advanced timeline bar: drag the body to change the delay, the right edge for the duration.
         if let Some(Some(b)) = bars.get(i) {
             let col = match a.class {
-                AnimClass::Entrance => Color32::from_rgb(0x2E, 0xA3, 0x6F),
-                AnimClass::Emphasis => Color32::from_rgb(0xE3, 0xB2, 0x1C),
-                AnimClass::Exit => Color32::from_rgb(0xD8, 0x3F, 0x6B),
-                _ => Color32::from_rgb(0x2E, 0x6F, 0xD8),
-            };
+                AnimClass::Entrance => Tone::Good,
+                AnimClass::Emphasis => Tone::Warn,
+                AnimClass::Exit => Tone::Bad,
+                _ => Tone::Info,
+            }
+            .color(ui);
             let x0 = r.max.x - track_w - 6.0;
             let x_of = |sec: f64| x0 + (sec as f32 * pps).min(track_w);
             let mut bar = Rect::from_min_max(
@@ -135,9 +208,9 @@ pub(super) fn animation(app: &mut SlideApp, ui: &mut Ui) {
                 }
             }
             let p = ui.painter();
-            p.rect_filled(bar, CornerRadius::same(2), col);
+            p.rect_filled(bar, CornerRadius::same(4), col);
             if a.repeat == u32::MAX {
-                p.text(pos2(bar.max.x + 2.0, bar.center().y), Align2::LEFT_CENTER, "⟳", theme::font(10.0), t.text_dim);
+                p.text(pos2(bar.max.x + 2.0, bar.center().y), Align2::LEFT_CENTER, "⟳", theme::font(10.0), c.muted);
             }
         }
         if resp.clicked() {
@@ -145,24 +218,26 @@ pub(super) fn animation(app: &mut SlideApp, ui: &mut Ui) {
             run(app, "edit.select", json!({"ids": [a.shape.0]}));
         }
         resp.context_menu(|ui| {
-            for (l, v) in [("Start On Click", "onClick"), ("Start With Previous", "withPrevious"), ("Start After Previous", "afterPrevious")] {
-                if ui.button(l).clicked() {
+            ui.set_width(200.0);
+            let names = [("trigger", tl!("Start On Click")), ("group", tl!("Start With Previous")), ("continue", tl!("Start After Previous"))];
+            for ((_, v), (icon, l)) in STARTS.into_iter().zip(names) {
+                if kit::menu_item(ui, kit::Pic::Named(icon), l, false).clicked() {
                     run(app, "animation.timing", json!({"index": i, "start": v}));
                     ui.close();
                 }
             }
             ui.separator();
-            if ui.button(tl!("Move Up")).clicked() {
+            if kit::menu_item(ui, kit::Pic::Named("outlineUp"), tl!("Move Up"), false).clicked() {
                 ui.data_mut(|m| m.remove::<usize>(pick_id));
                 run(app, "animation.move", json!({"index": i, "to": i.saturating_sub(1)}));
                 ui.close();
             }
-            if ui.button(tl!("Move Down")).clicked() {
+            if kit::menu_item(ui, kit::Pic::Named("outlineDown"), tl!("Move Down"), false).clicked() {
                 ui.data_mut(|m| m.remove::<usize>(pick_id));
                 run(app, "animation.move", json!({"index": i, "to": i + 1}));
                 ui.close();
             }
-            if ui.button(tl!("Remove")).clicked() {
+            if kit::menu_item(ui, kit::Pic::Named("delete"), tl!("Remove"), false).clicked() {
                 ui.data_mut(|m| m.remove::<usize>(pick_id));
                 run(app, "animation.remove", json!({"index": i}));
                 ui.close();
@@ -173,15 +248,14 @@ pub(super) fn animation(app: &mut SlideApp, ui: &mut Ui) {
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 18.0), Sense::hover());
     let x0 = r.max.x - track_w - 6.0;
     let p = ui.painter();
-    p.line_segment([pos2(x0, r.min.y + 2.0), pos2(x0 + track_w, r.min.y + 2.0)], Stroke::new(1.0, t.text_faint));
+    p.line_segment([pos2(x0, r.min.y + 2.0), pos2(x0 + track_w, r.min.y + 2.0)], Stroke::new(1.0, c.muted));
     let every = (seconds / 6).max(1);
     for s in (0..=seconds).step_by(every as usize) {
         let x = x0 + s as f32 * pps;
         if x > x0 + track_w + 0.5 {
             break;
         }
-        p.line_segment([pos2(x, r.min.y), pos2(x, r.min.y + 5.0)], Stroke::new(1.0, t.text_faint));
-        p.text(pos2(x, r.min.y + 6.0), Align2::CENTER_TOP, format!("{s}s"), theme::font(10.0), t.text_dim);
+        p.line_segment([pos2(x, r.min.y), pos2(x, r.min.y + 5.0)], Stroke::new(1.0, c.muted));
+        p.text(pos2(x, r.min.y + 6.0), Align2::CENTER_TOP, format!("{s} {}", crate::i18n::tc("seconds", "s")), theme::font(10.0), c.muted);
     }
-    let _ = paint_anim_tile;
 }

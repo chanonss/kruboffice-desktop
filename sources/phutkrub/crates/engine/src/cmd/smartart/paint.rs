@@ -30,6 +30,22 @@ pub(super) fn shade(d: &Diagram, i: usize) -> Option<ColorTransform> {
     d.colors.ends_with("Grad").then(|| ColorTransform::LumMod(100_000 - (i % 4) as i32 * 15_000))
 }
 
+/// The colours of a diagram's first shapes under Change Colors' `colors`, to show it by.
+pub fn sample_colors(colors: &str) -> Vec<ColorRef> {
+    let d = Diagram { colors: colors.into(), ..Default::default() };
+    let n = if colors.starts_with("range") {
+        2
+    } else if colors.ends_with("Grad") {
+        4
+    } else if colors.starts_with("accent") {
+        1
+    } else {
+        5
+    };
+    let base = |i| ColorRef::scheme(accent(&d, i));
+    (0..n).map(|i| shade(&d, i).map_or_else(|| base(i), |t| base(i).with(t))).collect()
+}
+
 /// The 3-D XML (`scene3d` + `sp3d`) for a 3-D SmartArt Style: a top bevel (`w`, `h` in points)
 /// lit by the three-point rig.
 fn three_d(bevel: &str, w: f64, h: f64, camera: &str) -> String {

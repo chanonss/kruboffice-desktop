@@ -1,5 +1,6 @@
-//! Shape Fill and Shape Outline remember the last colour picked from their menu, and a click on
-//! the button itself applies it again to the next selection, as in PowerPoint (#1080).
+//! The Shape pane remembers the last fill and line colours picked, and Last Fill Color and Last
+//! Line Color apply them again to the next selection at one click, as PowerPoint's split buttons do
+//! (#1080; the buttons were in the Drawing side pane until 2026-12-22).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use deckcraft_engine::Session;
@@ -12,7 +13,7 @@ use serde_json::json;
 use crate::{Services, SlideApp};
 
 /// Two rectangles, the first selected; the second starts red with a blue outline.
-fn harness(tab: &str) -> (Harness<'static, SlideApp>, [ShapeId; 2]) {
+fn harness() -> (Harness<'static, SlideApp>, [ShapeId; 2]) {
     let mut s = Session::with_new();
     s.execute("slide.new", &json!({"layout": "blank"})).unwrap();
     let mut ids = [ShapeId(0); 2];
@@ -24,11 +25,8 @@ fn harness(tab: &str) -> (Harness<'static, SlideApp>, [ShapeId; 2]) {
     s.execute("shape.fill", &json!({"color": "#FF0000"})).unwrap();
     s.execute("shape.line", &json!({"color": "#0000FF", "width": 3})).unwrap();
     s.execute("selection.select", &json!({"ids": [ids[0].0]})).unwrap();
-    // "Shape Format" is the Shape pane now (the View tab shows no shape controls of its own);
-    // for "Home" the Shape pane is closed, so each control named here is the ribbon's.
-    let in_pane = tab == "Shape Format";
     let mut app = SlideApp::new(s, Services::default());
-    app.ui.tab = if in_pane { "View".into() } else { tab.into() };
+    app.ui.tab = "View".into();
     let mut h = Harness::builder().with_size(egui::vec2(1800.0, 900.0)).build_ui_state(
         |ui, app: &mut SlideApp| {
             app.logic(ui.ctx());
@@ -36,12 +34,7 @@ fn harness(tab: &str) -> (Harness<'static, SlideApp>, [ShapeId; 2]) {
         },
         app,
     );
-    if !in_pane {
-        crate::panes::close_object_pane(&h.ctx, "shape");
-        // Home's Shape Fill and Shape Outline are in the Drawing side panel (owner, 2026-12-06).
-        let ctx = h.ctx.clone();
-        crate::ribbon::open_side_pane(h.state_mut(), &ctx, crate::ribbon::DRAWING_PANE, 0);
-    }
+    crate::panels::show_shape_tab(&h.ctx, krub_icons::shape_pane::Tab::FillLine);
     h.run_steps(3);
     (h, ids)
 }
@@ -51,17 +44,9 @@ fn select(h: &mut Harness<'static, SlideApp>, id: ShapeId) {
     h.run_steps(3);
 }
 
-/// Open the drop-down arrow of a split button, type a hex colour into "More Colors…" and press Enter.
-fn pick_hex(h: &mut Harness<'static, SlideApp>, button: &str, hex: &str) {
-    // The split button exposes its main and arrow targets separately, named for this command.
-    let arrow = h.get_by_role_and_label(egui::accesskit::Role::Button, &format!("{button} options")).rect().center();
-    h.input_mut().events.push(Event::PointerMoved(arrow));
-    h.run_steps(2);
-    for pressed in [true, false] {
-        h.input_mut().events.push(Event::PointerButton { pos: arrow, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
-        h.run_steps(2);
-    }
-    h.run_steps(2);
+/// Open the colour field called `field`, type a hex colour into "More Colors…" and press Enter.
+fn pick_hex(h: &mut Harness<'static, SlideApp>, field: &str, hex: &str) {
+    crate::panels::pane_tools::click(h, egui::accesskit::Role::ComboBox, field);
     // The hex field is the text input on the "More Colors… #" label's row, to its right.
     let label = h.get_by_label("More Colors… #").rect();
     let field = h
@@ -103,46 +88,34 @@ fn line_width(h: &Harness<'static, SlideApp>, id: ShapeId) -> Option<f64> {
     h.state().session.active().unwrap().shape(id).unwrap().line.as_ref()?.width
 }
 
-fn fill_reapplies(tab: &str) {
-    let (mut h, [a, b]) = harness(tab);
-    pick_hex(&mut h, "Shape Fill", "00AA55");
+#[test]
+fn last_fill_color_reapplies_the_last_colour() {
+    let (mut h, [a, b]) = harness();
+    pick_hex(&mut h, "Fill color", "00AA55");
     assert_eq!(fill_rgb(&h, a).as_deref(), Some("00AA55"), "the menu pick applies to the selection");
     select(&mut h, b);
     assert_eq!(fill_rgb(&h, b).as_deref(), Some("FF0000"), "selecting alone changes nothing");
-    h.get_by_label("Shape Fill").click();
-    h.run_steps(3);
+    crate::panels::pane_tools::click(&mut h, egui::accesskit::Role::Button, "Last Fill Color");
     assert_eq!(fill_rgb(&h, b).as_deref(), Some("00AA55"), "the button applies the last colour, not Accent 1");
 }
 
-fn outline_reapplies(tab: &str) {
-    let (mut h, [a, b]) = harness(tab);
-    pick_hex(&mut h, "Shape Outline", "AA5500");
+#[test]
+fn last_line_color_reapplies_the_last_colour() {
+    let (mut h, [a, b]) = harness();
+    pick_hex(&mut h, "Line color", "AA5500");
     assert_eq!(line_rgb(&h, a).as_deref(), Some("AA5500"), "the menu pick applies to the selection");
     select(&mut h, b);
     assert_eq!(line_rgb(&h, b).as_deref(), Some("0000FF"), "selecting alone changes nothing");
-    h.get_by_label("Shape Outline").click();
-    h.run_steps(3);
+    crate::panels::pane_tools::click(&mut h, egui::accesskit::Role::Button, "Last Line Color");
     assert_eq!(line_rgb(&h, b).as_deref(), Some("AA5500"), "the button applies the last colour, not Text 1");
     assert_eq!(line_width(&h, b), Some(3.0), "recolouring leaves the weight alone");
 }
 
 #[test]
-fn home_shape_fill_button_reapplies_the_last_colour() {
-    fill_reapplies("Home");
-}
-
-#[test]
-fn home_shape_outline_button_reapplies_the_last_colour() {
-    outline_reapplies("Home");
-}
-
-#[test]
 fn before_any_pick_the_buttons_still_apply_accent_1_and_text_1() {
-    let (mut h, [a, _]) = harness("Home");
-    h.get_by_label("Shape Fill").click();
-    h.run_steps(3);
-    h.get_by_label("Shape Outline").click();
-    h.run_steps(3);
+    let (mut h, [a, _]) = harness();
+    crate::panels::pane_tools::click(&mut h, egui::accesskit::Role::Button, "Last Fill Color");
+    crate::panels::pane_tools::click(&mut h, egui::accesskit::Role::Button, "Last Line Color");
     let sh = h.state().session.active().unwrap().shape(a).unwrap();
     let slot = |f: &Option<Fill>| match f {
         Some(Fill::Solid { color: ColorRef { base: ColorBase::Scheme { slot }, .. } }) => Some(*slot),

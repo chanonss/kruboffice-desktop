@@ -154,8 +154,7 @@ pub fn sample_document() -> Document {
 }
 
 /// Every template id `file.new` knows, in the gallery's order.
-pub const TEMPLATE_IDS: [&str; 11] =
-    ["blank", "sample", "letter", "resume", "report", "memo", "external-letter", "rmutk-project", "temple-cash", "temple-bank", "temple-balance"];
+pub const TEMPLATE_IDS: [&str; 7] = ["blank", "memo", "external-letter", "rmutk-project", "temple-cash", "temple-bank", "temple-balance"];
 
 /// The templates the owner made in KhianKrub, read from their `.docx`: the Thai official memo
 /// (บันทึกข้อความ, owner, 2026-11-28) with its Garuda emblem and guidance text in each part, the

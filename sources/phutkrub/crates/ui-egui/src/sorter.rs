@@ -4,6 +4,7 @@ use std::collections::HashSet;
 
 use deckcraft_model::{Presentation, SlideId};
 use egui::{Align2, Color32, CornerRadius, Rect, Role, Sense, Stroke, Ui, WidgetInfo, pos2, vec2};
+use krub_icons::{kit, parts};
 use serde_json::json;
 
 use crate::SlideApp;
@@ -98,8 +99,8 @@ fn section_header(app: &mut SlideApp, ui: &mut Ui, h: &Header<'_>) -> Rect {
     let name_rect = Rect::from_min_max(pos2(r.min.x + 40.0, r.min.y + 4.0), pos2(r.max.x - 56.0, r.max.y - 4.0));
     if let Some(mut buf) = renaming {
         let edit_id = ui.scope_id().with(("sorter-rename", h.uid, h.index));
-        let out =
-            ui.put(name_rect, egui::TextEdit::singleline(&mut buf).id(edit_id).hint_text(tl!("Name")).font(theme::bold(13.0)).margin(vec2(4.0, 2.0)));
+        let mut line = ui.new_child(egui::UiBuilder::new().max_rect(name_rect));
+        let out = kit::text_box(&mut line, edit_id, tl!("Name"), tl!("Name"), &mut buf, name_rect.width());
         let already = app.sorter.rename_started;
         if !already {
             out.request_focus();
@@ -147,34 +148,13 @@ fn section_header(app: &mut SlideApp, ui: &mut Ui, h: &Header<'_>) -> Rect {
     let index = h.index;
     let name = h.name.to_string();
     resp.context_menu(|ui| {
-        if ui.button(tl!("Rename Section…")).clicked() {
-            let mut d = crate::dialogs::Dialog::new("renameSection");
-            d.params = json!({"index": index, "name": name});
-            app.dialog = Some(d);
-            ui.close();
+        ui.set_width(crate::thumbs::MENU_W);
+        if crate::thumbs::menu_row(ui, "section", tl!("Add Section"))
+            && let Some(at) = app.session.active().map(|st| st.selection.slide)
+        {
+            let _ = app.run("section.add", json!({"at": at}));
         }
-        if ui.button(tl!("Add Section")).clicked() {
-            if let Some(at) = app.session.active().map(|st| st.selection.slide) {
-                let _ = app.run("section.add", json!({"at": at}));
-            }
-            ui.close();
-        }
-        if ui.button(tl!("Remove Section")).clicked() {
-            let _ = app.run("section.remove", json!({"index": index}));
-            ui.close();
-        }
-        if ui.button(tl!("Remove Section & Slides")).clicked() {
-            let _ = app.run("section.remove", json!({"index": index, "slides": true}));
-            ui.close();
-        }
-        if ui.button(tl!("Move Section Up")).clicked() {
-            let _ = app.run("section.move", json!({"index": index, "to": index.saturating_sub(1)}));
-            ui.close();
-        }
-        if ui.button(tl!("Move Section Down")).clicked() {
-            let _ = app.run("section.move", json!({"index": index, "to": index + 1}));
-            ui.close();
-        }
+        crate::thumbs::section_items(app, ui, index, &name);
     });
     r
 }
@@ -213,21 +193,18 @@ fn place_slides(app: &mut SlideApp, ui: &mut Ui, g: &Grid<'_>, budget: &mut u32,
                     if near { app.textures.thumb(ui.ctx(), g.doc, i, (img.width() * ppp).round() as u32, app.ui.grayscale, budget) } else { None };
                 match tex {
                     Some(tex) => {
+                        // pane_guard: a slide's own colours
                         p.image(tex.id(), img, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
                     }
                     None => {
+                        // pane_guard: a slide not drawn yet
                         p.rect_filled(img, CornerRadius::ZERO, Color32::WHITE);
                         need_more |= near;
                     }
                 }
                 let id = g.doc.slides.get(i).map(|s| s.id);
                 let selected = i == g.cur || id.is_some_and(|id| g.multi.contains(&id));
-                p.rect_stroke(
-                    img.expand(if selected { 2.0 } else { 0.0 }),
-                    CornerRadius::same(3),
-                    Stroke::new(if selected { 3.0 } else { 1.0 }, if selected { t.accent } else { t.border }),
-                    egui::StrokeKind::Outside,
-                );
+                parts::thumb_frame(ui, img, selected, resp.hovered());
                 p.text(pos2(img.min.x, img.max.y + 12.0), Align2::LEFT_CENTER, format!("{}", i + 1), theme::font(12.0), t.text_dim);
                 if let Some(tr) = g.doc.slides.get(i).and_then(|s| s.transition.as_ref()).filter(|tr| tr.kind != "none") {
                     p.text(pos2(img.max.x, img.max.y + 12.0), Align2::RIGHT_CENTER, format!("★ {}", tr.kind), theme::font(10.5), t.text_faint);
@@ -282,7 +259,7 @@ pub fn show(app: &mut SlideApp, ui: &mut Ui) {
         ui.add_space(12.0);
         ui.horizontal(|ui| {
             ui.add_space(24.0);
-            if ui.add(egui::Button::new("Add Section").stroke(Stroke::new(1.0, t.border))).clicked() {
+            if kit::Pill::new(tl!("Add Section")).icon("section").width(150.0).show(ui).clicked() {
                 let _ = app.run("section.add", json!({"at": cur}));
             }
         });
@@ -370,6 +347,7 @@ pub fn notes_page(app: &mut SlideApp, ui: &mut Ui) {
     let page_w = page_h * 8.5 / 11.0;
     let page = Rect::from_center_size(avail.center(), vec2(page_w, page_h));
     ui.painter().rect_filled(page.translate(vec2(2.0, 2.0)), CornerRadius::ZERO, t.shadow);
+    // pane_guard: paper
     ui.painter().rect_filled(page, CornerRadius::ZERO, Color32::WHITE);
     // The notes master places the slide, the notes and the header and footer text (in Letter
     // points, as the PDF notes pages do).
@@ -386,6 +364,7 @@ pub fn notes_page(app: &mut SlideApp, ui: &mut Ui) {
         for piece in deckcraft_engine::pdf::master_text_pieces(&doc, m, paper, idx + 1) {
             let size = (piece.size as f32 * k).max(4.0);
             let at = page.min + vec2(piece.at.0 as f32 * k, piece.at.1 as f32 * k - size * 0.8);
+            // pane_guard: the notes master's own colours
             let c = Color32::from_rgba_unmultiplied(piece.color.r, piece.color.g, piece.color.b, piece.color.a);
             ui.painter().text(at, egui::Align2::LEFT_TOP, &piece.text, theme::font(size), c);
         }
@@ -393,8 +372,10 @@ pub fn notes_page(app: &mut SlideApp, ui: &mut Ui) {
     let ppp = ui.ctx().pixels_per_point();
     let mut budget = 2;
     if let Some(tex) = app.textures.thumb(ui.ctx(), &doc, idx, (srect.width() * ppp).round() as u32, app.ui.grayscale, &mut budget) {
+        // pane_guard: a slide's own colours
         ui.painter().image(tex.id(), srect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
     }
+    // pane_guard: a line on paper
     ui.painter().rect_stroke(srect, CornerRadius::ZERO, Stroke::new(1.0, Color32::GRAY), egui::StrokeKind::Outside);
     let notes_rect = to_screen((notes_box.x0, notes_box.y0, notes_box.x1, notes_box.y1));
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(notes_rect));
@@ -414,6 +395,7 @@ pub fn notes_page(app: &mut SlideApp, ui: &mut Ui) {
     }
     let notes = notes_of(app);
     let mut draft = draft.filter(|d| focused || d.body == notes).unwrap_or_else(|| crate::notes::Draft::new(&notes));
+    // pane_guard: ink on paper
     let look = crate::notes::Look { size: 14.0, color: Some(Color32::from_gray(30)) };
     let width = notes_rect.width();
     let r = crate::notes::editor(&mut child, &mut draft, &look, |e| {
@@ -438,35 +420,38 @@ pub fn notes_page(app: &mut SlideApp, ui: &mut Ui) {
 
 /// Outline view: slide titles and body text as an editable outline.
 pub fn outline_pane(app: &mut SlideApp, ui: &mut Ui) {
-    let t = Tokens::get(ui.ctx());
-    egui::Panel::left("outline").resizable(true).default_size(360.0).frame(egui::Frame::NONE.fill(t.card).inner_margin(egui::Margin::same(10))).show(
-        ui,
-        |ui| {
-            let Some(st) = app.session.active() else { return };
-            let doc = st.doc.clone();
-            let cur = st.selection.slide;
-            // Only the slides in view (and the current one, whose editor may have the focus) are
-            // laid out; the rest take their last measured height (estimated until first shown).
-            // Laying out every slide's editors each frame made a 2000-slide outline crawl.
-            egui::ScrollArea::vertical().auto_shrink([false, false]).show_viewport(ui, |ui, viewport| {
-                let origin = ui.cursor().top();
-                let margin = 300.0;
-                for (i, s) in doc.slides.iter().enumerate() {
-                    let hid = egui::Id::unique(("ol-height", s.id.0));
-                    let known: Option<f32> = ui.data(|d| d.get_temp(hid));
-                    let h = known.unwrap_or_else(|| outline_estimate(s));
-                    let y = ui.cursor().top() - origin;
-                    if i == cur || (y + h >= viewport.min.y - margin && y <= viewport.max.y + margin) {
-                        outline_slide(app, ui, &t, i, s, cur);
-                        let real = ui.cursor().top() - origin - y;
-                        ui.data_mut(|d| d.insert_temp(hid, real));
-                    } else {
-                        ui.allocate_exact_size(vec2(ui.available_width(), (h - ui.spacing().item_spacing.y).max(0.0)), Sense::hover());
-                    }
+    use crate::floating::{self, OUTLINE};
+    app.ui.outline_width = floating::width_in(app.ui.outline_width, &OUTLINE);
+    let shown = app.left_shown();
+    let Some(place) = floating::place(app, ui, floating::LEFT, app.ui.outline_width, shown) else { return };
+    floating::side_pane(app, ui, place, crate::thumbs::LEFT_MARGIN, |app, ui| {
+        floating::resize_edge(ui, place.rect, &mut app.ui.outline_width, &OUTLINE.0);
+        crate::thumbs::panel_title(ui, ("outline", tl!("Outline")));
+        let Some(st) = app.session.active() else { return };
+        let doc = st.doc.clone();
+        let cur = st.selection.slide;
+        // Only the slides in view (and the current one, whose editor may have the focus) are
+        // laid out; the rest take their last measured height (estimated until first shown).
+        // Laying out every slide's editors each frame made a 2000-slide outline crawl.
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show_viewport(ui, |ui, viewport| {
+            let origin = ui.cursor().top();
+            let margin = 300.0;
+            for (i, s) in doc.slides.iter().enumerate() {
+                let hid = egui::Id::unique(("ol-height", s.id.0));
+                let known: Option<f32> = ui.data(|d| d.get_temp(hid));
+                let h = known.unwrap_or_else(|| outline_estimate(s));
+                let y = ui.cursor().top() - origin;
+                if i == cur || (y + h >= viewport.min.y - margin && y <= viewport.max.y + margin) {
+                    let margin = egui::Margin { left: 10, right: 10, top: 0, bottom: 0 };
+                    egui::Frame::NONE.inner_margin(margin).show(ui, |ui| outline_slide(app, ui, i, s, cur));
+                    let real = ui.cursor().top() - origin - y;
+                    ui.data_mut(|d| d.insert_temp(hid, real));
+                } else {
+                    ui.allocate_exact_size(vec2(ui.available_width(), (h - ui.spacing().item_spacing.y).max(0.0)), Sense::hover());
                 }
-            });
-        },
-    );
+            }
+        });
+    });
 }
 
 #[cfg(test)]
@@ -482,67 +467,59 @@ fn outline_estimate(s: &deckcraft_model::Slide) -> f32 {
         .filter(|tb| !tb.is_empty())
         .map(|tb| tb.paragraphs.len().max(1))
         .sum();
-    30.0 + lines as f32 * 19.0
+    56.0 + lines as f32 * 19.0
 }
 
-/// One slide in the outline: number, title editor, then its other text.
-fn outline_slide(app: &mut SlideApp, ui: &mut Ui, t: &Tokens, i: usize, s: &deckcraft_model::Slide, cur: usize) {
+/// One slide in the outline: a card with its number, its title and its other text, gold-edged while
+/// it is the slide shown. A click on the card goes to it.
+fn outline_slide(app: &mut SlideApp, ui: &mut Ui, i: usize, s: &deckcraft_model::Slide, cur: usize) {
     let title_shape = s.shapes.iter().find(|x| x.ph_type().is_some_and(|k| k.is_title())).map(|x| x.id.0);
-    ui.horizontal(|ui| {
-        ui.label(egui::RichText::new(format!("{}", i + 1)).color(t.text_dim));
-        let (r, _) = ui.allocate_exact_size(vec2(14.0, 10.0), Sense::hover());
-        ui.painter().rect_stroke(r, CornerRadius::same(1), Stroke::new(1.0, if i == cur { t.accent } else { t.text_dim }), egui::StrokeKind::Inside);
-        let id = egui::Id::unique(("ol-title", s.id.0));
-        let cur_title = s.title();
-        let mut v: String = ui.data_mut(|d| d.get_temp(id).unwrap_or_else(|| cur_title.clone()));
-        let resp = ui.add(
-            egui::TextEdit::singleline(&mut v)
-                .hint_text(tl!("Slide title"))
-                .font(theme::bold(14.0))
-                .frame(egui::Frame::NONE)
-                .desired_width(f32::INFINITY),
-        );
-        if resp.gained_focus() {
-            let _ = app.run("slide.go", json!({"index": i}));
-        }
-        if resp.lost_focus()
-            && v != cur_title
-            && let Some(tid) = title_shape
-        {
-            let _ = app.run("text.set", json!({"id": tid, "text": v}));
-        }
-        if !resp.has_focus() {
-            ui.data_mut(|d| d.remove::<String>(id));
-        } else {
-            ui.data_mut(|d| d.insert_temp(id, v));
-        }
-    });
-    // Footer, date and slide-number placeholders are not outline text, as in PowerPoint.
-    for sh in s.shapes.iter().filter(|x| !x.ph_type().is_some_and(|k| k.is_title() || k.is_footer_kind())) {
-        let Some(tb) = &sh.text else { continue };
-        if tb.is_empty() {
-            continue;
-        }
-        let id = egui::Id::unique(("ol-body", s.id.0, sh.id.0));
-        let cur_text: String = tb.paragraphs.iter().map(|p| format!("{}{}", "\t".repeat(p.level as usize), p.text())).collect::<Vec<_>>().join("\n");
-        let mut v: String = ui.data_mut(|d| d.get_temp(id).unwrap_or_else(|| cur_text.clone()));
+    let card = parts::card(ui, ("outline", s.id.0), i == cur, None, |ui| {
         ui.horizontal(|ui| {
-            ui.add_space(36.0);
-            let resp = ui.add(
-                egui::TextEdit::multiline(&mut v).hint_text(tl!("Slide text")).frame(egui::Frame::NONE).desired_width(f32::INFINITY).desired_rows(1),
-            );
-            if resp.gained_focus() {
-                let _ = app.run("slide.go", json!({"index": i}));
-            }
-            if resp.lost_focus() && v != cur_text {
-                let _ = app.run("text.set", json!({"id": sh.id.0, "text": v}));
-            }
-            if !resp.has_focus() {
-                ui.data_mut(|d| d.remove::<String>(id));
-            } else {
-                ui.data_mut(|d| d.insert_temp(id, v.clone()));
+            let c = kit::Colors::of(ui);
+            let (r, _) = ui.allocate_exact_size(vec2(24.0, kit::FIELD_H), Sense::hover());
+            ui.painter().text(r.center(), Align2::CENTER_CENTER, format!("{}", i + 1), theme::bold(13.0), if i == cur { c.text } else { c.muted });
+            let id = egui::Id::unique(("ol-title", s.id.0));
+            let now = s.title();
+            let mut v: String = ui.data_mut(|d| d.get_temp(id).unwrap_or_else(|| now.clone()));
+            let name = crate::i18n::fmtp(tl!("Title of slide {}"), &[&(i + 1)]);
+            let w = ui.available_width();
+            let resp = kit::text_box(ui, id, &name, tl!("Slide title"), &mut v, w);
+            if outline_edit(app, ui, &resp, id, i, &v) && v != now {
+                let _ = match title_shape {
+                    Some(shape) => app.run("text.set", json!({"id": shape, "text": v})),
+                    None => app.run("slide.addTitle", json!({"index": i, "text": v})),
+                };
             }
         });
+        // Footer, date and slide-number placeholders are not outline text, as in PowerPoint.
+        for sh in s.shapes.iter().filter(|x| !x.ph_type().is_some_and(|k| k.is_title() || k.is_footer_kind())) {
+            let Some(tb) = sh.text.as_ref().filter(|tb| !tb.is_empty()) else { continue };
+            let id = egui::Id::unique(("ol-body", s.id.0, sh.id.0));
+            let now: String = tb.paragraphs.iter().map(|p| format!("{}{}", "\t".repeat(p.level as usize), p.text())).collect::<Vec<_>>().join("\n");
+            let mut v: String = ui.data_mut(|d| d.get_temp(id).unwrap_or_else(|| now.clone()));
+            let resp = kit::text_area(ui, id, &sh.name, tl!("Slide text"), &mut v, 1);
+            if outline_edit(app, ui, &resp, id, i, &v) && v != now {
+                let _ = app.run("text.set", json!({"id": sh.id.0, "text": v}));
+            }
+        }
+    });
+    if card.clicked() {
+        let _ = app.run("slide.go", json!({"index": i}));
     }
     ui.add_space(6.0);
+}
+
+/// Keeps what is typed in a field of the outline while it has the focus, and shows its slide.
+/// Returns whether the person has finished with it.
+fn outline_edit(app: &mut SlideApp, ui: &Ui, resp: &egui::Response, id: egui::Id, slide: usize, typed: &str) -> bool {
+    if resp.gained_focus() {
+        let _ = app.run("slide.go", json!({"index": slide}));
+    }
+    if resp.has_focus() {
+        ui.data_mut(|d| d.insert_temp(id, typed.to_string()));
+    } else {
+        ui.data_mut(|d| d.remove::<String>(id));
+    }
+    resp.lost_focus()
 }

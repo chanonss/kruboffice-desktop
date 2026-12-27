@@ -1,251 +1,111 @@
-use super::arrange::{arrange_group, size_group};
-use super::galleries::{cref_param, shapes_gallery};
-use super::{
-    Color32, CornerRadius, Icon, Rect, SlideApp, Stroke, Ui, Value, big, big_button, enabled, json, pos2, rows, run, scheme, small, small_button_ex,
-    theme, vec2, widgets,
-};
+//! The Picture pane's menus: corrections, colour, artistic effects, transparency, background,
+//! crop and compression, and the pictures of the styles.
 
-/// Render the Picture Format tab's corrections, colour, artistic effects, transparency, styles,
-/// border, and picture actions.
-pub(super) fn picture_format(app: &mut SlideApp, ui: &mut Ui) {
-    crate::widgets::group_named(ui, "Adjust", |ui| {
-        let r = big_button(ui, Icon::RemoveBackground, tl!("Remove\nBackground"), enabled(app, "picture.removeBackground"));
-        egui::Popup::menu(&r).show(|ui| {
-            for (label, tol) in [("Remove Background", 20.0), ("Remove More (looser)", 35.0), ("Remove Less (tighter)", 10.0)] {
-                if ui.button(label).clicked() {
-                    run(app, "picture.removeBackground", json!({"tolerance": tol}));
-                }
-            }
-        });
-        let r = big_button(ui, Icon::Corrections, tl!("Corrections"), true);
-        egui::Popup::menu(&r).show(|ui| {
-            for b in [-0.4, -0.2, 0.0, 0.2, 0.4] {
-                if ui.button(format!("Brightness {:+}%", (b * 100.0) as i32)).clicked() {
-                    run(app, "picture.adjust", json!({"brightness": b}));
-                }
-            }
-            ui.separator();
-            for c in [-0.4, -0.2, 0.0, 0.2, 0.4] {
-                if ui.button(format!("Contrast {:+}%", (c * 100.0) as i32)).clicked() {
-                    run(app, "picture.adjust", json!({"contrast": c}));
-                }
-            }
-        });
-        let r = big_button(ui, Icon::ColorAdjust, tl!("Color"), true);
-        egui::Popup::menu(&r).show(|ui| {
-            for s in [0.0, 0.33, 0.66, 1.0, 1.5, 2.0, 3.0] {
-                if ui.button(crate::i18n::fmtp(tl!("Saturation {}%"), &[&((s * 100.0) as i32)])).clicked() {
-                    run(app, "picture.adjust", json!({"saturation": s}));
-                }
-            }
-            ui.separator();
-            ui.label(tl!("Recolor"));
-            let sc = scheme(app);
-            let presets = deckcraft_engine::cmd::recolor::presets();
-            let names: Vec<String> = presets.iter().map(|(_, l)| l.clone()).collect();
-            if let Some(i) = widgets::gallery(
-                ui,
-                presets.len(),
-                vec2(40.0, 30.0),
-                None,
-                |p, r, i| {
-                    if let Some((id, _)) = presets.get(i) {
-                        paint_recolor(p, r, id, &sc);
-                    }
-                },
-                |i| names.get(i).cloned().unwrap_or_default(),
-            ) && let Some((id, _)) = presets.get(i)
-            {
-                run(app, "picture.recolor", json!({"preset": id}));
-            }
-            ui.separator();
-            // As in PowerPoint, the pointer picks the colour in the picture itself: a colour
-            // chosen from a grid almost never matches a photo's pixels.
-            if ui.button(tl!("Set Transparent Color")).on_hover_text(tl!("Click a colour in the picture to make it transparent")).clicked() {
-                crate::eyedropper::request_transparent_color(ui.ctx());
-                ui.close();
-            }
-        });
-        let r = big_button(ui, Icon::ArtisticEffects, tl!("Artistic\nEffects"), enabled(app, "picture.artisticEffect"));
-        egui::Popup::menu(&r).show(|ui| {
-            if ui.button(tl!("None")).clicked() {
-                run(app, "picture.artisticEffect", json!({"effect": "none"}));
-            }
-            for (e, l) in deckcraft_engine::cmd::artistic::EFFECTS {
-                if ui.button(*l).clicked() {
-                    run(app, "picture.artisticEffect", json!({"effect": e}));
-                }
-            }
-        });
-        let r = big_button(ui, Icon::Transparency, tl!("Transparency"), true);
-        egui::Popup::menu(&r).show(|ui| {
-            for tr in [0.0, 0.15, 0.3, 0.5, 0.65, 0.8, 0.95] {
-                if ui.button(format!("{}%", (tr * 100.0) as i32)).clicked() {
-                    run(app, "picture.adjust", json!({"transparency": tr}));
-                }
-            }
-        });
-        rows(ui, |ui| {
-            widgets::line(ui, |ui| {
-                small(app, ui, Icon::ChangePicture, tl!("Change Picture"), "app.changePictureDialog", json!({}));
-                small(app, ui, Icon::ResetPicture, tl!("Reset Picture"), "picture.reset", json!({}));
-            });
-            crate::ribbon_layout::row_gap(ui);
-            widgets::line(ui, |ui| {
-                let (main, arrow) =
-                    small_button_ex(ui, Icon::CompressPictures, tl!("Compress Pictures"), enabled(app, "picture.compress"), false, true);
-                if let Some(arrow) = arrow {
-                    widgets::split_popup(&main, &arrow)
-                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                        .width(260.0)
-                        .show(|ui| compress_menu(app, ui));
-                }
-            });
-        });
-    });
-    crate::widgets::group_named(ui, "Picture Styles", |ui| {
-        use deckcraft_engine::cmd::picture_style::{STYLES, look};
-        let names: Vec<String> = STYLES.iter().map(|(_, l)| l.to_string()).collect();
-        let tiles = |ui: &mut Ui, n: usize| {
-            widgets::gallery(
-                ui,
-                n,
-                STYLE_TILE,
-                None,
-                |p, r, i| paint_picture_style(p, r, STYLES.get(i).and_then(|(id, _)| look(id))),
-                |i| names.get(i).cloned().unwrap_or_default(),
-            )
-        };
-        let mut picked = tiles(ui, inline_styles(ui));
-        // Every style, in rows, behind the gallery's arrow (PowerPoint's More).
-        let more = widgets::drop_button(ui, "", vec2(14.0, 52.0), true);
-        more.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "More Picture Styles"));
-        // Six to a row: the 24 styles in four rows.
-        egui::Popup::menu(&more).width(6.0 * (STYLE_TILE.x + 2.0) + 16.0).show(|ui| {
-            ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
-            ui.horizontal_wrapped(|ui| {
-                if let Some(i) = tiles(ui, STYLES.len()) {
-                    picked = Some(i);
-                    ui.close();
-                }
-            });
-        });
-        if let Some((id, _)) = picked.and_then(|i| STYLES.get(i)) {
-            run(app, "picture.style", json!({"style": id}));
+use krub_icons::picture_pane::Compress;
+
+use super::galleries::shapes_gallery;
+use super::{Color32, CornerRadius, Rect, SlideApp, Stroke, Ui, Value, json, pos2, run, scheme, theme, vec2, widgets};
+
+/// Remove Background ▾: three tolerances.
+pub(crate) fn background_menu(app: &mut SlideApp, ui: &mut Ui) {
+    for (label, tol) in [("Remove Background", 20.0), ("Remove More (looser)", 35.0), ("Remove Less (tighter)", 10.0)] {
+        if ui.button(tl!(label)).clicked() {
+            run(app, "picture.removeBackground", json!({"tolerance": tol}));
         }
-    });
-    crate::widgets::group_named(ui, "Border and Style", |ui| {
-        let sc = scheme(app);
-        rows(ui, |ui| {
-            let (m, a) = small_button_ex(ui, Icon::QuickStyles, tl!("Picture Border"), true, false, true);
-            if m.clicked() {
-                run(app, "shape.line", json!({"color": "#000000", "width": 1.0}));
-            }
-            if let Some(a) = a {
-                widgets::color_popup(&a).show(|ui| {
-                    if let Some(c) = widgets::color_grid(ui, &sc, Some("No Outline")) {
-                        match c {
-                            Some(c) => run(app, "shape.line", json!({"color": cref_param(&c)})),
-                            None => run(app, "shape.line", json!({"none": true})),
-                        }
-                    }
-                    ui.separator();
-                    ui.menu_button(tl!("Weight"), |ui| {
-                        for w in [0.25, 0.5, 0.75, 1.0, 1.5, 2.25, 3.0, 4.5, 6.0] {
-                            if ui.button(format!("{w} pt")).clicked() {
-                                run(app, "shape.line", json!({"width": w}));
-                            }
-                        }
-                    });
-                    ui.menu_button(tl!("Dashes"), |ui| {
-                        for (l, d) in [
-                            ("Solid", "solid"),
-                            ("Round Dot", "sysDot"),
-                            ("Square Dot", "sysDash"),
-                            ("Dash", "dash"),
-                            ("Dash Dot", "dashDot"),
-                            ("Long Dash", "lgDash"),
-                        ] {
-                            if ui.button(l).clicked() {
-                                run(app, "shape.line", json!({"dash": d}));
-                            }
-                        }
-                    });
-                });
-            }
-            small(app, ui, Icon::ResetPicture, tl!("Reset Style"), "picture.style", json!({"style": "none"}));
-        });
-        big(app, ui, Icon::AltText, tl!("Alt\nText"), "app.dialog", json!({"id": "altText"}));
-    });
-    arrange_group(app, ui);
-    crate::widgets::group_named(ui, "Crop Picture", |ui| {
-        // A split button, as in PowerPoint: the button itself starts (or ends) crop mode, where the
-        // picture's sides can be dragged one at a time; the arrow has the other crop choices.
-        let cropping = app.session.active().and_then(|d| app.session.tool.cropping(d)).is_some();
-        let (main, arrow) =
-            crate::widgets::own_tip(|| widgets::big_button_ex(ui, Icon::Crop, tl!("Crop"), enabled(app, "picture.cropMode"), true, cropping));
-        let main = main.on_hover_text(tl!("Crop: drag the black handles to cut off any side"));
-        if main.clicked() {
-            run(app, "picture.cropMode", json!({}));
-        }
-        if let Some(a) = arrow {
-            let a = a.on_hover_text(tl!("Crop options"));
-            egui::Popup::menu(&a).show(|ui| crop_menu(app, ui));
-        }
-    });
-    size_group(app, ui);
+    }
 }
 
-/// Picture Format ▸ Crop ▾: crop mode, crop to a shape, crop the same on every side, reset.
-fn crop_menu(app: &mut SlideApp, ui: &mut Ui) {
-    if ui.button(tl!("Crop")).clicked() {
-        run(app, "picture.cropMode", json!({"on": true}));
+/// Corrections ▾: brightness and contrast.
+pub(crate) fn corrections_menu(app: &mut SlideApp, ui: &mut Ui) {
+    for b in [-0.4, -0.2, 0.0, 0.2, 0.4] {
+        if ui.button(format!("{} {:+}%", tl!("Brightness"), (b * 100.0) as i32)).clicked() {
+            run(app, "picture.adjust", json!({"brightness": b}));
+        }
     }
     ui.separator();
-    ui.label(tl!("Crop to Shape"));
+    for c in [-0.4, -0.2, 0.0, 0.2, 0.4] {
+        if ui.button(format!("{} {:+}%", tl!("Contrast"), (c * 100.0) as i32)).clicked() {
+            run(app, "picture.adjust", json!({"contrast": c}));
+        }
+    }
+}
+
+/// Color ▾: saturation, recolouring and a transparent colour.
+pub(crate) fn color_menu(app: &mut SlideApp, ui: &mut Ui) {
+    for s in [0.0, 0.33, 0.66, 1.0, 1.5, 2.0, 3.0] {
+        if ui.button(crate::i18n::fmtp(tl!("Saturation {}%"), &[&((s * 100.0) as i32)])).clicked() {
+            run(app, "picture.adjust", json!({"saturation": s}));
+        }
+    }
+    ui.separator();
+    ui.label(tl!("Recolor"));
+    let sc = scheme(app);
+    let presets = deckcraft_engine::cmd::recolor::presets();
+    let names: Vec<String> = presets.iter().map(|(_, l)| l.clone()).collect();
+    if let Some(i) = widgets::gallery(
+        ui,
+        presets.len(),
+        vec2(40.0, 30.0),
+        None,
+        |p, r, i| {
+            if let Some((id, _)) = presets.get(i) {
+                paint_recolor(p, r, id, &sc);
+            }
+        },
+        |i| names.get(i).cloned().unwrap_or_default(),
+    ) && let Some((id, _)) = presets.get(i)
+    {
+        run(app, "picture.recolor", json!({"preset": id}));
+    }
+    ui.separator();
+    // As in PowerPoint, the pointer picks the colour in the picture itself: a colour
+    // chosen from a grid almost never matches a photo's pixels.
+    if ui.button(tl!("Set Transparent Color")).on_hover_text(tl!("Click a colour in the picture to make it transparent")).clicked() {
+        crate::eyedropper::request_transparent_color(ui.ctx());
+        ui.close();
+    }
+}
+
+/// Artistic Effects ▾.
+pub(crate) fn artistic_menu(app: &mut SlideApp, ui: &mut Ui) {
+    if ui.button(tl!("None")).clicked() {
+        run(app, "picture.artisticEffect", json!({"effect": "none"}));
+    }
+    for (e, l) in deckcraft_engine::cmd::artistic::EFFECTS {
+        if ui.button(tl!(*l)).clicked() {
+            run(app, "picture.artisticEffect", json!({"effect": e}));
+        }
+    }
+}
+
+/// Transparency ▾: the whole picture.
+pub(crate) fn transparency_menu(app: &mut SlideApp, ui: &mut Ui) {
+    for tr in [0.0, 0.15, 0.3, 0.5, 0.65, 0.8, 0.95] {
+        if ui.button(format!("{}%", (tr * 100.0) as i32)).clicked() {
+            run(app, "picture.adjust", json!({"transparency": tr}));
+        }
+    }
+}
+
+/// Crop to Shape ▾: the picture cut to a preset shape.
+pub(crate) fn crop_to_shape_menu(app: &mut SlideApp, ui: &mut Ui) {
     if let Some(p) = shapes_gallery(ui) {
         run(app, "shape.change", json!({"preset": p}));
     }
-    ui.separator();
-    for (l, v) in [("Crop 10% each side", 0.1), ("Crop 20% each side", 0.2), ("Reset Crop", 0.0)] {
+}
+
+/// Crop every side ▾: the same cut on all four sides.
+pub(crate) fn crop_even_menu(app: &mut SlideApp, ui: &mut Ui) {
+    for (l, v) in [("Crop 10% each side", 0.1), ("Crop 20% each side", 0.2)] {
         if ui.button(tl!(l)).clicked() {
-            run(app, "picture.crop", json!({"left": v, "top": v, "right": v, "bottom": v, "keepSize": v == 0.0}));
+            run(app, "picture.crop", json!({"left": v, "top": v, "right": v, "bottom": v, "keepSize": false}));
+            ui.close();
         }
     }
 }
 
-const STYLE_TILE: egui::Vec2 = vec2(56.0, 44.0);
-/// Styles in the ribbon row before the tab has been measured once.
-const DEFAULT_INLINE_STYLES: usize = 6;
-const MIN_INLINE_STYLES: usize = 2;
-
-/// How many Picture Styles the ribbon row shows: as many as leave room for the groups after the
-/// gallery, never fewer than [`MIN_INLINE_STYLES`]. With all 24 in the row, Crop and Size sat
-/// past the ribbon's edge in any window narrower than about 2500 px.
-fn inline_styles(ui: &Ui) -> usize {
-    use deckcraft_engine::cmd::picture_style::STYLES;
-    // A tile plus the group's 1 pt spacing.
-    let step = STYLE_TILE.x + 1.0;
-    if crate::widgets::pane_mode() {
-        // In a side pane: as many as fit beside the More arrow (and its spacing).
-        return (((ui.available_width() - 22.0) / (step + 3.0)).floor() as usize).clamp(MIN_INLINE_STYLES, STYLES.len());
-    }
-    let id = egui::Id::unique("picture_styles_inline");
-    let last = ui.ctx().data(|d| d.get_temp::<usize>(id)).unwrap_or(DEFAULT_INLINE_STYLES);
-    let n = match super::spare_room(ui.ctx(), "Picture Format") {
-        // The groups around the gallery keep their width, so this settles in one frame.
-        Some(spare) if spare.is_finite() => (last as f32 + (spare / step).floor()).clamp(MIN_INLINE_STYLES as f32, STYLES.len() as f32) as usize,
-        _ => last,
-    };
-    if n != last {
-        ui.ctx().data_mut(|d| d.insert_temp(id, n));
-        ui.ctx().request_repaint();
-    }
-    n
-}
-
 /// A Picture Styles gallery tile: a landscape "picture" in the style's shape and frame.
-fn paint_picture_style(p: &egui::Painter, r: Rect, lk: Option<deckcraft_engine::cmd::picture_style::Look>) {
+pub(crate) fn paint_picture_style(p: &egui::Painter, r: Rect, lk: Option<deckcraft_engine::cmd::picture_style::Look>) {
     let Some(lk) = lk else { return };
     let r = r.shrink(7.0);
     if lk.shadow.is_some() {
@@ -315,13 +175,45 @@ fn paint_recolor(p: &egui::Painter, r: Rect, id: &str, sc: &deckcraft_color::Col
     p.rect_stroke(r, CornerRadius::ZERO, Stroke::new(0.5, Color32::from_gray(160)), egui::StrokeKind::Outside);
 }
 
+fn compress_id() -> egui::Id {
+    egui::Id::unique("compress_pictures_opts")
+}
+
+/// The compression choices, kept for the session.
+pub(crate) fn compress_choice(ctx: &egui::Context) -> Compress {
+    ctx.data(|d| d.get_temp(compress_id())).unwrap_or(Compress { ppi: 220, only_this: true, delete_cropped: Some(true) })
+}
+
+pub(crate) fn keep_compress_choice(ctx: &egui::Context, c: Compress) {
+    ctx.data_mut(|d| d.insert_temp(compress_id(), c));
+}
+
+/// Compress the pictures as chosen, and say in the status bar what it saved.
+pub(crate) fn compress(app: &mut SlideApp, c: Compress) {
+    let p = json!({"ppi": c.ppi, "deleteCropped": c.delete_cropped.unwrap_or(true), "all": !c.only_this});
+    match app.session.execute("picture.compress", &p) {
+        Ok(r) => {
+            let kb = |v: &Value| v.as_u64().unwrap_or(0) / 1024;
+            let msg = match r["pictures"].as_u64().unwrap_or(0) {
+                0 => tl!("Pictures are already at or below that resolution").to_string(),
+                n => crate::i18n::fmt(
+                    tl!("Compressed {n} picture(s): {before} KB → {after} KB"),
+                    &[("n", &n.to_string()), ("before", &kb(&r["before"]).to_string()), ("after", &kb(&r["after"]).to_string())],
+                ),
+            };
+            app.set_status(msg);
+        }
+        Err(e) => app.set_status(e.to_string()),
+    }
+}
+
 /// Compress Pictures options, as in PowerPoint's dialog: resolution, apply to this picture or
 /// all, delete cropped areas. The choices last for the session.
 pub(crate) fn compress_menu(app: &mut SlideApp, ui: &mut Ui) {
-    let id = egui::Id::unique("compress_pictures_opts");
-    let (mut ppi, mut only_selected, mut delete_cropped): (u32, bool, bool) = ui.data_mut(|d| d.get_temp(id).unwrap_or((220, true, true)));
+    let mut choice = compress_choice(ui.ctx());
+    let mut delete_cropped = choice.delete_cropped.unwrap_or(true);
     ui.label(egui::RichText::new(tl!("Compression options")).strong());
-    ui.checkbox(&mut only_selected, tl!("Apply only to this picture"));
+    ui.checkbox(&mut choice.only_this, tl!("Apply only to this picture"));
     ui.checkbox(&mut delete_cropped, tl!("Delete cropped areas of pictures"));
     ui.separator();
     ui.label(egui::RichText::new(tl!("Resolution")).strong());
@@ -331,26 +223,13 @@ pub(crate) fn compress_menu(app: &mut SlideApp, ui: &mut Ui) {
         (150, tl!("Web (150 ppi): good for web pages and projectors")),
         (96, tl!("E-mail (96 ppi): minimise document size for sharing")),
     ] {
-        ui.radio_value(&mut ppi, v, label);
+        ui.radio_value(&mut choice.ppi, v, label);
     }
-    ui.data_mut(|d| d.insert_temp(id, (ppi, only_selected, delete_cropped)));
+    choice.delete_cropped = Some(delete_cropped);
+    keep_compress_choice(ui.ctx(), choice);
     ui.separator();
     if ui.button(tl!("Compress")).clicked() {
-        let p = json!({"ppi": ppi, "deleteCropped": delete_cropped, "all": !only_selected});
-        match app.session.execute("picture.compress", &p) {
-            Ok(r) => {
-                let kb = |v: &Value| v.as_u64().unwrap_or(0) / 1024;
-                let msg = match r["pictures"].as_u64().unwrap_or(0) {
-                    0 => tl!("Pictures are already at or below that resolution").to_string(),
-                    n => crate::i18n::fmt(
-                        tl!("Compressed {n} picture(s): {before} KB → {after} KB"),
-                        &[("n", &n.to_string()), ("before", &kb(&r["before"]).to_string()), ("after", &kb(&r["after"]).to_string())],
-                    ),
-                };
-                app.set_status(msg);
-            }
-            Err(e) => app.set_status(e.to_string()),
-        }
+        compress(app, choice);
         ui.close();
     }
 }

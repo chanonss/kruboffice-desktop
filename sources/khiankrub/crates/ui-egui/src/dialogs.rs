@@ -10,6 +10,8 @@ use crate::widgets::SteadyUi;
 use std::collections::BTreeSet;
 
 use egui::{Sense, Ui, vec2};
+use krub_icons::dialog_window::{self, Fit, Head};
+use krub_icons::file_windows::Look;
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -502,7 +504,9 @@ pub enum Dialog {
         basis: Box<TableForm>,
     },
     /// Table Layout › Alignment › Cell Margins: default cell margins for the current table.
-    CellMargins { margins: [f32; 4] },
+    CellMargins {
+        margins: [f32; 4],
+    },
     /// Opening a password-protected document (#55): the password, then `file.open` with
     /// `params` again. The password is never serialised or printed.
     Password {
@@ -589,6 +593,8 @@ pub struct TableForm {
     pub indent: f32,
     /// Table direction: right to left (`w:bidiVisual`).
     pub rtl: bool,
+    pub continued_caption: bool,
+    pub continued_suffix: String,
     pub row_height_on: bool,
     pub row_height: f32,
     pub row_exact: bool,
@@ -659,6 +665,8 @@ impl TableForm {
             .into(),
             indent: fin(t.props.indent.unwrap_or(0.0)) / k,
             rtl: t.props.bidi_visual,
+            continued_caption: !t.props.continued_caption_disabled,
+            continued_suffix: t.props.continued_caption_suffix.clone().unwrap_or_else(|| "(ต่อ)".into()),
             row_height_on: row.height.is_some() && row.height_rule != HeightRule::Auto,
             row_height: fin(row.height.unwrap_or(18.0)) / k,
             row_exact: row.height_rule == HeightRule::Exact,
@@ -749,6 +757,12 @@ impl TableForm {
         }
         if self.rtl != basis.rtl {
             v.insert("rtl".into(), json!(self.rtl));
+        }
+        if self.continued_caption != basis.continued_caption
+            || (self.continued_caption && self.continued_suffix.trim() != basis.continued_suffix.trim())
+        {
+            let s = if self.continued_caption { self.continued_suffix.trim() } else { "" };
+            v.insert("continuedCaptionSuffix".into(), if s.is_empty() { Value::Null } else { json!(s) });
         }
         if self.row_height_on != basis.row_height_on
             || (self.row_height_on && (moved(self.row_height, basis.row_height) || self.row_exact != basis.row_exact))
@@ -914,20 +928,11 @@ pub(crate) fn color_field(ui: &mut Ui, theme: &[wordcraft_doc::Rgb], value: &mut
         let id = ui.id().with("colorField");
         crate::colors::take_field(ui.ctx(), id, value);
         let c = wordcraft_doc::Rgb::parse(value);
-        let (r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
-        let t = Tokens::get(ui.ctx());
-        match c {
-            Some(c) => {
-                ui.painter().rect_filled(r, 2.0, crate::theme::c32(c));
-            }
-            None => {
-                ui.painter().line_segment([r.left_bottom(), r.right_top()], egui::Stroke::new(1.0, t.text_dim));
-            }
-        }
-        ui.painter().rect_stroke(r, 2.0, egui::Stroke::new(1.0, t.border_strong), egui::StrokeKind::Inside);
+        krub_icons::swatch::chip(ui, c.map(crate::theme::c32));
         let label = if c.is_some() { value.clone() } else { tl!(none_label).to_string() };
         ui.menu_button(label, |ui| {
-            if ui.button(tl!(none_label)).clicked() {
+            let own = (none_label == "Automatic").then(|| Tokens::get(ui.ctx()).text);
+            if krub_icons::swatch::row(ui, own, tl!(none_label), c.is_none()).clicked() {
                 *value = none_value.to_string();
                 ui.close();
             }
@@ -1400,7 +1405,22 @@ impl krub_icons::about::Host for AboutHost {
 
 /// One frame of the shared About dialog; `true` once it closed. `tab` is its open tab
 /// (About, Contributors, AI models, Licences).
-fn about(ctx: &egui::Context, tab: &mut u8) -> bool {
+fn about(ctx: &egui::Context, look: &Look, tab: &mut u8) -> bool {
+    let mut i = usize::from(*tab);
+    let closed = krub_icons::about::show(ctx, look, &about_info(ctx), &mut i, &|s: &str| tl!(s).to_string(), &mut AboutHost);
+    *tab = u8::try_from(i).unwrap_or(0);
+    closed
+}
+
+/// The same content on the About page of the File panel.
+pub(crate) fn about_page(ui: &mut Ui, tab: &mut u8) {
+    let mut i = usize::from(*tab);
+    let info = about_info(ui.ctx());
+    krub_icons::about::page(ui, &info, &mut i, &|s: &str| tl!(s).to_string(), &mut AboutHost);
+    *tab = u8::try_from(i).unwrap_or(0);
+}
+
+fn about_info(ctx: &egui::Context) -> krub_icons::about::Info<'static> {
     let t = crate::theme::Tokens::get(ctx);
     let build = option_env!("WORDCRAFT_BUILD_SHA").map(|s| s.get(..8).unwrap_or(s));
     let (source_label, source_url) = if cfg!(target_arch = "wasm32") {
@@ -1408,7 +1428,7 @@ fn about(ctx: &egui::Context, tab: &mut u8) -> bool {
     } else {
         (tl!("KrubOffice on GitHub"), "https://github.com/chanonss/kruboffice-desktop")
     };
-    let info = krub_icons::about::Info {
+    krub_icons::about::Info {
         name: tl!("KhianKrub").to_string(),
         english: "KhianKrub",
         logo: krub_icons::logo::App::KhianKrub,
@@ -1422,11 +1442,7 @@ fn about(ctx: &egui::Context, tab: &mut u8) -> bool {
         source_url,
         credits: vec![(tl!("Contributed patches").to_string(), "KhianKrub Plus".to_string())],
         font_credit: crate::theme::USES_UI_FONT.then(|| (tl!(crate::theme::UI_FONT_CREDIT).to_string(), crate::theme::UI_FONT_URL)),
-    };
-    let mut i = usize::from(*tab);
-    let closed = krub_icons::about::show(ctx, &info, &mut i, &|s: &str| tl!(s).to_string(), &mut AboutHost);
-    *tab = u8::try_from(i).unwrap_or(0);
-    closed
+    }
 }
 
 pub fn show(app: &mut WordApp, ctx: &egui::Context) {
@@ -1438,7 +1454,7 @@ pub fn show(app: &mut WordApp, ctx: &egui::Context) {
     // About is the dialog shared by the three KrubOffice apps (owner, 2026-11-18), drawn by
     // `krub_icons::about` with its own frame, not this module's window.
     if let Dialog::About { tab } = &mut d {
-        if !about(ctx, tab) {
+        if !about(ctx, &look(app), tab) {
             app.dialog = Some(d);
         }
         return;
@@ -1522,18 +1538,18 @@ pub fn show(app: &mut WordApp, ctx: &egui::Context) {
     // window scroll area doesn't shrink, so it filled the whole window's height, owner 2026-12-06).
     let content_key = id.with("content height");
     let content_h = ctx.data(|d| d.get_temp::<f32>(content_key));
-    // One dialog look for the three apps (owner, 2026-11-24, draft A): a grey body with a rim,
-    // sections on white cards, the buttons in a row of their own (`krub_icons::dialog`).
-    let frame = krub_icons::dialog::window_frame(&ctx.global_style());
-    let mut window = egui::Window::new(tl!(title)).id(id).collapsible(false).resizable(false).frame(frame);
-    if tall {
-        window = window.max_height(content_h.map_or(max_h, |h| h.ceil().min(max_h))).vscroll(true);
-    }
+    // One dialog look for the KrubOffice apps: the glass sheet and header of File's windows (owner,
+    // 2026-12-24, `krub_icons::dialog_window`), sections on white cards, the buttons in a row of
+    // their own (owner, 2026-11-24, `krub_icons::dialog`).
+    let window = egui::Window::new(tl!(title)).id(id).collapsible(false).resizable(false);
+    let fit = if tall { Fit::Scroll(content_h.map_or(max_h, |h| (h.ceil() + krub_glass::HEADER_H).min(max_h))) } else { Fit::Content };
     // Dialogs drawn in sections; the others sit on one card.
     let sectioned = sectioned(&d);
     let width_key = id.with("content width");
     krub_icons::dialog::begin(ctx, ctx.data(|m| m.get_temp::<f32>(width_key)));
-    let shown = place_dialog(ctx, id, window).open(&mut open).show(ctx, |ui| {
+    let look = look(app);
+    let head = Head { title: tl!(title), close: tl!("Close window") };
+    let shown = dialog_window::show(ctx, place_dialog(ctx, id, window), id, &look, &head, fit, |ui| {
         krub_icons::dialog::rim(ui, |ui| {
             krub_icons::dialog::field_style(ui.style_mut());
             ui.set_min_width(340.0);
@@ -1557,7 +1573,7 @@ pub fn show(app: &mut WordApp, ctx: &egui::Context) {
             ui.ctx().request_repaint();
         }
     });
-    if !tall && !own_height && shown.as_ref().is_some_and(|r| r.response.rect.height() > max_h) {
+    if !tall && !own_height && shown.as_ref().is_some_and(|r| r.rect.height() > max_h) {
         ctx.data_mut(|d| d.insert_temp(tall_key, true));
         ctx.request_repaint();
     } else if tall && content_h.is_some_and(|h| h < max_h - 120.0) {
@@ -1565,7 +1581,8 @@ pub fn show(app: &mut WordApp, ctx: &egui::Context) {
         ctx.data_mut(|d| d.insert_temp(tall_key, false));
         ctx.request_repaint();
     }
-    if shown.is_some() {
+    if let Some(shown) = &shown {
+        open = !shown.closed;
         count_dialog_frame(ctx, id);
     }
     if !open && !close && back_to_bullet(app, &mut d) {
@@ -1582,6 +1599,11 @@ pub fn show(app: &mut WordApp, ctx: &egui::Context) {
         app.qr_logo_pending = false;
         app.qr_logo_picked = None;
     }
+}
+
+/// How the dialogs and File's windows look in this frame.
+pub(crate) fn look(app: &WordApp) -> Look {
+    Look { glass: app.glass.clone(), opacity: app.ui.glass_opacity, animate: app.animations_on(), top: 110.0, title: crate::theme::semibold(17.0) }
 }
 
 /// The width of each of Page Setup's two columns of cards (points).
@@ -3762,6 +3784,33 @@ fn table_properties(app: &WordApp, ui: &mut Ui, f: &mut TableForm) {
                     });
                     ui.end_row();
                 });
+                ui.add_space(6.0);
+                heading(ui, "Continued table caption");
+                ui.checkbox(&mut f.continued_caption, tl!("Repeat caption on next page"));
+                if f.continued_caption {
+                    ui.indent("tp_cont_cap", |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(tl!("Suffix:"));
+                            let presets = ["(ต่อ)", "(Continue)"];
+                            let current = presets.iter().copied().find(|p| *p == f.continued_suffix.trim()).unwrap_or("Custom…");
+                            egui::ComboBox::from_id_salt("tp_cont_preset").selected_text(tl!(current)).width(100.0).show_ui(ui, |ui| {
+                                for p in presets {
+                                    if ui.selectable_label(f.continued_suffix.trim() == p, p).clicked() {
+                                        f.continued_suffix = p.to_string();
+                                    }
+                                }
+                            });
+                            ui.add(egui::TextEdit::singleline(&mut f.continued_suffix).desired_width(110.0));
+                        });
+                        ui.label(
+                            egui::RichText::new(tl!(
+                                "Note: Microsoft Word does not support automatic continued table captions. Opening and saving in Word will remove this feature."
+                            ))
+                            .small()
+                            .color(egui::Color32::from_rgb(180, 110, 20)),
+                        );
+                    });
+                }
             }
             if f.page == 3 {
                 // The engine keeps the margins within 2 inches (144 pt).
@@ -3770,7 +3819,7 @@ fn table_properties(app: &WordApp, ui: &mut Ui, f: &mut TableForm) {
                     crate::numfield::NumField::new(v).speed(0.01).range(0.0..=max).measure(unit).max_decimals(2)
                 }
                 ui.label(egui::RichText::new(tl!("Default cell margins")).strong());
-            ui.add_space(4.0);
+                ui.add_space(4.0);
                 egui::Grid::new("tp_margins").num_columns(4).spacing(vec2(10.0, 6.0)).show(ui, |ui| {
                     let [top, left, bottom, right] = &mut f.margins;
                     ui.label(tl!("Top:"));
@@ -4542,13 +4591,8 @@ fn icons_body(app: &mut WordApp, ui: &mut Ui, query: &mut String, category: &mut
     ui.add_space(4.0);
     let hits = icon_lib::search(query, Category::parse(category));
     let mut insert = false;
-    egui::ScrollArea::vertical()
-        .max_width(w)
-        .max_height(300.0)
-        .min_scrolled_height(300.0)
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            ui.set_width((w - 16.0).max(0.0));
+    egui::ScrollArea::vertical().max_width(w).max_height(300.0).min_scrolled_height(300.0).auto_shrink([false, false]).show(ui, |ui| {
+        ui.set_width((w - 16.0).max(0.0));
         if hits.is_empty() {
             ui.label(egui::RichText::new(tl!("No icons match your search.")).color(t.text_dim));
         }

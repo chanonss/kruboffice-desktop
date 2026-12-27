@@ -43,9 +43,14 @@ pub enum DraftAction {
     DiscardAll,
 }
 
+/// Whether another running copy of the app has the file open and shows it.
+pub type ShowOpenFile = Box<dyn Fn(&str) -> bool>;
+
 /// Host services the platform shell provides (file pickers, opening URLs).
 #[derive(Default)]
 pub struct Services {
+    /// Whether the system has its animation effects on (`None`: it doesn't say). Asked every frame.
+    pub animations_enabled: Option<Box<dyn Fn() -> Option<bool>>>,
     /// Web: Google Drive, when the site is configured for it.
     pub google_drive: Option<DriveServices>,
     /// Web: the drafts kept in this browser. Its presence lets the window show a web start screen
@@ -55,6 +60,9 @@ pub struct Services {
     pub printers: Option<printing::Discover>,
     /// Desktop: submit the PDF with the chosen settings on a worker.
     pub print_native: Option<printing::Submit>,
+    /// Desktop: whether another running copy of the app has this file open; its window is then
+    /// brought to the front, and the file isn't opened a second time (SAMEFILE.1).
+    pub show_open_file: Option<ShowOpenFile>,
     pub pick_open: Option<Box<dyn Fn() -> Option<String>>>,
     /// Desktop save picker, given the name to suggest. Once the workbook has a file the name is a
     /// full path in its folder ([`SheetApp::save_suggestion`](crate::SheetApp)): open the dialog

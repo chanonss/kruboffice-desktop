@@ -9,7 +9,7 @@
 //! Picture Format ▸ Color ▸ Set Transparent Color uses the same pointer, as PowerPoint does: the
 //! click names the colour of the selected picture under it, which turns transparent.
 
-use egui::{Color32, Context, CursorIcon, Id, Pos2, Rect, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{Color32, Context, CursorIcon, Id, Pos2, Rect, Stroke, Ui, pos2, vec2};
 
 use crate::SlideApp;
 use crate::canvas::Xf;
@@ -95,9 +95,8 @@ pub fn tick(app: &mut SlideApp, ctx: &Context) {
         begin(app, Pick::TransparentColor);
     }
     if app.eyedropper.is_some() {
-        let outside =
-            ctx.input(|i| i.pointer.primary_pressed() && i.pointer.hover_pos().is_some_and(|p| app.canvas_rect.is_none_or(|c| !c.contains(p))));
-        if outside {
+        let pressed = ctx.input(|i| if i.pointer.primary_pressed() { i.pointer.hover_pos() } else { None });
+        if pressed.is_some_and(|p| !crate::floating::on_canvas(app, ctx, p)) {
             app.eyedropper = None;
         }
     }
@@ -106,15 +105,15 @@ pub fn tick(app: &mut SlideApp, ctx: &Context) {
 fn begin(app: &mut SlideApp, pick: Pick) {
     let Some(d) = app.session.active() else { return };
     if d.selection.target != deckcraft_engine::Target::Slides {
-        app.set_status("The Eyedropper takes colours from a slide");
+        app.set_status(tl!("The Eyedropper takes colours from a slide"));
         return;
     }
     let slide = d.selection.slide;
     let image = deckcraft_render::render_slide(&d.doc, slide, &deckcraft_render::RenderOpts { scale: SCALE, ..Default::default() });
     app.eyedropper = Some(State { pick, slide, image });
     app.set_status(match pick {
-        Pick::Menu(_) => "Eyedropper: click the slide (Esc cancels)",
-        Pick::TransparentColor => "Set Transparent Color: click the colour in the picture (Esc cancels)",
+        Pick::Menu(_) => tl!("Eyedropper: click the slide (Esc cancels)"),
+        Pick::TransparentColor => tl!("Set Transparent Color: click the colour in the picture (Esc cancels)"),
     });
 }
 
@@ -176,9 +175,9 @@ fn loupe(ui: &Ui, pos: Pos2, c: [u8; 4]) {
     let t = Tokens::get(ui.ctx());
     let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, key("deckcraft.eyedropper.loupe")));
     let at = pos + vec2(18.0, 18.0);
-    let swatch = Rect::from_min_size(at, vec2(64.0, 26.0));
-    painter.rect(swatch, 3, Color32::from_rgb(c[0], c[1], c[2]), Stroke::new(2.0, Color32::WHITE), StrokeKind::Outside);
-    painter.rect_stroke(swatch.expand(2.0), 3, Stroke::new(1.0, t.border), StrokeKind::Outside);
+    let swatch = Rect::from_min_size(at, vec2(64.0, 40.0));
+    painter.circle(swatch.center(), 19.0, Color32::from_rgb(c[0], c[1], c[2]), Stroke::new(2.0, Color32::WHITE));
+    painter.circle_stroke(swatch.center(), 20.5, Stroke::new(1.0, t.border));
     let label = Rect::from_min_size(pos2(at.x, swatch.max.y + 5.0), vec2(64.0, 16.0));
     painter.rect_filled(label, 3, Color32::WHITE);
     painter.text(label.center(), egui::Align2::CENTER_CENTER, format!("#{}", hex(c)), theme::bold(11.0), Color32::BLACK);

@@ -55,7 +55,13 @@ fn quick_access(ui: &mut Ui, app: &mut WordApp) {
             _ => app.session.registry.get(id).map(|s| tl!(s.label).to_string()).unwrap_or_default(),
         };
         let enabled = qat_enabled(app, id);
-        let resp = qat_button(ui, app, crate::widgets::command_icon(id), &tip, id, enabled);
+        let icon = crate::widgets::command_icon(id);
+        let resp = if id == "edit.undo" {
+            let hover = Tokens::of(ui).hover;
+            krub_icons::qat::one_button(ui, enabled, hover, |ui| (qat_button(ui, app, icon, &tip, id, enabled), undo_list_button(ui, app, enabled)))
+        } else {
+            qat_button(ui, app, icon, &tip, id, enabled)
+        };
         if app.ui.keytips == crate::keytips::Phase::Tabs && ui.is_rect_visible(resp.rect) {
             let label = crate::keytips::qat_label(index, ids.len());
             if label.starts_with(&app.ui.keytip_prefix) {
@@ -63,9 +69,6 @@ fn quick_access(ui: &mut Ui, app: &mut WordApp) {
             }
         }
         crate::widgets::command_menu(&resp, app, id);
-        if id == "edit.undo" {
-            undo_list_button(ui, app, enabled);
-        }
     }
     let t = Tokens::of(ui);
     let resp = krub_icons::qat::customize_button(ui, qat_menu_button_id(), t.icon, t.hover);
@@ -102,11 +105,12 @@ pub(crate) fn undo_list_footer(n: usize) -> String {
 }
 
 /// The small arrow beside Undo: opens the list of steps to undo several at once.
-fn undo_list_button(ui: &mut Ui, app: &mut WordApp, enabled: bool) {
+fn undo_list_button(ui: &mut Ui, app: &mut WordApp, enabled: bool) -> egui::Response {
     let t = Tokens::of(ui);
     let resp = krub_icons::qat::history_arrow(ui, undo_list_button_id(), enabled, t.icon, t.text_disabled, t.hover);
     let resp = resp.on_hover_text(tl!("Undo History"));
     egui::Popup::menu(&resp).show(|ui| undo_list(ui, app));
+    resp
 }
 
 /// The Undo list (#701): recent steps, newest first. Hovering a row highlights it and every newer
@@ -277,11 +281,13 @@ fn file_place_icon(app: &WordApp) -> Option<&'static str> {
 /// Google Drive document with the cloud in front). A click opens its card: the whole name, the
 /// state, where it is kept and Rename (owner, 2026-11-18).
 pub(crate) fn file_pill(app: &mut WordApp, ui: &mut Ui, area: Rect) {
-    let t = Tokens::get(ui.ctx()).band();
+    let tok = Tokens::of(ui);
+    let (accent, text) =
+        if crate::theme::is_on_band(ui) { (tok.accent, tok.text) } else { (if tok.dark { tok.band().accent } else { tok.border_strong }, tok.text) };
     let name = if app.has_document() { app.title_stem() } else { "KhianKrub".to_string() };
-    let cloud = |p: &egui::Painter, r: Rect| icons::paint(p, r, "cloud", t.text, t.accent);
+    let cloud = |p: &egui::Painter, r: Rect| icons::paint(p, r, "cloud", text, accent);
     let marker: Option<krub_icons::chrome::Marker> = if app.drive_file_name().is_some() { Some(&cloud) } else { None };
-    let Some(resp) = krub_icons::chrome::file_pill(ui, area, &name, t.accent, t.text, marker) else { return };
+    let Some(resp) = krub_icons::chrome::file_pill(ui, area, &name, accent, text, marker) else { return };
     let state = file_state(app);
     // Named as the old title was: "Report (draft) — Saved on this device", "Report — Saved".
     let draft = app.services.browser_recovery.as_ref().and_then(|r| (r.open_draft)()).is_some();

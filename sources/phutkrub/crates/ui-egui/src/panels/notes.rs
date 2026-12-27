@@ -199,6 +199,7 @@ pub fn editor(
         Some(b) => galley(ui, &b, size, color, wrap),
         None => ui.fonts_mut(|f| f.layout_job(LayoutJob::simple(text.as_str().to_string(), theme::font(size), color, wrap))),
     };
+    // pane_guard: the notes themselves, with the document's formatting
     let out = configure(egui::TextEdit::multiline(&mut draft.text)).layouter(&mut layouter).show(ui);
     if draft.body.text() != draft.text {
         edit::replace_text(&mut draft.body, &draft.text);

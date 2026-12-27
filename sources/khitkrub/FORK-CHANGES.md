@@ -6,6 +6,32 @@ Thai-speaking audience and called **คิดครับ · KhitKrub**. It foll
 the original, newest first. The original's own progress notes are in `ROADMAP.md` and `docs/`; they are not
 edited here. Each entry matches commits on the `my-changes` branch.
 
+## 2026-12-26
+
+### A file opens in one window only (SAMEFILE.1)
+
+- Opening a file that another window has open brings that window to the front; it is not opened a second time. Before, the
+  same file could be edited in several windows, and the last one saved silently replaced the others' changes (user report, Windows 0.13.0).
+- Files are told apart by their full path: two files with the same name in different folders both open.
+- The app's running copies list their open files in `open-files` in the settings folder (`krub-open-files` in krub-ui, shared by the apps).
+  A copy that ended or crashed leaves nothing behind; one that doesn't answer never keeps a file from opening.
+- Code: `apps/gridcraft/src/main.rs` (`share_open_files`, start-up) and `SheetApp::open_path` / `show_requested` in `crates/ui-egui/src/app/files.rs`.
+
+## 2026-12-25
+
+### The macOS menu bar in the app's language (MACMENU.1)
+- Upstream's English menu bar (`apps/gridcraft/src/native_menu.rs`, with GridCraft's name and web links) is replaced by
+  `crates/ui-egui/src/mac_menu.rs` on `krub-mac-menu` (krub-ui), which the four KrubOffice apps share. Thai or English with the app; File has the
+  rows of the in-app File menu; a Formulas menu is new; Help reports a problem or suggests an idea to KrubOffice.
+
+## 2026-12-24
+
+### File is a menu; the settings and every dialog float (FILEPANEL.1, FILEPANEL.2)
+- Upstream's full-window File page is gone. File drops a menu, Settings is a floating glass panel (tiles, back and forward,
+  search), and File's other pages have a small window each; the sheet can be worked on meanwhile.
+- Every dialog has the same frame: a rounded sheet of glass with a round ✕ and the name in its header. The menu, the windows
+  and the frame are shared with the other apps (`krub_icons::{file_menu, file_windows, dialog_window}`).
+
 ## 2026-12-08
 
 ### Thai CSV files from Thai programs (user report, owner "Go", 2026-12-08)
@@ -104,7 +130,7 @@ edited here. Each entry matches commits on the `my-changes` branch.
   Dashboard, Gradebook) and the drafts kept in this browser. Each tile or draft opens **in a new tab**: `./?new=blank`, `./?sample=<name>`, `./?draft=<id>`; this page stays.
   GridCraft always keeps one workbook open, so the start screen is a state laid over the blank workbook the window opened with (`SheetApp::set_web_start_screen`,
   `web_start_screen`, `leave_web_start_screen`): it ends when something is opened in this tab (a picked or dropped file, a draft), and then the untouched blank workbook is closed.
-  Options opens over it as a page of its own and Back returns to it. No start screen in host mode (`?host=parent`, the parent owns the files) or without `Services::browser_recovery`.
+  The settings float over it. No start screen in host mode (`?host=parent`, the parent owns the files) or without `Services::browser_recovery`.
 - **Browser drafts** (`apps/gridcraft-web/src/{recovery_protocol.rs, web/recovery.rs, web/recovery_store.rs}`, IndexedDB `khitkrub-recovery`): the open workbook is kept as `.xlsx` bytes two
   seconds after the last edit or every ten seconds of continuous editing (current + previous copy, checksum on read, at most 50 drafts, 64 MiB each, 256 MiB in all). A workbook nothing
   has changed gets no draft. `?draft=<id>` opens one as an unsaved workbook (its macros and scripts ask before running) and its first new draft replaces the old, so working on leaves
@@ -128,7 +154,7 @@ edited here. Each entry matches commits on the `my-changes` branch.
   (dark theme: `#403A28`, `#574B24`, `#4D421C`, `#C99608`). New tokens `selected` and `selected_border`; `widgets.rs` `fill_button`.
 - **Accent is teal** (`#0F6E56`, dark `#4FC8A4`; soft tints and the sheet's selection border/fill and header highlight follow) instead of Excel-like green, so the
   sheet, the File page and the band agree. Chart and icon category colours are unchanged.
-- **File page**: the side menu is the teal band (both themes) with white text and a gold marker on the current page; its icons are one colour.
+- **File** (2026-12-24, in place of upstream's full-window page): a menu under the File button (`backstage/menu.rs`), and floating glass windows over the sheet (`backstage.rs`), on the shared `krub_icons::{file_menu, file_windows}`.
 - **Icons on the band are one colour** (white; gold on selected): `icons::paint_flat` draws every category colour in the ink, `Tokens::flat_icons` is true inside `band_ui`.
 - Code: `theme::{BAND_TEAL, BAND_TEAL_DARK, BAND_GOLD}`, `Tokens::{band, band_ink, selected, selected_border, flat_icons}`, `Tokens::of(ui)`, `Tokens::on_band()`,
   `theme::band_ui(ui)` (the same mechanism as KhianKrub and PhutKrub: a Ui marked as band gets the band's colours, menus opened from it keep the normal ones);

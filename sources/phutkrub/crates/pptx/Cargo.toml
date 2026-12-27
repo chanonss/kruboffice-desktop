@@ -9,7 +9,7 @@ description = "DeckCraft PPTX: Office Open XML (PresentationML/DrawingML) import
 workspace = true
 
 [dependencies]
-krub-chart-format = { path = "../krub-chart-format" }
+krub-chart-format = { workspace = true }
 craft-opc.workspace = true
 craft-xml.workspace = true
 craft-cfb.workspace = true

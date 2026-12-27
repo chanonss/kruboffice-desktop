@@ -1,0 +1,152 @@
+diff -u -r a/src/lib.rs src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -47,6 +47,7 @@
+     #[default]
+     Exact,
+     /// Use matching driver paper or its default and shrink oversized sheets to fit.
++    /// On Windows a sheet of the paper's own size is not shrunk (PRINTLAND.1).
+     /// Smaller sheets retain their size; the printable area centers the result.
+     ShrinkToFit,
+ }
+@@ -475,12 +476,28 @@
+     // document behind.
+     drop(path);
+     let out = out.map_err(|e| Error::Spool(format!("the print spooler is not available: {e}")))?;
+-    if !out.status.success() {
+-        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+-        let err = if err.is_empty() { String::from_utf8_lossy(&out.stdout).trim().to_string() } else { err };
+-        return Err(Error::Spool(if err.is_empty() { "the print job was refused".into() } else { err }));
+-    }
+-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
++    windows_outcome(out.status.success(), &out.stdout, &out.stderr)
++}
++
++/// What the print script's exit state and output say about the job (PRINTLAND.1).
++///
++/// The script writes `spooled N sheet(s)` only after the spooler has taken every sheet, so with
++/// that line the job was sent, whatever the exit state: PowerShell can still end with an error
++/// afterwards, for example when a printer driver fails while it unloads. Reporting such a job as
++/// failed makes people print it again.
++#[cfg_attr(not(windows), allow(dead_code))]
++pub(crate) fn windows_outcome(success: bool, stdout: &[u8], stderr: &[u8]) -> Result<String, Error> {
++    let out = String::from_utf8_lossy(stdout);
++    let out = out.trim();
++    if success {
++        return Ok(out.to_string());
++    }
++    if let Some(receipt) = out.lines().map(str::trim).find(|l| l.starts_with("spooled ") && l.ends_with(" sheet(s)")) {
++        return Ok(receipt.to_string());
++    }
++    let err = String::from_utf8_lossy(stderr);
++    let err = if err.trim().is_empty() { out } else { err.trim() };
++    Err(Error::Spool(if err.is_empty() { "the print job was refused".into() } else { err.to_string() }))
+ }
+ 
+ /// The job file [`windows_submit`] hands to `powershell`, in this user's own temporary folder:
+diff -u -r a/src/tests.rs src/tests.rs
+--- a/src/tests.rs
++++ b/src/tests.rs
+@@ -199,6 +199,19 @@
+ 
+ /// Run a PowerShell script for the Windows-only tests: its stdout, or everything it said when
+ /// it failed — the tests print that as the skip reason.
++/// PRINTLAND.1: a sent job is not reported as failed because PowerShell ended with an error.
++#[test]
++fn a_spooled_windows_job_is_not_reported_as_failed() {
++    let sent = Ok("spooled 1 sheet(s)".to_string());
++    assert_eq!(spool::windows_outcome(true, b"spooled 1 sheet(s)\r\n", b""), sent);
++    assert_eq!(spool::windows_outcome(false, b"spooled 1 sheet(s)\r\n", b""), sent);
++    assert_eq!(spool::windows_outcome(false, b"spooled 1 sheet(s)\r\n", b"driver unload failed"), sent);
++    let failed = |m: &str| Err(spool::Error::Spool(m.into()));
++    assert_eq!(spool::windows_outcome(false, b"", b"the printer is not available: X\r\n"), failed("the printer is not available: X"));
++    assert_eq!(spool::windows_outcome(false, b"rendered 1 sheet(s)", b""), failed("rendered 1 sheet(s)"));
++    assert_eq!(spool::windows_outcome(false, b"", b""), failed("the print job was refused"));
++}
++
+ #[cfg(windows)]
+ fn windows_powershell(script: &str, envs: &[(&str, &str)]) -> Result<String, String> {
+     let mut c = std::process::Command::new("powershell");
+@@ -441,6 +454,15 @@
+             assert_eq!(actual.as_f64(), Some(expected));
+         }
+     }
++    // PRINTLAND.1: landscape A4 fills A4 paper; on Letter it is scaled by the landscape area.
++    let boxes = r["FitBoxes"].as_array().unwrap();
++    let expected = [[-17.0, -17.0, 1169.29, 826.77], [0.0, 23.1, 1080.0, 763.64]];
++    assert_eq!(boxes.len(), expected.len());
++    for (actual, expected) in boxes.iter().zip(expected) {
++        for (actual, expected) in actual.as_array().unwrap().iter().zip(expected) {
++            assert!((actual.as_f64().unwrap() - expected).abs() < 0.1, "{boxes:?}");
++        }
++    }
+     let sheets = r["Sheets"].as_array().unwrap();
+     assert_eq!((sheets[0]["Width"].as_u64(), sheets[0]["Height"].as_u64()), (Some(850), Some(1100)));
+     assert_eq!(sheets[0]["Name"], "Driver Letter");
+diff -u -r a/src/windows_print.ps1 src/windows_print.ps1
+--- a/src/windows_print.ps1
++++ b/src/windows_print.ps1
+@@ -84,6 +84,22 @@
+         $width, $height)
+ }
+ 
++# PRINTLAND.1: PageSettings.PrintableArea is always given for the paper held upright, also when
++# the page is landscape (.NET swaps the driver's values back). Turn it to match the page.
++function Get-PageArea($area, $landscape) {
++    if (-not $landscape) { return $area }
++    [System.Drawing.RectangleF]::new($area.Y, $area.X, $area.Height, $area.Width)
++}
++
++# PRINTLAND.1: shrink only a sheet the paper can't hold. A sheet of the paper's own size prints
++# at 100 %, as in Word, even when the printer clips its edges.
++function Get-FitBox($sheet, $paperWidth, $paperHeight, $area, $landscape, $hardMarginX, $hardMarginY) {
++    if ([Math]::Abs($paperWidth - $sheet.Width) -le 2 -and [Math]::Abs($paperHeight - $sheet.Height) -le 2) {
++        return Get-DrawBox $sheet $hardMarginX $hardMarginY
++    }
++    Get-ShrinkDrawBox $sheet (Get-PageArea $area $landscape) $hardMarginX $hardMarginY
++}
++
+ function Get-RenderSize($sheet, $dpi) {
+     $dpi = [Math]::Min(600, [Math]::Max(72, $dpi))
+     $w = [Math]::Ceiling($sheet.Width / 100.0 * $dpi)
+@@ -119,6 +135,14 @@
+         $box = Get-ShrinkDrawBox (Get-SheetGeometry $size[0] $size[1]) $area 25 30
+         ,@($box.X, $box.Y, $box.Width, $box.Height)
+     }
++    # A4 landscape on A4, then on Letter: .NET reports both printable areas upright.
++    $a4 = Get-SheetGeometry 1122.52 793.7
++    $fitBoxes = foreach ($case in @(
++            @(1169, 827, [System.Drawing.RectangleF]::new(17, 17, 793, 1135)),
++            @(1100, 850, [System.Drawing.RectangleF]::new(20, 10, 810, 1080)))) {
++        $box = Get-FitBox $a4 $case[0] $case[1] $case[2] $true $case[2].Y $case[2].X
++        ,@($box.X, $box.Y, $box.Width, $box.Height)
++    }
+     $defaultDuplex = [pscustomobject]@{ Duplex = [System.Drawing.Printing.Duplex]::Vertical }
+     Set-JobDuplex $defaultDuplex ''
+     $preservedDuplex = $defaultDuplex.Duplex.ToString()
+@@ -126,7 +150,7 @@
+     [pscustomobject]@{ Sheets = @($results); LongEdge = (Get-Duplex 'long-edge').ToString();
+         ShortEdge = (Get-Duplex 'short-edge').ToString(); Off = (Get-Duplex 'off').ToString();
+         DefaultDuplex = $preservedDuplex; ForcedSimplex = $defaultDuplex.Duplex.ToString();
+-        FallbackPaper = $fallback.PaperSize.PaperName; ShrinkBoxes = @($shrinkBoxes);
++        FallbackPaper = $fallback.PaperSize.PaperName; ShrinkBoxes = @($shrinkBoxes); FitBoxes = @($fitBoxes);
+         LargePixels = @($large.Width, $large.Height); InvalidRejected = $invalidRejected } | ConvertTo-Json -Depth 5 -Compress
+     return
+ }
+@@ -240,7 +264,8 @@
+         }
+         $bitmap = Render-Sheet $page $sheet $e.Graphics.DpiX
+         if ($env:CRAFT_PRINT_SCALING -eq 'shrink-to-fit') {
+-            $box = Get-ShrinkDrawBox $sheet $e.PageSettings.PrintableArea $e.PageSettings.HardMarginX $e.PageSettings.HardMarginY
++            $box = Get-FitBox $sheet $e.PageBounds.Width $e.PageBounds.Height $e.PageSettings.PrintableArea `
++                $e.PageSettings.Landscape $e.PageSettings.HardMarginX $e.PageSettings.HardMarginY
+         } else {
+             $box = Get-DrawBox $sheet $e.PageSettings.HardMarginX $e.PageSettings.HardMarginY
+         }
+@@ -256,3 +281,6 @@
+     $printer.Print()
+     Write-Output ('spooled ' + $document.PageCount + ' sheet(s)')
+ } finally { $printer.Dispose() }
++# PRINTLAND.1: say outright that the job was sent; `-Command` otherwise ends with the state of the
++# last statement, and a printed job was reported as failed.
++exit 0

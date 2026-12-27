@@ -539,6 +539,8 @@ impl PropCtx {
                 }
                 "w:tblCaption" => t.caption = k.attr("w:val").map(cap_alt),
                 "w:tblDescription" => t.description = k.attr("w:val").map(cap_alt),
+                "w:krubContinuedCaption" => t.continued_caption_suffix = k.attr("w:val").map(cap_alt),
+                "w:krubNoContinuedCaption" => t.continued_caption_disabled = on_off(k),
                 _ => {}
             }
         }
@@ -691,7 +693,9 @@ pub fn sectpr(pc: &PropCtx, e: &El) -> (SectionProps, Vec<HfRef>) {
                     Some("oddPage") => SectionStart::OddPage,
                     Some("nextColumn") => SectionStart::NextColumn,
                     _ => SectionStart::NextPage,
-                }
+                };
+                s.turned = k.attr("kk:turned") == Some("1");
+                s.turn_break = k.attr("kk:turnBreak").and_then(wordcraft_doc::section::TurnBreak::from_attr);
             }
             "w:pgSz" => {
                 if let Some(w) = tw(k, "w:w").filter(|v| *v >= 36.0) {

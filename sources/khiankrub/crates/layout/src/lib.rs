@@ -3961,6 +3961,9 @@ fn place_table(ctx: &mut Ctx, pb: &mut PageBuilder, t: &wordcraft_doc::Table, bl
     }
     // A table in the text flow starts below the floating objects in its way.
     below_floats(pb, pb.col_x() + tl.x, pb.col_x() + tl.x + tl.width);
+    let cont_cap = (!t.props.continued_caption_disabled)
+        .then(|| continued_caption_layout(ctx, block, t.props.continued_caption_suffix.as_deref(), width))
+        .flatten();
     let header_rows: Vec<usize> = (0..t.rows.len()).take_while(|r| t.rows.get(*r).is_some_and(|row| row.props.header)).collect();
     let mut header_repeats = 0usize;
     let header_cost = header_rows.iter().filter_map(|i| tl.rows.get(*i)).map(|r| r.items.len().max(1)).fold(0, usize::saturating_add);
@@ -4026,6 +4029,26 @@ fn place_table(ctx: &mut Ctx, pb: &mut PageBuilder, t: &wordcraft_doc::Table, bl
                 None => {}
             }
             pb.advance(block, body_top);
+            // Place continued table caption (e.g. "ตารางที่ 1 (ต่อ)") above repeated headers.
+            if let Some((ref cap_pl, cap_h)) = cont_cap {
+                let (x, y) = (pb.col_x(), pb.y);
+                if let Some(pg) = pb.page()
+                    && !cap_pl.lines.is_empty()
+                {
+                    pg.items.push(Placed::Lines {
+                        story: DECOR_STORY,
+                        path: Path::default(),
+                        para: cap_pl.clone(),
+                        l0: 0,
+                        l1: cap_pl.lines.len(),
+                        x,
+                        y,
+                        turn: TextDirection::Horizontal,
+                    });
+                }
+                pb.y += cap_h;
+                pb.content_bottom = pb.content_bottom.max(pb.y);
+            }
             // Repeat header rows, up to this table's cap.
             if !header_rows.contains(&ri) && header_repeats.saturating_add(header_cost) <= MAX_HEADER_ITEMS {
                 header_repeats += header_cost;
@@ -4039,6 +4062,86 @@ fn place_table(ctx: &mut Ctx, pb: &mut PageBuilder, t: &wordcraft_doc::Table, bl
         place(pb, last);
         table_notes(ctx, pb, &last.items);
     }
+}
+
+/// Extract the short caption (e.g. "ตารางที่ 1" or "Table 3.1") from the paragraph immediately
+/// before a table (skipping a single blank paragraph if present) and synthesize a continued
+/// caption layout with `suffix` (e.g. "ตารางที่ 1 (ต่อ)").
+fn continued_caption_layout(ctx: &mut Ctx, block: usize, custom_suffix: Option<&str>, width: f32) -> Option<(Arc<ParaLayout>, f32)> {
+    let mut idx = block.checked_sub(1)?;
+    let cap = match &**ctx.doc.body.get(idx)? {
+        Block::Para(p) if p.text.trim().is_empty() && p.objects.is_empty() => {
+            idx = idx.checked_sub(1)?;
+            let Block::Para(p2) = &**ctx.doc.body.get(idx)? else { return None };
+            p2
+        }
+        Block::Para(p) => p,
+        _ => return None,
+    };
+    let short = extract_short_caption(cap)?;
+    let suffix = custom_suffix
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| if short.to_ascii_lowercase().starts_with("table") { "(Continue)" } else { "(ต่อ)" });
+    let mut props = cap.props.clone();
+    props.space_before = Some(0.0);
+    let char_props = cap.runs.first().map(|r| r.props.clone()).unwrap_or_default();
+    let mut synth = Paragraph::with_text(&format!("{short} {suffix}"), char_props);
+    synth.props = props;
+    let pl = Arc::new(para::layout_para(&synth, &ctx.para_env(width, None, None, &[], 0)));
+    let line_h = pl.lines.last().map(|l| l.height).unwrap_or(16.0);
+    let h = pl.height + pl.rp.space_after.max(line_h);
+    Some((pl, h))
+}
+
+/// Pull the label + number from a table caption paragraph (up to its `SEQ` field, or a leading
+/// `ตารางที่ N` / `Table N` pattern for manually typed captions).
+fn extract_short_caption(cap: &Paragraph) -> Option<String> {
+    let mut buf = String::new();
+    let mut oi = 0usize;
+    for ch in cap.text.chars() {
+        if ch == wordcraft_doc::para::OBJ {
+            if let Some(InlineObject::Field { instr, result, .. }) = cap.objects.get(oi) {
+                buf.push_str(result);
+                if instr.trim_start().to_ascii_uppercase().starts_with("SEQ") {
+                    let s = buf.trim().trim_end_matches([':', '.', '-', '–', '—']).trim();
+                    if !s.is_empty() {
+                        return Some(s.to_string());
+                    }
+                }
+            }
+            oi += 1;
+        } else {
+            buf.push(ch);
+        }
+    }
+    let trimmed = buf.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    // Fallback for manually typed captions: "ตารางที่ 1 ...", "ตาราง 1.2 ...", "Table 1 ..."
+    for prefix in ["ตารางที่", "ตาราง", "Table", "table", "TABLE"] {
+        if let Some(rest) = trimmed.strip_prefix(prefix) {
+            let after_ws = rest.trim_start();
+            let num_len = after_ws
+                .char_indices()
+                .take_while(|(_, c)| c.is_ascii_digit() || ('\u{0E50}'..='\u{0E59}').contains(c) || matches!(c, '.' | '-' | '–'))
+                .last()
+                .map(|(i, c)| i + c.len_utf8())
+                .unwrap_or(0);
+            if num_len > 0 {
+                let num = after_ws[..num_len].trim_end_matches(['.', '-', '–']);
+                if !num.is_empty() {
+                    return Some(format!("{prefix} {num}"));
+                }
+            }
+        }
+    }
+    // If styled as Caption, fall back to the full caption text.
+    if cap.props.style.as_deref().is_some_and(|s| s.eq_ignore_ascii_case("Caption")) {
+        return Some(trimmed.to_string());
+    }
+    None
 }
 
 /// Footnotes referenced in the cell lines of a placed table row (or part of one) go to the

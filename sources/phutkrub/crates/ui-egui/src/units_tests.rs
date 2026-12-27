@@ -190,18 +190,12 @@ fn portrait_swaps_the_exact_slide_size() {
 }
 
 #[test]
-fn preferences_choose_the_units_and_cancel_puts_them_back() {
-    let mut app = app_with_shape(Unit::Inches);
-    let mut prefs = crate::dialogs::Dialog::new("preferences");
-    prefs.fields.insert("pane".into(), "language".into());
-    app.dialog = Some(prefs);
-    let mut h = harness(app);
+fn settings_choose_the_units() {
+    let mut h = harness(app_with_shape(Unit::Inches));
+    h.state_mut().run("app.preferences", serde_json::json!({"pane": "language"})).unwrap();
     h.run_steps(3);
     crate::dialogs::preferences_tests::pick(&mut h, "Measurement units", "Centimeters");
     assert_eq!(h.state().session.prefs.units, Unit::Centimeters);
-    h.query_all_by_role_and_label(Role::Button, "Cancel").next().unwrap().click_accesskit();
-    h.run_steps(2);
-    assert_eq!(h.state().session.prefs.units, Unit::Inches);
 }
 
 #[test]
@@ -239,10 +233,7 @@ fn the_format_pane_scales_and_positions_from_the_centre() {
     assert!((x.w - 72.0).abs() < 1e-6 && (x.h - 108.0).abs() < 1e-6, "{x:?}");
     assert!(text_values(&h).iter().any(|s| s == "50%"));
     // From Center: the fields read the middle of the box, and typing moves the middle.
-    h.get_by_role_and_label(Role::ComboBox, "From").click();
-    h.run_steps(2);
-    h.get_by_label("Center").click();
-    h.run_steps(3);
+    crate::panels::pane_tools::choose(&mut h, "From", "Center");
     // Box is now (72, 36, 72, 108): its centre is (108, 90) pt = (1.5", 1.25").
     let shown = text_values(&h);
     assert!(shown.iter().any(|s| s == "1.5\"") && shown.iter().any(|s| s == "1.25\""), "{shown:?}");
@@ -259,7 +250,7 @@ fn the_shape_pane_takes_a_line_transparency() {
     h.run_steps(3);
     // Fill and Line shows Area's and Line's Transparency boxes (Glow's is under Effects); the
     // Line one is the second.
-    let boxes: Vec<_> = h.query_all_by_label("Transparency value").collect();
+    let boxes: Vec<_> = h.query_all_by_role_and_label(Role::TextInput, "Transparency").collect();
     assert_eq!(boxes.len(), 2, "Area and Line");
     boxes[1].focus();
     h.run_steps(1);

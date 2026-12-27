@@ -203,10 +203,11 @@ fn validation_dropdown_fits_up_to_eight_items_then_scrolls() {
 #[test]
 fn validation_dropdown_opens_above_a_cell_near_the_bottom_of_the_window() {
     let mut h = harness();
-    let bottom = h.state().grid.rect.unwrap().bottom();
+    // The sheet's scroll bar covers the last 14 points of the grid and takes the clicks there.
+    let bottom = h.state().grid.rect.unwrap().bottom() - 14.0;
     let geometry = geo(&h);
     let sh = h.state().session.active().unwrap().wb.active().unwrap();
-    // The last row of column E that is fully visible above the bottom of the grid.
+    // The last row of column E that is fully visible above the scroll bar.
     let visible = |row: u32| CellRef::parse(&format!("E{row}")).filter(|&c| geometry.cell_rect(sh, c).bottom() <= bottom);
     let cell = (1..200).map_while(visible).last().unwrap();
     let popup = open_list_of(&mut h, cell, 8);

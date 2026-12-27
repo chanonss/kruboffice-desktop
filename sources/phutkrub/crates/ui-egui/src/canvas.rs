@@ -61,6 +61,43 @@ fn mods(ui: &Ui) -> Mods {
     ui.input(|i| Mods { shift: i.modifiers.shift, alt: i.modifiers.alt, cmd: i.modifiers.command || i.modifiers.ctrl })
 }
 
+/// The empty room kept around the slide.
+pub(crate) const MARGIN: f32 = 28.0;
+
+/// During a zoom gesture, the picture last drawn, to stretch over `slide_rect` (see
+/// `Textures::stretched`); `None` once the gesture has rested for `ZOOM_REST`, when the slide is drawn
+/// sharp. `still`: nothing on the slide moves by itself.
+fn zoomed_picture(
+    app: &SlideApp,
+    ui: &Ui,
+    id: egui::Id,
+    zooming: bool,
+    still: bool,
+    avail: Rect,
+    slide_rect: Rect,
+) -> Option<(egui::TextureHandle, deckcraft_render::Region, (u32, u32))> {
+    let now = ui.input(|i| i.time);
+    if zooming {
+        ui.data_mut(|d| d.insert_temp(id, now));
+    }
+    let since = now - ui.data(|d| d.get_temp::<f64>(id))?;
+    if !still || !(0.0..ZOOM_REST).contains(&since) {
+        return None;
+    }
+    let seen = Rect::from_min_max(
+        ((avail.min - slide_rect.min) / slide_rect.size()).to_pos2(),
+        ((avail.max - slide_rect.min) / slide_rect.size()).to_pos2(),
+    );
+    let d = app.session.active().filter(|d| d.selection.target == Target::Slides)?;
+    let typing_into = d.selection.text.as_ref().filter(|t| !t.notes).map(|t| t.shape);
+    let picture = app.textures.stretched(&d.doc, d.selection.slide, typing_into, seen)?;
+    ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(ZOOM_REST - since));
+    Some(picture)
+}
+
+/// How long after the last step of a zoom gesture the slide is drawn sharp (seconds).
+const ZOOM_REST: f64 = 0.12;
+
 /// The slide's rect on screen for the current zoom.
 pub fn layout(app: &SlideApp, avail: Rect) -> (Rect, f32) {
     let Some(d) = app.session.active() else { return (avail, 1.0) };
@@ -68,7 +105,7 @@ pub fn layout(app: &SlideApp, avail: Rect) -> (Rect, f32) {
     // Loaded sizes are repaired; a zero or non-finite side would still make the fit infinite.
     let side = |v: f64| if v.is_finite() { (v as f32).max(1.0) } else { 1.0 };
     let (sw, sh) = (side(page.width), side(page.height));
-    let margin = 28.0;
+    let margin = MARGIN;
     let fit = ((avail.width() - margin * 2.0) / sw).min((avail.height() - margin * 2.0) / sh).max(0.05);
     // A zoom from outside the editor's own controls (settings, the control protocol) is kept in range.
     let scale = app.ui.zoom.filter(|z| z.is_finite() && *z > 0.0).map_or(fit, |z| z.clamp(*crate::ZOOM_RANGE.start(), *crate::ZOOM_RANGE.end()));
@@ -111,9 +148,9 @@ fn wheel_navigation(app: &mut SlideApp, ui: &mut Ui, carry_id: egui::Id, doc_uid
     }
 }
 
-fn empty_deck_prompt(app: &mut SlideApp, ui: &mut Ui, avail: Rect, t: &Tokens) {
+fn empty_deck_prompt(app: &mut SlideApp, ui: &mut Ui, avail: Rect, middle: Pos2, t: &Tokens) {
     let resp = ui.allocate_rect(avail, Sense::click());
-    ui.painter().text(avail.center(), Align2::CENTER_CENTER, tl!("Click to add first slide"), theme::font(22.0), t.text_dim);
+    ui.painter().text(middle, Align2::CENTER_CENTER, tl!("Click to add first slide"), theme::font(22.0), t.text_dim);
     if resp.clicked() {
         let _ = app.run("slide.new", json!({"layout": "title"}));
     }
@@ -125,6 +162,11 @@ fn reset_wheel_carry(ui: &Ui, carry_id: egui::Id, doc_uid: u64) {
             d.insert_temp(carry_id, (doc_uid, 0.0_f32));
         }
     });
+}
+
+/// How far the slide, with the room kept around it, is larger than `view` each way.
+fn overflow_of(slide: Rect, view: Rect) -> egui::Vec2 {
+    vec2((slide.width() + 2.0 * MARGIN - view.width()).max(0.0), (slide.height() + 2.0 * MARGIN - view.height()).max(0.0))
 }
 
 /// The scroll offset that keeps the slide point under `pointer` (or the canvas middle) fixed
@@ -151,7 +193,14 @@ fn slide_gifs(app: &mut SlideApp, now: f64) -> Vec<crate::media::Gif> {
 pub fn show(app: &mut SlideApp, ui: &mut Ui) {
     let t = Tokens::get(ui.ctx());
     let avail = ui.available_rect_before_wrap();
-    app.canvas_rect = Some(avail);
+    let top_inset = crate::ribbon::floating_top_inset(app);
+    // The canvas runs under the floating ribbon, side panels and notes to the window's edges. What they
+    // leave clear is where the slide is fitted, and where its scroll bars and rulers go; `rest_view`
+    // is that room once the panels stop sliding.
+    let below = Rect::from_min_max(pos2(avail.min.x, (avail.min.y + top_inset).min(avail.max.y)), avail.max);
+    let (view_rect, rest_view) = app.sides.clear(Rect::from_min_max(below.min, pos2(below.max.x, (below.max.y - app.notes_room).max(below.min.y))));
+    app.canvas_view = Some(below);
+    app.canvas_rect = Some(view_rect);
     // The notes pane and the panes beside the canvas are editor chrome over it: nothing the
     // canvas paints or hit-tests (the media bar hangs 6 pt below its clip, handles stick out of a
     // shape, scroll bars) may reach into them. The parent's clip still covers the whole central
@@ -164,7 +213,7 @@ pub fn show(app: &mut SlideApp, ui: &mut Ui) {
     let doc_uid = st.uid;
     reset_wheel_carry(ui, carry_id, doc_uid);
     if st.doc.slides.is_empty() && st.selection.target == Target::Slides {
-        empty_deck_prompt(app, ui, avail, &t);
+        empty_deck_prompt(app, ui, avail, view_rect.center(), &t);
         return;
     }
     // Scroll when zoomed beyond the window.
@@ -176,23 +225,33 @@ pub fn show(app: &mut SlideApp, ui: &mut Ui) {
     let (wheel, zoom_delta, hover) = ui.input(|i| (i.smooth_scroll_delta, i.zoom_delta(), i.pointer.hover_pos()));
     let zooming = resp.hovered() && (zoom_delta - 1.0).abs() > 1e-3;
     if zooming {
-        let cur = app.ui.zoom.unwrap_or_else(|| layout(app, avail).1);
+        let cur = app.ui.zoom.unwrap_or_else(|| layout(app, view_rect).1);
         app.ui.zoom = Some((cur * zoom_delta).clamp(0.1, 4.0));
     }
-    let (content_rect, scale) = layout(app, avail);
+    let (content_rect, scale) = layout(app, view_rect);
     // A new zoom keeps the slide point under the pointer (wheel, pinch) or under the middle of the
     // canvas (Zoom In/Out, the slider) where it was, instead of growing from the corner (#106).
-    if let Some(o) = anchored_offset(last, content_rect, scale, zooming.then_some(hover).flatten(), avail) {
+    if let Some(o) = anchored_offset(last, content_rect, scale, zooming.then_some(hover).flatten(), view_rect) {
         offset = o;
     }
-    let overflow = vec2((content_rect.width() + 56.0 - avail.width()).max(0.0), (content_rect.height() + 56.0 - avail.height()).max(0.0));
+    let overflow = overflow_of(content_rect, view_rect);
+    // A slide wider than its room stays where it is while a panel beside it comes or goes.
+    let view_id = scroll_id.with("view");
+    let last_view: Option<Rect> = ui.data_mut(|d| d.get_temp(view_id));
+    if let (Some(v), Some((_, s))) = (last_view, last)
+        && (scale - s).abs() <= 1e-6
+        && overflow.x > 0.0
+    {
+        offset.x += view_rect.min.x - v.min.x;
+    }
+    ui.data_mut(|d| d.insert_temp(view_id, view_rect));
     // Scroll bars on the axes that overflow (#1157). They sit over the canvas edge and take their
     // presses before the slide does; the rulers keep their strips.
     let inset = if app.ui.ruler { 16.0 } else { 0.0 };
     let mut on_bar = false;
     let mut bar_active = [false; 2];
     for axis in 0..2 {
-        let Some((track, thumb, travel)) = scroll_bar(avail, inset, overflow, offset, axis) else { continue };
+        let Some((track, thumb, travel)) = scroll_bar(view_rect, inset, overflow, offset, axis) else { continue };
         let bar_id = scroll_id.with(("bar", axis));
         let bar = ui.interact(track, bar_id, Sense::click_and_drag());
         on_bar |= bar.hovered();
@@ -220,7 +279,7 @@ pub fn show(app: &mut SlideApp, ui: &mut Ui) {
                 }
             } else if bar.clicked() && !thumb.contains(origin) {
                 // A click on the track beside the thumb moves one window's length toward it.
-                let page = avail.size()[axis] * 0.9;
+                let page = view_rect.size()[axis] * 0.9;
                 offset[axis] += if origin[axis] < thumb.min[axis] { -page } else { page };
             }
             if bar.drag_stopped() || bar.clicked() {
@@ -252,7 +311,17 @@ pub fn show(app: &mut SlideApp, ui: &mut Ui) {
     let painter = ui.painter_at(avail);
     // Shadow + slide.
     painter.rect_filled(slide_rect.translate(vec2(0.0, 1.5)).expand(1.0), CornerRadius::same(2), t.shadow);
-    let px = ((slide_rect.width() * ppp).round().max(1.0) as u32, (slide_rect.height() * ppp).round().max(1.0) as u32);
+    // While a panel slides, the slide is drawn once, as it will be when the panel stops, and that
+    // picture is stretched on the way.
+    let rest_rect = if app.sides.moving() {
+        let (rest, _) = layout(app, rest_view);
+        let over = overflow_of(rest, rest_view);
+        let at = vec2((offset.x + rest_view.min.x - view_rect.min.x).clamp(0.0, over.x), offset.y.clamp(0.0, over.y));
+        crate::textures::device_pixel_rect(rest.translate(-at), ppp)
+    } else {
+        slide_rect
+    };
+    let px = ((rest_rect.width() * ppp).round().max(1.0) as u32, (rest_rect.height() * ppp).round().max(1.0) as u32);
     let now = ui.input(|i| i.time);
     let gifs = slide_gifs(app, now);
     crate::media::gif_repaint(ui.ctx(), &gifs);
@@ -261,20 +330,21 @@ pub fn show(app: &mut SlideApp, ui: &mut Ui) {
     let st = app.session.active();
     // One texture pixel in screen points, and the canvas in pixels from the slide's corner.
     let pixel = vec2(slide_rect.width() / px.0 as f32, slide_rect.height() / px.1 as f32);
-    let visible = visible_region(avail, slide_rect, pixel);
+    let visible = visible_region(avail, rest_rect, vec2(rest_rect.width() / px.0 as f32, rest_rect.height() / px.1 as f32));
+    let drawn = app.textures.canvas_renders;
     let typing_into = st.and_then(|d| d.selection.text.as_ref()).filter(|t| !t.notes).map(|t| t.shape);
+    let still = anim.is_none() && gifs.is_empty();
+    let stretched = zoomed_picture(app, ui, scroll_id.with("zoomed_at"), zooming, still, avail, slide_rect);
+    let pixel = stretched.as_ref().map_or(pixel, |(_, _, size)| slide_rect.size() / vec2(size.0 as f32, size.1 as f32));
     let tex = match st.map(|d| (d.selection.target, d)) {
+        _ if stretched.is_some() => stretched.map(|(tex, region, _)| (tex, region)),
         Some((Target::Slides, d)) => {
             let idx = d.selection.slide;
             let doc = d.doc.clone();
             let frame = anim.as_ref().map(|(tl, t)| (tl, *t));
             app.textures.slide(ui.ctx(), &doc, idx, px, visible, true, crate::media::gif_key(&gifs), app.ui.grayscale, &times, typing_into, frame)
         }
-        Some((Target::Master { master }, d)) => master_tex(ui.ctx(), &d.doc, master, None, px, visible, typing_into),
-        Some((Target::Layout { master, layout }, d)) => master_tex(ui.ctx(), &d.doc, master, Some(layout), px, visible, typing_into),
-        Some((t @ (Target::Handout | Target::NotesMaster), d)) => {
-            deckcraft_engine::master_page(&d.doc, t).and_then(|p| master_tex(ui.ctx(), &p, 0, None, px, visible, typing_into))
-        }
+        Some((target, d)) => app.textures.master(ui.ctx(), &d.doc, target, px, visible, typing_into),
         None => None,
     };
     if let Some((tex, region)) = tex {
@@ -284,6 +354,9 @@ pub fn show(app: &mut SlideApp, ui: &mut Ui) {
         );
         app.canvas_region = Some(at);
         painter.image(tex.id(), at, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+    }
+    if app.textures.canvas_renders != drawn {
+        app.glass.content_changed();
     }
     app.perf.render_ms = app.textures.last_render_ms;
     media_frames(app, &painter, xf);
@@ -336,14 +409,18 @@ pub fn show(app: &mut SlideApp, ui: &mut Ui) {
         draw_guides(app, &painter, xf, slide_rect, &t);
     }
     if app.ui.ruler {
-        ruler(&painter, avail, slide_rect, scale, app.session.prefs.units, &t);
-        ruler_markers(app, ui, &painter, avail, xf, &t);
+        ruler(&painter, view_rect, slide_rect, scale, app.session.prefs.units, &t);
+        ruler_markers(app, ui, &painter, view_rect, xf, &t);
     }
     pointer(app, ui, &resp, xf);
     if !app.anim_preview_active() {
         overlays(app, ui, &painter, xf, &t);
         ime_output(app, ui, xf);
+        // Its buttons stay out of the notes (#1922).
+        let clip = ui.clip_rect();
+        ui.set_clip_rect(clip.intersect(Rect::from_min_max(avail.min, pos2(avail.max.x, view_rect.max.y))));
         media_bar(app, ui, xf);
+        ui.set_clip_rect(clip);
         gif_buttons(app, ui, xf, &gifs);
         if resp.secondary_clicked()
             && let Some(p) = resp.interact_pointer_pos()
@@ -353,11 +430,52 @@ pub fn show(app: &mut SlideApp, ui: &mut Ui) {
         }
         context_menu(app, &resp);
     }
-    for (axis, active) in bar_active.into_iter().enumerate() {
-        if let Some((track, thumb, _)) = scroll_bar(avail, inset, overflow, offset, axis) {
-            painter.rect_filled(track, CornerRadius::ZERO, t.chrome);
-            let fill = if active { t.text_dim } else { t.text_faint };
-            painter.rect_filled(thumb.shrink(2.0), CornerRadius::same(3), fill);
+    let bars = [0, 1].map(|axis| (scroll_bar(view_rect, inset, overflow, offset, axis).map(|(_, thumb, _)| thumb), bar_active[axis]));
+    paint_scroll_bars(ui, &painter, bars, offset, &t);
+}
+
+/// The canvas's scroll bars (`bars`: each axis' thumb, and whether it is under the pointer or dragged):
+/// slim pills that show while the canvas scrolls and fade out after.
+fn paint_scroll_bars(ui: &Ui, painter: &egui::Painter, bars: [(Option<Rect>, bool); 2], offset: egui::Vec2, t: &Tokens) {
+    let ctx = ui.ctx();
+    let now = ctx.input(|i| i.time);
+    let prev_id = egui::Id::unique("phut_canvas_sb_prev_offset");
+    let prev_offset = ctx.data(|d| d.get_temp::<egui::Vec2>(prev_id)).unwrap_or(offset);
+    ctx.data_mut(|d| d.insert_temp(prev_id, offset));
+
+    for (axis, (thumb, active)) in bars.into_iter().enumerate() {
+        if let Some(thumb) = thumb {
+            let time_id = egui::Id::unique(("phut_canvas_sb_t", axis));
+            let moved = if axis == 0 { (offset.x - prev_offset.x).abs() > 0.1 } else { (offset.y - prev_offset.y).abs() > 0.1 };
+            if moved || active {
+                ctx.data_mut(|d| d.insert_temp(time_id, now));
+            }
+            let last_t = ctx.data(|d| d.get_temp::<f64>(time_id)).unwrap_or(-10.0);
+            let age = (now - last_t).max(0.0);
+            let alpha = if active || age < 0.85 {
+                1.0_f32
+            } else if age < 1.15 {
+                ctx.request_repaint();
+                (1.0 - (age - 0.85) / 0.30) as f32
+            } else {
+                0.0
+            };
+            if age < 0.85 && !active {
+                ctx.request_repaint_after(std::time::Duration::from_millis(60));
+            }
+            if alpha > 0.01 {
+                let pill = if axis == 0 {
+                    let h = if active { 8.0 } else { 6.0 };
+                    Rect::from_min_size(pos2(thumb.min.x, thumb.max.y - h - 2.0), vec2(thumb.width(), h))
+                } else {
+                    let w = if active { 8.0 } else { 6.0 };
+                    Rect::from_min_size(pos2(thumb.max.x - w - 2.0, thumb.min.y), vec2(w, thumb.height()))
+                };
+                let base_a = if active { 0.52 } else { 0.30 };
+                let a = (alpha * base_a * 255.0).round().clamp(0.0, 255.0) as u8;
+                let fill = if t.dark { Color32::from_white_alpha(a) } else { Color32::from_rgba_unmultiplied(15, 23, 42, a) };
+                painter.rect_filled(pill, CornerRadius::same(4), fill);
+            }
         }
     }
 }
@@ -365,30 +483,6 @@ pub fn show(app: &mut SlideApp, ui: &mut Ui) {
 /// Screen rect of a slide-space box (rotation ignored).
 fn screen_rect(xf: Xf, x: &Xfrm) -> Rect {
     Rect::from_min_max(xf.to_screen(Point::new(x.x, x.y)), xf.to_screen(Point::new(x.x + x.w, x.y + x.h)))
-}
-
-fn master_tex(
-    ctx: &egui::Context,
-    doc: &deckcraft_model::Presentation,
-    master: usize,
-    layout: Option<usize>,
-    px: (u32, u32),
-    visible: deckcraft_render::Region,
-    editing_text: Option<deckcraft_model::ShapeId>,
-) -> Option<(egui::TextureHandle, deckcraft_render::Region)> {
-    let scale = px.0 as f64 / doc.slide_size.width.max(1.0);
-    let region = crate::textures::fit_texture(
-        deckcraft_render::pasteboard_region(px, scale, deckcraft_render::layout_extent(doc, master, layout), visible),
-        visible,
-        crate::textures::max_side(ctx),
-    );
-    let img = deckcraft_render::render_layout(
-        doc,
-        master,
-        layout,
-        &deckcraft_render::RenderOpts { scale, edit: true, editing_text, offset: region.offset(), size: Some(region.size()), ..Default::default() },
-    );
-    Some((crate::textures::upload_editor(ctx, "master-canvas", crate::textures::to_color_image(&img, false)), region))
 }
 
 pub(super) mod preview;

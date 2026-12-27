@@ -446,6 +446,18 @@ fn target_cells(s: &Session, p: &Value, cmd: &str) -> Result<impl Fn(&Table) -> 
     })
 }
 
+/// The solid colour of the cells `table.cellFill` would fill in `t`, the selected table; `None` when
+/// they have none of their own or differ.
+pub fn cell_color(s: &Session, t: &Table) -> Option<deckcraft_model::ColorRef> {
+    let cells = target_cells(s, &Value::Null, "table.cellFill").ok()?(t).ok()?;
+    let mut all = cells.into_iter().filter_map(|(r, c)| t.cell(r, c)).map(|c| c.fill.as_ref());
+    let first = all.next()?;
+    match first {
+        Some(deckcraft_model::Fill::Solid { color }) if all.all(|f| f == first) => Some(color.clone()),
+        _ => None,
+    }
+}
+
 fn cell_fill(s: &mut Session, p: &Value) -> Result<Value> {
     let fill = if bool_or(p, "none", false) { Some(deckcraft_model::Fill::None) } else { color_param(p, "color").map(deckcraft_model::Fill::solid) };
     let targets = target_cells(s, p, "table.cellFill")?;

@@ -65,6 +65,14 @@
 # translated UI was consulted or copied; add entries the same way.
 # Product, format and technology names (KhianKrub, PDF, Markdown, Word …) stay in Latin letters.
 
+	Size and Arrange	ขนาด/จัดเรียง
+	More Shadows	เงาแบบอื่น
+	Bottom right	ล่างขวา
+	Ungroup	ยกเลิกการจัดกลุ่ม
+	High quality (330 ppi)	คุณภาพสูง (330 ppi)
+	Print (220 ppi)	งานพิมพ์ (220 ppi)
+	Web (150 ppi)	เว็บ (150 ppi)
+	E-mail (96 ppi)	อีเมล (96 ppi)
 	(no suggestions)	(ไม่มีคำแนะนำ)
 	About	เกี่ยวกับ
 	Accept	ยอมรับ
@@ -176,6 +184,7 @@
 	Delete Cells	ลบเซลล์
 	Delete Columns	ลบคอลัมน์
 	Delete Comment	ลบข้อคิดเห็น
+	Delete All Comments in Document	ลบข้อคิดเห็นทั้งหมดในเอกสาร
 	Delete Rows	ลบแถว
 	Delete Table	ลบตาราง
 	Design	ออกแบบ
@@ -485,6 +494,10 @@
 	Search	ค้นหา
 	Search commands and help	ค้นหาคำสั่งและวิธีใช้
 	Search for templates	ค้นหาแม่แบบ
+	Search Commands	ค้นหาคำสั่ง
+	Search icons	ค้นหาไอคอน
+	Suggested	แนะนำ
+	Type a command, e.g. "insert table"	พิมพ์คำสั่ง เช่น "แทรกตาราง"
 	Sections	ส่วน
 	Select	เลือก
 	Select\nRecipients	เลือก\nผู้รับ
@@ -674,7 +687,6 @@ template	Temple accounts, form 3: balance report	บัญชีวัด แบ
 	Remove from list	นำออกจากรายการ
 	Take every file off this list. The files stay on Google Drive.	นำไฟล์ทั้งหมดออกจากรายการนี้ ตัวไฟล์ยังอยู่ใน Google Drive
 	Remember recently opened documents	จดจำเอกสารที่เปิดล่าสุด
-	Off, File › Home and Open list no documents, and the list is cleared.	เมื่อปิด หน้าแรกและหน้าเปิดในเมนูไฟล์จะไม่แสดงเอกสาร และรายการจะถูกล้าง
 	Check for\nUpdates	ตรวจหา\nการอัปเดต
 	KhianKrub {version} is available.	มี KhianKrub {version} ให้ดาวน์โหลดแล้ว
 	Download	ดาวน์โหลด
@@ -776,6 +788,7 @@ template	Temple accounts, form 3: balance report	บัญชีวัด แบ
 	Recovery is off. Turn it on in File › Options › General.	ปิดการกู้คืนอยู่ เปิดได้ที่ ไฟล์ › ตัวเลือก › ทั่วไป
 	Loading drafts…	กำลังโหลดฉบับร่าง…
 	Documents you write here are kept in this browser, so you can pick up where you left off.	เอกสารที่เขียนที่นี่จะเก็บไว้ในเบราว์เซอร์นี้ กลับมาเขียนต่อได้ทุกเมื่อครับ
+	{name} options	ตัวเลือก {name}
 	More options	ตัวเลือกเพิ่มเติม
 	Keep writing	เขียนต่อ
 	Discard draft…	ทิ้งฉบับร่าง…
@@ -837,6 +850,7 @@ template	Temple accounts, form 3: balance report	บัญชีวัด แบ
 	Automatically hyphenate document	ตัดคำในเอกสารโดยอัตโนมัติ
 	Balloons	บอลลูน
 	Below the item	ใต้รายการ
+	Above the item	เหนือรายการ
 	Between	ระหว่าง
 	Bookmark name:	ชื่อที่คั่นหน้า:
 	Borders and Shading	เส้นขอบและแรเงา
@@ -944,7 +958,7 @@ template	Temple accounts, form 3: balance report	บัญชีวัด แบ
 	Estonian	เอสโตเนีย
 	Exceptions…	ข้อยกเว้น…
 	Existing File or Web Page	ไฟล์หรือเว็บเพจที่มีอยู่
-	Fill	เติมสี
+	Fill	การเติม
 	Find Next	ค้นหาถัดไป
 	Find and Replace	ค้นหาและแทนที่
 	Find what:	ค้นหา:
@@ -1014,6 +1028,7 @@ template	Temple accounts, form 3: balance report	บัญชีวัด แบ
 	Legal style numbering	ลำดับเลขแบบเอกสารกฎหมาย
 	Levels:	ระดับ:
 	Light	สว่าง
+	Dark	มืด
 	Limit consecutive hyphens to:	จำกัดยัติภังค์ติดกันไม่เกิน:
 	Line and Page Breaks	การแบ่งบรรทัดและหน้า
 	Line between	เส้นคั่นกลาง
@@ -1067,7 +1082,6 @@ template	Temple accounts, form 3: balance report	บัญชีวัด แบ
 	Numbering:	ลำดับเลข:
 	Numbering…	ลำดับเลข…
 	Numerals:	ตัวเลข:
-	On: KhianKrub opens on File › Home, with a blank document, the templates and your recent documents. Off: it opens a blank document.	เปิด: เขียนครับจะเริ่มที่ ไฟล์ › หน้าแรก พร้อมเอกสารเปล่า แม่แบบ และเอกสารล่าสุด ปิด: จะเปิดเอกสารเปล่าทันที
 	On: the caret glides to its new place when you type or use the arrow keys, and its blink fades. Off: it jumps and blinks on and off.	เปิด: เคอร์เซอร์จะเลื่อนไปที่ใหม่อย่างนุ่มนวลเมื่อพิมพ์หรือกดปุ่มลูกศร และกะพริบแบบจาง ปิด: เคอร์เซอร์จะกระโดดไปทันทีและกะพริบติดดับ
 	One	หนึ่ง
 	Only for the selected text	เฉพาะข้อความที่เลือก
@@ -1347,6 +1361,14 @@ template	Temple accounts, form 3: balance report	บัญชีวัด แบ
 	Hierarchical	แสดงตามลำดับชั้น
 	Current style: {style}	สไตล์ปัจจุบัน: {style}
 	Update to Match	อัปเดตให้ตรงกับส่วนที่เลือก
+	Update to Match Selection	อัปเดตให้ตรงกับส่วนที่เลือก
+	Add to Quick Access Toolbar	เพิ่มลงในแถบเครื่องมือด่วน
+	Remove from Quick Access Toolbar	นำออกจากแถบเครื่องมือด่วน
+	Customize the Ribbon…	กำหนดริบบิ้นเอง…
+	Customize Quick Access Toolbar…	กำหนดแถบเครื่องมือด่วนเอง…
+	Remove Pen	นำปากกาออก
+	My Lists	รายการของฉัน
+	Remove from My Lists	นำออกจากรายการของฉัน
 	Manage Styles…	จัดการสไตล์…
 	Style Inspector	ตรวจสอบสไตล์
 
@@ -1702,7 +1724,7 @@ crop side	B	ล
 	Keep ratio	คงสัดส่วน
 	Fill and Line	สีและเส้น
 	Size and Position	ขนาดและที่ตั้ง
-	Rows and Columns	แถวและคอลัมน์
+	Rows and Columns	แถว/คอลัมน์
 	Flip:	พลิก:
 	Vertically	แนวตั้ง
 	Horizontally	แนวนอน
@@ -2334,7 +2356,6 @@ pane tile	AutoFit	พอดีอัตโนมัติ
 	Off	ปิด
 	Off: they start at the left, as in Word.	ปิด: แท็บเริ่มที่ด้านซ้าย เหมือนใน Word
 	On	เปิด
-	Opens on File › Home, with a blank document, the templates and your recent documents.	เปิดที่ ไฟล์ › หน้าแรก พร้อมเอกสารเปล่า แม่แบบ และเอกสารล่าสุด
 	Overtype	พิมพ์ทับ
 	Page numbers, dates and tables of contents are brought up to date first.	เลขหน้า วันที่ และสารบัญจะอัปเดตก่อนพิมพ์
 	Panels at start	แผงที่แสดงตอนเปิด
@@ -2345,9 +2366,12 @@ pane tile	AutoFit	พอดีอัตโนมัติ
 	Remove my name when saving	ลบชื่อของฉันเมื่อบันทึก
 	Ribbon and Quick Access Toolbar	ริบบิ้นและแถบเครื่องมือด่วน
 	Ribbon and side panels	ริบบิ้นและแผงข้าง
+	Toolbar and side panel transparency	ความโปร่งแสงของแถบเครื่องมือและแผงข้าง
+	How much of the document shows through the ribbon and the side panels.	ปรับว่าจะให้เห็นเนื้อหาเอกสารผ่านริบบิ้นและแผงข้างมากน้อยแค่ไหน
+	Clear (see-through)	ใส (โปร่งแสงมาก)
+	Solid (not see-through)	ทึบ
 	Save and Print	บันทึกและพิมพ์
 	Saving	การบันทึก
-	Search settings	ค้นหาการตั้งค่า
 	Show the Start screen	แสดงหน้าเริ่มต้น
 	Shows {count} documents	แสดง {count} รายการ
 	Side panels	ตำแหน่งแผงข้าง
@@ -2372,7 +2396,6 @@ pane tile	AutoFit	พอดีอัตโนมัติ
 	Open Word documents with KhianKrub	ใช้เขียนครับเปิดไฟล์ Word
 	Interface fonts	ฟอนต์ของเมนู
 	In the browser	ในเบราว์เซอร์
-	Search results for “{query}”	ผลการค้นหา “{query}”
 	No settings match. Try another word.	ไม่พบการตั้งค่าที่ตรงกัน ลองคำอื่นดูครับ
 	Check for updates	ตรวจหาเวอร์ชันใหม่
 	{count} words	{count} คำ
@@ -2542,3 +2565,622 @@ pane tile	AutoFit	พอดีอัตโนมัติ
 	Flip Horizontal	พลิกแนวนอน
 	Custom:	กำหนดเอง:
 	Text from File	ข้อความจากไฟล์
+	Ribbon style	รูปแบบแถบริบบอน
+	Choose how the top ribbon bar is arranged.	เลือกรูปแบบการจัดวางแถบเครื่องมือด้านบน
+	Grouped capsules	แคปซูล + แถบสี
+	Translucent	โปร่งแสงทั้งแถบ
+	Single bar	แถบเดี่ยว
+	Presets:	ชุดเริ่มต้น:
+	Standard	มาตรฐาน
+	All buttons	ครบทุกปุ่ม
+	Group separator	ตัวคั่นกลุ่ม
+	Drag onto the ribbon between buttons to split a group	ลากไปวางบนแถบระหว่างปุ่มเพื่อแบ่งกลุ่มแคปซูล
+	Drag your favorite items into the toolbar…	ลากปุ่มที่ต้องการขึ้นไปวางบนแถบเครื่องมือ…
+	…or choose a default set for the toolbar.	…หรือเลือกชุดเริ่มต้นสำหรับแถบเครื่องมือ
+	Done	เสร็จสิ้น
+	Shading and Pen	แรเงาและปากกา
+	Merge and Size	ผสานและขนาด
+	Layout and Style	เค้าโครงและสไตล์
+	Items	รายการ
+	More Layouts	เค้าโครงอื่น
+	Colorful	หลากสี
+	Accent {n}	สีเน้น {n}
+	Solid fill	สีทึบ
+	Fill color	สีเติม
+	Line color	สีเส้น
+	Shadow color	สีเงา
+	Glow color	สีแสงเรือง
+	Text color	สีข้อความ
+	Outline color	สีเส้นขอบ
+	Chart type	ชนิดแผนภูมิ
+	Bars	แท่ง
+	Pie	วงกลม
+	Doughnut	โดนัท
+	Other types	ชนิดอื่น
+	Arrangement:	แบบ:
+	Scatter	กระจาย
+	Chart Elements	ส่วนประกอบแผนภูมิ
+	Stacked Column	คอลัมน์แบบซ้อน
+	Stacked Bar	แท่งแบบซ้อน
+	All comments	ทั้งหมด
+	Unresolved	ยังไม่แก้
+	Resolved	แก้แล้ว
+	Cell note	บันทึกย่อ
+	Edit	แก้ไข
+	Mark as resolved	แก้แล้ว
+	Reopen	เปิดอีกครั้ง
+	Reply	ตอบกลับ
+	Reply…	ตอบกลับ…
+	Write a comment…	เขียนข้อคิดเห็น…
+	No comments yet.	ยังไม่มีข้อคิดเห็น
+	No unresolved comments.	ไม่มีข้อคิดเห็นที่ยังไม่แก้
+	No resolved comments.	ไม่มีข้อคิดเห็นที่แก้แล้ว
+	Page {n}	หน้า {n}
+	Selection	การเลือก
+	Show All	แสดงทั้งหมด
+	Hide All	ซ่อนทั้งหมด
+	Hide	ซ่อน
+	Ellipse	วงรี
+	Icon	ไอคอน
+	Word Art	อักษรศิลป์
+	Freeform	รูปแบบอิสระ
+	Flowchart Or	ผังงาน: หรือ
+	Group of objects	กลุ่มวัตถุ
+	There are no floating objects in this document.	เอกสารนี้ไม่มีวัตถุลอย
+	Square dot	จุดสี่เหลี่ยม
+	Long dash dot	ขีดยาวสลับจุด
+	More Colors	สีอื่น ๆ
+	Sentence case.	ตัวแรกของประโยคเป็นตัวใหญ่
+	lowercase	ตัวพิมพ์เล็กทั้งหมด
+	UPPERCASE	ตัวพิมพ์ใหญ่ทั้งหมด
+	Capitalize Each Word	ตัวแรกของทุกคำเป็นตัวใหญ่
+	tOGGLE cASE	สลับตัวพิมพ์เล็กใหญ่
+	Yellow	เหลือง
+	Bright Green	เขียวสด
+	Turquoise	ฟ้าอมเขียว
+	Pink	ชมพู
+	Blue	น้ำเงิน
+	Red	แดง
+	Dark Blue	น้ำเงินเข้ม
+	Green	เขียว
+	Violet	ม่วง
+	Dark Red	แดงเข้ม
+	Dark Yellow	เหลืองเข้ม
+	Gray-50%	เทา 50%
+	Gray-25%	เทา 25%
+	Black	ดำ
+	White	ขาว
+	Narrow	แคบ
+	Moderate	ปานกลาง
+	Wide	กว้าง
+	Mirrored	สลับซ้ายขวา
+	Office 2003 Default	ค่าเริ่มต้นของ Office 2003
+	Narrow  {size} all	แคบ  {size} ทุกด้าน
+	Normal  {size} all	ปกติ  {size} ทุกด้าน
+	Underline Style	แบบขีดเส้นใต้
+	Multilevel	หลายระดับ
+	Before	ก่อนย่อหน้า
+	After	หลังย่อหน้า
+	Case	ตัวพิมพ์
+	Highlight	สีเน้น
+	Line Spacing	ระยะห่างระหว่างบรรทัด
+	Even Page	หน้าคู่
+	Odd Page	หน้าคี่
+	Text Wrapping	ตัดข้อความ
+	Preset	แบบ
+	Make Default	ตั้งเป็นหลัก
+	Page Borders…	เส้นขอบ…
+	Select text or a text box first	เลือกข้อความหรือกล่องข้อความก่อน
+paragraph spacing	Double	สองเท่า
+paragraph spacing	Open	โปร่ง
+style set	Default	ค่าเริ่มต้น
+style set	Basic	พื้นฐาน
+style set	Lines	มีเส้น
+style set	Shaded	มีแรเงา
+style set	Casual	กันเอง
+style set	Centered	กึ่งกลาง
+style set	Minimalist	เรียบง่าย
+text pane	Bullets	หัวข้อย่อย
+text pane	Thai Digits	เลขไทย
+text pane	Line spacing	ระยะบรรทัด
+text pane	Decrease Indent	ลดเยื้อง
+text pane	Increase Indent	เพิ่มเยื้อง
+	Direct formatting	จัดเอง
+	Characters	อักขระ
+	Reset to Normal	กลับเป็นสไตล์ปกติ
+	Clear Paragraph Formatting	ล้างการจัดรูปแบบย่อหน้า
+	Clear Character Style	ล้างสไตล์อักขระ
+	Clear Character Formatting	ล้างการจัดรูปแบบอักขระ
+	Open the Styles page	เปิดแท็บสไตล์
+	Type in the box above to find text in the document.	พิมพ์ในช่องด้านบนเพื่อค้นหาข้อความในเอกสาร
+	{n} found	พบ {n} แห่ง
+	None in this document	ไม่มีในเอกสารนี้
+	Paste All	วางทั้งหมด
+	Click an item to paste it.	คลิกรายการเพื่อวางที่เคอร์เซอร์
+	Nothing collected yet. Items you copy or cut appear here.	ยังไม่มีรายการ สิ่งที่คัดลอกหรือตัดจะแสดงที่นี่
+	(picture or object)	(รูปภาพหรือวัตถุ)
+	No accessibility issues found.	ไม่พบปัญหาการช่วยการเข้าถึง
+	Errors ({n})	ข้อผิดพลาด ({n})
+	Warnings ({n})	คำเตือน ({n})
+	Tips ({n})	คำแนะนำ ({n})
+	Mark as decorative	ตั้งเป็นของตกแต่ง
+	Chart or diagram	แผนภูมิหรือไดอะแกรม
+	Heading {a} comes after Heading {b}: a level is skipped	หัวเรื่อง {a} อยู่ต่อจากหัวเรื่อง {b} ระดับหัวเรื่องข้ามไป
+	Use the next heading level down, so the outline has no gaps	ใช้หัวเรื่องระดับถัดลงไป เพื่อให้โครงร่างต่อเนื่อง
+	A link says only “click here”	ลิงก์เขียนไว้แค่ “click here”
+	Say where the link goes, such as the name of the page	เขียนบอกว่าลิงก์ไปที่ไหน เช่น ชื่อหน้าเว็บ
+	Text is hard to read: contrast {a}:1, {b}:1 needed	ข้อความอ่านยาก ความต่างสี {a}:1 ควรได้ {b}:1
+	Use a darker or lighter text colour, or change the shading behind it	ใช้สีตัวอักษรที่เข้มหรืออ่อนกว่านี้ หรือเปลี่ยนสีพื้นหลัง
+	The document has no title	เอกสารยังไม่มีชื่อเรื่อง
+	Give it a title in the document's properties	ใส่ชื่อเรื่องในคุณสมบัติของเอกสาร
+	{a} empty paragraphs in a row	มีย่อหน้าว่างติดกัน {a} ย่อหน้า
+	Use the space before or after a paragraph, or a page break, instead of empty lines	ใช้ระยะห่างก่อนหรือหลังย่อหน้า หรือตัวแบ่งหน้า แทนบรรทัดว่าง
+	{what} has no alt text	{what}ไม่มีข้อความแทน
+	Describe it for people who can't see it, or mark it as decorative	เขียนคำอธิบายให้ผู้ที่มองไม่เห็น หรือตั้งเป็นของตกแต่ง
+	{what} isn't in line with the text, so its reading order is unclear	{what}ไม่ได้อยู่ในบรรทัดข้อความ ลำดับการอ่านจึงไม่ชัดเจน
+	Place it in line with the text	วางให้อยู่ในบรรทัดเดียวกับข้อความ
+	The table has no alt text	ตารางไม่มีข้อความแทน
+	Give it a title or a description	ใส่ชื่อหรือคำอธิบายให้ตาราง
+	The table has no header row	ตารางไม่มีแถวหัวตาราง
+	Make its first row a header row	ตั้งแถวแรกเป็นแถวหัวตาราง
+	Row {a} of a table is empty: it looks like spacing	แถวที่ {a} ของตารางว่างเปล่า ดูเหมือนใช้เว้นระยะ
+	Delete the row and use cell margins or spacing instead	ลบแถวนั้น แล้วใช้ระยะขอบเซลล์หรือระยะห่างแทน
+	Column {a} of a table is empty: it looks like spacing	คอลัมน์ที่ {a} ของตารางว่างเปล่า ดูเหมือนใช้เว้นระยะ
+	Delete the column and use cell margins instead	ลบคอลัมน์นั้น แล้วใช้ระยะขอบเซลล์แทน
+	The table has merged cells, which screen readers can lose track of	ตารางมีเซลล์ที่ผสานไว้ โปรแกรมอ่านหน้าจออาจอ่านสับสน
+	Split the merged cells	แยกเซลล์ที่ผสานไว้
+	Select a picture, shape, chart or table to describe it.	เลือกรูปภาพ รูปร่าง แผนภูมิ หรือตาราง เพื่อเขียนคำอธิบาย
+	Describe what this object shows, for people who can't see it.	อธิบายว่าวัตถุนี้แสดงอะไร สำหรับผู้ที่มองไม่เห็น
+	Describe what this table shows, for people who can't see it.	อธิบายว่าตารางนี้แสดงอะไร สำหรับผู้ที่มองไม่เห็น
+	Alt text	คำอธิบาย
+	Decorative only	ใช้ตกแต่งเท่านั้น
+	Screen readers skip a decorative object.	โปรแกรมอ่านหน้าจอจะข้ามวัตถุตกแต่ง
+	1. Formatting restrictions	1. การจัดรูปแบบ
+	2. Editing restrictions	2. การแก้ไข
+	3. Start enforcement	3. เริ่มป้องกัน
+	Limit formatting to a selection of styles	จัดรูปแบบได้เฉพาะสไตล์ที่เลือก
+	Choose styles…	เลือกสไตล์…
+	Checked styles are allowed:	สไตล์ที่ทำเครื่องหมายไว้ใช้ได้:
+	Only allow this kind of editing:	อนุญาตเฉพาะการแก้ไขแบบนี้:
+	No changes (read only)	ห้ามแก้ไข (อ่านอย่างเดียว)
+	Tracked changes	แก้ไขได้ โดยติดตามการเปลี่ยนแปลง
+	Filling in forms	กรอกแบบฟอร์ม
+	Exceptions (optional)	ข้อยกเว้น (ไม่บังคับ)
+	Select text, then tick who can still edit it.	เลือกข้อความ แล้วเลือกว่าใครยังแก้ไขได้
+	Everyone	ทุกคน
+	Start Enforcing Protection	เริ่มป้องกันเอกสาร
+	The password is optional; without it anyone can stop the protection.	ไม่ใส่รหัสผ่านก็ได้ แต่ทุกคนจะหยุดการป้องกันได้
+	The passwords don't match.	รหัสผ่านไม่ตรงกัน
+	The password is incorrect.	รหัสผ่านไม่ถูกต้อง
+	Editing in this document is restricted.	เอกสารนี้จำกัดการแก้ไข
+	The document is read only, except for regions marked editable.	เอกสารอ่านได้อย่างเดียว ยกเว้นส่วนที่กำหนดให้แก้ไขได้
+	Only comments can be added, except in regions marked editable.	เพิ่มได้เฉพาะข้อคิดเห็น ยกเว้นส่วนที่กำหนดให้แก้ไขได้
+	Every change is recorded as a tracked change.	การแก้ไขทุกครั้งจะถูกบันทึกเป็นการเปลี่ยนแปลงที่ติดตาม
+	Only form fields can be filled in.	กรอกได้เฉพาะช่องในแบบฟอร์ม
+	Only the allowed styles can be applied.	ใช้ได้เฉพาะสไตล์ที่อนุญาต
+	Find Next Editable Region	ไปยังส่วนที่แก้ไขได้
+	Stop Protection	หยุดป้องกัน
+	Stop Protection…	หยุดป้องกัน…
+	Type the password to stop the protection.	พิมพ์รหัสผ่านเพื่อหยุดการป้องกัน
+	This password type isn't supported.	ไม่รองรับรหัสผ่านชนิดนี้
+	Add a comment	เขียนข้อคิดเห็น
+	Write a reply	เขียนคำตอบ
+	Export…	ส่งออก…
+	Import…	นำเข้า…
+text pane	Header from Top	หัวจากขอบ
+text pane	Footer from Bottom	ท้ายจากขอบ
+text pane	Confirm password:	ยืนยันรหัส:
+text pane	Title	ชื่อ
+	Continued table caption	คำอธิบายตารางต่อเนื่อง
+	Repeat caption on next page	แสดงคำอธิบายซ้ำเมื่อตารางขึ้นหน้าใหม่
+	Suffix:	คำต่อท้าย:
+	Custom…	กำหนดเอง…
+	(ต่อ)	(ต่อ)
+	Next page preview	ตัวอย่างหน้าถัดไป
+	Note: Microsoft Word does not support automatic continued table captions. Opening and saving in Word will remove this feature.	หมายเหตุ: Microsoft Word ไม่รองรับคำอธิบายตารางต่อเนื่องอัตโนมัติ หากเปิดและบันทึกไฟล์ใน Word ฟีเจอร์นี้จะหายไป (ต้องแทรกหรือเปิดใช้งานใหม่ในเขียนครับ)
+color window	New	สีใหม่
+color window	Current	สีปัจจุบัน
+color window	Colors:	สี:
+# The File panel (FILEPANEL.1)
+	All categories	ทุกหมวด
+	Forward	ไปข้างหน้า
+	Search results	ผลการค้นหา
+file panel	This document	เอกสารนี้
+	Close panel	ปิดแผง
+	Close window	ปิดหน้าต่าง
+file panel	Settings	การตั้งค่า
+	New from Template	สร้างจากแม่แบบ
+	New from Template…	สร้างจากแม่แบบ…
+	New Blank Document	สร้างเอกสารเปล่า
+	Open…	เปิด…
+	Open Recent	เปิดล่าสุด
+	Save As…	บันทึกเป็น…
+	Print…	พิมพ์…
+	Document information	ข้อมูลเอกสาร
+	Document information…	ข้อมูลเอกสาร…
+	Protect Document…	ป้องกันเอกสาร…
+	Recover drafts…	กู้คืนฉบับร่าง…
+	Settings…	การตั้งค่า…
+	Search commands…	ค้นหาคำสั่ง…
+	Close File	ปิดไฟล์
+	No recent documents	ยังไม่มีเอกสารล่าสุด
+	All recent documents…	เอกสารล่าสุดทั้งหมด…
+	Opens on the templates and your drafts.	เปิดที่หน้าแม่แบบและฉบับร่างของคุณ
+	Off, File › Open Recent lists no documents, and the list is cleared.	เมื่อปิด ไฟล์ › เปิดล่าสุด จะไม่แสดงเอกสาร และรายการเดิมจะถูกล้าง
+	Paste and Match Formatting	วางและผสานการจัดรูปแบบ
+	Find…	ค้นหา…
+	Replace…	แทนที่…
+	Formatting Marks	เครื่องหมายการจัดรูปแบบ
+	Comments Pane	บานหน้าต่างข้อคิดเห็น
+	Zoom…	ย่อ/ขยาย…
+	Actual Size	ขนาดจริง
+	System	ตามระบบ
+	Dark Page	หน้ากระดาษสีมืด
+	Enter Full Screen	เต็มหน้าจอ
+	Section Break (Next Page)	ตัวแบ่งส่วน (หน้าถัดไป)
+	Picture…	รูปภาพ…
+	Bookmark…	ที่คั่นหน้า…
+	Watermark…	ลายน้ำ…
+	Date & Time…	วันที่และเวลา…
+	Bullets and Numbering…	หัวข้อย่อยและลำดับเลข…
+	Columns…	คอลัมน์…
+	Single Spacing	ระยะบรรทัด 1 เท่า
+	1.5 Lines	ระยะบรรทัด 1.5 เท่า
+	Double Spacing	ระยะบรรทัด 2 เท่า
+	Clear Formatting	ล้างการจัดรูปแบบ
+	Row Above	แถวด้านบน
+	Row Below	แถวด้านล่าง
+	Column to the Left	คอลัมน์ทางซ้าย
+	Column to the Right	คอลัมน์ทางขวา
+	Sort…	เรียงลำดับ…
+	Cross-reference…	การอ้างอิงโยง…
+	Add New Source…	เพิ่มแหล่งข้อมูลใหม่…
+	Accept This Change	ยอมรับการเปลี่ยนแปลงนี้
+	Accept All Changes	ยอมรับการเปลี่ยนแปลงทั้งหมด
+	Reject Change	ปฏิเสธการเปลี่ยนแปลงนี้
+	Reject All Changes	ปฏิเสธการเปลี่ยนแปลงทั้งหมด
+	Compare…	เปรียบเทียบ…
+	Language…	ภาษา…
+	AutoCorrect Options…	ตัวเลือกแก้ไขอัตโนมัติ…
+	Customize Keyboard…	กำหนดแป้นพิมพ์ลัด…
+	Report a Problem	แจ้งปัญหา
+	Suggest an Idea	เสนอความคิดเห็น
+	KrubOffice Website	เว็บไซต์ KrubOffice
+	Change to Inline	เปลี่ยนเป็นแบบแทรกในบรรทัด
+	Change to Display	เปลี่ยนเป็นแบบแยกบรรทัด
+	Professional	แบบสมการ
+	Linear	แบบบรรทัดเดียว
+	Equation Number	เลขที่สมการ
+	Change to Stacked Fraction	เปลี่ยนเป็นเศษส่วนแนวตั้ง
+	Change to Skewed Fraction	เปลี่ยนเป็นเศษส่วนเฉียง
+	Change to Linear Fraction	เปลี่ยนเป็นเศษส่วนแนวนอน
+	Remove Fraction Bar	เอาเส้นเศษส่วนออก
+	Show Degree	แสดงอันดับของราก
+	Hide Degree	ซ่อนอันดับของราก
+	Change Limit Location to Subscript-Superscript	ย้ายขอบเขตไปไว้ด้านข้าง
+	Change Limit Location to Under-Over	ย้ายขอบเขตไปไว้บนและล่าง
+	Show Lower Limit	แสดงขอบเขตล่าง
+	Hide Lower Limit	ซ่อนขอบเขตล่าง
+	Show Upper Limit	แสดงขอบเขตบน
+	Hide Upper Limit	ซ่อนขอบเขตบน
+	Grow with Argument	ขยายตามเนื้อหา
+	Don't Grow with Argument	ไม่ขยายตามเนื้อหา
+	Insert Argument After	แทรกช่องถัดไป
+	Delete Argument	ลบช่องนี้
+	Stretch Brackets	ยืดวงเล็บตามเนื้อหา
+	Don't Stretch Brackets	ไม่ยืดวงเล็บ
+	Remove Subscript	เอาตัวห้อยออก
+	Remove Superscript	เอาตัวยกออก
+	Add Superscript	เพิ่มตัวยก
+	Add Subscript	เพิ่มตัวห้อย
+	Insert Row Above	แทรกแถวด้านบน
+	Insert Row Below	แทรกแถวด้านล่าง
+	Insert Column Before	แทรกคอลัมน์ก่อนหน้า
+	Insert Column After	แทรกคอลัมน์ถัดไป
+	Delete Row	ลบแถว
+	Delete Column	ลบคอลัมน์
+	Insert Equation Before	แทรกสมการก่อนหน้า
+	Insert Equation After	แทรกสมการถัดไป
+	Delete Equation	ลบสมการ
+	Move Character Below	ย้ายอักขระไปด้านล่าง
+	Move Character Above	ย้ายอักขระไปด้านบน
+	Change to Underbar	เปลี่ยนเป็นเส้นใต้
+	Change to Overbar	เปลี่ยนเป็นเส้นบน
+	Remove Brackets	เอาวงเล็บออก
+	Remove Radical	เอาเครื่องหมายรากออก
+	Remove Fraction	เอาเศษส่วนออก
+	Remove Scripts	เอาตัวยกและตัวห้อยออก
+	Remove Operator	เอาตัวดำเนินการออก
+	Remove Accent	เอาเครื่องหมายเน้นออก
+	Remove Matrix	เอาเมทริกซ์ออก
+	Remove Structure	เอาโครงสร้างออก
+	Rotate This Page	หมุนหน้านี้
+	Turn Back to Portrait	หมุนกลับแนวตั้ง
+	Turn Back to Landscape	หมุนกลับแนวนอน
+	Turns only the page the cursor is on; the other pages stay as they are	หมุนเฉพาะหน้าที่เคอร์เซอร์อยู่ หน้าอื่นอยู่เหมือนเดิม
+	Rotate page {page} to landscape?	หมุนหน้า {page} เป็นแนวนอน?
+	Rotate page {page} to portrait?	หมุนหน้า {page} เป็นแนวตั้ง?
+	Only this page turns. The other pages stay as they are.	หมุนเฉพาะหน้านี้ หน้าอื่นอยู่เหมือนเดิม
+	Pages {pages} turn together, as they are one section or one table.	หน้า {pages} จะหมุนด้วยกัน เพราะเป็นตารางหรือส่วนเดียวกัน
+	The text is longer than one page. It becomes {count} landscape pages.	เนื้อหายาวเกินหนึ่งหน้า จะกลายเป็น {count} หน้าแนวนอน
+	Page {page} is now landscape	หมุนหน้า {page} เป็นแนวนอนแล้ว
+	Page {page} is now portrait	หมุนหน้า {page} เป็นแนวตั้งแล้ว
+	(Custom)	(กำหนดเอง)
+	<< Less	<< น้อยลง
+	<< Remove	<< นำออก
+	A file dialog is already open.	มีหน้าต่างเลือกไฟล์เปิดอยู่แล้ว
+	A password is required to open this document.	ต้องใส่รหัสผ่านเพื่อเปิดเอกสารนี้
+	Add >>	เพิ่ม >>
+	Add Row	เพิ่มแถว
+	Add Series	เพิ่มชุดข้อมูล
+	Add space between Asian and Latin text	เพิ่มช่องว่างระหว่างข้อความภาษาเอเชียกับภาษาละติน
+	Add space between Asian text and numbers	เพิ่มช่องว่างระหว่างข้อความภาษาเอเชียกับตัวเลข
+	Add the chapter number	เพิ่มเลขบท
+	All system fonts are already available.	ฟอนต์ของระบบทั้งหมดพร้อมใช้งานอยู่แล้ว
+	Allow Latin text to wrap in the middle of a word	อนุญาตให้ตัดคำภาษาละตินกลางคำได้
+	Allow hanging punctuation	อนุญาตให้เครื่องหมายวรรคตอนยื่นนอกขอบ
+	Allow line breaks	อนุญาตให้ขึ้นบรรทัดใหม่
+	Alphabetical	ตามลำดับตัวอักษร
+	And	และ
+	Another file	ไฟล์อื่น
+	Apply Asian line-breaking rules (kinsoku)	ใช้กฎการตัดบรรทัดภาษาเอเชีย (kinsoku)
+	Apply formatting to:	ใช้รูปแบบกับ:
+	At least {n}	อย่างน้อย {n}
+	Atmosphere	บรรยากาศ
+	Attach…	แนบ…
+	AutoSave failed: {error}. Save the document to turn AutoSave back on.	บันทึกอัตโนมัติไม่สำเร็จ: {error} กรุณาบันทึกเอกสารเพื่อเปิดใช้บันทึกอัตโนมัติอีกครั้ง
+	AutoSave isn't available in the browser: it can't write to your files. Save downloads a copy.	บันทึกอัตโนมัติไม่รองรับบนเบราว์เซอร์ เพราะเขียนทับไฟล์ในเครื่องไม่ได้ การบันทึกจะดาวน์โหลดสำเนาแทน
+	AutoSave only keeps .docx, .odt and .rtf files; {name} can't keep all formatting. Save as .docx to turn on AutoSave.	บันทึกอัตโนมัติรองรับเฉพาะไฟล์ .docx, .odt และ .rtf เท่านั้น ไฟล์ {name} เก็บรูปแบบได้ไม่ครบ ให้บันทึกเป็น .docx เพื่อเปิดใช้บันทึกอัตโนมัติ
+	AutoSave saves every change to the file (needs a saved document)	บันทึกอัตโนมัติจะบันทึกทุกการแก้ไขลงไฟล์ทันที (ต้องเป็นเอกสารที่บันทึกไว้แล้ว)
+	Automatic bulleted lists	รายการสัญลักษณ์แสดงหัวข้อย่อยอัตโนมัติ
+	Automatic numbered lists	รายการลำดับเลขอัตโนมัติ
+	Automatically update document styles	อัปเดตสไตล์ของเอกสารโดยอัตโนมัติ
+	Base text:	ข้อความหลัก:
+	Based on: {style}	อ้างอิงจาก: {style}
+	Border lines	เส้นขอบ
+	Bullet	สัญลักษณ์แสดงหัวข้อย่อย
+	Bullet Library	คลังสัญลักษณ์แสดงหัวข้อย่อย
+	Can't be deleted	ไม่สามารถลบได้
+	Categories	หมวดหมู่
+	Category {n}	หมวดหมู่ {n}
+	Change Password…	เปลี่ยนรหัสผ่าน…
+	Chapters begin at:	บทเริ่มที่:
+	Character level	ระดับตัวอักษร
+	Character style	สไตล์อักขระ
+	Checked symbol	สัญลักษณ์เมื่อเลือก
+	Click a border between two cells to merge them. Esc stops.	คลิกเส้นขอบระหว่างสองเซลล์เพื่อผสานเซลล์ กด Esc เพื่อหยุด
+	Click the empty text box the text should continue in (Esc cancels)	คลิกกล่องข้อความว่างที่ต้องการให้ข้อความไหลต่อ (กด Esc เพื่อยกเลิก)
+	Click to switch back to inserting	คลิกเพื่อกลับไปโหมดแทรก
+	Color model:	ระบบสี:
+	Color: {color}	สี: {color}
+	Column width	ความกว้างคอลัมน์
+	Column {n}	คอลัมน์ {n}
+	Columns:	คอลัมน์:
+	Compared: {changes} changes	เปรียบเทียบแล้ว: พบความต่าง {changes} จุด
+	Comparing with another file needs the desktop app.	การเปรียบเทียบกับไฟล์อื่นต้องใช้แอปเดสก์ท็อป
+	Compress punctuation at the start of a line	บีบระยะเครื่องหมายวรรคตอนต้นบรรทัด
+	Contents can't be edited	ไม่สามารถแก้ไขเนื้อหาได้
+	Couldn't make KhianKrub the default: {error}	ตั้งเขียนครับเป็นแอปเริ่มต้นไม่สำเร็จ: {error}
+	Crop on the page works on unturned pictures: set Rotation to 0° first, or use the crop boxes	การครอบตัดบนหน้ากระดาษใช้ได้กับรูปที่ไม่ได้หมุน: ตั้งการหมุนเป็น 0° ก่อน หรือใช้ช่องกรอกค่าครอบตัด
+	Cross-reference:	การอ้างอิงโยง:
+	Date format	รูปแบบวันที่
+	Date formats:	รูปแบบวันที่:
+	Deleted	ลบแล้ว
+	Descending	มากไปน้อย
+	Description:	คำอธิบาย:
+	Discard the recovery copy of {name}?	ทิ้งสำเนากู้คืนของ {name} หรือไม่?
+	Discard…	ทิ้ง…
+	Display text	ข้อความที่แสดง
+	Document template:	แม่แบบเอกสาร:
+	Don't capitalize after:	ไม่ต้องขึ้นต้นตัวพิมพ์ใหญ่หลัง:
+	Don't read Zotero, Mendeley or EndNote citations and bibliographies	ไม่อ่านการอ้างอิงและบรรณานุกรมจาก Zotero, Mendeley หรือ EndNote
+	Download it, install it, then restart KhianKrub.	ดาวน์โหลด ติดตั้ง แล้วเปิดเขียนครับใหม่
+	Download…	ดาวน์โหลด…
+	Drag a rectangle to draw a table, or a line across cells to split them. Esc stops.	ลากสี่เหลี่ยมเพื่อวาดตาราง หรือลากเส้นผ่านเซลล์เพื่อแบ่งเซลล์ กด Esc เพื่อหยุด
+	Edit Document	แก้ไขเอกสาร
+	Edit…	แก้ไข…
+	Enclosure	สิ่งที่ส่งมาด้วย
+	Enter bookmark name:	ใส่ชื่อบุ๊กมาร์ก:
+	Entry marked.	ทำเครื่องหมายรายการแล้ว
+	Every command is available to scripts and AI agents: run `wordcraft-cli mcp` for an MCP server, or start the app with `--control <port>` for the JSON control channel.	ทุกคำสั่งเรียกใช้จากสคริปต์และ AI ได้: รัน `wordcraft-cli mcp` สำหรับเซิร์ฟเวอร์ MCP หรือเปิดแอปด้วย `--control <port>` สำหรับช่องควบคุม JSON
+	Exactly {n}	พอดี {n}
+	Example: {sample}	ตัวอย่าง: {sample}
+	Exported {path}	ส่งออกไปยัง {path} แล้ว
+	Field code:	โค้ดเขตข้อมูล:
+	Field codes:	โค้ดเขตข้อมูล:
+	Field name:	ชื่อเขตข้อมูล:
+	Field names:	ชื่อเขตข้อมูล:
+	Field properties	คุณสมบัติเขตข้อมูล
+	File name:	ชื่อไฟล์:
+	Fill color:	สีพื้นหลัง:
+	Find “{text}” in the document	ค้นหา “{text}” ในเอกสาร
+	Finished	เสร็จสิ้น
+	Font: {font}	ฟอนต์: {font}
+	Formatted	มีรูปแบบ
+	Formatting, case changes, white space and tables are compared; the other settings are kept for later.	เปรียบเทียบรูปแบบ ตัวพิมพ์เล็ก-ใหญ่ ช่องว่าง และตาราง ส่วนการตั้งค่าอื่นเก็บไว้ใช้ภายหลัง
+	Formula:	สูตร:
+	Fractions (1/2) as fraction characters (½)	เปลี่ยนเศษส่วน (1/2) เป็นอักขระเศษส่วน (½)
+	Grab bag	เบ็ดเตล็ด
+	Header row	แถวหัวตาราง
+	Heading styles (levels 1–{n})	สไตล์หัวเรื่อง (ระดับ 1–{n})
+	Hex:	รหัสสี Hex:
+	Home folder	โฟลเดอร์หลัก
+	Hyphenate at:	ใส่ยัติภังค์ที่:
+	Hyphens (--) as dashes (—)	เปลี่ยนยัติภังค์คู่ (--) เป็นขีดยาว (—)
+	Ignore punctuation characters	ไม่สนใจเครื่องหมายวรรคตอน
+	Ignore white-space characters	ไม่สนใจช่องว่าง
+	In Default apps, choose KhianKrub for the document types you want it to open.	ใน Default apps ให้เลือกเขียนครับสำหรับชนิดไฟล์เอกสารที่ต้องการให้เปิด
+	In equations, typing a name after a backslash replaces it with its symbol.	ในสมการ การพิมพ์ชื่อตามหลังแบ็กสแลชจะแทนที่ด้วยสัญลักษณ์นั้น
+	Indented	เยื้องเข้า
+	Internet addresses as links	เปลี่ยนที่อยู่เว็บไซต์เป็นลิงก์อัตโนมัติ
+	Ionosphere	ไอโอโนสเฟียร์
+	KhianKrub is now the default app for Word documents.	ตั้งเขียนครับเป็นแอปเริ่มต้นสำหรับไฟล์ Word แล้ว
+	Label changes with:	กำกับชื่อผู้แก้ไขว่า:
+	Last, First; Last, First	นามสกุล, ชื่อ; นามสกุล, ชื่อ
+	Letter headings	หัวเรื่องตัวอักษร
+	Linked style (paragraph and character)	สไตล์เชื่อมโยง (ย่อหน้าและอักขระ)
+	List entries	รายการตัวเลือก
+	Made from the author and year when empty	สร้างจากชื่อผู้แต่งและปีโดยอัตโนมัติเมื่อเว้นว่าง
+	Main entry:	รายการหลัก:
+	Manual hyphenation is complete.	ใส่ยัติภังค์ด้วยตนเองเสร็จสิ้นแล้ว
+	Mark	ทำเครื่องหมาย
+	Mark All	ทำเครื่องหมายทั้งหมด
+	Mark Entry…	ทำเครื่องหมายรายการ…
+	Match prefix	ตรงกับคำขึ้นต้น
+	Match suffix	ตรงกับคำลงท้าย
+	Mesosphere	มีโซสเฟียร์
+	More >>	เพิ่มเติม >>
+	Moved from	ย้ายมาจาก
+	Moved to	ย้ายไปยัง
+	New Group	กลุ่มใหม่
+	New Tab	แท็บใหม่
+	New documents use {font}, the standard font for Thai documents. Until it is installed, a similar font is shown in its place.	เอกสารใหม่ใช้ฟอนต์ {font} ซึ่งเป็นฟอนต์มาตรฐานเอกสารไทย หากยังไม่ได้ติดตั้งจะแสดงฟอนต์ใกล้เคียงแทนชั่วคราว
+	New…	ใหม่…
+	Next sentence	ประโยคถัดไป
+	No contributor data was built into this copy.	ไม่มีข้อมูลผู้ร่วมพัฒนาในชุดนี้
+	No document is open. Create a document or open one first.	ยังไม่ได้เปิดเอกสาร สร้างเอกสารใหม่หรือเปิดไฟล์ก่อน
+	No header row	ไม่มีแถวหัวตาราง
+	No icons match your search.	ไม่พบไอคอนที่ตรงกับคำค้น
+	No model credits were built into this copy.	ไม่มีข้อมูลเครดิตโมเดลในชุดนี้
+	No recovery copies.	ไม่มีสำเนากู้คืน
+	No sources yet.	ยังไม่มีแหล่งอ้างอิง
+	No spelling dictionary for {language} is installed, so it isn't checked. KhianKrub looks for the Hunspell dictionary {name} in the WORDCRAFT_DICTIONARIES folder and in the usual system locations.	ยังไม่ได้ติดตั้งพจนานุกรมสะกดคำสำหรับ {language} จึงไม่ได้ตรวจคำสะกด เขียนครับจะค้นหาพจนานุกรม Hunspell ชื่อ {name} ในโฟลเดอร์ WORDCRAFT_DICTIONARIES และตำแหน่งมาตรฐานของระบบ
+	No templates match your search.	ไม่พบแม่แบบที่ตรงกับคำค้น
+	Normal speed	ความเร็วปกติ
+	Not available right now	ไม่พร้อมใช้งานในขณะนี้
+	Not linked: click a text box	ยังไม่เชื่อมโยง: คลิกกล่องข้อความ
+	Not {name}	ไม่ใช่ {name}
+	Nothing	ไม่มี
+	Offset (pt):	ระยะเยื้อง (pt):
+	Only web (http, https) and email (mailto) links can be followed	เปิดได้เฉพาะลิงก์เว็บ (http, https) และอีเมล (mailto) เท่านั้น
+	Opening print dialog…	กำลังเปิดหน้าต่างพิมพ์…
+	Opens .docx, .doc, .rtf and .odt files and Word templates with KhianKrub from now on.	ต่อจากนี้จะเปิดไฟล์ .docx, .doc, .rtf, .odt และแม่แบบ Word ด้วยเขียนครับ
+	Opens Settings › Default apps, where you choose KhianKrub for .docx and the other document types.	เปิดการตั้งค่า › แอปเริ่มต้น เพื่อให้คุณเลือกเขียนครับสำหรับไฟล์ .docx และเอกสารอื่น ๆ
+	Or	หรือ
+	Ordinals (1st) as superscript	เปลี่ยนเลขลำดับ (1st) เป็นตัวยกอัตโนมัติ
+	Organizer…	ตัวจัดการ…
+	Other styles and their TOC level:	สไตล์อื่น ๆ และระดับในสารบัญ:
+	Outline levels	ระดับเค้าร่าง
+	Page Breaks	ตัวแบ่งหน้า
+	Pages like 1-3, 5	ระบุหน้า เช่น 1-3, 5
+	Pages of bookmark:	หน้าของบุ๊กมาร์ก:
+	Paste function:	วางฟังก์ชัน:
+	Pause	หยุดชั่วคราว
+	Paused	หยุดชั่วคราวแล้ว
+	Pick a custom group (New Group makes one)	เลือกกลุ่มกำหนดเอง (กด กลุ่มใหม่ เพื่อสร้าง)
+	Pick a field from the list	เลือกเขตข้อมูลจากรายการ
+	Placeholder text	ข้อความตัวอย่าง
+	Play	เล่น
+	Preserve formatting during updates	คงรูปแบบเดิมไว้เมื่ออัปเดต
+	Previous sentence	ประโยคก่อนหน้า
+	Print failed: {error}	พิมพ์ไม่สำเร็จ: {error}
+	Put the caret in a content control first.	วางเคอร์เซอร์ไว้ในตัวควบคุมเนื้อหาก่อน
+	Put the default commands back on the Quick Access Toolbar?	คืนค่าคำสั่งเริ่มต้นบนแถบเครื่องมือด่วนหรือไม่?
+	Quick Access Toolbar	แถบเครื่องมือด่วน
+	Reading Mode	โหมดการอ่าน
+	Recent Colors	สีที่ใช้ล่าสุด
+	Recovery copy	สำเนากู้คืน
+	Recovery is disabled while this document has a password.	ปิดการกู้คืนอัตโนมัติไว้ขณะที่เอกสารนี้ตั้งรหัสผ่าน
+	Regular expressions	นิพจน์ทั่วไป (Regex)
+	Remove Password	ลบรหัสผ่าน
+	Remove condition	ลบเงื่อนไข
+	Remove row	ลบแถว
+	Remove series	ลบชุดข้อมูล
+	Remove the control once edited	ลบตัวควบคุมออกเมื่อแก้ไขแล้ว
+	Reset…	คืนค่าเริ่มต้น…
+	Resolve	แก้ไขแล้ว
+	Result	ผลลัพธ์
+	Return address labels	ป้ายที่อยู่ผู้ส่ง
+	Reverse the order	กลับลำดับ
+	Rewind	กรอกลับ
+	Ribbon tabs	แท็บริบบิ้น
+	Rows	แถว
+	Ruby text:	ข้อความกำกับเสียงอ่าน:
+	Run-in	ต่อบรรทัดเดียวกัน
+	Save the document to turn on AutoSave (a file you have only opened isn't rewritten until you save it)	บันทึกเอกสารก่อนเพื่อเปิดใช้บันทึกอัตโนมัติ (ไฟล์ที่เพิ่งเปิดจะไม่ถูกเขียนทับจนกว่าคุณจะบันทึก)
+	Saving {name} was cancelled, so it is still open and nothing was lost.	ยกเลิกการบันทึก {name} แล้ว เอกสารยังคงเปิดอยู่และข้อมูลไม่สูญหาย
+	Scroll ribbon left	เลื่อนริบบิ้นไปทางซ้าย
+	Section Breaks	ตัวแบ่งส่วน
+	See	ดู
+	Select a place in this document:	เลือกตำแหน่งในเอกสารนี้:
+	Select recipients first to choose from their fields.	เลือกผู้รับก่อนจึงจะเลือกเขตข้อมูลของผู้รับได้
+	Sentence	ประโยค
+	Separator:	ตัวคั่น:
+	Sequence name:	ชื่อลำดับ:
+	Series name	ชื่อชุดข้อมูล
+	Shipping labels	ป้ายที่อยู่จัดส่ง
+	Show every bibliography field	แสดงเขตข้อมูลบรรณานุกรมทั้งหมด
+	Showing the first {count} items.	แสดง {count} รายการแรก
+	Size (pt):	ขนาด (pt):
+	Smart quotes instead of straight quotes	ใช้เครื่องหมายคำพูดโค้งแทนแบบตรง
+	Source type:	ชนิดแหล่งอ้างอิง:
+	Sources in this document:	แหล่งอ้างอิงในเอกสารนี้:
+	Space	ช่องว่าง
+	Space after: {pt} pt	ระยะห่างหลังย่อหน้า: {pt} pt
+	Space before: {pt} pt	ระยะห่างก่อนย่อหน้า: {pt} pt
+	Special	พิเศษ
+	Stop	หยุด
+	Stopped	หยุดแล้ว
+	Stroke {n} of {total}	เส้นที่ {n} จาก {total}
+	Style name:	ชื่อสไตล์:
+	Styles:	สไตล์:
+	Subentry:	รายการย่อย:
+	Submitting print job…	กำลังส่งงานพิมพ์…
+	TC entry fields	เขตข้อมูลรายการสารบัญ (TC)
+	Table style	สไตล์ตาราง
+	Tag	แท็ก
+	Text size	ขนาดตัวอักษร
+	That format doesn't keep everything, so the document is still open. Save it as a Word document (.docx) to go on.	รูปแบบไฟล์นี้เก็บข้อมูลได้ไม่ครบ เอกสารจึงยังคงเปิดอยู่ ให้บันทึกเป็นเอกสาร Word (.docx) เพื่อดำเนินการต่อ
+	That password isn't right. Check it (passwords are case-sensitive) and try again.	รหัสผ่านไม่ถูกต้อง ตรวจสอบตัวพิมพ์เล็ก-ใหญ่แล้วลองอีกครั้ง
+	The document has no bookmarks yet.	เอกสารนี้ยังไม่มีบุ๊กมาร์ก
+	The document will be saved with a password. Save it to protect it.	เอกสารจะถูกบันทึกพร้อมรหัสผ่าน กดบันทึกเพื่อเปิดใช้การป้องกัน
+	The password is removed. Save the document to keep the change.	ลบรหัสผ่านแล้ว กดบันทึกเอกสารเพื่อเก็บการเปลี่ยนแปลง
+	The system file dialog isn't available, so KhianKrub shows its own. To get the system dialog, install a file chooser portal (such as xdg-desktop-portal-gtk) or zenity.	ไม่สามารถเปิดหน้าต่างเลือกไฟล์ของระบบได้ เขียนครับจึงแสดงหน้าต่างของตัวเอง หากต้องการใช้หน้าต่างของระบบ ให้ติดตั้ง file chooser portal (เช่น xdg-desktop-portal-gtk) หรือ zenity
+	This cannot be undone. Your original file stays unchanged.	การกระทำนี้ย้อนกลับไม่ได้ แต่ไฟล์ต้นฉบับของคุณจะไม่ถูกเปลี่ยนแปลง
+	This document has no bookmarks.	เอกสารนี้ไม่มีบุ๊กมาร์ก
+	This field has no options.	เขตข้อมูลนี้ไม่มีตัวเลือกเพิ่มเติม
+	This folder can't be read: {error}	ไม่สามารถอ่านโฟลเดอร์นี้ได้: {error}
+	This font has no characters to show.	ฟอนต์นี้ไม่มีตัวอักษรให้แสดง
+	This page	หน้านี้
+	Today	วันนี้
+	Top of the Document	ต้นเอกสาร
+	Track Changes: On	ติดตามการเปลี่ยนแปลง: เปิด
+	Type a page number, or +2 / -1.	พิมพ์เลขหน้า หรือ +2 / -1
+	Type the categories down the side and a column of values per series.	พิมพ์หมวดหมู่ลงด้านข้าง และใส่คอลัมน์ค่าข้อมูลสำหรับแต่ละชุดข้อมูล
+	Type the field's name and its switches, for example PAGE \\* roman.	พิมพ์ชื่อเขตข้อมูลและสวิตช์ เช่น PAGE \\* roman
+	Type:	ชนิด:
+	Unchecked symbol	สัญลักษณ์เมื่อไม่เลือก
+	Undo 1 Action	เลิกทำ 1 รายการ
+	Undo {n} Actions	เลิกทำ {n} รายการ
+	Unsaved copies can be recovered from File › Recover.	สำเนาที่ยังไม่ได้บันทึกกู้คืนได้จาก ไฟล์ › กู้คืน
+	Up one level	ขึ้นหนึ่งระดับ
+	Use the paragraph's font	ใช้ฟอนต์ของย่อหน้า
+	Value	ค่า
+	Wait for the print job to finish submitting before closing.	รอให้ส่งงานพิมพ์เสร็จก่อนปิดโปรแกรม
+	Waiting for Zotero…	กำลังรอ Zotero…
+	Waiting for the save to finish…	กำลังรอบันทึกให้เสร็จ…
+	Word level	ระดับคำ
+	Your system has animation effects turned off.	ระบบของคุณปิดเอฟเฟกต์แอนิเมชันไว้
+	Your system has animation effects turned on.	ระบบของคุณเปิดเอฟเฟกต์แอนิเมชันไว้
+	Zotero: cancelled	Zotero: ยกเลิกแล้ว
+	Zotero: done	Zotero: เสร็จสิ้น
+	select a picture first	เลือกรูปภาพก่อน
+	{cols}×{rows} Table	ตาราง {cols}×{rows}
+	{contributors} contributors · {commits} commits	ผู้ร่วมพัฒนา {contributors} คน · {commits} คอมมิต
+	{count} items highlighted	เน้นข้อความแล้ว {count} รายการ
+	{font} is not installed	ยังไม่ได้ติดตั้งฟอนต์ {font}
+	{key}+Click to follow link	กด {key}+คลิก เพื่อเปิดลิงก์
+	{language} (no dictionary)	{language} (ไม่มีพจนานุกรม)
+	{language} is now the document's default language.	ตั้ง {language} เป็นภาษาเริ่มต้นของเอกสารแล้ว
+	{language}: {file}	{language}: {file}
+	{name}   {height} × {width} mm	{name}   {height} × {width} มม.
+	{name} already exists. Choose Save again to replace it.	มีไฟล์ {name} อยู่แล้ว กดบันทึกอีกครั้งเพื่อเขียนทับ
+	{name} is protected with a password.	{name} ป้องกันด้วยรหัสผ่าน
+	{name} wasn't found.	ไม่พบ {name}
+	{n} entries marked.	ทำเครื่องหมายแล้ว {n} รายการ
+	{n} lines	{n} บรรทัด
+	{n} pt	{n} pt
+	{paper}   {width} × {height}	{paper}   {width} × {height}
+	{size} pt	{size} pt
+	{width} × {height} mm	{width} × {height} มม.
+	“{text}” ({row}, {series}) isn't a number.	“{text}” ({row}, {series}) ไม่ใช่ตัวเลข

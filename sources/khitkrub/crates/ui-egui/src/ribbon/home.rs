@@ -2,9 +2,12 @@ use super::controls::{
     ComboResult, act, active_style, control_keytip, editable_combo, icon_menu_items, invoke, keytip, list_combo, menu_items, popup_command, sep,
     theme_colors,
 };
+use egui::pos2;
+use krub_icons::kit;
+
 use super::{
-    HAlign, Icon, Key, Modifiers, Rect, SheetApp, Style, Tokens, Ui, VAlign, big_button, big_split_button, color_palette, icon_button, json,
-    keytip_table, small_button, small_split_button, split_button, theme, toggle_button, vec2,
+    HAlign, Icon, Key, Modifiers, Rect, SheetApp, Style, Tokens, Ui, VAlign, big_button, big_split_button, color_palette, json, keytip_table,
+    small_button, small_split_button, split_button, theme, toggle_button, vec2,
 };
 use crate::widgets::{ROW_GAP, ribbon_icon_button};
 
@@ -138,7 +141,11 @@ pub(super) fn home(app: &mut SheetApp, ui: &mut Ui) {
             if __k.clicked() {
                 act(app, "home.strikethrough", json!({}));
             }
-            let (b, ba) = split_button(ui, Icon::Borders, None, "Borders");
+            let (b, ba) = crate::widgets::split_painted(ui, "Borders", |ui, main, ink| {
+                // The border it applies: the last one picked.
+                let r = Rect::from_center_size(main.center(), vec2(15.0, 15.0));
+                crate::border_preview::paint_button(ui.painter(), r, &app.grid.last_border, ink);
+            });
             control_keytip(app, ui, &ba, "home.borders");
             if b {
                 act(app, "home.borders", json!({"preset": app.grid.last_border.clone()}));
@@ -195,7 +202,7 @@ pub(super) fn home(app: &mut SheetApp, ui: &mut Ui) {
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                 .open_memory(popup_command(forced, fa.clicked()))
                 .show(|ui| {
-                    if let Some(c) = color_palette(ui, &theme_colors(app), "No Fill") {
+                    if let Some(c) = color_palette(ui, &theme_colors(app), "No Fill", super::fill_now(app)) {
                         if c != "none" {
                             app.grid.last_fill = c.clone();
                         }
@@ -215,7 +222,7 @@ pub(super) fn home(app: &mut SheetApp, ui: &mut Ui) {
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                 .open_memory(popup_command(forced, ca.clicked()))
                 .show(|ui| {
-                    if let Some(c) = color_palette(ui, &theme_colors(app), "Automatic") {
+                    if let Some(c) = color_palette(ui, &theme_colors(app), "Automatic", super::font_color_now(app)) {
                         if c != "none" {
                             app.grid.last_font_color = c.clone();
                         }
@@ -412,61 +419,9 @@ pub(super) fn home(app: &mut SheetApp, ui: &mut Ui) {
     });
 }
 
-/// Vertical alignment, orientation and indent: the Format Cells pane's Alignment page (the
-/// one-line ribbon keeps the left/centre/right buttons, owner 2026-12-06).
-pub(super) fn alignment_extras(app: &mut SheetApp, ui: &mut Ui) {
-    let t = Tokens::get(ui.ctx());
-    let st = font_style(app);
-    ui.horizontal_wrapped(|ui| {
-        for (icon, v, id, tip) in [
-            (Icon::AlignTop, VAlign::Top, "home.alignTop", "Top Align"),
-            (Icon::AlignMiddle, VAlign::Center, "home.alignMiddle", "Middle Align"),
-            (Icon::AlignBottom, VAlign::Bottom, "home.alignBottom", "Bottom Align"),
-        ] {
-            let __k = toggle_button(ui, icon, st.align.v == v, tip);
-            control_keytip(app, ui, &__k, id);
-            if __k.clicked() {
-                act(app, id, json!({}));
-            }
-        }
-        let o = small_button(ui, Icon::Orientation, "", "Orientation", true);
-        control_keytip(app, ui, &o, "home.orientation");
-        let forced_o = invoke(app, "home.orientation");
-        egui::Popup::menu(&o).open_memory(popup_command(forced_o, o.clicked())).show(|ui| {
-            // One picture per direction (owner, 2026-12-06: they all showed the same one).
-            super::controls::picture_menu_items(
-                app,
-                ui,
-                &[
-                    ("textAngleUp", "Angle Counterclockwise", "home.orientation", json!({"angle": "counterclockwise"})),
-                    ("textAngleDown", "Angle Clockwise", "home.orientation", json!({"angle": "clockwise"})),
-                    ("textStacked", "Vertical Text", "home.orientation", json!({"angle": "vertical"})),
-                    ("textRotateUp", "Rotate Text Up", "home.orientation", json!({"angle": "up"})),
-                    ("textRotateDown", "Rotate Text Down", "home.orientation", json!({"angle": "down"})),
-                    ("textLevel", "Horizontal", "home.orientation", json!({"angle": 0})),
-                ],
-            );
-            ui.separator();
-            icon_menu_items(app, ui, &[(Icon::Format, "Format Cell Alignment…", "dialog:formatCells", json!({"tab": "Alignment"}))]);
-        });
-    });
-    ui.horizontal_wrapped(|ui| {
-        let __k = ribbon_icon_button(ui, Icon::IndentDec, t.text, "Decrease Indent");
-        control_keytip(app, ui, &__k, "home.decreaseIndent");
-        if __k.clicked() {
-            act(app, "home.decreaseIndent", json!({}));
-        }
-        let __k = ribbon_icon_button(ui, Icon::IndentInc, t.text, "Increase Indent");
-        control_keytip(app, ui, &__k, "home.increaseIndent");
-        if __k.clicked() {
-            act(app, "home.increaseIndent", json!({}));
-        }
-    });
-}
-
 /// The active cell's style, or, with a text box or shape selected, that style with the font of
 /// the object's text (what the Font group then changes).
-pub(super) fn font_style(app: &SheetApp) -> Style {
+pub(crate) fn font_style(app: &SheetApp) -> Style {
     let mut st = active_style(app);
     if let Some(sp) = app.selected_text_shape() {
         let f = &sp.format;
@@ -496,10 +451,26 @@ pub(super) fn font_style(app: &SheetApp) -> Style {
 pub(super) fn font_combo(app: &mut SheetApp, ui: &mut Ui, st: &Style) {
     let t = Tokens::get(ui.ctx());
     let name = st.font.name.clone();
-    let (rect, resp) = ui.allocate_exact_size(vec2(148.0, crate::widgets::SMALL_H), egui::Sense::click());
-    let fill = if resp.hovered() { t.hover } else { t.ribbon };
-    let stroke = egui::Stroke::new(1.0, if resp.hovered() { t.separator } else { t.ribbon_border });
-    ui.painter().rect(rect, egui::CornerRadius::same(6), fill, stroke, egui::StrokeKind::Inside);
+    let (rect, resp) = ui.allocate_exact_size(vec2(126.0, crate::widgets::SMALL_H), egui::Sense::click());
+    let in_ribbon = crate::ribbon_layout::in_ribbon(ui);
+    let fill = if in_ribbon && resp.hovered() {
+        t.selected
+    } else if in_ribbon {
+        if t.dark { egui::Color32::from_rgba_unmultiplied(255, 255, 255, 16) } else { egui::Color32::from_rgba_unmultiplied(15, 23, 42, 12) }
+    } else if resp.hovered() {
+        t.hover
+    } else {
+        t.ribbon
+    };
+    let stroke = if in_ribbon && resp.hovered() {
+        egui::Stroke::new(1.0, t.selected_border)
+    } else if in_ribbon {
+        egui::Stroke::NONE
+    } else {
+        egui::Stroke::new(1.0, if resp.hovered() { t.separator } else { t.ribbon_border })
+    };
+    let cr = if in_ribbon { egui::CornerRadius::same(12) } else { egui::CornerRadius::same(6) };
+    ui.painter().rect(rect, cr, fill, stroke, egui::StrokeKind::Inside);
     let clip = Rect::from_min_max(egui::pos2(rect.left() + 8.0, rect.top()), egui::pos2(rect.right() - 22.0, rect.bottom()));
     ui.painter_at(clip).text(egui::pos2(clip.left(), rect.center().y), egui::Align2::LEFT_CENTER, &name, theme::ui_font(13.0), t.text);
     let arrow_r = Rect::from_center_size(egui::pos2(rect.right() - 11.0, rect.center().y), vec2(10.0, 10.0));
@@ -592,16 +563,35 @@ pub(super) fn size_combo(app: &mut SheetApp, ui: &mut Ui, st: &Style) {
     }
     let arrow = ui.interact(arrow_rect, field.with("arrow"), egui::Sense::click());
     let hovered = resp.hovered() || arrow.hovered() || ui.rect_contains_pointer(frame);
-    let fill = if !resp.has_focus() && arrow.hovered() { t.hover } else { t.ribbon };
+    let in_ribbon = crate::ribbon_layout::in_ribbon(ui);
+    let fill = if !resp.has_focus() && hovered && in_ribbon {
+        t.selected
+    } else if !resp.has_focus() && arrow.hovered() {
+        t.hover
+    } else if in_ribbon && !resp.has_focus() {
+        if t.dark { egui::Color32::from_rgba_unmultiplied(255, 255, 255, 16) } else { egui::Color32::from_rgba_unmultiplied(15, 23, 42, 12) }
+    } else {
+        t.ribbon
+    };
     let stroke = if resp.has_focus() {
         egui::Stroke::new(1.5, t.accent)
+    } else if in_ribbon && hovered {
+        egui::Stroke::new(1.0, t.selected_border)
+    } else if in_ribbon {
+        egui::Stroke::NONE
     } else if hovered {
         egui::Stroke::new(1.0, t.separator)
     } else {
         egui::Stroke::new(1.0, t.ribbon_border)
     };
-    ui.painter().set(bg, egui::epaint::RectShape::new(frame, egui::CornerRadius::same(6), fill, stroke, egui::StrokeKind::Inside));
-    crate::widgets::paint_icon(ui, Rect::from_center_size(arrow_rect.center(), vec2(10.0, 10.0)), Icon::Chevron, if resp.has_focus() { t.accent } else { t.text_dim });
+    let cr = if in_ribbon { egui::CornerRadius::same(12) } else { egui::CornerRadius::same(6) };
+    ui.painter().set(bg, egui::epaint::RectShape::new(frame, cr, fill, stroke, egui::StrokeKind::Inside));
+    crate::widgets::paint_icon(
+        ui,
+        Rect::from_center_size(arrow_rect.center(), vec2(10.0, 10.0)),
+        Icon::Chevron,
+        if resp.has_focus() { t.accent } else { t.text_dim },
+    );
     arrow.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), "Font Size"));
     let sizes = [8.0, 9.0, 10.0, 11.0, 12.0, 14.0, 16.0, 18.0, 20.0, 22.0, 24.0, 26.0, 28.0, 36.0, 48.0, 72.0];
     let labels: Vec<String> = sizes.iter().map(|s| format!("{}", *s as i32)).collect();
@@ -614,12 +604,38 @@ pub(super) fn size_combo(app: &mut SheetApp, ui: &mut Ui, st: &Style) {
 }
 
 pub(super) fn number_combo(app: &mut SheetApp, ui: &mut Ui, st: &Style) {
+    let t = Tokens::get(ui.ctx());
     let code = st.num_fmt.as_str().to_string();
     let kind = gridcraft_engine::display::number_format(&code).kind();
     let current = format!("{kind:?}");
     let lang = app.ui.language;
     let sample = app.session.active().and_then(|d| d.wb.active().map(|sh| sh.value(d.selection.active))).unwrap_or_default();
-    let resp = ui.add_sized([150.0, crate::widgets::SMALL_H], egui::Button::new(egui::RichText::new(lang.tr(&current)).font(theme::ui_font(12.5))));
+    let (rect, resp) = ui.allocate_exact_size(vec2(118.0, crate::widgets::SMALL_H), egui::Sense::click());
+    let in_ribbon = crate::ribbon_layout::in_ribbon(ui);
+    let fill = if in_ribbon && resp.hovered() {
+        t.selected
+    } else if in_ribbon {
+        if t.dark { egui::Color32::from_rgba_unmultiplied(255, 255, 255, 16) } else { egui::Color32::from_rgba_unmultiplied(15, 23, 42, 12) }
+    } else if resp.hovered() {
+        t.hover
+    } else {
+        t.ribbon
+    };
+    let stroke = if in_ribbon && resp.hovered() {
+        egui::Stroke::new(1.0, t.selected_border)
+    } else if in_ribbon {
+        egui::Stroke::NONE
+    } else {
+        egui::Stroke::new(1.0, if resp.hovered() { t.separator } else { t.ribbon_border })
+    };
+    let cr = if in_ribbon { egui::CornerRadius::same(12) } else { egui::CornerRadius::same(6) };
+    ui.painter().rect(rect, cr, fill, stroke, egui::StrokeKind::Inside);
+    let label = lang.tr(&current);
+    let clip = Rect::from_min_max(egui::pos2(rect.left() + 8.0, rect.top()), egui::pos2(rect.right() - 22.0, rect.bottom()));
+    ui.painter_at(clip).text(egui::pos2(clip.left(), rect.center().y), egui::Align2::LEFT_CENTER, label, theme::ui_font(12.5), t.text);
+    let arrow_r = Rect::from_center_size(egui::pos2(rect.right() - 11.0, rect.center().y), vec2(10.0, 10.0));
+    crate::widgets::paint_icon(ui, arrow_r, Icon::Chevron, t.text_dim);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, ui.is_enabled(), label));
     control_keytip(app, ui, &resp, "home.numberFormat");
     let forced = invoke(app, "home.numberFormat");
     let names = [
@@ -663,28 +679,59 @@ pub(super) fn cf_manage(app: &mut SheetApp) {
     app.open_dialog("manageRules", json!({}));
 }
 
+/// The width of a Conditional Formatting menu.
+const CF_MENU_W: f32 = 230.0;
+
 /// Conditional Formatting › Highlight Cells Rules' items (the ribbon's menu and the Styles pane's).
 pub(super) fn cf_highlight_items(app: &mut SheetApp, ui: &mut Ui) {
     let lang = app.ui.language;
+    ui.set_width(CF_MENU_W);
     for (label, op) in [("Greater Than…", "greater"), ("Less Than…", "less"), ("Between…", "between"), ("Equal To…", "equal")] {
-        if ui.button(lang.tr(label)).clicked() {
+        if kit::list_row(ui, lang.tr(label), None, false).clicked() {
             app.open_dialog("cfQuick", json!({"type": "cellIs", "operator": op, "title": label}));
         }
     }
-    if ui.button(lang.tr("Text that Contains…")).clicked() {
+    if kit::list_row(ui, lang.tr("Text that Contains…"), None, false).clicked() {
         app.open_dialog("cfQuick", json!({"type": "containsText", "title": "Text that Contains"}));
     }
-    if ui.button(lang.tr("A Date Occurring…")).clicked() {
+    if kit::list_row(ui, lang.tr("A Date Occurring…"), None, false).clicked() {
         app.open_dialog("cfQuick", json!({"type": "timePeriod", "title": "A Date Occurring"}));
     }
-    if ui.button(lang.tr("Duplicate Values…")).clicked() {
+    if kit::list_row(ui, lang.tr("Duplicate Values…"), None, false).clicked() {
         act(app, "home.conditionalFormat", json!({"rule": {"type": "duplicate"}}));
     }
 }
 
+/// Commands as a Conditional Formatting menu's rows.
+fn cf_rows(app: &mut SheetApp, ui: &mut Ui, items: &[(&str, &str, serde_json::Value)]) {
+    ui.set_width(CF_MENU_W);
+    for (label, id, p) in items {
+        let r = kit::list_row(ui, app.ui.language.tr(label), None, false);
+        super::controls::run_menu_item(app, ui, &r, id, p);
+    }
+}
+
+/// A Conditional Formatting menu's row with how the rule looks, drawn at its right by `draw`;
+/// whether it was clicked.
+fn cf_look(ui: &mut Ui, name: &str, draw: impl FnOnce(&Ui, egui::Rect)) -> bool {
+    ui.set_width(CF_MENU_W);
+    let r = kit::list_row(ui, name, None, false);
+    let at = egui::Rect::from_center_size(pos2(r.rect.right() - 10.0 - CF_LOOK.x / 2.0, r.rect.center().y), CF_LOOK);
+    draw(ui, at);
+    r.clicked()
+}
+
+/// The room for a rule's look.
+const CF_LOOK: egui::Vec2 = vec2(74.0, 13.0);
+
+/// A `#RRGGBB` of the menus as a colour to paint with.
+fn cf_color(hex: &str) -> egui::Color32 {
+    egui::Color32::from_hex(hex).unwrap_or(egui::Color32::TRANSPARENT)
+}
+
 /// Conditional Formatting › Top/Bottom Rules' items.
 pub(super) fn cf_top_bottom_items(app: &mut SheetApp, ui: &mut Ui) {
-    menu_items(
+    cf_rows(
         app,
         ui,
         &[
@@ -698,19 +745,22 @@ pub(super) fn cf_top_bottom_items(app: &mut SheetApp, ui: &mut Ui) {
     );
 }
 
-/// Conditional Formatting › Data Bars' items.
+/// Conditional Formatting › Data Bars' items, each with its bar.
 pub(super) fn cf_data_bar_items(app: &mut SheetApp, ui: &mut Ui) {
     let lang = app.ui.language;
     for (label, c) in
         [("Blue", "#638EC6"), ("Green", "#63BE7B"), ("Red", "#F8696B"), ("Orange", "#FFB628"), ("Light Blue", "#008AEF"), ("Purple", "#D6007B")]
     {
-        if ui.button(lang.tr(label)).clicked() {
+        let bar = |ui: &Ui, r: egui::Rect| {
+            ui.painter().rect_filled(r.with_max_x(r.left() + r.width() * 0.8), 2.0, cf_color(c));
+        };
+        if cf_look(ui, lang.tr(label), bar) {
             act(app, "home.conditionalFormat", json!({"rule": {"type": "dataBar", "color": c}}));
         }
     }
 }
 
-/// Conditional Formatting › Color Scales' items.
+/// Conditional Formatting › Color Scales' items, each with its colours.
 pub(super) fn cf_color_scale_items(app: &mut SheetApp, ui: &mut Ui) {
     let lang = app.ui.language;
     for (label, cols) in [
@@ -721,13 +771,29 @@ pub(super) fn cf_color_scale_items(app: &mut SheetApp, ui: &mut Ui) {
         ("White - Green", vec!["#FCFCFF", "#63BE7B"]),
         ("White - Red", vec!["#FCFCFF", "#F8696B"]),
     ] {
-        if ui.button(lang.tr(label)).clicked() {
+        let scale = |ui: &Ui, r: egui::Rect| {
+            let mut mesh = egui::Mesh::default();
+            let last = cols.len().saturating_sub(1).max(1) as f32;
+            for (i, c) in cols.iter().enumerate() {
+                let x = r.left() + r.width() * i as f32 / last;
+                mesh.colored_vertex(pos2(x, r.top()), cf_color(c));
+                mesh.colored_vertex(pos2(x, r.bottom()), cf_color(c));
+                if i > 0 {
+                    let k = i as u32 * 2;
+                    mesh.add_triangle(k - 2, k - 1, k);
+                    mesh.add_triangle(k - 1, k, k + 1);
+                }
+            }
+            ui.painter().add(mesh);
+            ui.painter().rect_stroke(r, 0.0, egui::Stroke::new(1.0, kit::Colors::of(ui).border), egui::StrokeKind::Outside);
+        };
+        if cf_look(ui, lang.tr(label), scale) {
             act(app, "home.conditionalFormat", json!({"rule": {"type": "colorScale", "colors": cols}}));
         }
     }
 }
 
-/// Conditional Formatting › Icon Sets' items.
+/// Conditional Formatting › Icon Sets' items, each with its icons as cells show them.
 pub(super) fn cf_icon_set_items(app: &mut SheetApp, ui: &mut Ui) {
     let lang = app.ui.language;
     for (label, set) in [
@@ -738,7 +804,14 @@ pub(super) fn cf_icon_set_items(app: &mut SheetApp, ui: &mut Ui) {
         ("5 Arrows", "5Arrows"),
         ("5 Quarters", "5Quarters"),
     ] {
-        if ui.button(lang.tr(label)).clicked() {
+        let icons = |ui: &Ui, r: egui::Rect| {
+            let n = gridcraft_engine::cf::icon_count(set);
+            for i in 0..n {
+                let at = egui::Rect::from_center_size(pos2(r.right() - 6.0 - 15.0 * (n - 1 - i) as f32, r.center().y), vec2(12.0, 12.0));
+                crate::grid::paint_cf_icon(ui.painter(), at, set, i);
+            }
+        };
+        if cf_look(ui, lang.tr(label), icons) {
             act(app, "home.conditionalFormat", json!({"rule": {"type": "iconSet", "set": set}}));
         }
     }
@@ -746,7 +819,7 @@ pub(super) fn cf_icon_set_items(app: &mut SheetApp, ui: &mut Ui) {
 
 /// Conditional Formatting › Clear Rules' items.
 pub(super) fn cf_clear_items(app: &mut SheetApp, ui: &mut Ui) {
-    menu_items(
+    cf_rows(
         app,
         ui,
         &[

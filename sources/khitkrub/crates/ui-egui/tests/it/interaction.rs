@@ -24,7 +24,7 @@ fn vertical_scrollbar_pages_and_drags_without_changing_selection() {
     let mut h = harness(blank());
     let grid = h.state().grid.rect.unwrap();
     let cells = h.state().grid.cells_rect.unwrap();
-    let p = egui::pos2(grid.right() + 7.0, cells.bottom() - 20.0);
+    let p = egui::pos2(grid.right() - 7.0, cells.bottom() - 20.0);
     h.input_mut().events.push(Event::PointerMoved(p));
     h.input_mut().events.push(Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
     h.run_steps(2);
@@ -35,7 +35,7 @@ fn vertical_scrollbar_pages_and_drags_without_changing_selection() {
 
     h.state_mut().view_mut().unwrap().scroll.y = 0.0;
     h.run_steps(2);
-    let start = egui::pos2(grid.right() + 7.0, cells.top() + 8.0);
+    let start = egui::pos2(grid.right() - 7.0, cells.top() + 8.0);
     h.input_mut().events.push(Event::PointerMoved(start));
     h.input_mut().events.push(Event::PointerButton { pos: start, button: egui::PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
     h.run_steps(2);

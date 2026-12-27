@@ -49,16 +49,19 @@ fn print_preview_shows_pictures_and_shapes_where_the_page_has_them() {
     app.run("ui.backstage", json!({"page": "print"})).unwrap();
     h.run_steps(4);
 
-    let pics = pictures(&h);
+    // The sheet under Print's window shows them too.
+    let window = krub_glass::pane_rect(&h.ctx, krub_icons::file_windows::PAGE).unwrap();
+    let on_page = |found: Vec<Rect>| found.into_iter().filter(|r| window.contains_rect(*r)).collect::<Vec<_>>();
+    let pics = on_page(pictures(&h));
     assert_eq!(pics.len(), 1, "the preview draws the picture: {pics:?}");
     let pic = pics[0];
     // In the preview, right of the print settings, and in the picture's own proportions.
-    assert!(pic.left() > 300.0, "{pic:?}");
+    assert!(pic.left() > window.left() + 280.0, "{pic:?}");
     assert!((pic.width() / pic.height() - 480.0 / 300.0).abs() < 0.02, "{pic:?}");
     let per_px = pic.width() / 480.0;
     assert!(per_px > 0.1 && per_px < 1.0, "a page in miniature: {per_px}");
 
-    let red = filled(&h, Color32::from_rgb(0xC8, 0x32, 0x32));
+    let red = on_page(filled(&h, Color32::from_rgb(0xC8, 0x32, 0x32)));
     assert_eq!(red.len(), 1, "the preview draws the shape: {red:?}");
     let shape = red[0];
     // Both anchored in column A, the shape at row 20: the page keeps their places and sizes.

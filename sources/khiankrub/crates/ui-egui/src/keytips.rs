@@ -240,6 +240,7 @@ fn controls(tab: &str) -> Vec<Control> {
             m("Margins", "layout.margins"),
             m("Orientation", "layout.orientation"),
             m("Size", "layout.size"),
+            c("Rotate This Page", "ui.rotatePage"),
             m("Columns", "layout.columns"),
             m("Breaks", "layout.break"),
             m("Line Numbers", "layout.lineNumbers"),
@@ -248,7 +249,7 @@ fn controls(tab: &str) -> Vec<Control> {
             c("Wrap Text", "arrange.wrap"),
             c("Bring Forward", "arrange.bringForward"),
             c("Send Backward", "arrange.sendBackward"),
-            c("Selection Pane", "arrange.selectionPane"),
+            c("Selection Pane", "ui.selectionPane"),
             c("Align", "arrange.align"),
             c("Group", "arrange.group"),
             c("Rotate", "arrange.rotate"),
@@ -1031,11 +1032,11 @@ mod tests {
         assert_eq!(a.ui.keytips, Phase::Commands);
         assert!(handle_key(&mut a, egui::Key::F));
         assert_eq!(a.ui.keytips, Phase::Off);
-        // Alt, F: the Backstage, and keytips end.
+        // Alt, F: File's menu, and keytips end.
         a.ui.backstage = false;
         activate(&mut a);
         assert!(handle_key(&mut a, egui::Key::F));
-        assert!(a.ui.backstage, "Alt, F opens File");
+        assert!(a.file_panel.take_menu_asked(), "Alt, F opens File");
         assert_eq!(a.ui.keytips, Phase::Off);
         // Alt, W: View; Alt, R: Review (Word's letters, not V and S).
         a.ui.backstage = false;

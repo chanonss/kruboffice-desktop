@@ -1103,6 +1103,25 @@ fn caption(s: &mut Session, v: &Value) -> CmdResult {
     let top = f.path.0.first().copied().unwrap_or(0) as usize;
     let i = if above { top } else { top.saturating_add(1) };
     s.doc.insert_block(f.story, &Path::top(i), Block::Para(para))?;
+    if above
+        && f.story == StoryRef::Body
+        && let Some(cs) = v.get("continuedCaptionSuffix")
+    {
+        let suffix = cs.as_str().map(str::trim).filter(|x| !x.is_empty()).map(str::to_string);
+        let tbl_idx = if s.doc.table(f.story, &Path::top(i + 1)).is_some() {
+            Some(i + 1)
+        } else if s.doc.table(f.story, &Path::top(i + 2)).is_some() {
+            Some(i + 2)
+        } else {
+            None
+        };
+        if let Some(ti) = tbl_idx
+            && let Ok(tbl) = s.doc.table_mut(f.story, &Path::top(ti))
+        {
+            tbl.props.continued_caption_disabled = suffix.is_none();
+            tbl.props.continued_caption_suffix = suffix;
+        }
+    }
     update_seq(s)?;
     let off = s.doc.para(f.story, &Path::top(i)).map_or(0, |p| p.len());
     s.sel = Selection::caret(Pos { story: f.story, path: Path::top(i), off });

@@ -205,6 +205,25 @@ impl SlideApp {
     /// delivered exactly once in the next real UI pass. `ViewportInfo::visible()` is not a phase
     /// signal: a hidden root still gets a full pass for a screenshot or `RequestPaintWhileHidden`.
     pub fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        if ctx.os() == egui::os::OperatingSystem::Mac {
+            let key = egui::Id::unique("krub.mac.control_click");
+            let mut held = ctx.data_mut(|d| d.get_temp::<bool>(key).unwrap_or(false));
+            for e in &mut raw.events {
+                if let egui::Event::PointerButton { button: button @ egui::PointerButton::Primary, pressed, modifiers, .. } = e {
+                    if *pressed {
+                        held = modifiers.ctrl && !modifiers.mac_cmd;
+                    }
+                    if held {
+                        *button = egui::PointerButton::Secondary;
+                        modifiers.ctrl = false;
+                    }
+                    if !*pressed {
+                        held = false;
+                    }
+                }
+            }
+            ctx.data_mut(|d| d.insert_temp(key, held));
+        }
         #[cfg(not(target_arch = "wasm32"))]
         for f in std::mem::take(&mut raw.dropped_files) {
             let name = f.path().file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "dropped file".into());

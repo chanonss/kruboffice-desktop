@@ -25,8 +25,8 @@ pub(super) const PROPERTIES: [(&str, &str, &str); 7] = [
     ("author", "Author", "Add an author"),
 ];
 
-/// Info: the presentation's name and location, Inspect and Manage on the left, its properties
-/// (editable, through `file.properties`) on the right.
+/// Info: the presentation's name and location, Inspect and Manage, then its properties (editable,
+/// through `file.properties`).
 pub(super) fn info(app: &mut SlideApp, ui: &mut Ui, bs: &mut Backstage) {
     let t = Tokens::get(ui.ctx());
     let Ok(v) = app.session.execute("file.info", &json!({})) else {
@@ -34,7 +34,7 @@ pub(super) fn info(app: &mut SlideApp, ui: &mut Ui, bs: &mut Backstage) {
         return;
     };
     let path = v.get("path").and_then(Value::as_str).map(str::to_string);
-    let title = v.get("title").and_then(Value::as_str).unwrap_or("").to_string();
+    let title = app.session.active().map(crate::ribbon::shown_name).unwrap_or_default();
     let dirty = v.get("dirty").and_then(Value::as_bool).unwrap_or(false);
     ui.label(RichText::new(&title).font(theme::font(24.0)).color(t.accent));
     match &path {
@@ -57,70 +57,67 @@ pub(super) fn info(app: &mut SlideApp, ui: &mut Ui, bs: &mut Backstage) {
         });
     }
     ui.add_space(20.0);
-    ui.horizontal_top(|ui| {
-        ui.vertical(|ui| {
-            ui.set_width(440.0);
-            if task(
-                ui,
-                Icon::Accessibility,
-                "Check for Issues",
-                "Inspect Presentation",
-                "Before you share it, check the presentation for things people with disabilities might find hard to read.",
-                true,
-            ) {
-                let _ = app.run("app.dialog", json!({"id": "accessibility"}));
+    if task(
+        ui,
+        Icon::Accessibility,
+        tl!("Check for Issues"),
+        tl!("Inspect Presentation"),
+        tl!("Before you share it, check the presentation for things people with disabilities might find hard to read."),
+        true,
+    ) {
+        let _ = app.run("app.dialog", json!({"id": "accessibility"}));
+    }
+    let (detail, can_revert) = match (dirty, path.is_some()) {
+        (false, _) => (tl!("There are no unsaved changes."), false),
+        (true, true) => (tl!("This presentation has unsaved changes. Revert goes back to the saved file."), true),
+        (true, false) => (tl!("This presentation has never been saved."), false),
+    };
+    if task(ui, Icon::ResetSlide, tl!("Revert"), tl!("Manage Presentation"), detail, can_revert) {
+        let _ = app.run("file.revert", json!({}));
+    }
+    ui.add_space(8.0);
+    heading(ui, tl!("Properties"));
+    let props = v.get("properties").cloned().unwrap_or_default();
+    let size = v.get("bytes").and_then(Value::as_u64).map(format_bytes);
+    egui::Grid::new("backstage_props").num_columns(2).spacing(vec2(18.0, 7.0)).show(ui, |ui| {
+        let row = |ui: &mut Ui, k: &str, val: String| {
+            ui.label(RichText::new(k).color(t.text_dim));
+            ui.label(val);
+            ui.end_row();
+        };
+        if let Some(s) = size {
+            row(ui, tl!("Size"), s);
+        }
+        row(ui, tl!("Slides"), v.get("slides").and_then(Value::as_u64).unwrap_or(0).to_string());
+        row(ui, tl!("Hidden slides"), v.get("hiddenSlides").and_then(Value::as_u64).unwrap_or(0).to_string());
+        // The field that had the keyboard until now.
+        let left = bs.editing.take();
+        for (i, (key, label, hint)) in PROPERTIES.iter().enumerate() {
+            let saved = props.get(*key).and_then(Value::as_str).unwrap_or("").to_string();
+            let Some(draft) = bs.props.get_mut(i) else { continue };
+            let l = ui.label(RichText::new(tl!(label)).color(t.text_dim));
+            let id = ui.make_persistent_id(("backstage_prop", *key));
+            let resp = ui.add(egui::TextEdit::singleline(draft).id(id).hint_text(tl!(hint)).desired_width(300.0)).labelled_by(l.id);
+            if resp.has_focus() {
+                bs.editing = Some(i);
+            } else if left == Some(i) && *draft != saved {
+                // Commit first: a click on another field takes the focus before this one is drawn.
+                let mut p = serde_json::Map::new();
+                p.insert((*key).to_string(), json!(draft.clone()));
+                let _ = app.run("file.properties", Value::Object(p));
+            } else if *draft != saved {
+                // Show the presentation's value unless the field is being edited (undo...).
+                draft.clone_from(&saved);
+                ui.ctx().request_repaint();
             }
-            let (detail, can_revert) = match (dirty, path.is_some()) {
-                (false, _) => ("There are no unsaved changes.", false),
-                (true, true) => ("This presentation has unsaved changes. Revert goes back to the saved file.", true),
-                (true, false) => ("This presentation has never been saved.", false),
-            };
-            if task(ui, Icon::ResetSlide, "Revert", "Manage Presentation", detail, can_revert) {
-                let _ = app.run("file.revert", json!({}));
-            }
-        });
-        ui.add_space(30.0);
-        ui.vertical(|ui| {
-            heading(ui, tl!("Properties"));
-            let props = v.get("properties").cloned().unwrap_or_default();
-            let size = v.get("bytes").and_then(Value::as_u64).map(format_bytes);
-            egui::Grid::new("backstage_props").num_columns(2).spacing(vec2(18.0, 7.0)).show(ui, |ui| {
-                let row = |ui: &mut Ui, k: &str, val: String| {
-                    ui.label(RichText::new(k).color(t.text_dim));
-                    ui.label(val);
-                    ui.end_row();
-                };
-                if let Some(s) = size {
-                    row(ui, "Size", s);
-                }
-                row(ui, "Slides", v.get("slides").and_then(Value::as_u64).unwrap_or(0).to_string());
-                row(ui, "Hidden slides", v.get("hiddenSlides").and_then(Value::as_u64).unwrap_or(0).to_string());
-                for (i, (key, label, hint)) in PROPERTIES.iter().enumerate() {
-                    let saved = props.get(*key).and_then(Value::as_str).unwrap_or("").to_string();
-                    let Some(draft) = bs.props.get_mut(i) else { continue };
-                    let l = ui.label(RichText::new(*label).color(t.text_dim));
-                    let id = ui.make_persistent_id(("backstage_prop", *key));
-                    let resp = ui.add(egui::TextEdit::singleline(draft).id(id).hint_text(*hint).desired_width(300.0)).labelled_by(l.id);
-                    if resp.lost_focus() && *draft != saved {
-                        // Commit first: a click on another field takes the focus before this one is drawn.
-                        let mut p = serde_json::Map::new();
-                        p.insert((*key).to_string(), json!(draft.clone()));
-                        let _ = app.run("file.properties", Value::Object(p));
-                    } else if !resp.has_focus() && *draft != saved {
-                        // Show the presentation's value unless the field is being edited (undo...).
-                        draft.clone_from(&saved);
-                        ui.ctx().request_repaint();
-                    }
-                    ui.end_row();
-                }
-                row(ui, "Location", path.clone().unwrap_or_else(|| "Not saved yet".into()));
-            });
-        });
+            ui.end_row();
+        }
+        row(ui, tl!("Location"), path.clone().unwrap_or_else(|| tl!("Not saved yet").into()));
     });
 }
 
-/// Commits what the Info page's property fields hold and the presentation does not: a side-menu
-/// action such as Save runs before the field that is being left is drawn again (#422).
+/// Commits what the Info page's property fields hold and the presentation does not: the window can
+/// close, or the menu save, before the field that is being left is drawn again (#422).
 pub(super) fn commit_props(app: &mut SlideApp, bs: &Backstage) {
     if bs.page != Page::Info {
         return;
@@ -150,11 +147,11 @@ pub fn format_bytes(b: u64) -> String {
 /// presentation saved as .pptx or .deckcraft takes the new file; the other types are copies.
 pub(super) fn save_as(app: &mut SlideApp, ui: &mut Ui, bs: &mut Backstage, out: &mut Outcome) {
     let t = Tokens::get(ui.ctx());
-    let (title, path) = app.session.active().map(|d| (d.title(), d.path.clone())).unwrap_or_default();
+    let (title, path) = app.session.active().map(|d| (crate::ribbon::shown_name(d), d.path.clone())).unwrap_or_default();
     ui.label(RichText::new(&title).font(theme::font(15.0)).color(t.text));
     // A presentation from Google Drive lives there, not "nowhere".
     let place = path.or_else(|| app.drive_file_name().map(|name| format!("Google Drive › {name}")));
-    dim(ui, place.as_deref().unwrap_or("Not saved yet"));
+    dim(ui, place.as_deref().unwrap_or(tl!("Not saved yet")));
     ui.add_space(14.0);
     super::drive::save_places(app, ui, bs, out, |app, ui, bs, out| save_controls(app, ui, bs, out, 290.0));
 }
@@ -168,10 +165,10 @@ fn save_controls(app: &mut SlideApp, ui: &mut Ui, bs: &mut Backstage, out: &mut 
             .width(width)
             // Every type in view: at the default height the last ones were behind a scroll.
             .height(f32::INFINITY)
-            .selected_text(current)
+            .selected_text(tl!(current))
             .show_ui(ui, |ui| {
                 for (id, label, _) in SAVE_TYPES {
-                    if ui.selectable_label(bs.file_type == id, label).clicked() {
+                    if ui.selectable_label(bs.file_type == id, tl!(label)).clicked() {
                         bs.file_type = id;
                     }
                 }
@@ -181,15 +178,15 @@ fn save_controls(app: &mut SlideApp, ui: &mut Ui, bs: &mut Backstage, out: &mut 
         // A page that keeps the files (`host_save`) saves; plain web downloads.
         let web = app.services.pick_save.is_none() && app.services.host_save.is_none();
         let label = if web { "Download" } else { "Save" };
-        let save = ui.add(egui::Button::new(RichText::new(label).color(t.accent_text)).fill(t.accent).min_size(vec2(84.0, 26.0)));
+        let save = ui.add(egui::Button::new(RichText::new(tl!(label)).color(t.accent_text)).fill(t.accent).min_size(vec2(84.0, 26.0)));
         if save
-            .on_hover_text(if web {
+            .on_hover_text(tl!(if web {
                 "Download the file"
             } else if app.services.host_save.is_some() {
                 "Save to the page"
             } else {
                 "Choose where to save"
-            })
+            }))
             .clicked()
         {
             let fmt = bs.file_type;
@@ -210,7 +207,7 @@ fn save_controls(app: &mut SlideApp, ui: &mut Ui, bs: &mut Backstage, out: &mut 
     });
     ui.add_space(8.0);
     if let Some((_, _, detail)) = SAVE_TYPES.iter().find(|s| s.0 == bs.file_type) {
-        dim(ui, detail);
+        dim(ui, tl!(detail));
     }
 }
 
@@ -222,12 +219,12 @@ pub(super) fn about(app: &mut SlideApp, ui: &mut Ui) {
     ui.with_layout(layout, |ui| {
         ui.vertical(|ui| {
             ui.set_width(480.0);
-            heading(ui, "Product Information");
+            heading(ui, tl!("Product Information"));
             ui.label(RichText::new(tl!("PhutKrub")).font(theme::bold(24.0)).color(t.text));
             dim(ui, &crate::dialogs::version_line());
             dim(ui, crate::dialogs::description());
             ui.add_space(14.0);
-            if task(ui, Icon::Help, "Credits", "Credits", "The people and models who built PhutKrub.", true) {
+            if task(ui, Icon::Help, tl!("Credits"), tl!("Credits"), tl!("The people and models who built PhutKrub."), true) {
                 let _ = app.run("app.about", json!({}));
             }
             crate::dialogs::project_links(ui);
@@ -239,10 +236,10 @@ pub(super) fn about(app: &mut SlideApp, ui: &mut Ui) {
             let dark = app.ui.brightness == theme::Brightness::Dark;
             craft_ui::ComboBox::from_id_salt("backstage_appearance")
                 .width(260.0)
-                .selected_text(if dark { "Dark" } else { "Light" })
+                .selected_text(tl!(if dark { "Dark" } else { "Light" }))
                 .show_ui(ui, |ui| {
                     for (on, label) in [(false, "Light"), (true, "Dark")] {
-                        if ui.selectable_label(dark == on, label).clicked() {
+                        if ui.selectable_label(dark == on, tl!(label)).clicked() {
                             let _ = app.run("view.dark", json!({"on": on}));
                         }
                     }

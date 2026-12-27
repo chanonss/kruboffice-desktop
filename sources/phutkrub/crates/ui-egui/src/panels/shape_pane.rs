@@ -1,120 +1,241 @@
-//! The Shape pane (owner, 2026-11-16): the object pane shared by the three KrubOffice apps,
-//! [`krub_icons::shape_pane`] (Area, Line, Effect, Position and Size, with the same names and
-//! order everywhere), then PhutKrub's own sections from the former Shape Format tab (Insert
-//! Shapes, Quick Styles, WordArt Styles, Accessibility, More Formatting).
-//!
-//! PhutKrub stores every shared row.
+//! The Shape pane (owner, 2026-11-16; one design for the three KrubOffice apps, 2026-12-22): the
+//! object pane shared by them, [`krub_icons::shape_pane`] (Fill and Line, Effects, Text, Size and
+//! Arrange), with PhutKrub's own rows from [`super::shape_details`]: what the Format Shape pane and
+//! the Drawing side pane held.
 
+use deckcraft_model::style::Effects;
 use deckcraft_model::{Fill, Shape};
-use egui::{Ui, vec2};
-use krub_icons::shape_pane::{Caps, Dash, Edit, Host, Number, Slot, Values};
+use egui::Ui;
+use krub_icons::kit;
+use krub_icons::shape_pane::{Caps, Dash, Edit, Host, Number, Place, Slot, Values};
 use serde_json::json;
 
-use super::format_shape::{fill_transparency_to_apply, solid_fill_transparency_percent};
+use super::rows::{command, menu, section, shown};
+use super::shape_details::{self as details, fill_transparency_to_apply, solid_fill_transparency_percent};
 use super::{cref_param, effect_presets, run};
-use crate::SlideApp;
-use crate::icons::Icon;
-use crate::widgets;
+use crate::{SlideApp, theme, widgets};
 
 /// What PhutKrub can store of the shared rows.
-pub(crate) const CAPS: Caps = Caps::ALL;
+pub(crate) const CAPS: Caps = Caps { text: true, more_dashes: true, ..Caps::ALL };
 
 /// The id under which Keep ratio is remembered.
 fn keep_id() -> egui::Id {
     egui::Id::unique("shape_pane_keep_ratio")
 }
 
-/// PhutKrub's colour boxes, shadow menu and buttons for the shared pane.
-struct PhutKrub<'a> {
-    app: &'a mut SlideApp,
-    effects: deckcraft_model::style::Effects,
+/// PhutKrub's side of the shared Shape and Picture panes: its colour menus, presets and own rows
+/// for shape `sh`.
+pub(super) struct PhutKrub<'a> {
+    pub app: &'a mut SlideApp,
+    pub sh: Shape,
+    pub values: Values,
+    /// The Picture pane draws its outline and effects with the shape's rows, under its own names.
+    pub picture: bool,
+    /// Edits made in rows the Picture pane drew itself.
+    pub edits: Vec<Edit>,
+    /// A table or a diagram: a button for the Selection pane beside Lock.
+    pub selection_button: bool,
+}
+
+impl<'a> PhutKrub<'a> {
+    pub fn new(app: &'a mut SlideApp, ui: &Ui, sh: Shape, picture: bool) -> Self {
+        let values = values(app, ui, &sh);
+        PhutKrub { app, sh, values, picture, edits: Vec::new(), selection_button: false }
+    }
+
+    fn effects(&self) -> Effects {
+        self.sh.effects.clone().unwrap_or_default()
+    }
+
+    /// The colours the fill and the outline are drawn in.
+    fn drawn(&self) -> (Option<egui::Color32>, Option<egui::Color32>) {
+        let (fill, line) = self.app.session.active().map_or((None, None), |d| deckcraft_engine::cmd::shown_colors(d, &self.sh));
+        (fill.map(theme::to_color32), line.map(theme::to_color32))
+    }
+
+    /// The Fill section of a picture: what shows through its transparent parts.
+    pub fn fill_section(&mut self, ui: &mut Ui) {
+        section(ui, "pictureFill", "Fill", false, |ui| {
+            self.fill(ui);
+        });
+    }
+
+    /// Fill and Line's last section: ready-made styles, the colours last picked, and the shape's
+    /// outline (Edit Shape, Merge Shapes).
+    fn quick_styles(&mut self, ui: &mut Ui) {
+        let app = &mut *self.app;
+        section(ui, "quickStyles", "Quick Styles", true, |ui| {
+            let w = kit::col_w(ui, 2);
+            let sel = crate::ribbon::enabled(app, "shape.fill");
+            kit::grid(ui, |ui| {
+                menu(ui, "quick-styles", "Styles", w, sel, |ui| {
+                    ui.set_width(330.0);
+                    crate::ribbon::quick_styles(app, ui);
+                });
+                menu(ui, "text-effects", "Text Effects", w, sel, |ui| crate::ribbon::text_effects_menu(app, ui));
+                menu(ui, "edit-shape", "Edit Shape", w, sel, |ui| crate::ribbon::edit_shape_menu(app, ui));
+                let merge = crate::ribbon::enabled(app, "shape.merge");
+                menu(ui, "merge-shapes", "Merge Shapes", w, merge, |ui| crate::ribbon::merge_menu(app, ui));
+                // One click gives the shape the colour last picked for another one.
+                let last = json!({"color": app.last_fill.clone()});
+                command(app, ui, "shape-fill", "Last Fill Color", w, "shape.fill", last);
+                let last = json!({"color": app.last_outline.clone()});
+                command(app, ui, "shape-outline", "Last Line Color", w, "shape.line", last);
+            });
+        });
+    }
+
+    /// What Align lines objects up with: the slide, or each other.
+    fn align_to(&mut self, ui: &mut Ui) {
+        let selection = self.app.session.active().map(|d| d.selection.shapes.clone()).unwrap_or_default();
+        let to_slide = crate::ribbon::align_to_slide(self.app.align_to.as_ref(), &selection);
+        let app = &mut *self.app;
+        section(ui, "alignTo", "Align with", true, |ui| {
+            let slots = [
+                kit::Slot { name: tl!("Align to Slide"), ..kit::Slot::text(tl!("The slide"), to_slide) },
+                kit::Slot { name: tl!("Align Selected Objects"), ..kit::Slot::text(tl!("Selected objects"), !to_slide) },
+            ];
+            let w = ui.available_width();
+            if let Some(i) = kit::strip(ui, krub_icons::pane_ui::id("phut_align_to"), w, &slots) {
+                app.align_to = Some((selection, i == 0));
+            }
+        });
+    }
+}
+
+/// `"slide"` or `"selection"`: what Align and Distribute measure against for the selection now.
+fn align_target(app: &SlideApp) -> &'static str {
+    let selection = app.session.active().map(|d| d.selection.shapes.clone()).unwrap_or_default();
+    if crate::ribbon::align_to_slide(app.align_to.as_ref(), &selection) { "slide" } else { "selection" }
 }
 
 impl Host for PhutKrub<'_> {
     fn color(&mut self, ui: &mut Ui, slot: Slot, enabled: bool) {
         let sc = super::scheme(self.app);
-        let (none, name) = match slot {
-            Slot::Fill => (Some("No Fill"), "Fill color"),
-            Slot::Line => (Some("No Outline"), "Line color"),
-            Slot::Glow => (None, "Glow color"),
+        let (fill, line) = self.drawn();
+        let (now, none, name) = match slot {
+            Slot::Fill => (fill, Some("No Fill"), "Fill color"),
+            Slot::Line => (line, Some("No Outline"), "Line color"),
+            Slot::Glow => (self.effects().glow.map(|g| shown(&g.color, &sc)), None, "Glow color"),
         };
-        let r = ui.add_enabled_ui(enabled, |ui| widgets::drop_button(ui, tl!("Color"), vec2(80.0, 22.0), enabled)).inner;
-        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, tl!(name)));
-        widgets::color_popup(&r).show(|ui| {
-            if let Some(c) = widgets::color_grid(ui, &sc, none.map(|l| tl!(l))) {
-                let (id, p) = match (slot, c) {
-                    (Slot::Fill, Some(c)) => ("shape.fill", json!({"color": cref_param(&c)})),
-                    (Slot::Fill, None) => ("shape.fill", json!({"none": true})),
-                    (Slot::Line, Some(c)) => ("shape.line", json!({"color": cref_param(&c)})),
-                    (Slot::Line, None) => ("shape.line", json!({"none": true})),
-                    (Slot::Glow, c) => ("shape.effects", json!({"glowProps": {"color": c.as_ref().map(cref_param)}})),
-                };
-                run(self.app, id, p);
-            }
-        });
+        let picked = ui.add_enabled_ui(enabled, |ui| super::rows::color_field(ui, name, now, &sc, none).1).inner;
+        let Some(c) = picked else { return };
+        if let (Slot::Line, Some(c)) = (slot, &c) {
+            self.app.last_outline = cref_param(c);
+        }
+        let (id, p) = match (slot, c) {
+            (Slot::Fill, Some(c)) => ("shape.fill", json!({"color": cref_param(&c)})),
+            (Slot::Fill, None) => ("shape.fill", json!({"none": true})),
+            (Slot::Line, Some(c)) => ("shape.line", json!({"color": cref_param(&c)})),
+            (Slot::Line, None) => ("shape.line", json!({"none": true})),
+            (Slot::Glow, c) => ("shape.effects", json!({"glowProps": {"color": c.as_ref().map(cref_param)}})),
+        };
+        run(self.app, id, p);
     }
 
     fn shadow(&mut self, ui: &mut Ui) {
-        let enabled = crate::ribbon::enabled(self.app, "shape.effects");
-        let (main, arrow) = widgets::small_button_ex(ui, Icon::ShapeEffects, "Shadow", enabled, false, true);
-        if let Some(arrow) = arrow {
-            let current = effect_presets::shadow_preset_id(&self.effects);
-            let app = &mut *self.app;
-            widgets::split_menu(&main, &arrow, |ui| {
-                if ui.button(tl!("No Shadow")).clicked() {
-                    run(app, "shape.effects", json!({"shadow": "none"}));
-                    ui.close();
-                }
-                ui.separator();
-                if let Some(v) = effect_presets::shadow_row(ui, current) {
-                    run(app, "shape.effects", json!({"shadow": v}));
-                    ui.close();
-                }
-            });
+        let current = effect_presets::shadow_preset_id(&self.effects());
+        if let Some(v) = effect_presets::shadow_tiles(ui, current) {
+            run(self.app, "shape.effects", json!({"shadow": v}));
         }
     }
 
-    fn button(&mut self, ui: &mut Ui, icon: &str, label: &str, name: &str, width: f32) -> bool {
-        let (icon, id) = match icon {
-            "flipVertical" => (Icon::FlipV, "arrange.flipVertical"),
-            "flipHorizontal" => (Icon::FlipH, "arrange.flipHorizontal"),
-            "alignLeft" => (Icon::AlignObjLeft, "arrange.align"),
-            "alignCenter" => (Icon::AlignObjCenter, "arrange.align"),
-            "alignRight" => (Icon::AlignObjRight, "arrange.align"),
-            "alignTop" => (Icon::AlignObjTop, "arrange.align"),
-            "alignMiddle" => (Icon::AlignObjMiddle, "arrange.align"),
-            "alignBottom" => (Icon::AlignObjBottom, "arrange.align"),
-            "bringToFront" => (Icon::BringToFront, "arrange.bringToFront"),
-            "bringForward" => (Icon::BringForward, "arrange.bringForward"),
-            "sendBackward" => (Icon::SendBackward, "arrange.sendBackward"),
-            _ => (Icon::SendToBack, "arrange.sendToBack"),
+    fn enabled(&mut self, op: &str) -> bool {
+        let id = match op {
+            "flip" => "arrange.flipVertical",
+            "align" => "arrange.align",
+            _ => "arrange.bringToFront",
         };
-        let enabled = crate::ribbon::enabled(self.app, id);
-        // One cell of the pane's even grid (owner, 2026-11-22 and 2026-12-06, KhianKrub's panes):
-        // a face exactly `width` wide, icon and name on its middle line.
-        crate::ribbon::pane_face_button(ui, width.floor(), icon, label, name, enabled).clicked()
+        crate::ribbon::enabled(self.app, id)
+    }
+
+    fn fill(&mut self, ui: &mut Ui) -> bool {
+        let automatic = self.drawn().0;
+        details::fill(self.app, ui, &self.sh, automatic);
+        true
+    }
+
+    fn extra(&mut self, ui: &mut Ui, place: Place) {
+        match place {
+            Place::Line => details::line_details(self.app, ui, &self.sh),
+            Place::FillLine if !self.picture => self.quick_styles(ui),
+            Place::FillLine => {}
+            Place::Shadow => details::shadow_details(self.app, ui, &self.effects()),
+            Place::Glow => details::glow_presets(self.app, ui, &self.effects()),
+            Place::SoftEdges => details::soft_edge_presets(self.app, ui, &self.effects()),
+            Place::Effects => details::more_effects(self.app, ui, &self.effects()),
+            Place::Text => details::text(self.app, ui, &self.sh),
+            Place::Size => details::scale(self.app, ui, &self.sh, self.values.keep_ratio),
+            Place::Arrange => {
+                let to = align_target(self.app);
+                details::arrange(self.app, ui, to);
+            }
+            Place::Lock => {
+                let locked = self.sh.locked;
+                let w = kit::col_w(ui, 2);
+                let mut clicked = false;
+                kit::grid(ui, |ui| {
+                    let lock = kit::Pill::new(tl!("Lock")).icon("lock").on(locked).width(w).show(ui);
+                    clicked = lock.on_hover_text(tl!("Lock it so it can't be moved, resized or edited")).clicked();
+                    let alt = kit::Pill::new(tl!("Alt Text")).icon("alt-text").width(w);
+                    if ui.add_enabled(!locked, |ui: &mut Ui| alt.show(ui)).clicked() {
+                        run(self.app, "app.dialog", json!({"id": "altText"}));
+                    }
+                    if self.selection_button {
+                        command(self.app, ui, "selection-pane", "Selection Pane", w, "view.pane", json!({"pane": "selection"}));
+                    }
+                });
+                if clicked {
+                    run(self.app, "shape.lock", json!({"locked": !locked}));
+                }
+            }
+            Place::SizePosition => {
+                self.align_to(ui);
+                details::position(self.app, ui, &self.sh);
+            }
+        }
     }
 
     fn number(&mut self, ui: &mut Ui, n: Number) -> Option<f32> {
-        // PhutKrub's own number box: type a value (another unit converts) or step it.
-        let (lo, hi) = (*n.range.start(), *n.range.end());
-        let id = format!("shape_pane_{}", n.key);
-        ui.add_enabled_ui(n.enabled, |ui| widgets::spinner(ui, &id, n.name, f64::from(n.value), f64::from(n.speed), n.suffix, 80.0))
-            .inner
-            .map(|v| (v as f32).clamp(lo, hi))
+        number(ui, n)
+    }
+}
+
+/// PhutKrub's number box for a shared pane's row.
+pub(super) fn number(ui: &mut Ui, n: Number) -> Option<f32> {
+    let (lo, hi) = (f64::from(*n.range.start()), f64::from(*n.range.end()));
+    ui.add_enabled_ui(n.enabled, |ui| super::rows::number_box(ui, n.label, n.width, f64::from(n.value), lo..=hi, f64::from(n.speed), n.suffix))
+        .inner
+        .map(|v| v as f32)
+}
+
+/// The Arrange section of a pane with sub-panels of its own (a table's, a diagram's): the order,
+/// flipping, aligning, grouping, turning, Lock, Alt Text and the Selection pane; then what Align
+/// measures against.
+pub(super) fn arrange_sections(app: &mut SlideApp, ui: &mut Ui, sh: Shape) {
+    let mut host = PhutKrub::new(app, ui, sh, false);
+    host.selection_button = true;
+    let v = host.values.clone();
+    let edits = krub_icons::shape_pane::arrange(ui, &v, CAPS, &|s| tl!(s).to_string(), &mut host);
+    ui.add_enabled_ui(!v.locked, |ui| host.align_to(ui));
+    let sh = host.sh;
+    for edit in edits {
+        apply(app, ui, &sh, &v, edit);
     }
 }
 
 /// The shared pane's values for shape `sh`.
-fn values(app: &SlideApp, ui: &Ui, sh: &Shape) -> Values {
+pub(super) fn values(app: &SlideApp, ui: &Ui, sh: &Shape) -> Values {
     let l = sh.line.clone().unwrap_or_default();
     let fx = sh.effects.clone().unwrap_or_default();
     let dash = match &l.dash {
         Some(deckcraft_model::style::Dash::Preset { name }) => match name.as_str() {
             "dot" | "sysDot" => Dash::Dotted,
-            "dash" | "sysDash" => Dash::Dashed,
+            "sysDash" => Dash::SquareDot,
+            "dash" => Dash::Dashed,
             "lgDash" => Dash::LongDash,
-            "dashDot" | "sysDashDot" | "lgDashDot" | "lgDashDotDot" | "sysDashDotDot" => Dash::DashDot,
+            "lgDashDot" | "lgDashDotDot" => Dash::LongDashDot,
+            "dashDot" | "sysDashDot" | "sysDashDotDot" => Dash::DashDot,
             _ => Dash::Solid,
         },
         _ => Dash::Solid,
@@ -124,6 +245,7 @@ fn values(app: &SlideApp, ui: &Ui, sh: &Shape) -> Values {
     let ppu = len.points_per_unit();
     let side = x.map_or(0.0, |x| x.w.min(x.h).max(0.0));
     Values {
+        locked: sh.locked,
         open: sh.is_line(),
         has_fill: !matches!(sh.fill, Some(Fill::None)),
         fill_transparency: solid_fill_transparency_percent(sh.fill.as_ref()),
@@ -176,7 +298,7 @@ const ROUND_RECT_DEFAULT: f64 = 16_667.0;
 const ROUND_RECT_MAX: f64 = 50_000.0;
 
 /// Run an edit from the shared pane as PhutKrub's command.
-fn apply(app: &mut SlideApp, ui: &Ui, sh: &Shape, v: &Values, edit: Edit) {
+pub(super) fn apply(app: &mut SlideApp, ui: &Ui, sh: &Shape, v: &Values, edit: Edit) {
     let ppu = app.session.prefs.units.points_per_unit();
     let dash = |d: Dash| match d {
         Dash::Solid => "solid",
@@ -184,12 +306,11 @@ fn apply(app: &mut SlideApp, ui: &Ui, sh: &Shape, v: &Values, edit: Edit) {
         Dash::Dashed => "dash",
         Dash::LongDash => "lgDash",
         Dash::DashDot => "dashDot",
+        Dash::SquareDot => "sysDash",
+        Dash::LongDashDot => "lgDashDot",
     };
     let arrow = |on: bool| if on { "triangle" } else { "none" };
-    let to = {
-        let selection = app.session.active().map(|d| d.selection.shapes.clone()).unwrap_or_default();
-        if crate::ribbon::align_to_slide(app.align_to.as_ref(), &selection) { "slide" } else { "selection" }
-    };
+    let to = align_target(app);
     let (id, p) = match edit {
         Edit::FillTransparency(t) => match fill_transparency_to_apply(t, solid_fill_transparency_percent(sh.fill.as_ref())) {
             Some(t) => ("shape.fill", json!({"transparency": t})),
@@ -206,8 +327,8 @@ fn apply(app: &mut SlideApp, ui: &Ui, sh: &Shape, v: &Values, edit: Edit) {
         Edit::GlowRadius(r) => ("shape.effects", json!({"glowProps": {"radius": r.min(150.0)}})),
         Edit::GlowTransparency(t) => ("shape.effects", json!({"glowProps": {"transparency": t / 100.0}})),
         Edit::SoftEdge(r) => ("shape.effects", json!({"softEdges": r.clamp(0.0, 100.0)})),
-        Edit::Width(w) => ("shape.resize", json!({"w": f64::from(w) * ppu, "lockAspect": v.keep_ratio})),
-        Edit::Height(h) => ("shape.resize", json!({"h": f64::from(h) * ppu, "lockAspect": v.keep_ratio})),
+        Edit::Width(w) => ("shape.resize", json!({"w": as_typed(w) * ppu, "lockAspect": v.keep_ratio})),
+        Edit::Height(h) => ("shape.resize", json!({"h": as_typed(h) * ppu, "lockAspect": v.keep_ratio})),
         Edit::KeepRatio(k) => {
             ui.ctx().data_mut(|d| d.insert_temp(keep_id(), k));
             return;
@@ -233,68 +354,41 @@ fn apply(app: &mut SlideApp, ui: &Ui, sh: &Shape, v: &Values, edit: Edit) {
     run(app, id, p);
 }
 
+/// `v` with the digits it was typed with: the shared rows carry `f32`s, in which 2.54 is a little
+/// less, and a size in centimetres would no longer be a whole number of points.
+pub(super) fn as_typed(v: f32) -> f64 {
+    v.to_string().parse().unwrap_or_else(|_| f64::from(v))
+}
+
+/// The gold line on a locked object's pane; `true` when its Unlock was clicked and the pane is to
+/// be drawn again. Everything that would change a locked object is greyed; Lock stays live.
+pub(super) fn unlocked_by_banner(app: &mut SlideApp, ui: &mut Ui, locked: bool) -> bool {
+    let clicked = locked && kit::lock_banner(ui, tl!("Locked: it can't be moved, resized or edited."), tl!("Unlock"));
+    if clicked {
+        run(app, "shape.lock", json!({"locked": false}));
+    }
+    clicked
+}
+
 /// The Shape pane for the selected shapes (the first one's values are shown).
 pub(crate) fn shape_pane(app: &mut SlideApp, ui: &mut Ui) {
     let Some(sh) = app.session.active().and_then(|d| d.selected_shapes().first().map(|s| (*s).clone())) else {
         return;
     };
-    // A locked object (owner, 2026-11-23): a gold line with Unlock on top, everything that would
-    // change it greyed, and the Lock tile (Size and Position) still live.
-    let locked = sh.locked;
-    if locked && krub_icons::object_lock::pane_banner(ui, tl!("Locked: it can't be moved, resized or edited."), tl!("Unlock")) {
-        run(app, "shape.lock", json!({"locked": false}));
+    if unlocked_by_banner(app, ui, sh.locked) {
         return;
     }
-    let v = values(app, ui, &sh);
-    let tr = |s: &str| tl!(s).to_string();
-    let edits = ui
-        .add_enabled_ui(!locked, |ui| {
-            widgets::in_pane(|| {
-                let mut host = PhutKrub { app: &mut *app, effects: sh.effects.clone().unwrap_or_default() };
-                krub_icons::shape_pane::sections(ui, &v, CAPS, &tr, &mut host)
-            })
-        })
-        .inner;
+    let mut host = PhutKrub::new(app, ui, sh, false);
+    let v = host.values.clone();
+    let edits = krub_icons::shape_pane::sections(ui, &v, CAPS, &|s| tl!(s).to_string(), &mut host);
+    let sh = host.sh;
     for edit in edits {
         apply(app, ui, &sh, &v, edit);
-    }
-    // PhutKrub's own, under the sub-panel each belongs to (owner, 2026-11-18): with Size and
-    // Position, whether Align lines objects up with the slide or with each other (the same
-    // choice as Arrange › Align on Home), and Lock; with Fill and Line, the former Shape Format
-    // tab's sections.
-    use krub_icons::shape_pane::Tab;
-    let tab = krub_icons::shape_pane::current_tab(ui.ctx(), CAPS);
-    if tab == Tab::SizePosition {
-        ui.add_space(4.0);
-        let w = ui.available_width().floor();
-        if krub_icons::object_lock::lock_tile(ui, locked, tl!("Lock"), tl!("Lock it so it can't be moved, resized or edited"), w).clicked() {
-            run(app, "shape.lock", json!({"locked": !locked}));
-        }
-    }
-    if locked {
-        return;
-    }
-    match tab {
-        Tab::SizePosition => {
-            let selection = app.session.active().map(|d| d.selection.shapes.clone()).unwrap_or_default();
-            let to_slide = crate::ribbon::align_to_slide(app.align_to.as_ref(), &selection);
-            ui.horizontal_wrapped(|ui| {
-                for (label, slide) in [("Align to Slide", true), ("Align Selected Objects", false)] {
-                    if ui.radio(to_slide == slide, tl!(label)).clicked() {
-                        app.align_to = Some((selection.clone(), slide));
-                    }
-                }
-            });
-        }
-        Tab::FillLine => widgets::in_pane(|| crate::ribbon::shape_extras(app, ui)),
-        Tab::Effects => {}
     }
 }
 
 /// Show the Shape pane's sub-panel `tab` (as a click on its slot does), for tests.
 #[cfg(test)]
 pub(crate) fn show_tab(ctx: &egui::Context, tab: krub_icons::shape_pane::Tab) {
-    let tabs = krub_icons::shape_pane::Tab::shown(CAPS);
-    let i = tabs.iter().position(|t| *t == tab).unwrap_or(0);
-    ctx.data_mut(|d| d.insert_persisted(krub_icons::pane_ui::id(("krub_shape_tab", tabs.len())), i));
+    krub_icons::shape_pane::set_tab(ctx, CAPS, tab);
 }

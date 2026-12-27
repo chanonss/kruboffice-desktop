@@ -47,9 +47,9 @@ fn run_font(h: &Harness<'_, SlideApp>) -> Option<String> {
 #[test]
 fn ribbon_button_opens_the_dialog_and_replaces() {
     let mut h = harness();
-    // Replace Fonts… is in the Drawing side panel's Editing section (owner, 2026-12-06).
+    // Replace Fonts… is at the end of the Text side pane (owner, 2026-12-22).
     let ctx = h.ctx.clone();
-    crate::ribbon::open_side_pane(h.state_mut(), &ctx, crate::ribbon::DRAWING_PANE, 0);
+    crate::ribbon::open_side_pane(h.state_mut(), &ctx, crate::ribbon::TEXT_PANE, 0);
     h.run_steps(3);
     let button = h.get_by_label("Replace Fonts…");
     button.scroll_to_me();

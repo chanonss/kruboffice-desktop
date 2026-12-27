@@ -1,4 +1,4 @@
-//! Resizing a chart by dragging its bottom-right corner or with the Format Chart Area Size fields, through real input.
+//! Resizing a chart by dragging its bottom-right corner or with the Chart pane's Size boxes, through real input.
 
 use egui::{Event, Key, Modifiers, PointerButton, accesskit::Role, pos2, vec2};
 use egui_kittest::kittest::Queryable as _;
@@ -74,52 +74,57 @@ fn dragging_the_corner_handle_resizes_the_chart() {
     assert!(w1 > w0 + 40.0 && h1 > h0 + 20.0, "chart grew from {w0}x{h0} to {w1}x{h1}");
 }
 
-/// Opens Format Chart Area for the chart and expands its Size section; returns the Width field's rect.
-fn open_size_fields(h: &mut Harness, id: u32) -> egui::Rect {
+/// Selects the chart, whose pane opens, and scrolls to the Size box `label`; returns its rect.
+fn open_size_field(h: &mut Harness, id: u32, label: &str) -> egui::Rect {
     h.state_mut().select_object_id(Some(id));
-    h.state_mut().grid.pane = Some("formatChart".into());
-    h.run_steps(2);
-    h.get_by_role_and_label(Role::DisclosureTriangle, "Size").click();
-    h.run_steps(2);
-    h.get_all_by_role(Role::SpinButton).next().unwrap().rect()
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::TextInput, label).scroll_to_me();
+    h.run_steps(8);
+    h.get_by_role_and_label(Role::TextInput, label).rect()
 }
 
 #[test]
-fn typing_a_width_in_the_size_field_resizes_the_chart() {
+fn typing_a_width_in_the_size_box_resizes_the_chart() {
     let (mut h, id) = fixture();
     let (_, h0) = size(&h, id);
-    let field = open_size_fields(&mut h, id);
+    let field = open_size_field(&mut h, id, "Width");
     h.input_mut().events.push(Event::PointerMoved(field.center()));
     button(&mut h, field.center(), true);
     button(&mut h, field.center(), false);
     // Clicking the field selects its text; each keystroke must survive the next frame.
-    for digit in ["6", "4", "0"] {
+    for digit in ["1", "2", ".", "7"] {
         h.input_mut().events.push(Event::Text(digit.into()));
         h.run_steps(2);
     }
     h.key_press(Key::Enter);
     h.run_steps(2);
-    assert_eq!(size(&h, id), (640.0, h0));
+    // 12.7 cm is 5 inches of 96.
+    assert_eq!(size(&h, id), (480.0, h0));
 }
 
+/// The arrow in the Width box steps the width; each step is one command.
 #[test]
-fn dragging_the_size_field_resizes_the_chart() {
+fn stepping_the_size_box_resizes_the_chart() {
     let (mut h, id) = fixture();
-    let (w0, _) = size(&h, id);
-    let field = open_size_fields(&mut h, id);
-    h.input_mut().events.push(Event::PointerMoved(field.center()));
-    button(&mut h, field.center(), true);
-    for step in 1..=6 {
-        h.input_mut().events.push(Event::PointerMoved(field.center() + vec2(10.0 * step as f32, 0.0)));
-        h.run_steps(1);
+    let (w0, h0) = size(&h, id);
+    let field = open_size_field(&mut h, id, "Width");
+    let moves = |h: &Harness| h.state().session.journal.iter().filter(|(cmd, _)| cmd == "object.move").count();
+    let before = moves(&h);
+    // The box's ▲ is on its line.
+    let up =
+        h.get_all_by_role_and_label(Role::Button, "Increase").map(|n| n.rect().center()).find(|p| (p.y - field.center().y).abs() < 12.0).unwrap();
+    for _ in 0..3 {
+        h.input_mut().events.push(Event::PointerMoved(up));
+        button(&mut h, up, true);
+        button(&mut h, up, false);
     }
-    button(&mut h, field.center() + vec2(60.0, 0.0), false);
-    let (w1, _) = size(&h, id);
-    assert!(w1 > w0 + 20.0, "width went from {w0} to {w1}");
+    let (w1, h1) = size(&h, id);
+    assert!(w1 > w0 + 8.0 && h1 == h0, "width went from {w0} to {w1}");
+    assert_eq!(moves(&h), before + 3);
 }
 
 /// Makes the chart 12,000 wide and reopens the workbook from its XLSX bytes, the way a file can
-/// carry a chart larger than the 4,000 points the Size fields otherwise reach; returns its id.
+/// carry a chart larger than the Size boxes otherwise reach; returns its id.
 fn imported_oversized_chart(h: &mut Harness, id: u32) -> u32 {
     {
         let wb = std::sync::Arc::make_mut(&mut h.state_mut().session.doc_mut().unwrap().wb);
@@ -134,32 +139,27 @@ fn imported_oversized_chart(h: &mut Harness, id: u32) -> u32 {
     id
 }
 
-/// A chart a file made 12,000 wide shows that width in the Size fields, and a new height sends
-/// the height alone, so nothing shrinks the width to the fields' 4,000 reach on the way.
+/// A chart a file made 12,000 wide shows that width in the Size box, and a new height sends the
+/// height alone, so nothing shrinks the width to the box's reach on the way.
 #[test]
 fn the_size_fields_keep_an_oversized_imported_chart_width_when_the_height_changes() {
     let (mut h, id) = fixture();
     let id = imported_oversized_chart(&mut h, id);
-    open_size_fields(&mut h, id);
-    let (width_value, height_field) = {
-        let mut fields = h.get_all_by_role(Role::SpinButton);
-        let width = fields.next().unwrap();
-        let height = fields.next().unwrap();
-        (width.value(), height.rect())
-    };
-    assert!(width_value.as_deref().is_some_and(|v| v.contains("12000")), "the field shows the file's width: {width_value:?}");
+    let height_field = open_size_field(&mut h, id, "Height");
+    let width_value = h.get_by_role_and_label(Role::TextInput, "Width").value();
+    assert!(width_value.as_deref().is_some_and(|v| v.contains("317.5")), "the box shows the file's width: {width_value:?}");
     h.input_mut().events.push(Event::PointerMoved(height_field.center()));
     button(&mut h, height_field.center(), true);
     button(&mut h, height_field.center(), false);
-    for digit in ["2", "0", "1"] {
+    for digit in ["2", ".", "5", "4"] {
         h.input_mut().events.push(Event::Text(digit.into()));
         h.run_steps(2);
     }
     h.key_press(Key::Enter);
     h.run_steps(2);
     let (w, hh) = size(&h, id);
-    assert_eq!((w.round(), hh), (12_000.0, 201.0), "the width stays and the height is the typed one");
-    let (_, p) = h.state().session.journal.iter().rev().find(|(cmd, _)| cmd == "chart.set").unwrap();
+    assert_eq!((w.round(), hh), (12_000.0, 96.0), "the width stays and the height is the typed one");
+    let (_, p) = h.state().session.journal.iter().rev().find(|(cmd, _)| cmd == "object.move").unwrap();
     assert!(p.get("width").is_none(), "a height edit sends no width: {p}");
 }
 

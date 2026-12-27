@@ -101,7 +101,7 @@ impl SheetApp {
             crate::grid::Trace::keep_through_zoom(self, from);
         }
         if id.starts_with("file.") && self.session.active_window() != before {
-            // File › New or Open from the Backstage view: the window it was in goes back to its sheet.
+            // File › New or Open from a window of File: the window it was in goes back to its sheet.
             self.backstage = None;
         }
         // Requests the command made (a dialog, a draft) belong to the window it left active.
@@ -244,6 +244,15 @@ impl SheetApp {
                 self.ui.ribbon_tab = p.get("tab").and_then(Json::as_str).unwrap_or("Home").to_string();
                 Ok(Json::Null)
             }
+            "ui.ribbonStyle" => {
+                if let Some(v) = p.get("value").and_then(Json::as_str) {
+                    match crate::theme::RibbonStyle::from_code(v) {
+                        Some(style) => self.ui.ribbon_style = style,
+                        None => return Some(Err(format!("unknown ribbon style {v:?}; use navy-bubbles, full-glass or classic-glass"))),
+                    }
+                }
+                Ok(json!({"style": self.ui.ribbon_style.code()}))
+            }
             "view.collapseRibbon" => {
                 self.ui.ribbon_collapsed = !self.ui.ribbon_collapsed;
                 Ok(Json::Null)
@@ -283,6 +292,13 @@ impl SheetApp {
             "view.animations" => {
                 self.ui.animations = p.get("on").and_then(Json::as_bool).unwrap_or(!self.ui.animations);
                 Ok(json!({"on": self.ui.animations}))
+            }
+            "view.glassOpacity" => {
+                let Some(v) = p.get("value").and_then(Json::as_f64).filter(|v| v.is_finite()) else {
+                    return Some(Err("value must be a number from 0 (clear) to 1 (solid)".into()));
+                };
+                self.ui.glass_opacity = v.clamp(0.0, 1.0) as f32;
+                Ok(json!({"value": self.ui.glass_opacity}))
             }
             "options.autoComplete" => {
                 self.ui.autocomplete = p.get("on").and_then(Json::as_bool).unwrap_or(!self.ui.autocomplete);
@@ -346,7 +362,8 @@ impl SheetApp {
                 Ok(json!({"language": i18n::Language::Ja}))
             }
             "ui.backstage" => {
-                // `{"page": "info"}` opens File › Info; `{"page": "close"}` returns to the sheet.
+                // `{"page": "info"}` opens File › Info; no page or "home" drops the File menu, and
+                // `{"page": "close"}` closes the window.
                 match p.get("page").and_then(Json::as_str).map(str::trim) {
                     Some("close" | "none" | "") => self.backstage = None,
                     Some(id) => match backstage::Page::parse(id) {
@@ -363,7 +380,7 @@ impl SheetApp {
                 if let (Some(pane), Some(bs)) = (p.get("pane").and_then(Json::as_str), self.backstage.as_mut()) {
                     bs.options_pane = pane.trim().to_string();
                 }
-                Ok(json!({"page": self.backstage.as_ref().map(|b| b.page.id())}))
+                Ok(json!({"page": self.backstage.as_ref().map(|b| b.page.id()), "menu": self.file.menu_open()}))
             }
             "ui.dialog" => {
                 let name = p.get("name").and_then(Json::as_str).unwrap_or("");
@@ -415,7 +432,11 @@ impl SheetApp {
         for req in self.session.take_ui_requests() {
             match req {
                 UiRequest::Dialog(name, params) => self.open_dialog(&name, params),
-                UiRequest::Message(m) => self.message = Some(("KhitKrub".into(), m)),
+                UiRequest::Message(m) => {
+                    let lang = self.ui.language;
+                    let text = m.split("\n\n").map(|part| super::files::open_warning(lang, part)).collect::<Vec<_>>().join("\n\n");
+                    self.message = Some(("KhitKrub".into(), text));
+                }
                 UiRequest::EditCell(text) => {
                     let text = text.map(|text| {
                         self.session
@@ -505,7 +526,7 @@ impl SheetApp {
                     dl(&name, &b);
                 }
             }
-            // File › Options (`file.options`) and the File tab itself open the Backstage view.
+            // File › Settings… (`file.options`) and File's other pages.
             "options" => self.open_backstage(backstage::Page::Options),
             "backstage" => {
                 let page = params.get("page").and_then(Json::as_str).and_then(backstage::Page::parse).unwrap_or(backstage::Page::Home);
@@ -532,16 +553,16 @@ impl SheetApp {
         }
     }
 
-    /// Opens the File tab's Backstage view on `page`, committing a cell still being edited first
-    /// (File actions work on the whole workbook). A draft that can't be committed keeps the sheet.
+    /// Opens `page` of File in its window over the sheet (`Home`: the File menu), committing a cell
+    /// still being edited first (File actions work on the whole workbook). A draft that can't be
+    /// committed keeps the sheet.
     pub fn open_backstage(&mut self, page: backstage::Page) {
-        if !self.chrome.file_tab {
+        if !self.chrome.file_tab || !self.commit_edit(0, 0, false, false) {
             return;
         }
-        if !self.commit_edit(0, 0, false, false) {
-            return;
-        }
+        self.file.opens(page == backstage::Page::Home);
         match &mut self.backstage {
+            _ if page == backstage::Page::Home => {}
             Some(b) => b.go(page),
             None => self.backstage = Some(backstage::Backstage::new(page)),
         }

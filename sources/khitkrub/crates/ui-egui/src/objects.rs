@@ -136,7 +136,7 @@ pub fn open_action(sh: &Sheet, o: ObjRef) -> OpenAction {
 
 impl SheetApp {
     /// Double-click on an object: selects it and opens what edits it (a text box in place, the
-    /// Format Chart pane, the equation editor).
+    /// Chart pane, the equation editor).
     pub fn open_object(&mut self, o: ObjRef) -> OpenAction {
         self.selected_object = Some(o);
         let action = self.session.active().and_then(|d| d.wb.active()).map_or(OpenAction::Select, |sh| open_action(sh, o));
@@ -144,7 +144,7 @@ impl SheetApp {
             OpenAction::EditText(id) => {
                 self.begin_text_box_edit(id);
             }
-            OpenAction::FormatChart(_) => self.grid.pane = Some("formatChart".into()),
+            OpenAction::FormatChart(_) => self.grid.pane = Some("obj:chart".into()),
             OpenAction::EditControl(id) => crate::control_ui::edit(self, id),
             OpenAction::EditEquation(id) => self.open_dialog("equation", json!({"id": id})),
             OpenAction::Select => {}
@@ -152,7 +152,7 @@ impl SheetApp {
         action
     }
 
-    /// The selected object's id when it is a chart (the Chart Design tab and Format Chart pane).
+    /// The selected object's id when it is a chart (the Chart pane).
     pub fn selected_chart(&self) -> Option<u32> {
         self.selected_object.filter(|o| o.kind == ObjKind::Chart).map(|o| o.id)
     }

@@ -203,6 +203,13 @@ impl Language {
         self.translated(text).unwrap_or_else(|| text.rsplit_once('|').map_or(text, |(_, label)| label))
     }
 
+    /// `text` in this language, or `other`, an older name for the same thing, where a catalog has
+    /// only that.
+    pub fn tr_or(self, text: &'static str, other: &'static str) -> &'static str {
+        let own = |text: &'static str| self.translated(text);
+        if self == Self::En { text } else { own(text).or_else(|| own(other)).unwrap_or(text) }
+    }
+
     /// The catalog's own translation of `text`, or `None` when it falls back to English.
     fn translated(self, text: &str) -> Option<&'static str> {
         match self {

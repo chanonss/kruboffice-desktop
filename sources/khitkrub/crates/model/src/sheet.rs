@@ -465,14 +465,18 @@ impl Sheet {
             }
         }
     }
-    pub fn style_id(&self, c: CellRef) -> StyleId {
-        if let Some(cell) = self.cells.get(c) {
-            return cell.style;
-        }
+    /// The style inherited from the cell's row or column (ignoring any cell-level override).
+    pub fn line_style_id(&self, c: CellRef) -> StyleId {
         if let Some(s) = self.rows.get(&c.row).and_then(|r| r.style) {
             return s;
         }
         self.cols.get(&c.col).and_then(|r| r.style).unwrap_or_default()
+    }
+    pub fn style_id(&self, c: CellRef) -> StyleId {
+        if let Some(cell) = self.cells.get(c) {
+            return cell.style;
+        }
+        self.line_style_id(c)
     }
     pub fn set_value(&mut self, c: CellRef, v: Value) {
         let style = self.style_id(c);
@@ -481,7 +485,11 @@ impl Sheet {
     /// Replaces content, removing any picture at this address. Style-only edits use set_style.
     pub fn set_cell(&mut self, c: CellRef, cell: Cell) {
         self.cell_pictures.remove(&c);
-        self.cells.set(c, cell);
+        if cell.is_blank() && self.line_style_id(c) != StyleId::DEFAULT {
+            self.cells.set_keeping_blank(c, cell);
+        } else {
+            self.cells.set(c, cell);
+        }
     }
     pub fn remove_cell(&mut self, c: CellRef) -> Option<Cell> {
         self.cell_pictures.remove(&c);
@@ -504,7 +512,11 @@ impl Sheet {
     pub fn set_style(&mut self, c: CellRef, style: StyleId) {
         let mut cell = self.cells.get(c).cloned().unwrap_or_default();
         cell.style = style;
-        self.cells.set(c, cell);
+        if cell.is_blank() && self.line_style_id(c) != StyleId::DEFAULT {
+            self.cells.set_keeping_blank(c, cell);
+        } else {
+            self.cells.set(c, cell);
+        }
     }
 
     // ---- geometry

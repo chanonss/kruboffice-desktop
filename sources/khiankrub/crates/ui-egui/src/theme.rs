@@ -12,6 +12,11 @@ pub const BAND_NAVY: Color32 = Color32::from_rgb(0x1E, 0x3A, 0x8A);
 pub const BAND_NAVY_DARK: Color32 = Color32::from_rgb(0x16, 0x2A, 0x63);
 /// The icon's gold: what stands out on the navy band (AutoSave on, Share, contextual tabs).
 pub const BAND_GOLD: Color32 = Color32::from_rgb(0xF2, 0xB7, 0x05);
+
+/// The yellow over the pages Rotate This Page is about to turn (they stay readable through it),
+/// and the line round them. Pages are paper in both themes, so these are too.
+pub const PAGE_MARK: Color32 = Color32::from_rgba_unmultiplied_const(0xFF, 0xD2, 0x1F, 0x57);
+pub const PAGE_MARK_EDGE: Color32 = Color32::from_rgb(0xE0, 0xA8, 0x00);
 /// Marks a Ui as part of the band (its text colour override): [`Tokens::of`] then gives the
 /// band's colours to everything drawn in it, while a menu opened from it (its own layer, with
 /// the context's style) keeps the normal ones.
@@ -86,6 +91,69 @@ impl From<String> for Appearance {
 impl From<Appearance> for String {
     fn from(a: Appearance) -> Self {
         a.code().to_string()
+    }
+}
+
+/// The ribbon bar's visual style (File › Options › General, `ui.ribbonStyle`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(from = "String", into = "String")]
+pub enum RibbonStyle {
+    /// Style 1 (default): Full seamless translucent chrome across both the tab strip and icon capsules.
+    #[default]
+    FullGlass,
+    /// Style 2: KrubOffice's coloured top band + seamless translucent icon capsules.
+    NavyBubbles,
+    /// Style 3: KrubOffice's coloured top band + a single continuous translucent icon bar.
+    ClassicGlass,
+}
+
+impl RibbonStyle {
+    /// In menu order.
+    pub const ALL: [RibbonStyle; 3] = [RibbonStyle::FullGlass, RibbonStyle::NavyBubbles, RibbonStyle::ClassicGlass];
+
+    /// The value used in `ui.json` and by `ui.ribbonStyle`.
+    pub fn code(self) -> &'static str {
+        match self {
+            RibbonStyle::NavyBubbles => "navy-bubbles",
+            RibbonStyle::FullGlass => "full-glass",
+            RibbonStyle::ClassicGlass => "classic-glass",
+        }
+    }
+
+    pub fn from_code(code: &str) -> Option<RibbonStyle> {
+        let key = code.trim();
+        RibbonStyle::ALL.into_iter().find(|s| s.code().eq_ignore_ascii_case(key))
+    }
+
+    /// The English label (translated with `tl!` where shown).
+    pub fn label(self) -> &'static str {
+        match self {
+            RibbonStyle::NavyBubbles => "Grouped capsules",
+            RibbonStyle::FullGlass => "Translucent",
+            RibbonStyle::ClassicGlass => "Single bar",
+        }
+    }
+
+    /// Whether icons are grouped into floating Liquid Glass pill bubbles.
+    pub fn has_bubbles(self) -> bool {
+        matches!(self, RibbonStyle::NavyBubbles | RibbonStyle::FullGlass)
+    }
+
+    /// Whether the top tab strip itself renders as seamless Liquid Glass instead of the solid band.
+    pub fn full_glass(self) -> bool {
+        matches!(self, RibbonStyle::FullGlass)
+    }
+}
+
+impl From<String> for RibbonStyle {
+    fn from(s: String) -> Self {
+        RibbonStyle::from_code(&s).unwrap_or_default()
+    }
+}
+
+impl From<RibbonStyle> for String {
+    fn from(s: RibbonStyle) -> Self {
+        s.code().to_string()
     }
 }
 
@@ -557,7 +625,11 @@ impl Tokens {
         }
     }
     pub fn get(ctx: &egui::Context) -> Tokens {
-        let t = if ctx.global_style().visuals.dark_mode { Tokens::dark() } else { Tokens::light() };
+        let mut t = if ctx.global_style().visuals.dark_mode { Tokens::dark() } else { Tokens::light() };
+        // On a see-through panel dim text would be too faint over what shows behind it.
+        if krub_icons::kit::on_glass(ctx) {
+            t.text_dim = t.text;
+        }
         t.with_band(band(ctx).0)
     }
 
@@ -617,6 +689,11 @@ pub fn band_ui(ui: &mut Ui) {
         w.bg_fill = fill;
         w.bg_stroke.color = if fill == Color32::TRANSPARENT { Color32::TRANSPARENT } else { b.border };
     }
+}
+
+/// True when `ui` was configured with [`band_ui`] (navy title bar or band header).
+pub fn is_on_band(ui: &Ui) -> bool {
+    ui.visuals().override_text_color == Some(BAND_MARK)
 }
 
 impl Tokens {}
@@ -1117,6 +1194,7 @@ fn tracked_job(text: &str, font: &FontId, tracking: f32, color: Color32) -> egui
 /// Setting a concrete theme for `System` would pin the native window too, and macOS then stops
 /// reporting appearance changes (#311).
 pub fn apply(ctx: &egui::Context, appearance: Appearance) {
+    krub_icons::kit::set_heading(ctx, BAND_NAVY_DARK);
     ctx.set_visuals_of(egui::Theme::Light, visuals(&Tokens::light()));
     ctx.set_visuals_of(egui::Theme::Dark, visuals(&Tokens::dark()));
     ctx.all_styles_mut(|s| {
@@ -1155,29 +1233,31 @@ fn visuals(t: &Tokens) -> Visuals {
     v.extreme_bg_color = t.input;
     v.faint_bg_color = t.panel;
     v.window_stroke = Stroke::new(1.0, t.border_strong);
-    v.window_corner_radius = CornerRadius::same(8);
-    v.menu_corner_radius = CornerRadius::same(6);
+    v.window_corner_radius = CornerRadius::same(12);
+    v.menu_corner_radius = CornerRadius::same(10);
     v.selection.bg_fill = t.selection;
     v.selection.stroke = Stroke::new(1.0, t.accent);
     v.hyperlink_color = t.accent_text;
     v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, t.border);
     v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, t.text);
+    v.widgets.noninteractive.corner_radius = CornerRadius::same(10);
     v.widgets.inactive.bg_fill = t.input;
     v.widgets.inactive.weak_bg_fill = t.input;
     v.widgets.inactive.bg_stroke = Stroke::new(1.0, t.input_border);
     v.widgets.inactive.fg_stroke = Stroke::new(1.0, t.text);
-    v.widgets.inactive.corner_radius = CornerRadius::same(4);
+    v.widgets.inactive.corner_radius = CornerRadius::same(12);
     v.widgets.hovered.bg_fill = t.hover;
     v.widgets.hovered.weak_bg_fill = t.hover;
     v.widgets.hovered.bg_stroke = Stroke::new(1.0, t.border_strong);
     v.widgets.hovered.fg_stroke = Stroke::new(1.0, t.text);
-    v.widgets.hovered.corner_radius = CornerRadius::same(4);
+    v.widgets.hovered.corner_radius = CornerRadius::same(12);
     v.widgets.active.bg_fill = t.pressed;
     v.widgets.active.weak_bg_fill = t.pressed;
     v.widgets.active.fg_stroke = Stroke::new(1.0, t.text);
-    v.widgets.active.corner_radius = CornerRadius::same(4);
+    v.widgets.active.corner_radius = CornerRadius::same(12);
     v.widgets.open.bg_fill = t.pressed;
     v.widgets.open.weak_bg_fill = t.pressed;
+    v.widgets.open.corner_radius = CornerRadius::same(12);
     v.popup_shadow = egui::Shadow { offset: [0, 4], blur: 16, spread: 0, color: Color32::from_black_alpha(if t.dark { 120 } else { 40 }) };
     v.window_shadow = egui::Shadow { offset: [0, 8], blur: 28, spread: 0, color: Color32::from_black_alpha(if t.dark { 140 } else { 50 }) };
     v
@@ -1185,6 +1265,19 @@ fn visuals(t: &Tokens) -> Visuals {
 
 pub fn c32(c: wordcraft_doc::Rgb) -> Color32 {
     Color32::from_rgb(c.0, c.1, c.2)
+}
+
+/// WCAG contrast ratio between two opaque colours.
+pub(crate) fn contrast(a: egui::Color32, b: egui::Color32) -> f32 {
+    let lum = |c: egui::Color32| {
+        let ch = |v: u8| {
+            let v = f32::from(v) / 255.0;
+            if v <= 0.040_45 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * ch(c.r()) + 0.7152 * ch(c.g()) + 0.0722 * ch(c.b())
+    };
+    let (x, y) = (lum(a), lum(b));
+    (x.max(y) + 0.05) / (x.min(y) + 0.05)
 }
 
 #[cfg(test)]
@@ -1242,18 +1335,7 @@ mod tests {
 
     use std::collections::BTreeSet;
 
-    /// WCAG contrast ratio between two opaque colours.
-    pub(super) fn contrast(a: egui::Color32, b: egui::Color32) -> f32 {
-        let lum = |c: egui::Color32| {
-            let ch = |v: u8| {
-                let v = f32::from(v) / 255.0;
-                if v <= 0.040_45 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
-            };
-            0.2126 * ch(c.r()) + 0.7152 * ch(c.g()) + 0.0722 * ch(c.b())
-        };
-        let (x, y) = (lum(a), lum(b));
-        (x.max(y) + 0.05) / (x.min(y) + 0.05)
-    }
+    use super::contrast;
 
     /// #655: text and knobs on filled accent controls (Share, avatar, AutoSave, keytips) reach 4.5:1
     /// on the accent and on its hover shade, in both themes.
@@ -1467,5 +1549,94 @@ mod tests {
             symbols.iter().filter(|(c, _)| !f.has_glyph(&font, *c)).map(|(c, file)| format!("{c} U+{:04X} in {file}", *c as u32)).collect()
         });
         assert!(missing.is_empty(), "symbols without a glyph: {missing:#?}");
+    }
+
+    /// Thai Sara Am (`ำ`, U+0E33) decomposes into two glyphs (`ํ` + `า`) during harfrust shaping.
+    /// `epaint` must keep `row.glyphs.len() == text.chars().count()` so the cursor in `TextEdit`
+    /// (Comments, Navigation search, dialogs) does not drift left of the visual text end.
+    #[test]
+    fn thai_sara_am_cursor_matches_visual_end() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(super::font_definitions(false, false));
+        ctx.run_ui(egui::RawInput::default(), |_| {}).drop_without_applying_deltas();
+        let font = super::regular(14.0);
+        let has_thai = ctx.fonts_mut(|f| f.has_glyph(&font, 'ก') && f.has_glyph(&font, 'ำ'));
+        if !has_thai {
+            return;
+        }
+        for sample in ["คำ", "ค้ำ", "ลำดับ", "คำ ลำดับ", "เอกสารลำดับที่ 16/27"] {
+            let galley = ctx.fonts_mut(|f| f.layout_no_wrap(sample.to_owned(), font.clone(), egui::Color32::BLACK));
+            let row = &galley.rows[0];
+            let chars = sample.chars().count();
+            assert_eq!(row.glyphs.len(), chars, "glyph count must match char count for {sample:?}");
+            let end_cursor = egui::text::CCursor::new(chars);
+            let end_x = galley.pos_from_cursor(end_cursor).left();
+            assert!(
+                (end_x - row.size.x).abs() < 0.01,
+                "end cursor x ({end_x}) must match row width ({}) for {sample:?}",
+                row.size.x,
+            );
+            assert!(
+                !row.visuals.mesh.vertices.is_empty(),
+                "expected glyphs to be tessellated for {sample:?}",
+            );
+        }
+    }
+
+    /// When `LOMAPUTTA_TTF` points to `Lomaputta.ttf` (the Windows/Linux/web UI font),
+    /// verifies that 1-to-2 `ำ` decomposition (`ํ` + `า`) keeps `glyphs.len() == char_count`,
+    /// aligns the end cursor with `row.size.x`, tessellates all decomposed sub-glyphs,
+    /// and works across wrapped lines.
+    #[test]
+    fn thai_sara_am_lomaputta_decomposition_and_wrap() {
+        let Ok(path) = std::env::var("LOMAPUTTA_TTF") else { return };
+        let bytes = std::fs::read(&path).expect("read LOMAPUTTA_TTF");
+        let mut fonts = egui::FontDefinitions::empty();
+        fonts.font_data.insert("loma".into(), std::sync::Arc::new(egui::FontData::from_owned(bytes)));
+        fonts.families.insert(egui::FontFamily::Proportional, vec!["loma".into()]);
+        let ctx = egui::Context::default();
+        ctx.set_fonts(fonts);
+        ctx.run_ui(egui::RawInput::default(), |_| {}).drop_without_applying_deltas();
+        let font = egui::FontId::proportional(14.0);
+
+        for (sample, min_quads) in [
+            ("คำ", 3),                   // ค + ํ + า
+            ("ค้ำ", 4),                  // ค + ํ + ้ + า
+            ("ลำดับ", 6),                // ล + ํ + า + ด + ั + บ
+            ("คำ ลำดับ", 9),             // 2 sara-ams
+            ("เอกสารลำดับที่ 16/27", 20), // from user bug report clip 1
+        ] {
+            let galley = ctx.fonts_mut(|f| f.layout_no_wrap(sample.to_owned(), font.clone(), egui::Color32::BLACK));
+            let row = &galley.rows[0];
+            let chars = sample.chars().count();
+            assert_eq!(row.glyphs.len(), chars, "glyph count mismatch for {sample:?}");
+            let end_x = galley.pos_from_cursor(egui::text::CCursor::new(chars)).left();
+            assert!(
+                (end_x - row.size.x).abs() < 0.01,
+                "end cursor x ({end_x}) != row width ({}) for {sample:?}",
+                row.size.x,
+            );
+            assert!(
+                row.visuals.mesh.vertices.len() >= min_quads * 4,
+                "expected at least {min_quads} quads ({} verts) for {sample:?}, got {}",
+                min_quads * 4,
+                row.visuals.mesh.vertices.len(),
+            );
+        }
+
+        // Wrapped multiline check: total glyphs across rows must still match total chars.
+        let wrapped = "คำ ลำดับ คำร้องขอของผู้ร้อง เอกสารลำดับที่ 16/27";
+        let galley = ctx.fonts_mut(|f| f.layout(wrapped.to_owned(), font.clone(), egui::Color32::BLACK, 80.0));
+        assert!(galley.rows.len() > 1, "expected text to wrap into multiple rows");
+        let total_glyphs: usize = galley.rows.iter().map(|r| r.glyphs.len()).sum();
+        let total_chars = wrapped.chars().count();
+        assert_eq!(total_glyphs, total_chars, "wrapped glyph count must match char count");
+        let last_row = galley.rows.last().unwrap();
+        let end_x = galley.pos_from_cursor(egui::text::CCursor::new(total_chars)).left();
+        assert!(
+            (end_x - (last_row.pos.x + last_row.size.x)).abs() < 0.01,
+            "wrapped end cursor x ({end_x}) != last row right ({})",
+            last_row.pos.x + last_row.size.x,
+        );
     }
 }

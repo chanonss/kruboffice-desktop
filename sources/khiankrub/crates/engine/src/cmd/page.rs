@@ -718,6 +718,7 @@ fn breaks(s: &mut Session, v: &Value) -> CmdResult {
     // share the previous section's parts while Link to Previous showed as off.
     props.headers = Default::default();
     props.footers = Default::default();
+    (props.turned, props.turn_break) = (false, None);
     *s.doc.section_mut(next_block) = props;
     // The selection keeps its text, which now starts the new section.
     let first = Pos { off: 0, ..new };

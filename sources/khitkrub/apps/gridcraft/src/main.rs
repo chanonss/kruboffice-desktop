@@ -9,14 +9,13 @@
 #![cfg_attr(all(target_os = "windows", not(debug_assertions)), windows_subsystem = "windows")]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
+mod animations;
 #[cfg(target_os = "macos")]
 mod apple_events;
 mod control_server;
 #[cfg(any(target_os = "windows", target_os = "macos", test))]
 mod graphics;
 mod logging;
-#[cfg(target_os = "macos")]
-mod native_menu;
 mod opener;
 mod print;
 #[cfg(target_os = "macos")]
@@ -30,8 +29,48 @@ use gridcraft_ui_egui::doc_windows::DocWindows;
 use gridcraft_ui_egui::{Services, SheetApp};
 use serde_json::json;
 
-/// The app, its native window per workbook window, and (macOS) the menu bar and Finder events.
-struct App(SheetApp, DocWindows, #[cfg(target_os = "macos")] Option<native_menu::NativeMenu>, #[cfg(target_os = "macos")] fmv_macos_events::Inbox);
+/// The files this copy of the app has open, and those of its other running copies (SAMEFILE.1).
+type OpenFiles = Rc<RefCell<krub_open_files::OpenFiles>>;
+
+/// The app, its native window per workbook window, the open files, and (macOS) the menu bar and
+/// Finder events.
+struct App(SheetApp, DocWindows, Option<OpenFiles>, #[cfg(target_os = "macos")] MenuBar, #[cfg(target_os = "macos")] fmv_macos_events::Inbox);
+
+/// The macOS menu bar (`None` when AppKit refused it, or `GRIDCRAFT_NO_NATIVE_MENU` is set) and
+/// the shortcuts it takes from the windows.
+#[cfg(target_os = "macos")]
+struct MenuBar(Option<krub_mac_menu::MacMenu>, MenuKeys);
+
+#[cfg(target_os = "macos")]
+#[derive(Clone, Default)]
+struct MenuKeys(std::sync::Arc<std::sync::Mutex<krub_mac_menu::Keys>>);
+
+#[cfg(target_os = "macos")]
+impl MenuKeys {
+    fn with(&self, f: impl FnOnce(&mut krub_mac_menu::Keys)) {
+        f(&mut self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+    }
+}
+
+/// Every workbook window gets its keys back: `raw_input_hook` runs for the first window only.
+#[cfg(target_os = "macos")]
+impl eframe::ViewportHooks for MenuKeys {
+    fn raw_input(&self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+        self.with(|keys| keys.feed(raw));
+    }
+}
+
+impl App {
+    /// Show the workbooks other copies of the app were asked to open, and list the ones open here.
+    fn share_open_files(&mut self) {
+        let Some(open) = &self.2 else { return };
+        let requested = open.borrow().requested();
+        for path in requested {
+            self.0.show_requested(&path.to_string_lossy());
+        }
+        open.borrow_mut().set(self.0.session.documents().iter().filter_map(|d| d.path.as_deref()).map(std::path::Path::new));
+    }
+}
 
 impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
@@ -39,16 +78,23 @@ impl eframe::App for App {
         {
             // In line with the one bar's tabs and buttons (AppKit puts them higher).
             traffic_lights::centre_at(f64::from(gridcraft_ui_egui::ribbon::MAC_LIGHTS_CENTRE_Y));
-            if self.2.is_none() && std::env::var_os("GRIDCRAFT_NO_NATIVE_MENU").is_none() {
-                self.2 = Some(native_menu::NativeMenu::install(ctx));
+            let MenuBar(menu, keys) = &mut self.3;
+            if let Some(menu) = menu {
+                keys.with(|keys| {
+                    for picked in menu.picked(keys) {
+                        gridcraft_ui_egui::mac_menu::act(&mut self.0, ctx, self.1.focused_viewport(), picked, keys);
+                    }
+                });
             }
-            if let Some(m) = &mut self.2 {
-                m.poll(&mut self.0, ctx, self.1.focused_viewport());
-            }
-            apple_events::poll(&self.3, &mut self.0, ctx);
+            apple_events::poll(&self.4, &mut self.0, ctx);
         }
+        self.share_open_files();
         self.0.logic(ctx);
         self.1.logic(&mut self.0, ctx);
+        #[cfg(target_os = "macos")]
+        if let Some(menu) = &mut self.3.0 {
+            menu.show(gridcraft_ui_egui::mac_menu::bar(&self.0));
+        }
         if ctx.input(|input| input.viewport().close_requested()) && self.0.printing.busy() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
         }
@@ -56,10 +102,15 @@ impl eframe::App for App {
     /// Forwards raw input to the shared app, then opens every non-empty dropped file path as a workbook.
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         self.0.raw_input_hook(ctx, raw);
-        // Files dropped on the window open as workbooks.
+        // Files dropped on the window: images insert as cell-anchored pictures, others open as workbooks.
         for f in std::mem::take(&mut raw.dropped_files) {
             if let Some(p) = f.path().to_str().map(str::to_string).filter(|p| !p.is_empty()) {
-                self.0.open_path(&p);
+                let lp = p.to_ascii_lowercase();
+                if [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"].iter().any(|e| lp.ends_with(e)) {
+                    self.0.run_or_alert("insert.picture", serde_json::json!({"path": p, "mode": "moveAndSize"}));
+                } else {
+                    self.0.open_path(&p);
+                }
             }
         }
     }
@@ -274,6 +325,22 @@ fn services() -> Services {
                 .or_else(|| last_folder.borrow().clone())
                 .filter(|d| d.is_dir());
             let stem = path.file_stem().and_then(std::ffi::OsStr::to_str).unwrap_or("Book1").to_string();
+            const IMAGE_TYPES: [(&str, &str); 4] = [
+                ("PNG Image (.png)", "png"),
+                ("SVG Image (.svg)", "svg"),
+                ("JPEG Image (.jpg)", "jpg"),
+                ("WebP Image (.webp)", "webp"),
+            ];
+            let raw_ext = path.extension().and_then(std::ffi::OsStr::to_str).map(str::to_ascii_lowercase);
+            if let Some(img_ext) = raw_ext.as_deref()
+                && let Some((label, x)) = IMAGE_TYPES.iter().find(|(_, x)| *x == img_ext)
+            {
+                let mut dialog = rfd::FileDialog::new().set_file_name(format!("{stem}.{x}")).add_filter(*label, &[*x]);
+                if let Some(folder) = folder {
+                    dialog = dialog.set_directory(folder);
+                }
+                return dialog.save_file().inspect(|p| remember_folder(&saved_in, p)).and_then(|p| p.to_str().map(str::to_string));
+            }
             // The suggested name's type (an export asks for .pdf, .csv or .html) comes first.
             const TYPES: [(&str, &str); 5] = [
                 ("Excel Workbook (.xlsx)", "xlsx"),
@@ -282,7 +349,7 @@ fn services() -> Services {
                 ("Web Page (.html)", "html"),
                 ("PDF (.pdf)", "pdf"),
             ];
-            let ext = path.extension().and_then(std::ffi::OsStr::to_str).map(str::to_ascii_lowercase).filter(|e| TYPES.iter().any(|(_, x)| x == e));
+            let ext = raw_ext.filter(|e| TYPES.iter().any(|(_, x)| x == e));
             let ext = ext.unwrap_or_else(|| "xlsx".to_string());
             let mut dialog = rfd::FileDialog::new().set_file_name(format!("{stem}.{ext}"));
             if let Some(folder) = folder {
@@ -414,6 +481,18 @@ fn main() -> eframe::Result<()> {
             None => logger.no_file(),
         }
     }
+    // A file another running copy has open is shown there, and this copy ends before it opens a
+    // window when that was all it was started for (SAMEFILE.1).
+    let mut open_files = config_dir().filter(|_| prefs_enabled()).and_then(|dir| krub_open_files::OpenFiles::start(&dir));
+    if let Some(open) = &mut open_files
+        && !files.is_empty()
+    {
+        files.retain(|f| !open.claim(std::path::Path::new(f)));
+        if files.is_empty() && sample.is_none() {
+            log::info!("already open in another window");
+            return Ok(());
+        }
+    }
     let mut session = Session::new();
     if prefs_enabled() {
         session.recovery_dir = config_dir().map(|dir| dir.join("Recovery"));
@@ -424,12 +503,17 @@ fn main() -> eframe::Result<()> {
         log::warn!("sample {s}: {e}");
     }
     let mut app = SheetApp::new(session, services());
+    let open_files = open_files.map(|open| OpenFiles::new(open.into()));
+    if let Some(open) = open_files.clone() {
+        app.services.show_open_file = Some(Box::new(move |path| open.borrow().show_elsewhere(std::path::Path::new(path))));
+    }
     app.open_default_pane();
     app.watch_desktop_theme();
     // No automatic update check: it would offer upstream GridCraft releases. KrubOffice will tell
     // people about new versions itself (kruboffice-desktop).
     let control_port = control_port;
     load_prefs(&mut app);
+    app.session.system_day_month = gridcraft_ui_egui::system_dates::day_month();
     // Stamp the startup workbook's author from the persisted user name.
     if app.session.documents().is_empty() {
         app.session.new_workbook();
@@ -462,8 +546,14 @@ fn main() -> eframe::Result<()> {
     }
     let window_builder = viewport.clone();
     let options = eframe::NativeOptions { viewport, ..Default::default() };
+    #[cfg(target_os = "macos")]
+    let menu_keys = MenuKeys::default();
     #[cfg(unix)]
     let mut options = options;
+    #[cfg(target_os = "macos")]
+    {
+        options.viewport_hooks = Some(std::sync::Arc::new(menu_keys.clone()));
+    }
     // Intel Macs: Metal's compiler aborts on wgpu's indirect-validation shaders (see graphics.rs).
     #[cfg(target_os = "macos")]
     graphics::configure_indirect_validation(&mut options, graphics::skips_indirect_validation(true, cfg!(target_arch = "x86_64")));
@@ -506,6 +596,12 @@ fn main() -> eframe::Result<()> {
                 let Some(mut app) = pending.take() else {
                     return Err("the app was already created".into());
                 };
+                if let Some(open) = &open_files {
+                    let ctx = cc.egui_ctx.clone();
+                    open.borrow().on_request(move || ctx.request_repaint());
+                }
+                app.glass = krub_glass::Glass::new(cc.wgpu_render_state.clone());
+                app.services.animations_enabled = Some(animations::hook(&cc.egui_ctx));
                 SheetApp::setup_context_for_language(&cc.egui_ctx, app.ui.dark, app.ui.language);
                 if let Some(port) = control_port {
                     match control_server::start(port, control_token.clone(), cc.egui_ctx.clone()) {
@@ -513,12 +609,18 @@ fn main() -> eframe::Result<()> {
                         Err(e) => log::error!("control channel on port {port}: {e}"),
                     }
                 }
+                #[cfg(target_os = "macos")]
+                let menu = std::env::var_os("GRIDCRAFT_NO_NATIVE_MENU")
+                    .is_none()
+                    .then(|| krub_mac_menu::MacMenu::install(&cc.egui_ctx, gridcraft_ui_egui::mac_menu::bar(&app)))
+                    .flatten();
                 let windows = DocWindows::new(&mut app, window_builder.clone(), DocWindows::platform_quits_with_last_window());
                 Ok(Box::new(App(
                     app,
                     windows,
+                    open_files.clone(),
                     #[cfg(target_os = "macos")]
-                    None,
+                    MenuBar(menu, menu_keys.clone()),
                     #[cfg(target_os = "macos")]
                     apple_events.connect(&cc.egui_ctx),
                 )))

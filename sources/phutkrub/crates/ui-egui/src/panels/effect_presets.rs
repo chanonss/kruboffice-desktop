@@ -1,23 +1,24 @@
-//! Format Shape ▸ Effects: preset tiles that draw what each Shadow, Glow and Soft Edges preset does
-//! to a small card, so the choice is made by looking rather than by reading names.
+//! The Shape pane's Effects: shadow tiles that draw what each preset does to a small card, so the
+//! choice is made by looking rather than by reading names, and the radii offered for Glow and Soft Edges.
 
 use deckcraft_model::style::Effects;
-use egui::{Color32, CornerRadius, Painter, Rect, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2};
+use egui::{Color32, CornerRadius, Painter, Rect, Stroke, StrokeKind, Ui, pos2, vec2};
+use krub_icons::kit;
 
 use crate::theme::Tokens;
 
-const TILE: egui::Vec2 = vec2(46.0, 38.0);
-const SHADOWS: [(&str, &str); 6] = [
-    ("none", "No shadow"),
-    ("outer", "Outer shadow"),
-    ("bottom", "Bottom shadow"),
-    ("center", "Centered shadow"),
-    ("inner", "Inner shadow"),
-    ("perspective", "Perspective shadow"),
+/// Each preset's id, the text on its tile and what it is called in full.
+const SHADOWS: [(&str, &str, &str); 6] = [
+    ("none", "None", "No shadow"),
+    ("outer", "Outer", "Outer shadow"),
+    ("bottom", "Bottom", "Bottom shadow"),
+    ("center", "Centered", "Centered shadow"),
+    ("inner", "Inner", "Inner shadow"),
+    ("perspective", "Perspective", "Perspective shadow"),
 ];
-/// The glow radii (pt) the ribbon's Glow menu offers.
+/// The glow radii (pt) offered.
 pub(super) const GLOWS: [f64; 4] = [5.0, 8.0, 11.0, 18.0];
-/// The soft-edge radii (pt) the ribbon's Soft Edges menu offers; 0 is "none".
+/// The soft-edge radii (pt) offered; 0 is "none".
 pub(super) const SOFT_EDGES: [f64; 6] = [0.0, 1.0, 2.5, 5.0, 10.0, 25.0];
 
 /// The `shape.effects` shadow preset id that `fx`'s current shadow came from.
@@ -34,58 +35,19 @@ pub(super) fn shadow_preset_id(fx: &Effects) -> &'static str {
     }
 }
 
-/// A row of shadow preset tiles; returns the id of the one clicked.
-pub(super) fn shadow_row(ui: &mut Ui, current: &str) -> Option<&'static str> {
+/// The shadow presets as tiles in three columns; the id of the one clicked.
+pub(super) fn shadow_tiles(ui: &mut Ui, current: &str) -> Option<&'static str> {
+    let w = kit::col_w(ui, 3);
     let mut picked = None;
-    ui.horizontal_wrapped(|ui| {
-        for (id, label) in SHADOWS {
-            if tile(ui, label, id == current, |p, r| paint_shadow(p, r, id)).clicked() {
+    kit::grid(ui, |ui| {
+        for (id, label, name) in SHADOWS {
+            let draw = |ui: &Ui, r: Rect, _: Color32| paint_shadow(ui.painter(), r, id);
+            if kit::Tile::new(tl!(label), kit::Pic::Draw(&draw)).name(tl!(name)).on(id == current).width(w).show(ui).clicked() {
                 picked = Some(id);
             }
         }
     });
     picked
-}
-
-/// A row of glow tiles (the first clears it); returns the radius clicked, 0 for none.
-pub(super) fn glow_row(ui: &mut Ui, current: f64) -> Option<f64> {
-    let mut picked = None;
-    ui.horizontal_wrapped(|ui| {
-        for r in std::iter::once(0.0).chain(GLOWS) {
-            let label = if r == 0.0 { "No glow".to_string() } else { format!("{r} pt glow") };
-            if tile(ui, &label, r == current, |p, rect| paint_glow(p, rect, r)).clicked() {
-                picked = Some(r);
-            }
-        }
-    });
-    picked
-}
-
-/// A row of soft-edge tiles (the first clears it); returns the radius clicked, 0 for none.
-pub(super) fn soft_edge_row(ui: &mut Ui, current: f64) -> Option<f64> {
-    let mut picked = None;
-    ui.horizontal_wrapped(|ui| {
-        for r in SOFT_EDGES {
-            let label = if r == 0.0 { "No soft edges".to_string() } else { format!("{r} pt soft edges") };
-            if tile(ui, &label, r == current, |p, rect| paint_soft(p, rect, r)).clicked() {
-                picked = Some(r);
-            }
-        }
-    });
-    picked
-}
-
-fn tile(ui: &mut Ui, label: &str, selected: bool, paint: impl FnOnce(&Painter, Rect)) -> egui::Response {
-    let t = Tokens::get(ui.ctx());
-    let (rect, resp) = ui.allocate_exact_size(TILE, Sense::click());
-    resp.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, label));
-    let p = ui.painter();
-    let round = CornerRadius::same(5);
-    p.rect_filled(rect, round, if resp.hovered() { t.hover } else { t.field_bg });
-    paint(&p.with_clip_rect(rect.shrink(1.0)), rect);
-    let stroke = if selected { Stroke::new(2.0, t.accent) } else { Stroke::new(1.0, t.border) };
-    p.rect_stroke(rect, round, stroke, StrokeKind::Inside);
-    resp.on_hover_text(label)
 }
 
 /// The sample card every preview draws on, centred in `tile`.
@@ -105,6 +67,7 @@ fn halo(p: &Painter, r: Rect, spread: f32, color: Color32, layers: u32) {
         p.rect_filled(
             r.expand(spread * k),
             CornerRadius::same((2.0 + spread * k) as u8),
+            // pane_guard: a shadow in the little picture
             Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), a),
         );
     }
@@ -112,6 +75,7 @@ fn halo(p: &Painter, r: Rect, spread: f32, color: Color32, layers: u32) {
 
 fn paint_shadow(p: &Painter, tile: Rect, id: &str) {
     let r = card(tile);
+    // pane_guard: a shadow in the little picture
     let ink = Color32::from_rgba_unmultiplied(0, 0, 0, 120);
     match id {
         "outer" => halo(p, r.translate(vec2(3.0, 3.0)), 3.0, ink, 4),
@@ -120,6 +84,7 @@ fn paint_shadow(p: &Painter, tile: Rect, id: &str) {
         "perspective" => {
             let base = r.max.y + 1.0;
             let slant = [pos2(r.min.x - 6.0, base), pos2(r.max.x - 8.0, base), pos2(r.max.x - 2.0, base + 5.0), pos2(r.min.x - 12.0, base + 5.0)];
+            // pane_guard: a shadow in the little picture
             p.add(egui::Shape::convex_polygon(slant.to_vec(), Color32::from_rgba_unmultiplied(0, 0, 0, 90), Stroke::NONE));
         }
         _ => {}
@@ -131,6 +96,7 @@ fn paint_shadow(p: &Painter, tile: Rect, id: &str) {
             p.rect_stroke(
                 r.shrink(i as f32),
                 CornerRadius::same(2),
+                // pane_guard: a shadow in the little picture
                 Stroke::new(1.0, Color32::from_rgba_unmultiplied(0, 0, 0, a as u8)),
                 StrokeKind::Inside,
             );
@@ -138,32 +104,6 @@ fn paint_shadow(p: &Painter, tile: Rect, id: &str) {
     }
     if id == "none" {
         p.line_segment([tile.left_bottom() + vec2(6.0, -6.0), tile.right_top() + vec2(-6.0, 6.0)], Stroke::new(1.5, Tokens::get(p.ctx()).text_faint));
-    }
-}
-
-fn paint_glow(p: &Painter, tile: Rect, radius: f64) {
-    let r = card(tile);
-    if radius > 0.0 {
-        // 18 pt fills the tile's margin; smaller radii scale down.
-        halo(p, r, (radius as f32 / 18.0 * 9.0).max(2.0), Tokens::get(p.ctx()).accent.gamma_multiply(0.9), 6);
-    }
-    card_fill(p, r);
-    if radius == 0.0 {
-        p.line_segment([tile.left_bottom() + vec2(6.0, -6.0), tile.right_top() + vec2(-6.0, 6.0)], Stroke::new(1.5, Tokens::get(p.ctx()).text_faint));
-    }
-}
-
-fn paint_soft(p: &Painter, tile: Rect, radius: f64) {
-    let t = Tokens::get(p.ctx());
-    let r = card(tile).expand(2.0);
-    card_fill(p, r);
-    // Rings of the tile's own background, opaque at the edge and clear inward, feather the rim.
-    let depth = (radius as f32 / 25.0 * 7.0).round().max(if radius > 0.0 { 1.0 } else { 0.0 }) as u32;
-    let bg = t.field_bg;
-    for i in 0..depth {
-        let a = (255.0 * (1.0 - i as f32 / depth as f32)) as u8;
-        let c = Color32::from_rgba_unmultiplied(bg.r(), bg.g(), bg.b(), a);
-        p.rect_stroke(r.shrink(i as f32), CornerRadius::same(2), Stroke::new(1.0, c), StrokeKind::Inside);
     }
 }
 

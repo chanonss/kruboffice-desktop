@@ -1,8 +1,8 @@
 //! Insert › Diagram (the shared KrubOffice picker, with previews drawn in code here) and the
-//! SmartArt Text Pane (the selected graphic's items as an editable outline). Each change runs one
+//! Diagram pane's two sub-panels (its layouts and colours, and its items as an editable outline). Each change runs one
 //! command (`insert.smartArt`, `smartArt.items`, `smartArt.addShape`…), so agents get the same
 //! result without the UI. The picker is shown through [`crate::dialogs_insert::InsertDialog`];
-//! the pane through [`crate::panes`].
+//! the pane through [`crate::object_pane::show_smart_art`].
 
 use egui::{Color32, Painter, Rect, Stroke, Ui, pos2, vec2};
 use krub_icons::diagram_picker;
@@ -276,14 +276,10 @@ pub fn colors_label(c: SmartArtColors) -> String {
     }
 }
 
-/// Swatches of a colour variant in `r`: the accents its shapes take.
-pub fn swatches(p: &Painter, r: Rect, colors: SmartArtColors, theme: &[Rgb]) {
+/// The accents a colour variant's shapes take.
+fn swatch_colors(colors: SmartArtColors, theme: &[Rgb]) -> Vec<Color32> {
     let n = if colors == SmartArtColors::Colorful { 5 } else { 3 };
-    let w = r.width() / n as f32;
-    for k in 0..n {
-        let cell = Rect::from_min_size(pos2(r.left() + k as f32 * w, r.top()), vec2(w - 2.0, r.height()));
-        p.rect_filled(cell, 2.0, accent(theme, colors.accent(k)));
-    }
+    (0..n).map(|k| accent(theme, colors.accent(k))).collect()
 }
 
 /// The picker; returns true to close.
@@ -303,7 +299,17 @@ pub fn picker_ui(app: &mut WordApp, ui: &mut Ui, f: &mut SmartArtForm) -> bool {
     match outcome {
         diagram_picker::Outcome::Open => false,
         diagram_picker::Outcome::Cancel => true,
-        diagram_picker::Outcome::Insert => app.run("insert.smartArt", insert_params(&state)).is_ok(),
+        diagram_picker::Outcome::Insert => {
+            let done = app.run("insert.smartArt", insert_params(&state)).is_ok();
+            if done {
+                // The new diagram opens on its text, the first line ready to type in.
+                app.smart_art_typing = None;
+                app.smart_art_item = Some(0);
+                let _ = app.run("smartArt.textPane", json!({"value": true}));
+                ui.data_mut(|d| d.insert_temp(focus_id(), 0_usize));
+            }
+            done
+        }
     }
 }
 
@@ -338,78 +344,117 @@ pub fn items_without(g: &SmartArtSpec, i: usize) -> Value {
     json!({"items": items})
 }
 
-/// The Text Pane: a row per item, indented by level. Typing changes the graphic as you go (one
-/// undo step per item typed in); Enter adds an item after the current one.
-pub fn text_pane(app: &mut WordApp, ui: &mut Ui) {
-    let Some(g) = wordcraft_engine::cmd::smart_art::selected_smart_art(&app.session) else { return };
-    let t = Tokens::get(ui.ctx());
-    ui.label(egui::RichText::new(tl!("One line per item. Enter adds an item.")).color(t.text_dim));
-    ui.add_space(4.0);
-    let focus_id = egui::Id::new("smart_art_focus");
-    let want_focus: Option<usize> = ui.data_mut(|d| d.remove_temp(focus_id));
-    let mut typed = false;
-    egui::ScrollArea::vertical().id_salt("smart_art_items").max_height((ui.available_height() - 40.0).max(60.0)).show(ui, |ui| {
-        for (i, it) in g.items.iter().enumerate() {
-            ui.horizontal(|ui| {
-                ui.add_space(f32::from(it.level) * 16.0);
-                ui.label(egui::RichText::new("•").color(t.text_dim));
-                let mut text = it.text.clone();
-                let r = ui.add(egui::TextEdit::singleline(&mut text).id_salt(("smart_art_item", i)).desired_width(f32::INFINITY));
-                if want_focus == Some(i) {
-                    r.request_focus();
-                }
-                if r.has_focus() || r.gained_focus() {
-                    app.smart_art_item = Some(i);
-                }
-                if r.changed() {
-                    typed = true;
-                    if app.smart_art_typing == Some(i) {
-                        app.session.join_next_undo();
+/// Where the Text tab's line to put the keyboard in waits.
+fn focus_id() -> egui::Id {
+    egui::Id::new("smart_art_focus")
+}
+
+/// The Diagram pane's Text: a line per item, indented by level. Typing changes the graphic as you
+/// go (one undo step per item typed in); Enter adds an item after the current one, Tab and
+/// Shift+Tab demote and promote it, Backspace in an empty one removes it.
+pub fn text_tab(app: &mut WordApp, ui: &mut Ui, g: &SmartArtSpec) {
+    use krub_icons::diagram_pane::{Act, Outline, section};
+    section(ui, "items", tl!("Items"), |ui| {
+        let mut texts: Vec<String> = g.items.iter().map(|it| it.text.clone()).collect();
+        let levels: Vec<u8> = g.items.iter().map(|it| it.level).collect();
+        let mut focus: Option<usize> = ui.data_mut(|d| d.remove_temp(focus_id()));
+        if focus.is_some() {
+            // The page asks for the keyboard when a dialog closes; the line keeps it.
+            app.canvas.want_focus = false;
+        }
+        let outline = Outline {
+            key: 0,
+            texts: &mut texts,
+            levels: &levels,
+            focus: &mut focus,
+            current: &mut app.smart_art_item,
+            can_add: g.items.len() < MAX_ITEMS,
+        };
+        let out = outline.show(ui, &|s| tl!(s).to_string());
+        if let Some((i, text)) = out.changed.and_then(|i| Some((i, texts.get(i)?))) {
+            if app.smart_art_typing == Some(i) {
+                app.session.join_next_undo();
+            }
+            if app.run("smartArt.items", items_with(g, i, text)).is_ok() {
+                app.smart_art_typing = Some(i);
+            }
+        } else if !ui.ctx().memory(|m| m.focused().is_some()) {
+            app.smart_art_typing = None;
+        }
+        let Some(act) = out.act else { return };
+        app.smart_art_typing = None;
+        // The line typed in this very frame, too.
+        let now = wordcraft_engine::cmd::smart_art::selected_smart_art(&app.session);
+        let g = now.as_deref().unwrap_or(g);
+        let (done, next) = match act {
+            // The new item comes after this one and the items under it.
+            Act::Add(i) => (app.run("smartArt.addShape", json!({"after": i})), g.descendants(i).end),
+            Act::Remove(i) => (app.run("smartArt.items", items_without(g, i)), i.saturating_sub(1)),
+            Act::Promote(i) => (app.run("smartArt.promote", json!({"index": i})), i),
+            Act::Demote(i) => (app.run("smartArt.demote", json!({"index": i})), i),
+        };
+        // The keyboard stays in the text, even when the item could not move further.
+        let next = if done.is_ok() { next } else { app.smart_art_item.unwrap_or(0) };
+        app.smart_art_item = Some(next);
+        ui.data_mut(|d| d.insert_temp(focus_id(), next));
+    });
+}
+
+/// The Diagram pane's Layout and Style: the layouts, the colours, and resetting and locking the
+/// graphic.
+pub fn layout_tab(app: &mut WordApp, ui: &mut Ui, g: &SmartArtSpec) {
+    use krub_icons::diagram_pane::{gallery, section, tiles};
+    let theme = app.session.doc.settings.theme_colors.clone();
+    let line = Tokens::get(ui.ctx()).text_dim;
+    section(ui, "layouts", tl!("Layouts"), |ui| {
+        let names: Vec<String> = SmartArtLayout::ALL.iter().map(|l| tl!(l.label()).to_string()).collect();
+        let current = SmartArtLayout::ALL.iter().position(|l| *l == g.layout);
+        let mut draw = |ui: &Ui, r: Rect, i: usize| {
+            if let Some(l) = SmartArtLayout::ALL.get(i) {
+                preview(ui.painter(), r, *l, g.colors, &theme, line);
+            }
+        };
+        let (mut picked, more) = gallery(ui, &names, current, ("layout", tl!("More Layouts")), &mut draw);
+        if let Some(more) = more {
+            egui::Popup::menu(&more).width(360.0).show(|ui| {
+                egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+                    let all: Vec<(usize, String)> = names.iter().cloned().enumerate().collect();
+                    if let Some(i) = tiles(ui, 4, &all, current, &mut draw) {
+                        picked = Some(i);
+                        ui.close();
                     }
-                    if app.run("smartArt.items", items_with(&g, i, &text)).is_ok() {
-                        app.smart_art_typing = Some(i);
-                    }
-                }
-                if r.lost_focus() && ui.input(|inp| inp.key_pressed(egui::Key::Enter)) && g.items.len() < MAX_ITEMS {
-                    app.smart_art_typing = None;
-                    if app.run("smartArt.addShape", json!({"after": i})).is_ok() {
-                        // The new item comes after this one and the items under it.
-                        let next = g.descendants(i).end;
-                        app.smart_art_item = Some(next);
-                        ui.data_mut(|d| d.insert_temp(focus_id, next));
-                    }
-                }
+                });
             });
         }
+        if let Some(l) = picked.and_then(|i| SmartArtLayout::ALL.get(i)) {
+            let _ = app.run("smartArt.layout", json!({"layout": l.id()}));
+        }
     });
-    if !typed && !ui.ctx().memory(|m| m.focused().is_some()) {
-        app.smart_art_typing = None;
-    }
-    ui.separator();
-    let current = app.smart_art_item.filter(|i| *i < g.items.len());
-    ui.horizontal_wrapped(|ui| {
-        let at = current.map_or(json!({}), |i| json!({"after": i}));
-        if ui.add_enabled(g.items.len() < MAX_ITEMS, egui::Button::new(tl!("Add"))).clicked() {
-            app.smart_art_typing = None;
-            let _ = app.run("smartArt.addShape", at);
-        }
-        let idx = current.map_or(json!({}), |i| json!({"index": i}));
-        if ui.button(tl!("Promote")).clicked() {
-            app.smart_art_typing = None;
-            let _ = app.run("smartArt.promote", idx.clone());
-        }
-        if ui.button(tl!("Demote")).clicked() {
-            app.smart_art_typing = None;
-            let _ = app.run("smartArt.demote", idx);
-        }
-        if ui.add_enabled(current.is_some() && g.items.len() > 1, egui::Button::new(tl!("Remove"))).clicked()
-            && let Some(i) = current
-        {
-            app.smart_art_typing = None;
-            if app.run("smartArt.items", items_without(&g, i)).is_ok() {
-                app.smart_art_item = i.checked_sub(1);
+    section(ui, "colors", tl!("Colors"), |ui| {
+        let all: Vec<(usize, String)> = SmartArtColors::ALL.iter().map(|c| colors_label(*c)).enumerate().collect();
+        let current = SmartArtColors::ALL.iter().position(|c| *c == g.colors);
+        let picked = tiles(ui, 3, &all, current, &mut |ui, r, i| {
+            if let Some(c) = SmartArtColors::ALL.get(i) {
+                krub_icons::diagram_pane::swatches(ui, r, &swatch_colors(*c, &theme));
             }
+        });
+        if let Some(c) = picked.and_then(|i| SmartArtColors::ALL.get(i)) {
+            let _ = app.run("smartArt.colors", json!({"variant": c.id()}));
         }
+    });
+    section(ui, "graphic", tl!("Diagram"), |ui| {
+        let w = krub_icons::kit::col_w(ui, 2);
+        krub_icons::kit::grid(ui, |ui| {
+            use krub_icons::kit::Pill;
+            let live = crate::widgets::menu_enabled(app, "smartArt.reset");
+            if ui.add_enabled(live, |ui: &mut Ui| Pill::new(tl!("Reset Graphic")).icon("resetGraphic").width(w).show(ui)).clicked() {
+                let _ = app.run("smartArt.reset", json!({}));
+            }
+            let locked = wordcraft_engine::cmd::objects::selection_locked(&app.session);
+            if Pill::new(tl!("Lock")).icon(if locked { "lock" } else { "unlock" }).on(locked).width(w).show(ui).clicked() {
+                let _ = app.run("shape.lock", json!({"locked": !locked}));
+            }
+        });
     });
 }
 
@@ -460,5 +505,101 @@ mod tests {
         let levels: Vec<u64> = v["items"].as_array().unwrap().iter().map(|i| i["level"].as_u64().unwrap()).collect();
         assert_eq!(levels, [0, 1, 1, 2, 2]);
         assert_eq!(items_with(&g, 0, "Boss")["items"][0]["text"], "Boss");
+    }
+
+    fn window(app: WordApp) -> egui_kittest::Harness<'static, WordApp> {
+        let mut h = egui_kittest::Harness::builder().with_size(vec2(1440.0, 900.0)).build_ui_state(
+            |ui, app: &mut WordApp| {
+                let ctx = ui.ctx().clone();
+                app.logic(&ctx);
+                app.ui(ui);
+            },
+            app,
+        );
+        h.run_steps(4);
+        h
+    }
+
+    fn items(h: &egui_kittest::Harness<'_, WordApp>) -> Vec<(String, u8)> {
+        let g = wordcraft_engine::cmd::smart_art::selected_smart_art(&h.state().session).unwrap();
+        g.items.iter().map(|i| (i.text.clone(), i.level)).collect()
+    }
+
+    fn text(h: &mut egui_kittest::Harness<'_, WordApp>, t: &str) {
+        h.event(egui::Event::Text(t.into()));
+        h.run_steps(2);
+    }
+
+    fn key(h: &mut egui_kittest::Harness<'_, WordApp>, m: egui::Modifiers, k: egui::Key) {
+        h.key_press_modifiers(m, k);
+        h.run_steps(4);
+    }
+
+    /// Insert › Diagram opens the pane on Text with the first line focused; the keys then add,
+    /// move and remove lines, and typing in one line is one undo step.
+    #[test]
+    fn a_new_diagram_opens_on_its_text_and_the_keys_edit_it() {
+        use egui::{Key, Modifiers};
+        use egui_kittest::kittest::Queryable;
+        let mut app = WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::new()), crate::Services::default());
+        app.run("insert.smartArt", json!({})).unwrap();
+        let mut h = window(app);
+        h.get_by_label("OK").click();
+        h.run_steps(6);
+        assert!(h.query_by_label("Items").is_some(), "the Text sub-panel is open");
+        let before = items(&h);
+        let n = before.len();
+        for t in ["x", "y", "z"] {
+            text(&mut h, t);
+        }
+        let first = items(&h)[0].0.clone();
+        assert!(first.contains("xyz"), "the first line has the keyboard: {first}");
+        h.state_mut().run("edit.undo", json!({})).unwrap();
+        h.run_steps(2);
+        assert_eq!(items(&h), before, "one undo step");
+        key(&mut h, Modifiers::NONE, Key::Enter);
+        assert_eq!(items(&h).len(), n + 1);
+        text(&mut h, "New");
+        let at = items(&h).iter().position(|i| i.0 == "New").unwrap_or_else(|| panic!("{:?}", items(&h)));
+        let level = items(&h)[at].1;
+        key(&mut h, Modifiers::NONE, Key::Tab);
+        assert_eq!(items(&h)[at], ("New".into(), level + 1));
+        key(&mut h, Modifiers::SHIFT, Key::Tab);
+        assert_eq!(items(&h)[at], ("New".into(), level));
+        for _ in 0..3 {
+            key(&mut h, Modifiers::NONE, Key::Backspace);
+        }
+        assert_eq!(items(&h)[at].0, "", "emptying a line keeps it");
+        key(&mut h, Modifiers::NONE, Key::Backspace);
+        assert_eq!(items(&h).len(), n);
+        for (name, len) in [("Add", n + 1), ("Remove", n)] {
+            h.get_by_role_and_label(egui::accesskit::Role::Button, name).click();
+            h.run_steps(4);
+            assert_eq!(items(&h).len(), len, "{name}");
+        }
+    }
+
+    /// `smartArt.textPane` opens the pane at Text, even after its × closed it, and goes back.
+    #[test]
+    fn the_text_pane_command_opens_the_text_sub_panel() {
+        use egui_kittest::kittest::Queryable;
+        let mut app = WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::new()), crate::Services::default());
+        app.run("insert.smartArt", json!({"layout": "process"})).unwrap();
+        let mut h = window(app);
+        assert!(h.query_by_label("Layouts").is_some() && h.query_by_label("Items").is_none());
+        let mut toggle = |p: Value| {
+            h.state_mut().run("smartArt.textPane", p).unwrap();
+            h.run_steps(4);
+            (h.query_by_label("Items").is_some(), h.state().session.view.smart_art_pane)
+        };
+        assert_eq!(toggle(json!({})), (true, true));
+        assert_eq!(toggle(json!({})), (false, false));
+        assert_eq!(toggle(json!({"value": true})), (true, true));
+        crate::panes::set_right_collapsed(&h.ctx, true);
+        h.run_steps(4);
+        assert!(!h.state().session.view.smart_art_pane, "closed");
+        h.state_mut().run("smartArt.textPane", json!({})).unwrap();
+        h.run_steps(4);
+        assert!(h.query_by_label("Items").is_some());
     }
 }

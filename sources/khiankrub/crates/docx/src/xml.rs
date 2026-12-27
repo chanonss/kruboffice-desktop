@@ -50,8 +50,9 @@ pub const NAMESPACES: &[(&str, &str)] = &[
     ("cx6", "http://schemas.microsoft.com/office/drawing/2016/5/12/chartex"),
     ("cx7", "http://schemas.microsoft.com/office/drawing/2016/5/13/chartex"),
     ("cx8", "http://schemas.microsoft.com/office/drawing/2016/5/14/chartex"),
-    // KhianKrub's own markup, which Word ignores (`mc:Ignorable`): only `kk:leader` on a tab,
-    // for leaders Word has no value for.
+    // KhianKrub's own markup, which Word ignores (`mc:Ignorable`): `kk:leader` on a tab,
+    // for leaders Word has no value for, and `kk:turned` / `kk:turnBreak` on `w:type`, for the
+    // sections of a page turned on its own.
     ("kk", KK_NS),
 ];
 

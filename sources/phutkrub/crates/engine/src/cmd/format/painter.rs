@@ -1,6 +1,6 @@
 use super::{
-    Bullet, Effects, Fill, Line, ParaProps, Result, RunProps, Session, Shape, Strike, Value, bad, base64_decode, bool_or, current_para, current_run,
-    ed, edit_shapes, format_run, ids_param, json, ok, resolve, str_param,
+    Bullet, Effects, Fill, Line, ParaProps, Result, RunProps, Session, Shape, Strike, TextDir, Value, bad, base64_decode, bool_or, current_body,
+    current_para, current_run, ed, edit_shapes, format_run, ids_param, json, ok, resolve, str_param,
 };
 
 /// Formatting picked up by the Format Painter.
@@ -103,6 +103,7 @@ pub(super) fn painter_apply(s: &mut Session, p: &Value) -> Result<Value> {
 pub(super) fn state(s: &mut Session, _p: &Value) -> Result<Value> {
     let r = current_run(s);
     let pp = current_para(s);
+    let body = current_body(s);
     let st = s.doc()?;
     let family = crate::cmd::text::ctx_for(&st.doc, &st.selection).map(|c| resolve::font_family(&c, &r)).unwrap_or_default();
     Ok(json!({
@@ -120,6 +121,14 @@ pub(super) fn state(s: &mut Session, _p: &Value) -> Result<Value> {
         "numbering": matches!(pp.bullet, Some(Bullet::AutoNum { .. })),
         "lang": r.lang,
         "lineSpacing": serde_json::to_value(pp.line_spacing).unwrap_or_default(),
+        "color": match &r.fill {
+            Some(Fill::Solid { color }) => serde_json::to_value(color).unwrap_or_default(),
+            _ => Value::Null,
+        },
+        "highlight": serde_json::to_value(&r.highlight).unwrap_or_default(),
+        "anchor": body.anchor.map(|a| a.xml()),
+        "columns": body.columns.unwrap_or(1).clamp(1, 16),
+        "direction": body.vert.unwrap_or(TextDir::Horizontal).xml(),
         "painter": s.painter.is_some(),
     }))
 }

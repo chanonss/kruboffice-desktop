@@ -37,20 +37,16 @@ fn retype(h: &mut Harness, field: egui::Rect, text: &str) {
 }
 
 #[test]
-/// Editing the Format Chart title field sets the chart title.
-fn typing_a_chart_title_in_format_chart_area_sets_it() {
+/// Typing in the Chart pane's title box sets the chart title.
+fn typing_a_chart_title_in_the_chart_pane_sets_it() {
     let mut session = session();
     session.execute("selection.set", json!({"range": "A1:B3"})).unwrap();
     let chart = session.execute("insert.chart", json!({"type": "column", "at": "D3"})).unwrap();
     let id = chart["chart"].as_u64().unwrap() as u32;
     let mut h = harness(session);
     h.state_mut().select_object_id(Some(id));
-    h.state_mut().grid.pane = Some("formatChart".into());
-    h.run_steps(2);
-    h.get_by_role_and_label(Role::DisclosureTriangle, "Chart Title").click();
-    h.run_steps(2);
-    // The pane sits on the right; the formula bar and name box are further left.
-    let field = h.get_all_by_role(Role::TextInput).map(|n| n.rect()).find(|r| r.left() > 850.0).unwrap();
+    h.run_steps(3);
+    let field = h.get_by_role_and_label(Role::TextInput, "Chart Title").rect();
     retype(&mut h, field, "Sales");
     let title = h.state().session.active().unwrap().wb.active().unwrap().charts.iter().find(|c| c.id == id).unwrap().title.clone();
     assert_eq!(title.as_deref(), Some("Sales"));

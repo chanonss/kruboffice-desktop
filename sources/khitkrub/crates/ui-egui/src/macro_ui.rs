@@ -5,6 +5,7 @@
 //! through the `macro.*` and `automate.*` commands.
 
 use egui::{Sense, Ui, vec2};
+use krub_icons::dialog_window::{self, Head};
 use serde_json::{Value as Json, json};
 
 use crate::SheetApp;
@@ -210,26 +211,31 @@ pub fn question_box(app: &mut SheetApp, ctx: &egui::Context) {
     }
     let Some(q) = app.macros.question.clone() else { return };
     let mut answer: Option<Option<Json>> = None;
-    egui::Modal::new(egui::Id::unique("gridcraft.macro_question")).show(ctx, |ui| {
-        ui.set_width(400.0);
-        ui.label(egui::RichText::new(&q.title).strong());
-        ui.add(egui::Label::new(&q.text).wrap());
-        ui.add_space(8.0);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                answer = Some(None);
-            }
-            // Right to left: list the choices reversed, so the first one ends up next to Cancel
-            // and Enter picks it.
-            for (k, (label, extra)) in q.choices.iter().enumerate().rev() {
-                if ui.add(egui::Button::new(label.as_str()).min_size(vec2(72.0, 0.0))).clicked()
-                    || (k == 0 && ui.input(|i| i.key_pressed(egui::Key::Enter)))
-                {
-                    answer = Some(Some(extra.clone()));
+    let head = Head { title: app.ui.language.tr(&q.title), close: app.ui.language.tr("Close window") };
+    let shown = dialog_window::modal(ctx, egui::Id::unique("gridcraft.macro_question"), &crate::backstage::look(app, ctx), &head, |ui| {
+        krub_icons::dialog::rim_card(ui, |ui| {
+            ui.set_width(400.0);
+            ui.add(egui::Label::new(&q.text).wrap());
+            ui.add_space(8.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    answer = Some(None);
                 }
-            }
-        });
+                // Right to left: list the choices reversed, so the first one ends up next to Cancel
+                // and Enter picks it.
+                for (k, (label, extra)) in q.choices.iter().enumerate().rev() {
+                    if ui.add(egui::Button::new(label.as_str()).min_size(vec2(72.0, 0.0))).clicked()
+                        || (k == 0 && ui.input(|i| i.key_pressed(egui::Key::Enter)))
+                    {
+                        answer = Some(Some(extra.clone()));
+                    }
+                }
+            });
+        })
     });
+    if shown.closed && answer.is_none() {
+        answer = Some(None);
+    }
     match answer {
         // Another workbook became active meanwhile (an agent): the answer would run there.
         Some(Some(_)) if app.session.active().is_none_or(|d| d.uid != q.doc) => {

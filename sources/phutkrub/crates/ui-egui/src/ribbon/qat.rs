@@ -41,7 +41,7 @@ impl QatItem {
 /// The commands the Customize menu offers as checkboxes, in PowerPoint's order.
 pub fn common() -> Vec<QatItem> {
     vec![
-        QatItem::new("app.home", "Home", Icon::Home),
+        QatItem::new("app.home", "File menu", Icon::Home),
         QatItem::new("file.new", "New", Icon::File),
         QatItem::new("app.openDialog", "Open", Icon::Folder),
         QatItem::new("file.save", "Save", Icon::Save),
@@ -129,34 +129,47 @@ pub fn run_index(app: &mut SlideApp, index: usize) -> bool {
 fn tip(q: &QatItem, index: usize, mac: bool) -> String {
     let sc =
         deckcraft_engine::find_command(&q.id).and_then(|c| c.shortcut).or_else(|| crate::UI_COMMANDS.iter().find(|c| c.0 == q.id).and_then(|c| c.2));
+    let label = tl!(&q.label);
     let qat_sc = if !mac && index < 9 { Some(format!("Alt+{}", index + 1)) } else { None };
     match (sc, qat_sc) {
-        (Some(s), Some(qsc)) => format!("{} ({}, {})", q.label, crate::ribbon::pretty_shortcut(s), qsc),
-        (Some(s), None) => format!("{} ({})", q.label, crate::ribbon::pretty_shortcut(s)),
-        (None, Some(qsc)) => format!("{} ({})", q.label, qsc),
-        (None, None) => q.label.clone(),
+        (Some(s), Some(qsc)) => format!("{} ({}, {})", label, crate::ribbon::pretty_shortcut(s), qsc),
+        (Some(s), None) => format!("{} ({})", label, crate::ribbon::pretty_shortcut(s)),
+        (None, Some(qsc)) => format!("{} ({})", label, qsc),
+        (None, None) => label.to_string(),
     }
+}
+
+/// One command of the toolbar, with its right-click menu.
+fn item(app: &mut SlideApp, ui: &mut Ui, q: &QatItem, index: usize, mac: bool) -> egui::Response {
+    let on = q.id == "app.home" && app.file.menu_open();
+    let en = is_enabled(app, &q.id);
+    let r = crate::widgets::icon_toggle(ui, q.icon(), &tip(q, index, mac), en, on);
+    if r.clicked() {
+        run(app, q);
+    }
+    r.context_menu(|ui| {
+        if crate::widgets::named_icon_menu_item(ui, "minus", tl!("Remove from Quick Access Toolbar"), true).clicked() {
+            let _ = command(app, &json!({"remove": q.id, "params": q.params}));
+            ui.close();
+        }
+    });
+    r
 }
 
 /// Draw the toolbar and its Customize menu into a left-to-right row of the title bar.
 pub fn show(app: &mut SlideApp, ui: &mut Ui) {
     let items = app.ui.qat.clone();
     let mac = app.session.mac_keys;
+    let hover = crate::theme::Tokens::of(ui).hover;
     for (i, q) in items.iter().enumerate() {
-        let on = q.id == "app.home" && app.backstage_open();
-        let en = is_enabled(app, &q.id);
-        let r = crate::widgets::icon_toggle(ui, q.icon(), &tip(q, i, mac), en, on);
-        if r.clicked() {
-            run(app, q);
-        }
-        r.context_menu(|ui| {
-            if ui.button(tl!("Remove from Quick Access Toolbar")).clicked() {
-                let _ = command(app, &json!({"remove": q.id, "params": q.params}));
-                ui.close();
-            }
-        });
         if q.id == "edit.undo" {
-            undo_history(app, ui, en);
+            let en = is_enabled(app, &q.id);
+            krub_icons::qat::one_button(ui, en, hover, |ui| {
+                let main = item(app, ui, q, i, mac);
+                (main, undo_history(app, ui, en))
+            });
+        } else {
+            item(app, ui, q, i, mac);
         }
     }
     let t = crate::theme::Tokens::of(ui);
@@ -192,7 +205,7 @@ pub fn show(app: &mut SlideApp, ui: &mut Ui) {
 }
 
 /// The ▾ beside Undo: the steps to undo, newest first; a click undoes that step and every newer one.
-fn undo_history(app: &mut SlideApp, ui: &mut Ui, enabled: bool) {
+fn undo_history(app: &mut SlideApp, ui: &mut Ui, enabled: bool) -> egui::Response {
     let t = crate::theme::Tokens::of(ui);
     let r = krub_icons::qat::history_arrow(ui, egui::Id::unique("qat_undo_list"), enabled, t.text, t.text_faint, t.hover);
     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, tl!("Undo History")));
@@ -214,6 +227,7 @@ fn undo_history(app: &mut SlideApp, ui: &mut Ui, enabled: bool) {
             }
         }
     });
+    r
 }
 
 /// The ribbon buttons' right-click menu: add the button to the toolbar.
@@ -221,7 +235,7 @@ pub fn ribbon_menu(app: &mut SlideApp, r: &egui::Response, icon: Icon, label: &s
     r.context_menu(|ui| {
         let has = app.ui.qat.iter().any(|q| q.same(id, p));
         let text = if has { "Remove from Quick Access Toolbar" } else { "Add to Quick Access Toolbar" };
-        if ui.button(text).clicked() {
+        if crate::widgets::named_icon_menu_item(ui, if has { "minus" } else { "plus" }, crate::i18n::t(text), true).clicked() {
             let label = label.replace('\n', " ");
             let key = if has { "remove" } else { "add" };
             let _ = command(app, &json!({key: id, "params": p, "label": label, "icon": icon.name()}));

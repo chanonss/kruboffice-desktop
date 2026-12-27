@@ -66,6 +66,8 @@ pub(super) fn from_csv(s: &mut Session, p: &Json) -> Result<Json> {
         None if str_param(p, "text").is_some() => gridcraft_xlsx::TextEncoding::Utf8,
         None => gridcraft_xlsx::TextEncoding::Auto,
     };
+    // Text given by a command (From Table/Range passes cells as they show) keeps the month-first reading.
+    let dates = if str_param(p, "text").is_some() { Default::default() } else { s.ambiguous_dates(s.prefs.csv_date_order()) };
     let text = gridcraft_xlsx::decode_text_with(&bytes, encoding).0;
     // JSON array of objects → rows.
     let rows: Vec<Vec<Json>> =
@@ -102,7 +104,8 @@ pub(super) fn from_csv(s: &mut Session, p: &Json) -> Result<Json> {
             let delim = str_param(p, "delimiter")
                 .and_then(|d| d.chars().next())
                 .unwrap_or(if text.lines().next().is_some_and(|l| l.contains('\t')) { '\t' } else { ',' });
-            let opts = gridcraft_xlsx::CsvOptions { delimiter: delim as u8, max_used_cells: Some(MAX_IMPORT_CELLS), encoding, ..Default::default() };
+            let opts =
+                gridcraft_xlsx::CsvOptions { delimiter: delim as u8, max_used_cells: Some(MAX_IMPORT_CELLS), encoding, dates, ..Default::default() };
             // The cell limit is enforced while parsing, before an oversized file is stored.
             let wb = gridcraft_xlsx::read_csv(&bytes, &opts).map_err(|e| match e {
                 gridcraft_xlsx::IoError::TooLarge(_) => too_many_cells(),

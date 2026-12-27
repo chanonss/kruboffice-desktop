@@ -356,6 +356,7 @@ pub(super) fn translate(text: &str) -> Option<&'static str> {
         "File" => "Файл",
         "Back" => "Назад",
         "New" => "Створити",
+        "More Colors|New" => "Створити",
         "Open" => "Відкрити",
         "Info" => "Відомості",
         "Save" => "Зберегти",

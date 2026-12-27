@@ -8,6 +8,7 @@
 
 pub mod catalog;
 pub mod cf;
+pub mod cf_icon;
 pub mod chart_data;
 mod chart_svg;
 mod clip_html;
@@ -45,6 +46,7 @@ pub use gridcraft_formula as formula;
 pub use gridcraft_math as math;
 pub use gridcraft_model as model;
 pub use gridcraft_numfmt as numfmt;
+pub use gridcraft_xlsx::{DATES_KEPT_AS_TEXT, DATES_READ_DAY_FIRST, DATES_READ_MONTH_FIRST, DayMonth};
 pub use selection::Selection;
 pub use windows::{Target, TargetGuard, WindowState, WindowView};
 
@@ -444,6 +446,9 @@ pub struct Prefs {
     /// The paper new workbooks, added sheets and opened text files (CSV and the like) start on
     /// (Options › General › New workbooks). Blank or unknown (older preferences): A4.
     pub default_paper: String,
+    /// The order of day and month in the ambiguous dates of opened text files: a
+    /// [`CsvDateOrder`] id. Blank or unknown (older preferences): the system's.
+    pub csv_date_order: String,
     pub r1c1: bool,
     /// Words added with Add to Dictionary.
     pub user_dictionary: Vec<String>,
@@ -464,6 +469,34 @@ fn no() -> bool {
 /// The paper new sheets start on unless Options chose another: A4, the size used in Thailand
 /// (KhitKrub feedback 2026-12-16; GridCraft started on Letter).
 pub const DEFAULT_PAPER: &str = "A4";
+
+/// How a date like `01/12/2026` in an opened CSV or text file is read when nothing in the file
+/// tells day from month (KhitKrub feedback 2026-12-23; GridCraft always read month first).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CsvDateOrder {
+    /// As the computer writes its short date ([`Session::system_day_month`]).
+    #[default]
+    System,
+    DayFirst,
+    MonthFirst,
+}
+
+impl CsvDateOrder {
+    pub const ALL: [CsvDateOrder; 3] = [CsvDateOrder::System, CsvDateOrder::DayFirst, CsvDateOrder::MonthFirst];
+
+    /// The name preferences and commands use.
+    pub const fn id(self) -> &'static str {
+        match self {
+            CsvDateOrder::System => "system",
+            CsvDateOrder::DayFirst => "dmy",
+            CsvDateOrder::MonthFirst => "mdy",
+        }
+    }
+
+    pub fn parse(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|o| o.id() == id.trim())
+    }
+}
 
 /// The longest font name a default font may have (the limit a spreadsheet file holds).
 pub const MAX_DEFAULT_FONT_CHARS: usize = 255;
@@ -489,6 +522,11 @@ impl Prefs {
     /// file or the browser, so anything else is not used.
     pub fn new_sheet_paper(&self) -> String {
         default_paper_name(&self.default_paper).unwrap_or(DEFAULT_PAPER).to_string()
+    }
+
+    /// How the ambiguous dates of opened text files are read (Options › General › CSV files).
+    pub fn csv_date_order(&self) -> CsvDateOrder {
+        CsvDateOrder::parse(&self.csv_date_order).unwrap_or_default()
     }
 
     /// Puts every sheet of `wb` on the default paper: for a new workbook, or a file that carries
@@ -568,6 +606,7 @@ impl Default for Prefs {
             default_font_chosen: true,
             sheets_in_new_workbook: 1,
             default_paper: DEFAULT_PAPER.into(),
+            csv_date_order: CsvDateOrder::System.id().into(),
             r1c1: false,
             user_dictionary: vec![],
             formula_bar: true,
@@ -674,9 +713,22 @@ pub struct Session {
     /// Measures cell text for AutoFit Column Width. Without it (CLI, MCP) AutoFit uses
     /// [`cmd::format::approx_text_width`].
     pub text_width: Option<TextWidth>,
+    /// The order of day and month in the computer's short date, set by the host. Without it (CLI,
+    /// MCP) month first, as typed dates read.
+    pub system_day_month: Option<gridcraft_xlsx::DayMonth>,
 }
 
 impl Session {
+    /// How a text file's ambiguous dates are read under `order`.
+    pub(crate) fn ambiguous_dates(&self, order: CsvDateOrder) -> gridcraft_xlsx::AmbiguousDates {
+        let (order, chosen) = match order {
+            CsvDateOrder::System => (self.system_day_month.unwrap_or_default(), false),
+            CsvDateOrder::DayFirst => (gridcraft_xlsx::DayMonth::DayFirst, true),
+            CsvDateOrder::MonthFirst => (gridcraft_xlsx::DayMonth::MonthFirst, true),
+        };
+        gridcraft_xlsx::AmbiguousDates { order, chosen }
+    }
+
     pub fn new() -> Session {
         Session::default()
     }

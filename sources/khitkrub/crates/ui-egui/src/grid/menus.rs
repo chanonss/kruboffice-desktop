@@ -121,6 +121,69 @@ pub(super) fn filter_menu(app: &mut SheetApp, ui: &mut egui::Ui, geo: &Geo, was_
     }
 }
 
+/// The icon of an item in the grid's menus, by its action or fill mode. None: no icon of the shared
+/// set says it, and the name keeps its place in line with the others.
+pub(super) fn menu_icon(action: &str) -> Option<&'static str> {
+    Some(match action {
+        "edit.cut" => "cut",
+        "edit.copy" | "copy" => "copy",
+        "edit.paste" => "paste",
+        "ui:pasteSpecial" => "optionsAdvanced",
+        "ui:insertCells" => "sel_cell",
+        "ui:deleteCells" => "del_cell",
+        "ui:insertPaste" | "home.insertCopiedCells" => "plus",
+        "home.insertRows" => "insertAbove",
+        "home.insertColumns" => "insertLeft",
+        "home.deleteRows" => "del_row",
+        "home.deleteColumns" => "del_column",
+        "edit.clearContents" => "eraser",
+        "ui:filterValue" => "filter",
+        "data.sortAscending" => "sort-asc",
+        "data.sortDescending" => "sort-desc",
+        "pivot.showDetails" => "table",
+        "ui:newComment" => "comment",
+        "ui:newNote" => "note",
+        "ui:dropdown" => "ccDropDown",
+        "ui:formatCells" | "ui:formatControl" => "format",
+        "ui:pickList" => "list",
+        "ui:defineName" => "name",
+        "ui:insertLink" => "link",
+        "ui:openLink" => "new-window",
+        "edit.clearHyperlinks" => "textBoxUnlink",
+        "ui:qrCode" => "qrCode",
+        "ui:rowHeight" => "ruler-vertical",
+        "ui:columnWidth" => "ruler-horizontal",
+        "home.autofitRowHeight" => "line-spacing",
+        "home.autofitColumnWidth" => "fit_contents",
+        "home.hideRows" | "home.hideColumns" => "eye-off",
+        "home.unhideRows" | "home.unhideColumns" => "eye",
+        "data.group" => "group",
+        "extend" => "fill-down",
+        "formats" => "brush",
+        "values" => "clear-formatting",
+        "days" => "calendar-event",
+        "weekdays" | "months" | "years" => "calendar",
+        "ui:series" => "step",
+        "ui:editText" => "pencil",
+        "ui:assignAction" => "action",
+        "ui:fitCellInset" => "fit_contents",
+        "ui:cameraCopy" => "picture",
+        "ui:cameraSave" => "save",
+        "ui:savePicture" => "save",
+        "object.delete" => "delete",
+        "ui:selectData" => "chartData",
+        "ui:formatChart" => "chart",
+        "ui:formatPicture" => "compress-pictures",
+        "formulas.convertToNumber" => "arabicDigits",
+        _ => return None,
+    })
+}
+
+/// A row of the grid's menus: the icon of its action, then its name.
+fn menu_row(ui: &mut egui::Ui, icon: Option<&str>, label: &str) -> bool {
+    crate::widgets::named_icon_menu_item(ui, icon.unwrap_or_default(), label, 190.0).clicked()
+}
+
 /// Draws and dispatches the cell context menu, including Show Details when offered, clipboard and insert/format actions; closes on Esc or an outside press.
 pub(super) fn context_menu(app: &mut SheetApp, ui: &mut egui::Ui) {
     let Some(at) = app.grid.context_menu else { return };
@@ -135,6 +198,8 @@ pub(super) fn context_menu(app: &mut SheetApp, ui: &mut egui::Ui) {
             let mut items: Vec<(&str, &str)> = vec![
                 ("Cut", "edit.cut"),
                 ("Copy", "edit.copy"),
+                ("Copy as Picture (Camera)", "ui:cameraCopy"),
+                ("Save Selection as Picture…", "ui:cameraSave"),
                 ("Paste", "edit.paste"),
                 ("Paste Special…", "ui:pasteSpecial"),
                 ("-", ""),
@@ -183,10 +248,12 @@ pub(super) fn context_menu(app: &mut SheetApp, ui: &mut egui::Ui) {
                     ui.separator();
                     continue;
                 }
-                if ui.add(egui::Button::new(lang.tr(label)).frame_when_inactive(false).min_size(vec2(190.0, 20.0))).clicked() {
+                if menu_row(ui, menu_icon(id), lang.tr(label)) {
                     close = true;
                     match id {
                         "ui:pasteSpecial" => app.open_dialog("pasteSpecial", json!({})),
+                        "ui:cameraCopy" => crate::camera::copy_selection_as_picture(app, ui.ctx()),
+                        "ui:cameraSave" => crate::camera::save_selection_as_picture(app, ui.ctx()),
                         "ui:insertPaste" => app.open_dialog("insertPaste", json!({})),
                         "ui:insertCells" => app.open_dialog("insertCells", json!({})),
                         "ui:deleteCells" => app.open_dialog("deleteCells", json!({})),
@@ -314,7 +381,7 @@ pub(super) fn fill_options_tag(app: &mut SheetApp, ui: &mut egui::Ui, geo: &Geo,
     let corner = geo.range_rect(sh, tag.target).right_bottom();
     let button = geo.mirror_rect(Rect::from_min_size(corner + vec2(2.0, 2.0), size));
     // `button` is in screen space, so compare it with the mirrored cells area.
-    if !geo.mirror_rect(geo.cells).contains_rect(button) {
+    if !geo.mirror_rect(geo.clear()).contains_rect(button) {
         return;
     }
     let lang = crate::i18n::current(ui.ctx());
@@ -338,7 +405,7 @@ pub(super) fn fill_options_tag(app: &mut SheetApp, ui: &mut egui::Ui, geo: &Geo,
     egui::Popup::menu(&resp).show(|ui| {
         ui.set_min_width(190.0);
         for (label, mode) in modes {
-            if ui.add(egui::Button::new(lang.tr(label)).frame(false).min_size(vec2(180.0, 20.0))).clicked() {
+            if menu_row(ui, menu_icon(mode), lang.tr(label)) {
                 chosen = Some(mode);
                 ui.close();
             }
@@ -375,7 +442,7 @@ pub(super) fn fill_menu(app: &mut SheetApp, ui: &mut egui::Ui, was_open: bool) {
                     ui.separator();
                     continue;
                 }
-                if ui.add(egui::Button::new(lang.tr(label)).frame(false).min_size(vec2(180.0, 20.0))).clicked() {
+                if menu_row(ui, menu_icon(mode), lang.tr(label)) {
                     close = true;
                     if mode == "ui:series" {
                         let _ = app.session.run("selection.set", json!({"range": target.union(&src).a1(), "active": src.start.a1()}));
@@ -409,7 +476,7 @@ pub(super) fn object_menu(app: &mut SheetApp, ui: &mut egui::Ui) {
                 items.extend([("Format Control…", "ui:formatControl"), ("-", "")]);
             }
             if kind == "image" {
-                items.extend([("Save as Picture…", "ui:savePicture"), ("-", "")]);
+                items.extend([("Fit to Cell (1 mm margin)", "ui:fitCellInset"), ("Save as Picture…", "ui:savePicture"), ("-", "")]);
             }
             // Lock / Unlock (owner, 2026-11-23), before Delete.
             let locked = app
@@ -426,7 +493,7 @@ pub(super) fn object_menu(app: &mut SheetApp, ui: &mut egui::Ui) {
             items.push((if locked { "Unlock" } else { "Lock" }, "ui:lock"));
             items.push(("Delete", "object.delete"));
             if kind == "chart" {
-                items.extend([("-", ""), ("Select Data…", "ui:selectData"), ("Format Chart Area…", "ui:formatChart")]);
+                items.extend([("-", ""), ("Select Data…", "ui:selectData"), ("Format Chart…", "ui:formatChart")]);
             }
             if kind == "image" {
                 items.extend([("-", ""), ("Compress Pictures…", "ui:formatPicture")]);
@@ -437,15 +504,34 @@ pub(super) fn object_menu(app: &mut SheetApp, ui: &mut egui::Ui) {
                     ui.separator();
                     continue;
                 }
-                if ui.add(egui::Button::new(lang.tr(label)).frame(false).min_size(vec2(190.0, 20.0))).clicked() {
+                // The padlock as it is now (owner, 2026-11-23): closed on Unlock.
+                let icon = if action == "ui:lock" { Some(if locked { "lock" } else { "unlock" }) } else { menu_icon(action) };
+                if menu_row(ui, icon, lang.tr(label)) {
                     close = true;
                     match action {
                         "ui:selectData" => app.open_dialog("selectData", json!({"chart": id})),
-                        "ui:formatChart" => app.grid.pane = Some("formatChart".into()),
+                        "ui:formatChart" => app.grid.pane = Some("obj:chart".into()),
                         "ui:formatPicture" => app.grid.pane = Some("obj:picture".into()),
                         "ui:editText" => app.open_dialog("formatControl", json!({"id": id, "textOnly": true})),
                         "ui:assignAction" => app.open_dialog("assignAction", json!({"id": id})),
                         "ui:formatControl" => app.open_dialog("formatControl", json!({"id": id})),
+                        "ui:fitCellInset" => {
+                            const INSET_1MM: f32 = 96.0 / 25.4;
+                            let target = app.session.active().and_then(|d| d.wb.active()).and_then(|sh| {
+                                let a = sh.object_anchor(gridcraft_engine::model::ObjRef::new(gridcraft_engine::model::ObjKind::Image, id))?;
+                                let r = sh.merge_at(a.cell).unwrap_or(super::RangeRef::cell(a.cell));
+                                let cw: f32 = (r.start.col..=r.end.col).map(|c| sh.col_width(c)).sum();
+                                let ch: f32 = (r.start.row..=r.end.row).map(|row| sh.row_height(row)).sum();
+                                Some((r.start.a1(), (cw - 2.0 * INSET_1MM).max(4.0), (ch - 2.0 * INSET_1MM).max(4.0)))
+                            });
+                            if let Some((cell, width, height)) = target {
+                                app.run_or_alert(
+                                    "object.move",
+                                    json!({"kind": kind, "id": id, "cell": cell, "dx": INSET_1MM, "dy": INSET_1MM, "width": width, "height": height}),
+                                );
+                                app.run_or_alert("object.setAnchorMode", json!({"kind": kind, "id": id, "mode": "moveAndSize"}));
+                            }
+                        }
                         "ui:savePicture" => app.save_picture(id),
                         "ui:lock" => app.run_or_alert("shape.lock", json!({"kind": kind, "id": id})),
                         _ => {
@@ -505,7 +591,7 @@ pub(super) fn error_check_tag(app: &mut SheetApp, ui: &mut egui::Ui, geo: &Geo, 
     egui::Popup::menu(&resp).show(|ui| {
         ui.label(egui::RichText::new(lang.tr("Number Stored as Text")).strong());
         ui.separator();
-        if ui.button(lang.tr("Convert to Number")).clicked() {
+        if menu_row(ui, menu_icon("formulas.convertToNumber"), lang.tr("Convert to Number")) {
             app.run_or_alert("formulas.convertToNumber", json!({}));
             ui.close();
         }
@@ -565,7 +651,7 @@ pub(super) fn header_menu(app: &mut SheetApp, ui: &mut egui::Ui, was_open: bool)
                     ui.separator();
                     continue;
                 }
-                if ui.add(egui::Button::new(lang.tr(label)).frame_when_inactive(false).min_size(vec2(180.0, 20.0))).clicked() {
+                if menu_row(ui, menu_icon(id), lang.tr(label)) {
                     close = true;
                     match id {
                         "ui:insertPaste" => app.open_dialog("insertPaste", json!({})),

@@ -13,6 +13,9 @@ workspace = true
 [dependencies]
 deckcraft-engine = { workspace = true }
 deckcraft-ui-egui = { workspace = true }
+krub-glass = { workspace = true }
+# One window per file across the app's running copies (SAMEFILE.1).
+krub-open-files = { workspace = true }
 deckcraft-media = { workspace = true }
 # `clipboard` is the OS clipboard (Ctrl+C/X/V with other apps). Without it egui simulates one inside
 # the app; the egui 0.37 migration (#1350) dropped it from this list.
@@ -36,6 +39,7 @@ cpal = "0.18"
 winit = { version = "0.30", default-features = false }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+krub-mac-menu = { workspace = true }
 # Finder double-click, Open With, Dock drops and `open -a DeckCraft deck.pptx` arrive as a
 # kAEOpenDocuments Apple event, which winit 0.30 doesn't handle. This audited crate (also used by
 # GridCraft, PdfCraft and PhotoCraft) registers the handler (Objective-C interop needs unsafe, which
@@ -44,8 +48,16 @@ fmv-macos-events = "=0.1.0"
 # traffic_lights.rs moves the window buttons in line with the one bar (safe AppKit calls). Already
 # in Cargo.lock (winit); pinned exactly to the same versions.
 objc2 = "=0.6.5"
-objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSWindow", "NSButton", "NSControl", "NSView"] }
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSWindow", "NSButton", "NSControl", "NSView", "NSWorkspace", "NSAccessibility"] }
 objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSArray"] }
 
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 winit = { version = "0.30", default-features = false, features = ["x11"] }
+# The desktop's animation setting on Linux and the BSDs, read from the XDG settings portal over
+# D-Bus. Already in Cargo.lock through AccessKit, at this version; this adds only its blocking API.
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+# The system's Animation effects setting (Settings › Accessibility › Visual effects), read through
+# the Windows Runtime's UISettings. Already in Cargo.lock through wgpu and AccessKit.
+windows = { version = "0.62", features = ["UI_ViewManagement"] }

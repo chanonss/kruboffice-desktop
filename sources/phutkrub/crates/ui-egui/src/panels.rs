@@ -1,57 +1,59 @@
-//! The side panel on the right: the side panes (Text, Slides, Drawing), the selection's panes and
-//! the task panes (Format Shape, Format Background, Animation, Selection, Comments, Design Ideas).
+//! The side panel on the right: the side panes (Text, Slides), the selection's panes and the task
+//! panes (Animation, Selection, Comments, Design Ideas).
 
 use deckcraft_model::{AnimClass, AnimStart, Fill, ShapeKind};
 use egui::{Align2, Color32, CornerRadius, Rect, Sense, Stroke, Ui, pos2, vec2};
 use serde_json::{Value, json};
 
 use crate::icons::{self, Icon};
-use crate::ribbon::{cref_param, paint_anim_tile};
+use crate::ribbon::cref_param;
 use crate::theme::{self, Tokens};
 use crate::{SlideApp, widgets};
 
 mod animation;
-mod background;
 mod chart_pane;
 mod comments;
 mod designer;
+mod diagram_pane;
 #[cfg(test)]
 mod dock_tests;
 mod effect_presets;
-mod format_shape;
+#[cfg(test)]
+pub(crate) mod pane_tools;
+mod picture_pane;
+mod rows;
+mod shape_details;
 pub(crate) mod shape_pane;
-mod smartart;
+mod slides_pane;
+mod table_pane;
 mod thesaurus;
 
 use animation::animation;
-use background::background;
 pub(crate) use chart_pane::chart_pane;
 use comments::{comments, revisions};
 use designer::designer;
-use format_shape::format_shape;
-pub(crate) use format_shape::text_transparency_slider;
+pub(crate) use diagram_pane::diagram_pane;
+pub(crate) use picture_pane::picture_pane;
 #[cfg(test)]
-use format_shape::{fill_transparency_to_apply, solid_fill_transparency_percent};
+use shape_details::{fill_transparency_to_apply, solid_fill_transparency_percent};
 pub(crate) use shape_pane::shape_pane;
 #[cfg(test)]
 pub(crate) use shape_pane::show_tab as show_shape_tab;
-use smartart::smartart;
+pub(crate) use slides_pane::{Tab as SlidesTab, set_tab as set_slides_tab, slides_pane};
+pub(crate) use table_pane::table_pane;
 use thesaurus::thesaurus;
 
-/// A pane the right-hand dock can show: a task pane (Format Shape, Comments…) or an object pane
+/// A pane the right-hand dock can show: a task pane (Selection, Comments…) or an object pane
 /// that follows the selection (Table, Picture, SmartArt, Chart, Shape).
 fn title(id: &str) -> &'static str {
     if let Some(title) = crate::ribbon::pane_title(id) {
         return title;
     }
     match id {
-        "format" => "Format Shape",
-        "background" => "Format Background",
         "animation" => "Animation Pane",
         "selection" => "Selection",
         "comments" => "Comments",
         "designer" => "Design Ideas",
-        "smartart" => "Text Pane",
         "thesaurus" => "Thesaurus",
         "revisions" => "Revisions",
         "obj:table" => "Table",
@@ -71,14 +73,13 @@ fn strip_icon(id: &str) -> Icon {
     match id {
         "obj:table" => Icon::Table,
         "obj:picture" => Icon::Picture,
-        "obj:smartart" | "smartart" => Icon::SmartArt,
+        "obj:smartart" => Icon::SmartArt,
         "obj:chart" => Icon::Chart,
         "obj:shape" => Icon::Shapes,
         "comments" | "revisions" => Icon::Comment,
         "animation" => Icon::AnimationPane,
         "selection" => Icon::SelectionPane,
         "designer" => Icon::DesignIdeas,
-        "background" => Icon::FormatBackground,
         "thesaurus" => Icon::Thesaurus,
         _ => Icon::ShapeFill,
     }
@@ -89,7 +90,7 @@ fn strip_icon(id: &str) -> Icon {
 pub const PANE_W: f32 = 280.0;
 
 /// The task panes (tools): they open from their command or the panel's title menu, with ×.
-const TOOLS: [&str; 9] = ["format", "background", "animation", "selection", "comments", "designer", "smartart", "thesaurus", "revisions"];
+const TOOLS: [&str; 6] = ["animation", "selection", "comments", "designer", "thesaurus", "revisions"];
 
 /// Whether an object pane shows: while the selection asks for it, unless its × closed it (until
 /// the selection no longer asks). While a mouse button is held, and on the frame it is released,
@@ -115,7 +116,7 @@ pub fn close_object_pane(ctx: &egui::Context, id: &str) {
     ctx.data_mut(|d| d.insert_temp(egui::Id::unique(("pane_closed", id)), true));
 }
 
-/// The side pane (Text, Slides, Drawing) last shown: the panel shows it when nothing else is open.
+/// The side pane (Text, Slides) last shown: the panel shows it when nothing else is open.
 fn last_side(ctx: &egui::Context) -> &'static str {
     ctx.data(|d| d.get_temp::<&'static str>(egui::Id::unique("dock_last_side"))).unwrap_or(crate::ribbon::TEXT_PANE)
 }
@@ -162,7 +163,7 @@ pub fn set_panel_hidden(ctx: &egui::Context, hidden: bool) {
     ctx.data_mut(|d| d.insert_persisted(egui::Id::unique("krub_side_panel_hidden"), hidden));
 }
 
-/// Whether the side panes (Text, Slides, Drawing) are in the panel: from the start in the apps
+/// Whether the side panes (Text, Slides) are in the panel: from the start in the apps
 /// ([`crate::SlideApp::open_default_pane`], owner 2026-12-06: the main panel is open by default),
 /// or once one is picked. Until then (the test harness) the panel holds only the selection's panes
 /// and the tools.
@@ -208,17 +209,86 @@ pub fn panel_toggle(ui: &mut Ui, ink: Color32, hover: Color32) -> bool {
     resp.clicked()
 }
 
+/// Panes that are part of others now (owner, 2026-12-22): Format Shape and Drawing of the Shape and
+/// Picture panes, Format Background of the Slides pane, the SmartArt Text Pane of the Diagram pane. A command, a menu or a script that names one opens the sub-panel that took it over.
+pub(crate) const RETIRED: [&str; 4] = ["format", "drawing", "background", "smartart"];
+
+/// Opens the pane that took over the one asked for, when that is one of the [`RETIRED`] ones: the
+/// Shape pane, or the Picture pane for a picture, at the sub-panel `format_tab` names; for Format
+/// Background the Slides pane's Background; for the Text Pane the Diagram pane's Text.
+fn open_retired(app: &mut SlideApp, ctx: &egui::Context) {
+    if !app.ui.pane.as_deref().is_some_and(|p| RETIRED.contains(&p)) {
+        return;
+    }
+    if app.ui.pane.as_deref() == Some("background") {
+        set_slides_tab(ctx, SlidesTab::Background);
+        set_panel_hidden(ctx, false);
+        app.ui.pane = Some(crate::ribbon::SLIDES_PANE.into());
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("dock_pick"), Some(crate::ribbon::SLIDES_PANE)));
+        return;
+    }
+    if app.ui.pane.take().as_deref() == Some("smartart") {
+        krub_icons::diagram_pane::set_tab(ctx, krub_icons::diagram_pane::Tab::Text);
+        if crate::ribbon::object_panes(app).contains(&"smartart") {
+            show_object_pane(ctx, "smartart", "obj:smartart");
+        } else {
+            app.set_status(tl!("Select a Diagram graphic to edit its text.").to_string());
+        }
+        return;
+    }
+    let tab = std::mem::take(&mut app.ui.format_tab);
+    let selection = app.session.active().map(|d| d.selection.shapes.clone()).unwrap_or_default();
+    let panes = crate::ribbon::object_panes(app);
+    if selection.is_empty() && !panes.contains(&"shape") {
+        app.set_status(tl!("Select a shape to format it.").to_string());
+        return;
+    }
+    let picture = panes.contains(&"picture") && (tab == "picture" || !panes.contains(&"shape"));
+    let (id, pane) = if picture { ("picture", "obj:picture") } else { ("shape", "obj:shape") };
+    if picture {
+        use krub_icons::picture_pane::{Tab, set_tab};
+        match tab.as_str() {
+            "fill" | "effects" => set_tab(ctx, true, Tab::Style),
+            "size" => set_tab(ctx, true, Tab::SizePosition),
+            "picture" => set_tab(ctx, true, Tab::Picture),
+            _ => {}
+        }
+    } else {
+        use krub_icons::shape_pane::{Tab, set_tab};
+        if !panes.contains(&"shape") {
+            app.format_for = selection;
+        }
+        match tab.as_str() {
+            "fill" => set_tab(ctx, shape_pane::CAPS, Tab::FillLine),
+            "effects" => set_tab(ctx, shape_pane::CAPS, Tab::Effects),
+            "text" => set_tab(ctx, shape_pane::CAPS, Tab::Text),
+            "size" => set_tab(ctx, shape_pane::CAPS, Tab::SizePosition),
+            _ => {}
+        }
+    }
+    show_object_pane(ctx, id, pane);
+}
+
+/// Brings object pane `id` (`pane` in the panel's list) to the front, the panel shown.
+fn show_object_pane(ctx: &egui::Context, id: &'static str, pane: &'static str) {
+    set_panel_hidden(ctx, false);
+    ctx.data_mut(|d| {
+        d.remove::<bool>(egui::Id::unique(("pane_closed", id)));
+        d.insert_temp(egui::Id::unique("dock_pick"), Some(pane));
+    });
+}
+
 /// The right-hand side panel (owner, 2026-12-06, as KhianKrub's): one pane at a time at one
-/// width, the full height beside the slide. The side pane last used (Text at first) is always
+/// width, floating over the slide's right side. The side pane last used (Text at first) is always
 /// there; the selection's pane comes to the front when an object is chosen, but never covers a
-/// tool (the Selection pane, Format Shape…); a tool that is turned on comes to the front. The
+/// tool (the Selection pane, Comments…); a tool that is turned on comes to the front. The
 /// title is a menu of the panes there are to show; × closes a tool or the selection's pane.
 pub fn show(app: &mut SlideApp, ui: &mut Ui) {
-    let t = Tokens::get(ui.ctx());
     let ctx = ui.ctx().clone();
     if std::mem::take(&mut app.open_side_panel) {
         set_side_on(&ctx);
     }
+    open_retired(app, &ctx);
     let (order_id, prev_id) = (egui::Id::unique("dock_order"), egui::Id::unique("dock_prev"));
     let open = open_panes(app, &ctx);
     let prev: Vec<&'static str> = ctx.data(|d| d.get_temp(prev_id)).unwrap_or_default();
@@ -263,40 +333,37 @@ pub fn show(app: &mut SlideApp, ui: &mut Ui) {
         d.insert_temp(order_id, order);
         d.insert_temp(egui::Id::unique("dock_active"), if hidden { None } else { active });
     });
-    let Some(pane) = active else { return };
-    if hidden {
-        return;
+    // Closing, it slides out with what it showed last.
+    let last_id = egui::Id::unique("dock_last_shown");
+    let shown = active.filter(|_| !hidden);
+    if let Some(id) = shown {
+        ctx.data_mut(|d| d.insert_temp(last_id, id));
     }
-    egui::Panel::right("task_pane")
-        .exact_size(PANE_W)
-        .resizable(false)
-        .frame(egui::Frame::NONE.fill(t.card).inner_margin(egui::Margin::same(10)).stroke(Stroke::new(1.0, t.separator)))
-        .show(ui, |ui| {
-            title_row(app, ui, pane, &open);
-            ui.add_space(6.0);
-            let inner_w = ui.available_width();
-            egui::ScrollArea::vertical().auto_shrink([false, false]).id_salt(("task_pane_scroll", pane)).show(ui, |ui| {
-                // The panel has one width (owner, 2026-12-06): its content wraps to it, never widens it.
-                ui.set_max_width(inner_w);
-                match pane {
-                    "format" => format_shape(app, ui),
-                    "background" => background(app, ui),
-                    "animation" => animation(app, ui),
-                    "selection" => crate::selpane::show(app, ui),
-                    "comments" => comments(app, ui),
-                    "designer" => designer(app, ui),
-                    "smartart" => smartart(app, ui),
-                    "thesaurus" => thesaurus(app, ui),
-                    "revisions" => revisions(app, ui),
-                    side if crate::ribbon::SIDE_PANES.contains(&side) => crate::ribbon::show_pane(app, ui, side),
-                    obj => {
-                        if let Some(obj) = obj.strip_prefix("obj:") {
-                            crate::ribbon::object_pane(app, ui, obj);
-                        }
+    let Some(place) = crate::floating::place(app, ui, crate::floating::RIGHT, PANE_W, shown.is_some()) else { return };
+    let Some(pane) = shown.or_else(|| ctx.data(|d| d.get_temp::<&'static str>(last_id))) else { return };
+    crate::floating::side_pane(app, ui, place, egui::Margin::same(10), |app, ui| {
+        title_row(app, ui, pane, &open);
+        ui.add_space(6.0);
+        let inner_w = ui.available_width();
+        egui::ScrollArea::vertical().auto_shrink([false, false]).id_salt(("task_pane_scroll", pane)).show(ui, |ui| {
+            // The panel has one width (owner, 2026-12-06): its content wraps to it, never widens it.
+            ui.set_max_width(inner_w);
+            match pane {
+                "animation" => animation(app, ui),
+                "selection" => crate::selpane::show(app, ui),
+                "comments" => comments(app, ui),
+                "designer" => designer(app, ui),
+                "thesaurus" => thesaurus(app, ui),
+                "revisions" => revisions(app, ui),
+                side if crate::ribbon::SIDE_PANES.contains(&side) => crate::ribbon::show_pane(app, ui, side),
+                obj => {
+                    if let Some(obj) = obj.strip_prefix("obj:") {
+                        crate::ribbon::object_pane(app, ui, obj);
                     }
                 }
-            });
+            }
         });
+    });
 }
 
 /// The panel's title row (KhianKrub's): the pane's icon and name as a menu of the panes there
@@ -347,7 +414,7 @@ fn title_row(app: &mut SlideApp, ui: &mut Ui, pane: &'static str, open: &[&'stat
             }
             ui.separator();
             ui.label(egui::RichText::new(tl!("Tools")).small().color(t.text_dim));
-            for id in ["selection", "animation", "comments", "designer", "background", "thesaurus"] {
+            for id in ["selection", "animation", "comments", "designer", "thesaurus"] {
                 item(ui, id);
             }
         });
@@ -388,34 +455,14 @@ fn scheme(app: &SlideApp) -> deckcraft_color::ColorScheme {
     app.session.active().and_then(|d| d.doc.masters.first().map(|m| m.scheme())).unwrap_or_else(|| deckcraft_model::Theme::default().colors)
 }
 
-fn color_button(
-    app: &mut SlideApp,
-    ui: &mut Ui,
-    label: &str,
-    none_label: Option<&str>,
-    on_pick: impl Fn(Option<deckcraft_model::ColorRef>) -> (String, Value),
-) {
-    let sc = scheme(app);
-    ui.horizontal(|ui| {
-        ui.label(tl!(label));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let r = widgets::drop_button(ui, tl!("Color"), vec2(70.0, 22.0), true);
-            widgets::color_popup(&r).show(|ui| {
-                if let Some(c) = widgets::color_grid(ui, &sc, none_label.map(|l| tl!(l))) {
-                    let (id, p) = on_pick(c);
-                    run(app, &id, p);
-                }
-            });
-        });
-    });
-}
-
 pub mod animtimeline;
 pub mod fillui;
 pub mod notes;
 pub mod selpane;
 #[cfg(test)]
 mod smartart_tests;
+#[cfg(test)]
+mod table_tests;
 pub mod thumbs;
 
 #[cfg(test)]
@@ -435,9 +482,10 @@ mod tests {
     use deckcraft_engine::Session;
     use deckcraft_model::{ColorRef, Fill, ShapeId};
     use egui_kittest::Harness;
-    use egui_kittest::kittest::{NodeT, Queryable};
+    use egui_kittest::kittest::Queryable;
     use serde_json::json;
 
+    use super::pane_tools::{boxes, choose, chosen, type_in};
     use super::{fill_transparency_to_apply, solid_fill_transparency_percent};
     use crate::{Services, SlideApp};
 
@@ -474,14 +522,17 @@ mod tests {
         })
     }
 
-    fn slider_values(h: &Harness<'_, SlideApp>) -> Vec<f64> {
-        h.query_all_by_role(egui::accesskit::Role::Slider).filter_map(|n| n.accesskit_node().numeric_value()).collect()
+    /// What the fill's Transparency boxes show: every one in the pane but the line's, the last.
+    fn fill_transparencies(h: &Harness<'_, SlideApp>) -> Vec<String> {
+        let mut v = boxes(h, "Transparency");
+        assert!(v.pop().is_some(), "the line's Transparency");
+        v
     }
 
-    /// The Fill slider shows the selected solid's transparency, and opening the pane
+    /// Fill's Transparency shows the selected solid's transparency, and opening the pane
     /// (or looking at another shape first) does not write 0% over it.
     #[test]
-    fn fill_transparency_slider_follows_the_selection() {
+    fn fill_transparency_follows_the_selection() {
         let mut s = Session::with_new();
         s.execute("slide.new", &json!({"layout": "blank"})).unwrap();
         let a = s.execute("shape.insert", &json!({"preset": "rect", "rect": [40.0, 40.0, 120.0, 80.0]})).unwrap()["id"].as_u64().unwrap() as u32;
@@ -500,28 +551,26 @@ mod tests {
             app,
         );
         h.run_steps(3);
-        let opaque: Vec<f64> = slider_values(&h);
-        assert!(opaque.iter().any(|v| (*v - 0.0).abs() < 0.5), "opaque shape should show 0%, got {opaque:?}");
-        assert!(opaque.iter().all(|v| (*v - 40.0).abs() > 0.5), "opaque shape should not show 40%, got {opaque:?}");
+        assert_eq!(fill_transparencies(&h), ["0%"], "an opaque shape");
 
         h.state_mut().session.execute("edit.select", &json!({"ids": [b]})).unwrap();
         h.run_steps(3);
-        let clear: Vec<f64> = slider_values(&h);
-        assert!(clear.iter().any(|v| (*v - 40.0).abs() < 0.5), "40% fill should show 40%, got {clear:?}");
+        assert_eq!(fill_transparencies(&h), ["40%"], "a 40% transparent shape");
         assert_eq!(solid_alpha(h.state(), b), Some(60_000));
 
-        // 0.37 exposes the slider's numeric entry as a SpinButton with the same name; target the
-        // Slider itself so the click lands on the slider, not its text field. A click at its
-        // middle is a real edit (50%), not a side effect of opening the pane or selecting b.
-        h.get_by_role_and_label(egui::accesskit::Role::Slider, "Transparency").click();
+        // Going through the box without typing leaves the fill alone.
+        h.query_all_by_role_and_label(egui::accesskit::Role::TextInput, "Transparency").next().unwrap().focus();
         h.run_steps(2);
+        h.key_press(egui::Key::Tab);
+        h.run_steps(2);
+        assert_eq!(solid_alpha(h.state(), b), Some(60_000), "a box that only had the focus changes nothing");
+        type_in(&mut h, "Transparency", 0, "50");
         assert_eq!(solid_alpha(h.state(), b), Some(50_000));
-        let changed: Vec<f64> = slider_values(&h);
-        assert!(changed.iter().any(|v| (*v - 50.0).abs() < 0.5), "the changed slider shows 50%, got {changed:?}");
+        assert_eq!(fill_transparencies(&h), ["50%"]);
     }
 
     /// A blank slide with one selected rectangle, its fill set by `fill` (none for an automatic fill),
-    /// in Format Shape ▸ Fill.
+    /// at the Shape pane's Fill and Line.
     fn fill_pane(fill: Option<serde_json::Value>) -> Harness<'static, SlideApp> {
         let mut s = Session::with_new();
         s.execute("slide.new", &json!({"layout": "blank"})).unwrap();
@@ -549,9 +598,10 @@ mod tests {
         json!({"picture": deckcraft_engine::cmd::base64_encode(&png), "transparency": transparency})
     }
 
-    /// The "Color" drop buttons in the pane: the fill's, when it shows, and the line's.
-    fn color_buttons(h: &Harness<'_, SlideApp>) -> usize {
-        h.query_all_by_role(egui::accesskit::Role::Button).filter(|n| n.accesskit_node().label().is_some_and(|l| l.trim() == "Color")).count()
+    /// Whether Fill shows a colour of its own.
+    fn has_fill_color(h: &Harness<'_, SlideApp>) -> bool {
+        assert!(h.query_by_label("Line color").is_some(), "the line's colour always shows");
+        h.query_by_label("Fill color").is_some()
     }
 
     /// Fill colour and transparency controls appear only for fill kinds they can actually modify.
@@ -567,21 +617,14 @@ mod tests {
             ("picture", Some(picture_fill(0.0)), false, 1),
         ] {
             let h = fill_pane(fill);
-            let fill_color = color_buttons(&h) == 2;
-            assert_eq!(fill_color, color, "{name}: fill Color button");
-            // 0.37 gives each slider's numeric entry its own SpinButton with the same name, so count
-            // the sliders themselves: one per visible Transparency row.
-            assert_eq!(
-                h.query_all_by_role_and_label(egui::accesskit::Role::Slider, "Transparency").count(),
-                transparency,
-                "{name}: Transparency rows"
-            );
+            assert_eq!(has_fill_color(&h), color, "{name}: the fill's colour");
+            assert_eq!(fill_transparencies(&h).len(), transparency, "{name}: Transparency rows");
         }
     }
 
-    /// The picture-fill transparency slider reflects and edits the picture fill's own transparency.
+    /// A picture fill's Transparency shows and edits the picture fill's own transparency.
     #[test]
-    fn picture_fill_transparency_slider_shows_the_picture_transparency() {
+    fn picture_fill_transparency_shows_the_picture_transparency() {
         let mut h = fill_pane(Some(picture_fill(0.4)));
         let alpha = |h: &Harness<'_, SlideApp>| {
             let doc = h.state().session.active().unwrap();
@@ -590,11 +633,8 @@ mod tests {
                 other => panic!("expected a picture fill, got {other:?}"),
             }
         };
-        let shown = slider_values(&h);
-        assert!(shown.iter().any(|v| (*v - 40.0).abs() < 0.5), "a 40% transparent picture should show 40%, got {shown:?}");
-        // 0.37 exposes the slider's numeric entry as a SpinButton with the same name and excludes
-        // a label that names another control from label queries, so find the painted label itself:
-        // clicking it must leave the picture's transparency alone.
+        assert_eq!(fill_transparencies(&h), ["40%"], "a 40% transparent picture");
+        // A click on the row's name must leave the picture's transparency alone.
         let label = h
             .get_all_by_role(egui::accesskit::Role::Label)
             .find(|n| n.value().as_deref() == Some("Transparency"))
@@ -602,31 +642,31 @@ mod tests {
         label.click();
         h.run_steps(2);
         assert!(alpha(&h).is_some_and(|a| (a - 0.6).abs() < 1e-9), "{:?}", alpha(&h));
+        type_in(&mut h, "Transparency", 0, "25");
+        assert!(alpha(&h).is_some_and(|a| (a - 0.75).abs() < 1e-9), "{:?}", alpha(&h));
     }
 
-    /// Slide background fill is one of the Fill options. It has no Color button or Transparency
-    /// slider of its own.
+    /// Slide background fill is one of the Fill options. It has no colour or Transparency
+    /// of its own.
     #[test]
     fn slide_background_fill_is_a_fill_option() {
         let mut h = fill_pane(None);
         let fill = |h: &Harness<'_, SlideApp>| h.state().session.active().unwrap().selected_shapes()[0].fill.clone();
         let undo = h.state().session.active().unwrap().history.undo.len();
-        h.get_by_label("Slide background fill").click();
-        h.run_steps(3);
+        choose(&mut h, "Fill type", "Slide background fill");
         assert_eq!(fill(&h), Some(Fill::Background));
         assert_eq!(h.state().session.active().unwrap().history.undo.len(), undo + 1, "one undo step");
-        assert_eq!(h.get_by_label("Slide background fill").accesskit_node().toggled(), Some(egui::accesskit::Toggled::True));
-        assert_eq!(color_buttons(&h), 1, "only the line's Color button");
-        assert_eq!(h.query_all_by_role_and_label(egui::accesskit::Role::Slider, "Transparency").count(), 0);
+        assert_eq!(chosen(&h, "Fill type").as_deref(), Some("Slide background fill"));
+        assert!(!has_fill_color(&h), "only the line has a colour");
+        assert!(fill_transparencies(&h).is_empty());
         // A shape that already has the background fill shows this option chosen, not Automatic.
         let h = fill_pane(Some(json!({"background": true})));
-        assert_eq!(h.get_by_label("Slide background fill").accesskit_node().toggled(), Some(egui::accesskit::Toggled::True));
-        let automatic = h.query_all_by_label("Automatic").filter(|n| n.accesskit_node().toggled() == Some(egui::accesskit::Toggled::True)).count();
-        assert_eq!(automatic, 1, "only the line's Automatic is chosen");
+        assert_eq!(chosen(&h, "Fill type").as_deref(), Some("Slide background fill"));
     }
 
     /// A picture cannot save a slide background fill, so its Fill options leave it out. A group
-    /// that holds a shape keeps the option.
+    /// that holds a shape keeps the option. (A picture's Fill is a folded section of the Picture
+    /// pane's Styles.)
     #[test]
     fn a_picture_has_no_slide_background_fill_option() {
         let pane = |group: bool| {
@@ -654,21 +694,25 @@ mod tests {
             h.run_steps(3);
             h
         };
-        let h = pane(false);
+        let mut h = pane(false);
+        assert_eq!(super::active_pane(&h.ctx), Some("obj:picture"));
+        krub_icons::picture_pane::set_tab(&h.ctx, true, krub_icons::picture_pane::Tab::Style);
+        h.run_steps(3);
+        super::pane_tools::fold(&mut h, "Fill");
+        super::pane_tools::click(&mut h, egui::accesskit::Role::ComboBox, "Fill type");
         assert!(h.query_by_label("Pattern fill").is_some(), "the Fill options are shown");
         assert!(h.query_by_label("Slide background fill").is_none());
         let mut h = pane(true);
-        h.get_by_label("Slide background fill").click();
-        h.run_steps(3);
+        choose(&mut h, "Fill type", "Slide background fill");
         let st = h.state().session.active().unwrap();
         let group = st.selected_shapes()[0];
         let fills: Vec<_> = group.children().iter().map(|m| m.fill.clone()).collect();
         assert_eq!(fills[1], Some(Fill::Background), "the group's shape takes the fill");
         assert!(matches!(fills[0], Some(Fill::Solid { .. })), "the picture keeps its fill: {:?}", fills[0]);
         assert_eq!(group.fill, None, "the group's own fill is cleared");
-        assert_eq!(h.get_by_label("Slide background fill").accesskit_node().toggled(), Some(egui::accesskit::Toggled::True));
-        assert_eq!(h.query_all_by_role_and_label(egui::accesskit::Role::Slider, "Transparency").count(), 0);
-        assert_eq!(color_buttons(&h), 1, "only the line's Color button");
+        assert_eq!(chosen(&h, "Fill type").as_deref(), Some("Slide background fill"));
+        assert!(fill_transparencies(&h).is_empty());
+        assert!(!has_fill_color(&h), "only the line has a colour");
     }
 
     /// A group whose picture uses the group's fill keeps that fill, and still shows Slide
@@ -706,15 +750,14 @@ mod tests {
             app,
         );
         h.run_steps(3);
-        h.get_by_label("Slide background fill").click();
-        h.run_steps(3);
+        choose(&mut h, "Fill type", "Slide background fill");
         let st = h.state().session.active().unwrap();
         assert!(matches!(st.selected_shapes()[0].fill, Some(Fill::Gradient(_))), "the group keeps the fill its picture uses");
         assert_eq!(st.shape(ShapeId(shape as u32)).unwrap().fill, Some(Fill::Background));
-        assert_eq!(h.get_by_label("Slide background fill").accesskit_node().toggled(), Some(egui::accesskit::Toggled::True));
+        assert_eq!(chosen(&h, "Fill type").as_deref(), Some("Slide background fill"));
         assert!(h.query_by_label("Rotate with shape").is_none(), "no editor for the group's kept gradient");
-        assert_eq!(h.query_all_by_role_and_label(egui::accesskit::Role::Slider, "Transparency").count(), 0);
-        assert_eq!(color_buttons(&h), 1, "only the line's Color button");
+        assert!(fill_transparencies(&h).is_empty());
+        assert!(!has_fill_color(&h), "only the line has a colour");
     }
 }
 

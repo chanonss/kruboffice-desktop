@@ -1,42 +1,31 @@
 use super::clipboard::OBJECTS_MARKER;
-use super::{Mods, SlideApp, Value, backstage, json, menus};
+use super::{Mods, SlideApp, Value, json, menus};
 
 impl SlideApp {
-    /// The app shortcuts that still make sense on the empty File/start screen: create, open,
-    /// the command palette, preferences and the File tab itself. Document commands (save, find,
+    /// The app shortcuts that still make sense on the web's start screen: create, open, the command
+    /// palette and the settings. Document commands (save, find,
     /// hyperlink, show, zoom) stay out; none of them can act on a presentation that is not open.
     fn start_screen_shortcut(key: egui::Key, m: Mods) -> bool {
         use egui::Key::*;
-        matches!(
-            (key, m.cmd, m.shift, m.alt),
-            (O, true, false, false) | (P, true, true, false) | (Comma, true, false, false) | (F, false, false, true)
-        )
+        matches!((key, m.cmd, m.shift, m.alt), (O, true, false, false) | (P, true, true, false) | (Comma, true, false, false))
     }
 
-    /// File-tab navigation and document-free shortcuts, also used on the start screen.
-    fn route_backstage_keys(&mut self, events: Vec<egui::Event>) {
-        if self.backstage.is_none() {
-            return;
-        }
-        // The File tab: its own keys (Esc goes back, arrows walk the side menu) and app
-        // shortcuts (New, Open, Command Palette…); typing, pasting or deleting would edit the
-        // hidden presentation.
+    /// While File's window has the keyboard, and on the start screen: only the app's shortcuts
+    /// (New, Open, Command Palette…). Typing, pasting or deleting would edit the slide behind it.
+    fn route_window_keys(&mut self, events: Vec<egui::Event>) {
         let start_screen = self.session.active().is_none();
         for e in events {
             if let egui::Event::Key { key, pressed: true, modifiers, .. } = e {
                 let mods = Mods { shift: modifiers.shift, alt: modifiers.alt, cmd: modifiers.command || modifiers.ctrl };
-                let handled = backstage::key(self, key, mods)
-                    // With no presentation the File home only owns the shortcuts that create or
-                    // open one. Borrowing the whole document shortcut table here would also arm
-                    // Save/Save As, hyperlink, find/replace, show and zoom against the empty
-                    // start screen, which is a scope expansion no editing route needs.
-                    || (mods.cmd || mods.alt)
-                        && (!start_screen || Self::start_screen_shortcut(key, mods))
-                        && menus::ui_shortcut(self, key, mods);
+                // With no presentation only the shortcuts that create or open one run. Borrowing
+                // the whole document shortcut table here would also arm Save/Save As, hyperlink,
+                // find/replace, show and zoom against the empty start screen.
+                let handled =
+                    (mods.cmd || mods.alt) && (!start_screen || Self::start_screen_shortcut(key, mods)) && menus::ui_shortcut(self, key, mods);
                 if handled {
                     continue;
                 }
-                // Engine shortcuts that don't touch the hidden slide (Ctrl+N).
+                // Engine shortcuts that don't touch the slide (Ctrl+N).
                 if mods.cmd
                     && matches!(key, egui::Key::N)
                     && let Err(e) = self.session.key(key_name(key), mods)
@@ -89,11 +78,11 @@ impl SlideApp {
         let viewport = self.ime_viewport_or(ctx);
         if self.session.active().is_none() {
             // No document: keep slide-editing input suspended, while the start screen's
-            // File-tab navigation and document-free shortcuts remain available.
+            // document-free shortcuts remain available.
             self.suspend_ime_reset(viewport);
             self.route_ime_controls_only(ctx, &events);
             if self.palette.is_none() && self.dialog.as_ref().is_none_or(|d| !d.modal()) && ctx.memory(|m| m.focused().is_none()) {
-                self.route_backstage_keys(events);
+                self.route_window_keys(events);
             }
             self.drain_requests();
             return;
@@ -118,10 +107,10 @@ impl SlideApp {
             self.route_ime_controls_only(ctx, &events);
             return;
         }
-        if self.backstage.is_some() {
+        if self.file.has_keys() {
             self.suspend_ime_reset(viewport);
             self.route_ime_controls_only(ctx, &events);
-            self.route_backstage_keys(events);
+            self.route_window_keys(events);
             self.drain_requests();
             return;
         }

@@ -262,6 +262,7 @@ pub fn canvas_events(app: &mut WordApp, ctx: &egui::Context) {
     if app.ui.keytips != crate::keytips::Phase::Off {
         return;
     }
+    crate::rotate_page::keys(app, ctx);
     let events = ctx.input(|i| i.events.clone());
     if app.session.view.read_mode {
         // Read Mode is for navigation and selection, not typing into the document. The ribbon's
@@ -314,8 +315,8 @@ pub fn canvas_events(app: &mut WordApp, ctx: &egui::Context) {
         }
         if let egui::Event::Paste(t) = &e {
             app.canvas.pasted = true;
-            // Copied picture files arrive as their paths: insert the pictures (#45).
-            if app.session.math.is_none() && !ctx.input(|i| i.modifiers.alt) && crate::paste_picture::paste_named_files(app, t) {
+            // Copied picture files arrive as their paths or names: insert the pictures (#45).
+            if app.session.math.is_none() && !ctx.input(|i| i.modifiers.alt) && crate::paste_picture::paste_named_files(app, t).is_some() {
                 continue;
             }
         }

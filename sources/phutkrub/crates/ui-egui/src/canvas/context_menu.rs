@@ -26,8 +26,8 @@ fn menu_body(app: &mut SlideApp, ui: &mut egui::Ui) {
             spelling_menu(app, ui, &w);
         }
         let has_sel = app.session.active().is_some_and(|d| !d.selection.shapes.is_empty());
-        for (l, id) in [("Cut", "edit.cut"), ("Copy", "edit.copy"), ("Paste", "edit.paste")] {
-            if ui.add_enabled(crate::ribbon::enabled(app, id), egui::Button::new(l)).clicked() {
+        for (pic, l, id) in [("cut", "Cut", "edit.cut"), ("copy", "Copy", "edit.copy"), ("paste", "Paste", "edit.paste")] {
+            if crate::widgets::named_icon_menu_item(ui, pic, crate::i18n::t(l), crate::ribbon::enabled(app, id)).clicked() {
                 let _ = app.run(id, json!({}));
                 ui.close();
             }
@@ -45,24 +45,29 @@ fn menu_body(app: &mut SlideApp, ui: &mut egui::Ui) {
     }
 }
 
+/// An outline drawn round for Close Path, the scissors for Open Path.
+fn path_icon(id: &str) -> &'static str {
+    if id == "shape.closePath" { "lasso" } else { "cut" }
+}
+
 fn edit_points_menu(app: &mut SlideApp, ui: &mut egui::Ui, sh: &deckcraft_model::Shape) {
     if let Some((path, index)) = app.session.tool.edit_segment {
         let cur = deckcraft_engine::cmd::points::segment_kind_of(sh, path, index);
         for (l, k) in [("Straight Segment", "straight"), ("Curved Segment", "curved")] {
-            if ui.radio(cur == Some(k), l).clicked() {
+            if ui.radio(cur == Some(k), crate::i18n::t(l)).clicked() {
                 let _ = app.run("shape.segmentType", json!({"path": path, "segment": index, "type": k}));
                 ui.close();
             }
         }
         // Each of these renumbers the points, so the picked segment is dropped.
-        if ui.button(tl!("Add Point")).clicked() {
+        if crate::widgets::named_icon_menu_item(ui, "plus", tl!("Add Point"), true).clicked() {
             let t = app.session.tool.edit_segment_t.unwrap_or(0.5);
             let _ = app.run("shape.addPoint", json!({"path": path, "segment": index, "t": t}));
             app.session.tool.edit_segment = None;
             ui.close();
         }
         let closed = deckcraft_engine::cmd::points::closed_at(sh, path, index);
-        if ui.add_enabled(closed == Some(true), egui::Button::new("Delete Segment")).clicked() {
+        if crate::widgets::named_icon_menu_item(ui, "delete", tl!("Delete Segment"), closed == Some(true)).clicked() {
             let _ = app.run("shape.deleteSegment", json!({"path": path, "segment": index}));
             app.session.tool.edit_segment = None;
             ui.close();
@@ -72,7 +77,7 @@ fn edit_points_menu(app: &mut SlideApp, ui: &mut egui::Ui, sh: &deckcraft_model:
             Some(false) => ("Close Path", "shape.closePath", index),
             _ => ("Open Path", "shape.openPath", deckcraft_engine::cmd::points::segment_start_of(sh, path, index).unwrap_or(index)),
         };
-        if ui.button(label).clicked() {
+        if crate::widgets::named_icon_menu_item(ui, path_icon(id), crate::i18n::t(label), true).clicked() {
             let _ = app.run(id, json!({"path": path, "index": at}));
             app.session.tool.edit_segment = None;
             ui.close();
@@ -81,12 +86,12 @@ fn edit_points_menu(app: &mut SlideApp, ui: &mut egui::Ui, sh: &deckcraft_model:
     } else if let Some((path, index)) = app.session.tool.edit_vertex {
         let cur = deckcraft_engine::cmd::points::kind_of(sh, path, index);
         for (l, k) in [("Smooth Point", "smooth"), ("Straight Point", "straight"), ("Corner Point", "corner")] {
-            if ui.radio(cur == Some(k), l).clicked() {
+            if ui.radio(cur == Some(k), crate::i18n::t(l)).clicked() {
                 let _ = app.run("shape.pointType", json!({"path": path, "index": index, "type": k}));
                 ui.close();
             }
         }
-        if ui.button(tl!("Delete Point")).clicked() {
+        if crate::widgets::named_icon_menu_item(ui, "delete", tl!("Delete Point"), true).clicked() {
             let _ = app.run("shape.deletePoint", json!({"path": path, "index": index}));
             app.session.tool.edit_vertex = None;
             ui.close();
@@ -95,7 +100,7 @@ fn edit_points_menu(app: &mut SlideApp, ui: &mut egui::Ui, sh: &deckcraft_model:
             Some(false) => ("Close Path", "shape.closePath"),
             _ => ("Open Path", "shape.openPath"),
         };
-        if ui.button(label).clicked() {
+        if crate::widgets::named_icon_menu_item(ui, path_icon(id), crate::i18n::t(label), true).clicked() {
             let _ = app.run(id, json!({"path": path, "index": index}));
             // The points are numbered from the new start now.
             app.session.tool.edit_vertex = None;
@@ -103,7 +108,7 @@ fn edit_points_menu(app: &mut SlideApp, ui: &mut egui::Ui, sh: &deckcraft_model:
         }
         ui.separator();
     }
-    if ui.button(tl!("Exit Edit Points")).clicked() {
+    if crate::widgets::named_icon_menu_item(ui, "close", tl!("Exit Edit Points"), true).clicked() {
         let _ = app.run("shape.editPoints", json!({"on": false}));
         ui.close();
     }
@@ -111,7 +116,7 @@ fn edit_points_menu(app: &mut SlideApp, ui: &mut egui::Ui, sh: &deckcraft_model:
 
 fn spelling_menu(app: &mut SlideApp, ui: &mut egui::Ui, w: &crate::squiggles::MenuWord) {
     if let Some(from) = w.delete_from {
-        if ui.button(egui::RichText::new(tl!("Delete Repeated Word")).strong()).clicked() {
+        if crate::widgets::named_icon_menu_item(ui, "delete", tl!("Delete Repeated Word"), true).clicked() {
             let cut: String = format!("{}{}", " ".repeat(w.start - from), w.word);
             // The gap is spaces; take it from the text so tabs or no-break spaces match.
             let gap = app
@@ -164,12 +169,12 @@ fn spelling_menu(app: &mut SlideApp, ui: &mut egui::Ui, w: &crate::squiggles::Me
             ui.close();
         }
     }
-    if ui.button(tl!("Ignore All")).clicked() {
+    if crate::widgets::named_icon_menu_item(ui, "check", tl!("Ignore All"), true).clicked() {
         app.squiggles.ignore(&w.word);
         app.squiggles.menu_word = None;
         ui.close();
     }
-    if ui.button(tl!("Add to Dictionary")).clicked() {
+    if crate::widgets::named_icon_menu_item(ui, "spelling", tl!("Add to Dictionary"), true).clicked() {
         if let Err(e) = app.session.execute("review.addToDictionary", &json!({"word": w.word})) {
             app.set_status(e.to_string());
         }
@@ -180,61 +185,62 @@ fn spelling_menu(app: &mut SlideApp, ui: &mut egui::Ui, w: &crate::squiggles::Me
 }
 
 fn text_items(app: &mut SlideApp, ui: &mut egui::Ui) {
-    if ui.button(tl!("Paragraph…")).clicked() {
+    if crate::widgets::named_icon_menu_item(ui, "pilcrow", tl!("Paragraph…"), true).clicked() {
         app.dialog = Some(crate::dialogs::Dialog::new("paragraph"));
         ui.close();
     }
-    for (l, id) in [("Bullets", "format.bullets"), ("Numbering", "format.numbering")] {
-        if ui.add_enabled(crate::ribbon::enabled(app, id), egui::Button::new(l)).clicked() {
+    for (pic, l, id) in [("bullets", "Bullets", "format.bullets"), ("numbering", "Numbering", "format.numbering")] {
+        if crate::widgets::named_icon_menu_item(ui, pic, crate::i18n::t(l), crate::ribbon::enabled(app, id)).clicked() {
             let _ = app.run(id, json!({}));
             ui.close();
         }
     }
-    if ui.button(tl!("Link…")).clicked() {
+    if crate::widgets::named_icon_menu_item(ui, "link", tl!("Link…"), true).clicked() {
         app.dialog = Some(crate::dialogs::Dialog::new("hyperlink"));
         ui.close();
     }
     // On a link: its QR code (QR.1).
-    if crate::dialogs::qr::link_at_selection(app).is_some() && ui.button(tl!("Make QR Code")).clicked() {
+    if crate::dialogs::qr::link_at_selection(app).is_some() && crate::widgets::named_icon_menu_item(ui, "qrCode", tl!("Make QR Code"), true).clicked()
+    {
         app.dialog = Some(crate::dialogs::qr::open(app));
         ui.close();
     }
     ui.separator();
-    if ui.button(tl!("Format Shape…")).clicked() {
+    if crate::widgets::named_icon_menu_item(ui, "format", tl!("Format Shape…"), true).clicked() {
         let _ = app.run("view.pane", json!({"pane": "format"}));
         ui.close();
     }
 }
 
 fn shape_items(app: &mut SlideApp, ui: &mut egui::Ui) {
-    if ui.button(tl!("Edit Text")).clicked() {
+    if crate::widgets::named_icon_menu_item(ui, "pencil", tl!("Edit Text"), true).clicked() {
         let _ = app.run("text.edit", json!({}));
         ui.close();
     }
     if crate::ribbon::enabled(app, "shape.editPoints")
         && app.session.active().is_some_and(|d| d.selection.shapes.len() == 1 && d.selected_shapes().iter().all(|s| !s.is_line()))
-        && ui.button(tl!("Edit Points")).clicked()
+        && crate::widgets::named_icon_menu_item(ui, "edit-shape", tl!("Edit Points"), true).clicked()
     {
         let _ = app.run("shape.editPoints", json!({"on": true}));
         ui.close();
     }
-    if ui.button(tl!("Font…")).clicked() {
+    if crate::widgets::named_icon_menu_item(ui, "fonts", tl!("Font…"), true).clicked() {
         let _ = app.run("format.fontDialog", json!({}));
         ui.close();
     }
-    if ui.button(tl!("Paragraph…")).clicked() {
+    if crate::widgets::named_icon_menu_item(ui, "pilcrow", tl!("Paragraph…"), true).clicked() {
         let _ = app.run("format.paragraphDialog", json!({}));
         ui.close();
     }
-    ui.menu_button(tl!("Bring to Front"), |ui| {
+    crate::widgets::picture_submenu(ui, "bring-to-front", tl!("Bring to Front"), |ui| {
         crate::ribbon::menu_item(app, ui, crate::icons::Icon::BringToFront, tl!("Bring to Front"), "arrange.bringToFront", json!({}));
         crate::ribbon::menu_item(app, ui, crate::icons::Icon::BringForward, tl!("Bring Forward"), "arrange.bringForward", json!({}));
     });
-    ui.menu_button(tl!("Send to Back"), |ui| {
+    crate::widgets::picture_submenu(ui, "send-to-back", tl!("Send to Back"), |ui| {
         crate::ribbon::menu_item(app, ui, crate::icons::Icon::SendToBack, tl!("Send to Back"), "arrange.sendToBack", json!({}));
         crate::ribbon::menu_item(app, ui, crate::icons::Icon::SendBackward, tl!("Send Backward"), "arrange.sendBackward", json!({}));
     });
-    ui.menu_button(tl!("Group"), |ui| {
+    crate::widgets::picture_submenu(ui, "group", tl!("Group"), |ui| {
         crate::ribbon::menu_item(app, ui, crate::icons::Icon::Group, tl!("Group"), "arrange.group", json!({}));
         crate::ribbon::menu_item(app, ui, crate::icons::Icon::Ungroup, tl!("Ungroup"), "arrange.ungroup", json!({}));
     });
@@ -244,50 +250,55 @@ fn shape_items(app: &mut SlideApp, ui: &mut egui::Ui) {
     crate::ribbon::menu_item(app, ui, icon, label, "shape.lock", json!({"locked": !locked}));
     let picture =
         app.session.active().is_some_and(|d| d.selected_shapes().iter().any(|s| matches!(s.kind, deckcraft_model::ShapeKind::Picture { .. })));
-    if picture && ui.button(tl!("Change Picture…")).clicked() {
+    if picture && crate::widgets::named_icon_menu_item(ui, "change-picture", tl!("Change Picture…"), true).clicked() {
         let _ = app.run("app.changePictureDialog", json!({}));
         ui.close();
     }
     // Save as Picture, or Save Media as for a video or audio (owner, 2026-11-20).
     let media = app.session.active().is_some_and(|d| d.selected_shapes().iter().any(|s| matches!(s.kind, deckcraft_model::ShapeKind::Media(_))));
-    if (picture || media) && ui.button(if picture { tl!("Save as Picture…") } else { tl!("Save Media as…") }).clicked() {
+    if (picture || media)
+        && crate::widgets::named_icon_menu_item(ui, "save", if picture { tl!("Save as Picture…") } else { tl!("Save Media as…") }, true).clicked()
+    {
         if let Err(e) = app.run("app.saveMediaDialog", json!({})) {
             app.set_status(e.to_string());
         }
         ui.close();
     }
     if picture {
-        ui.menu_button(tl!("Compress Pictures…"), |ui| crate::ribbon::picture_format::compress_menu(app, ui));
+        crate::widgets::picture_submenu(ui, "compress-pictures", tl!("Compress Pictures…"), |ui| {
+            crate::ribbon::picture_format::compress_menu(app, ui)
+        });
     }
-    if ui.button(tl!("Link…")).clicked() {
+    if crate::widgets::named_icon_menu_item(ui, "link", tl!("Link…"), true).clicked() {
         app.dialog = Some(crate::dialogs::Dialog::new("hyperlink"));
         ui.close();
     }
     // On a link: its QR code (QR.1).
-    if crate::dialogs::qr::link_at_selection(app).is_some() && ui.button(tl!("Make QR Code")).clicked() {
+    if crate::dialogs::qr::link_at_selection(app).is_some() && crate::widgets::named_icon_menu_item(ui, "qrCode", tl!("Make QR Code"), true).clicked()
+    {
         app.dialog = Some(crate::dialogs::qr::open(app));
         ui.close();
     }
-    if ui.button(tl!("Edit Alt Text…")).clicked() {
+    if crate::widgets::named_icon_menu_item(ui, "alt-text", tl!("Edit Alt Text…"), true).clicked() {
         app.dialog = Some(crate::dialogs::Dialog::new("altText"));
         ui.close();
     }
-    if ui.button(tl!("Set as Default Shape")).clicked() {
+    if crate::widgets::named_icon_menu_item(ui, "setDefault", tl!("Set as Default Shape"), true).clicked() {
         let _ = app.run("shape.setDefault", json!({}));
         ui.close();
     }
-    if ui.button(tl!("Size and Position…")).clicked() {
+    if crate::widgets::named_icon_menu_item(ui, "size", tl!("Size and Position…"), true).clicked() {
         let _ = app.run("shape.sizePosition", json!({}));
         ui.close();
     }
-    if ui.button(tl!("Format Shape…")).clicked() {
+    if crate::widgets::named_icon_menu_item(ui, "format", tl!("Format Shape…"), true).clicked() {
         let _ = app.run("view.pane", json!({"pane": "format"}));
         ui.close();
     }
 }
 
 fn slide_items(app: &mut SlideApp, ui: &mut egui::Ui) {
-    ui.menu_button(tl!("Layout"), |ui| {
+    crate::widgets::picture_submenu(ui, "layout", tl!("Layout"), |ui| {
         let layouts: Vec<(String, u32)> = app
             .session
             .active()
@@ -300,28 +311,29 @@ fn slide_items(app: &mut SlideApp, ui: &mut egui::Ui) {
             }
         }
     });
-    ui.menu_button(tl!("Grid and Guides"), |ui| {
+    crate::widgets::picture_submenu(ui, "gridlines", tl!("Grid and Guides"), |ui| {
         let mut on = app.ui.guides;
         if ui.checkbox(&mut on, tl!("Guides")).clicked() {
             let _ = app.run("view.guides", json!({"on": on}));
         }
         for (label, vertical) in [("Add Vertical Guide", true), ("Add Horizontal Guide", false)] {
-            if ui.button(label).clicked() {
+            let pic = if vertical { "ruler-vertical" } else { "ruler-horizontal" };
+            if crate::widgets::named_icon_menu_item(ui, pic, crate::i18n::t(label), true).clicked() {
                 let _ = app.run("guide.add", json!({"vertical": vertical}));
                 let _ = app.run("view.guides", json!({"on": true}));
                 ui.close();
             }
         }
     });
-    if ui.button(tl!("Reset Slide")).clicked() {
+    if crate::widgets::named_icon_menu_item(ui, "reset-slide", tl!("Reset Slide"), true).clicked() {
         let _ = app.run("slide.reset", json!({}));
         ui.close();
     }
-    if ui.button(tl!("Format Background…")).clicked() {
+    if crate::widgets::named_icon_menu_item(ui, "format-background", tl!("Format Background…"), true).clicked() {
         let _ = app.run("view.pane", json!({"pane": "background"}));
         ui.close();
     }
-    if ui.button(tl!("New Comment")).clicked() {
+    if crate::widgets::named_icon_menu_item(ui, "new-comment", tl!("New Comment"), true).clicked() {
         app.dialog = Some(crate::dialogs::Dialog::new("comment"));
         ui.close();
     }

@@ -208,6 +208,9 @@ fn drop_text(s: &mut Session, v: &Value) -> CmdResult {
     if order(&to, &a).is_gt() && order(&to, &b).is_lt() || (!copy && (to == a || to == b)) {
         return Err(CmdError::Disabled("dropped onto the selection itself: nothing moves".into()));
     }
+    // A comment goes with its text when all of that is dragged.
+    let (a, b) = s.doc.widen_to_comments(&a, &b);
+    s.sel = Selection { anchor: a.clone(), focus: b.clone() };
     let frag = s.doc.copy_range(&a, &b);
     let after = order(&to, &b).is_ge();
     let keep = if after { distance_to_end(s, &to) } else { None };
@@ -243,7 +246,11 @@ fn copy_with(s: &mut Session, whole: Option<&Path>) -> CmdResult {
     let f = match table {
         Some(f) => f,
         None if a == b => return Ok(json!({"text": ""})),
-        None => s.doc.copy_range(&a, &b),
+        None => {
+            // A comment's whole text selected copies the comment too, its anchors just outside or not.
+            let (a, b) = s.doc.widen_to_comments(&a, &b);
+            s.doc.copy_range(&a, &b)
+        }
     };
     s.clipboard_text = f.clipboard_text();
     s.clip_history.push(&f, &s.clipboard_text);
@@ -279,6 +286,12 @@ pub(crate) fn copy_result(s: &mut Session) -> Value {
 
 fn cut(s: &mut Session, _: &Value) -> CmdResult {
     let whole = super::table::selected_table(s);
+    // A comment goes with its text when all of that is cut.
+    if whole.is_none() && s.cell_range().is_none() {
+        let (a, b) = s.sel.ordered();
+        let (anchor, focus) = s.doc.widen_to_comments(&a, &b);
+        s.sel = Selection { anchor, focus };
+    }
     let r = copy_with(s, whole.as_ref())?;
     // A whole table selected: Cut removes the table, as Delete Table does (#1744). With Track
     // Changes on, the cut below marks its text deleted (a tracked cut may become a move).

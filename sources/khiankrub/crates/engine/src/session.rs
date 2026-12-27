@@ -1029,6 +1029,18 @@ impl Session {
         self.layout = Some((self.rev, width, height, mode, spacing, l.clone(), self.view.proofing, outline, deleted, self.view.numeral));
         l
     }
+
+    /// The layout `doc` would have in this session's view. The document, its cached layout and
+    /// the undo history stay as they are.
+    pub(crate) fn trial_layout(&mut self, doc: Document) -> Arc<DocLayout> {
+        let kept = self.layout.take();
+        let own = std::mem::replace(&mut self.doc, doc);
+        let l = self.layout();
+        self.doc = own;
+        self.layout = kept;
+        l
+    }
+
     /// A layout for output (PDF, images, print): no proofing marks, print view.
     pub fn export_layout(&self) -> Arc<DocLayout> {
         self.export_layout_with(false)

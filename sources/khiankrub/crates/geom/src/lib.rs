@@ -8,7 +8,9 @@
 
 use serde::{Deserialize, Serialize};
 
+mod crop;
 mod region;
+pub use crop::{MIN_CROP_VISIBLE, crop_limited, crop_visible};
 pub use region::Region;
 
 /// Points per inch.

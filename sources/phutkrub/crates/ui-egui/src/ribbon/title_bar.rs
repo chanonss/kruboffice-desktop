@@ -1,4 +1,4 @@
-use super::{Rect, Sense, SlideApp, Tokens, Ui, json, pos2, theme};
+use super::{Rect, Sense, SlideApp, Tokens, Ui, json, theme};
 
 pub const TITLE_H: f32 = krub_icons::chrome::TITLE_H;
 
@@ -45,19 +45,23 @@ fn initials(name: &str) -> String {
 }
 
 /// The Quick Access Toolbar on the bar's left, after File (owner, 2026-11-18).
-pub(super) fn bar_quick_access(app: &mut SlideApp, ui: &mut Ui) {
+pub(super) fn bar_quick_access(app: &mut SlideApp, ui: &mut Ui, full_glass: bool) {
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
-        theme::band_ui(ui);
+        if !full_glass {
+            theme::band_ui(ui);
+        }
         crate::qat::show(app, ui);
     });
 }
 
 /// The right end of the one bar (owner, 2026-11-18): the user icon with its menu. Returns its left
 /// edge.
-pub(super) fn bar_right(app: &mut SlideApp, ui: &mut Ui) -> f32 {
-    let t = Tokens::get(ui.ctx()).on_band();
-    let resp = krub_icons::chrome::avatar(ui, &initials(&app.session.prefs.author), t.accent, t.accent_text, tl!("Account"));
+pub(super) fn bar_right(app: &mut SlideApp, ui: &mut Ui, full_glass: bool) -> f32 {
+    let base = Tokens::get(ui.ctx());
+    let t = if full_glass { base } else { base.on_band() };
+    let (avatar_bg, avatar_fg) = if full_glass { (base.band, egui::Color32::WHITE) } else { (t.accent, t.accent_text) };
+    let resp = krub_icons::chrome::avatar(ui, &initials(&app.session.prefs.author), avatar_bg, avatar_fg, tl!("Account"));
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tl!("Account")));
     egui::Popup::menu(&resp).show(|ui| {
         ui.set_min_width(240.0);
@@ -108,6 +112,11 @@ fn user_menu(app: &mut SlideApp, ui: &mut Ui) {
             ui.close();
         }
     }
+    if !cfg!(target_arch = "wasm32") {
+        ui.separator();
+        ui.checkbox(&mut app.ui.autosave, tl!("AutoSave"))
+            .on_hover_text(tl!("AutoSave: save after every change (presentations saved to a file)"));
+    }
 }
 
 /// Dragging the bar's empty parts moves the window; a double-click maximises it. Registered before
@@ -128,8 +137,14 @@ pub(super) fn window_drag(ui: &mut Ui, bar: Rect) {
 /// The file pill (`krub_icons::chrome::file_pill`) centred in `area`: the presentation's name. A
 /// click opens its card: the whole name, its state, where it is kept and Save As (owner,
 /// 2026-11-18).
-pub(super) fn file_pill(app: &mut SlideApp, ui: &mut Ui, area: Rect) {
-    let t = Tokens::get(ui.ctx()).on_band();
+pub(super) fn file_pill(app: &mut SlideApp, ui: &mut Ui, area: Rect, full_glass: bool) {
+    let base = Tokens::get(ui.ctx());
+    let (pill_accent, pill_text) = if full_glass {
+        (if base.dark { base.accent } else { base.band_ink }, base.text)
+    } else {
+        let t = base.on_band();
+        (t.accent, t.text)
+    };
     let Some(d) = app.session.active() else { return };
     let name = shown_name(d);
     let draft = app.services.browser_recovery.as_ref().and_then(|r| (r.open_draft)());
@@ -146,7 +161,7 @@ pub(super) fn file_pill(app: &mut SlideApp, ui: &mut Ui, area: Rect) {
         (None, Some(_)) => Some(tl!("Draft in this browser").to_string()),
         (None, None) => None,
     };
-    let Some(resp) = krub_icons::chrome::file_pill(ui, area, &name, t.accent, t.text, None) else { return };
+    let Some(resp) = krub_icons::chrome::file_pill(ui, area, &name, pill_accent, pill_text, None) else { return };
     // Named as the old title was ("Trip plan (draft) — Saving…", "Presentation1 — Edited").
     let label = document_title(app);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
@@ -171,7 +186,7 @@ pub(super) fn file_pill(app: &mut SlideApp, ui: &mut Ui, area: Rect) {
             ui.close();
         }
         if krub_icons::chrome::card_row(ui, Some("save-as"), tl!("Save As…")) {
-            app.open_backstage(crate::backstage::Page::SaveAs);
+            crate::backstage::save_as_or_ask(app);
             ui.close();
         }
         ui.separator();
@@ -180,37 +195,6 @@ pub(super) fn file_pill(app: &mut SlideApp, ui: &mut Ui, area: Rect) {
             ui.close();
         }
     });
-}
-
-/// The one bar where the ribbon is hidden (File): the same band and height as the ribbon's bar,
-/// the traffic lights' room on macOS, the file pill and the right end, no tabs.
-pub fn title_bar(app: &mut SlideApp, ui: &mut Ui) {
-    let t = Tokens::get(ui.ctx()).on_band();
-    let (_, left, _) = title_geometry(app.integrated_titlebar);
-    egui::Panel::top("title_bar").exact_size(krub_icons::chrome::ONE_BAR_H).show_separator_line(false).frame(egui::Frame::NONE.fill(t.band)).show(
-        ui,
-        |ui| {
-            let rect = ui.max_rect();
-            window_drag(ui, rect);
-            let row = Rect::from_min_max(
-                pos2(rect.min.x + left, rect.min.y + krub_icons::chrome::ONE_BAR_GAP),
-                pos2(rect.max.x - 10.0, rect.max.y - krub_icons::chrome::ONE_BAR_FOOT),
-            );
-            let right = ui
-                .scope_builder(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| {
-                    theme::band_ui(ui);
-                    bar_right(app, ui)
-                })
-                .inner;
-            let left = ui
-                .scope_builder(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
-                    bar_quick_access(app, ui);
-                    ui.min_rect().right()
-                })
-                .inner;
-            file_pill(app, ui, krub_icons::chrome::pill_area(row, left, right));
-        },
-    );
 }
 
 /// The centred title: the active presentation's name and whether it is saved. A new presentation on
@@ -225,7 +209,7 @@ pub(crate) fn document_title(app: &SlideApp) -> String {
 
 /// The presentation's name as shown: a new, never-saved one ("Presentation1") in the interface
 /// language ("งานนำเสนอ1"); any other name exactly as it is.
-fn shown_name(d: &deckcraft_engine::DocState) -> String {
+pub(crate) fn shown_name(d: &deckcraft_engine::DocState) -> String {
     let title = d.title();
     match title.strip_prefix("Presentation") {
         Some(n) if d.path.is_none() && !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) => format!("{}{n}", tl!("Presentation")),

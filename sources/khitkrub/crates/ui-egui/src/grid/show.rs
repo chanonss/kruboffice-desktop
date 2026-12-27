@@ -48,12 +48,15 @@ pub fn show(app: &mut SheetApp, ui: &mut egui::Ui) {
     // A right-to-left sheet has its vertical scrollbar on the left.
     let rtl = app.session.active().and_then(|d| d.wb.active()).is_some_and(|s| s.right_to_left);
     let bar = vertical_bar_width(app, available);
-    let rect = if rtl {
-        Rect::from_min_max(pos2(available.left() + bar, available.top()), available.max)
-    } else {
-        Rect::from_min_max(available.min, pos2(available.right() - bar, available.bottom()))
-    };
-    let resp = ui.allocate_rect(rect, crate::dialogs::grid_sense(app));
+    // macOS overlay scrollbar: let the grid span edge-to-edge without reserving a blank gutter.
+    let resp = ui.allocate_rect(available, crate::dialogs::grid_sense(app));
+    // The cells run on under the side panel to the window's edge. On a right-to-left sheet the row
+    // headings stand on that side, so the grid ends at the panel, and the columns scrolled past
+    // show on under it.
+    let cover = app.sides.right;
+    let rect =
+        if rtl { Rect::from_min_max(available.min, pos2((available.right() - cover).max(available.left()), available.bottom())) } else { available };
+    let panel = krub_glass::pane_rect(ui.ctx(), crate::floating::PANEL);
     app.grid.rect = Some(rect);
     let Some(d) = app.session.active() else { return };
     let wb: Arc<Workbook> = d.wb.clone();
@@ -72,15 +75,23 @@ pub fn show(app: &mut SheetApp, ui: &mut egui::Ui) {
         Rect::from_min_max(pos2((rect.left() + ruler).min(rect.right()), (rect.top() + ruler).min(rect.bottom())), rect.max)
     };
     let Some(lines) = sheet_lines(app, &wb, si) else { return };
+    let under_top = app.grid.under_top;
+    let floats = |mut g: Geo| {
+        g.before.x = if rtl && cover > 0.0 { (available.right() - g.rect.right()).max(0.0) } else { 0.0 };
+        g.before.y = under_top.map_or(0.0, |top| (g.rect.top() - top).max(0.0));
+        g.cover = if rtl { 0.0 } else { cover };
+        g.panel = panel.map(|r| g.mirror_rect(r));
+        g
+    };
     let make_geo = |app: &mut SheetApp, scroll: egui::Vec2| -> Geo {
         if paper {
             let probe = Geo::with_lines(sh, grid_rect, scroll, &lines);
             if let Some(g) = crate::paper_view::grid_for(app, &wb, si, sh, probe.cells.size(), scroll) {
                 let g = crate::paper_view::with_dragged_margin(app, &wb, si, g);
-                return Geo::paged_with_lines(sh, grid_rect, scroll, g, &lines);
+                return floats(Geo::paged_with_lines(sh, grid_rect, scroll, g, &lines));
             }
         }
-        Geo::with_lines(sh, rect, scroll, &lines)
+        floats(Geo::with_lines(sh, rect, scroll, &lines))
     };
     // Scrolling.
     let (scroll_delta, zoom_delta, modifiers, now) = ui.input(|i| (i.smooth_scroll_delta, i.zoom_delta(), i.modifiers, i.time));
@@ -143,19 +154,8 @@ pub fn show(app: &mut SheetApp, ui: &mut egui::Ui) {
     }
     update_zoom_glide(app, ui, place, sh.zoom, now);
     view.scroll = view.scroll.max(egui::Vec2::ZERO);
-    let (mut max_x, mut max_y) = (lines.ci.start(MAX_COLS - 20) as f32, lines.ri.start(MAX_ROWS - 40) as f32);
-    if paper {
-        // Page layout units run past sheet units (margins and gaps); the end is known once the
-        // pages reach the last row / column.
-        let g = make_geo(app, view.scroll);
-        if let Some(pg) = &g.paper {
-            let (ex, ey) = pg.extent();
-            max_x = if pg.cols_complete { (ex as f32 - g.cells.width() / g.z).max(0.0) } else { 1.0e9 };
-            max_y = if pg.rows_complete { (ey as f32 - g.cells.height() / g.z).max(0.0) } else { 1.0e9 };
-        }
-    }
-    view.scroll.x = view.scroll.x.min(max_x);
-    view.scroll.y = view.scroll.y.min(max_y);
+    let ends = scroll_ends(&make_geo(app, view.scroll), &lines);
+    view.scroll = view.scroll.min(ends);
     let mut geo = make_geo(app, view.scroll);
     // Keep the active cell (or the moving end of an extension) visible after keyboard moves.
     ActiveCellVisibility { app, wb: &wb, si, sh, selection: &sel, paper, make_geo: &make_geo }.update(&mut view, &mut geo);
@@ -163,17 +163,20 @@ pub fn show(app: &mut SheetApp, ui: &mut egui::Ui) {
     if let Some(v) = app.view_mut() {
         *v = view;
     }
-    app.grid.cells_rect = Some(geo.mirror_rect(geo.cells));
+    app.grid.cells_rect = Some(geo.mirror_rect(geo.clear()));
     // The selection outline glides to a new selection. It stays on its cells when Animations is
     // off, when egui's animations are (the headless harness), and while a screenshot is on its way.
     // A mouse button held down (a click or a drag selecting cells) moves it at once, as in Excel:
     // a gliding outline trails the pointer and reads as lag.
     let outline = selection_outline(app, ui, &geo, sh, &sel, place, now);
     app.grid.geo = Some(geo.clone());
-    let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 0.0, t.grid_bg);
+    let whole = Rect::from_min_max(pos2(available.left(), under_top.unwrap_or(available.top()).min(available.top())), available.max);
+    let mut painter = ui.painter().clone();
+    painter.set_clip_rect(whole);
+    painter.rect_filled(whole, 0.0, t.grid_bg);
     // Everything up to the headers is painted in logical (left-to-right) coordinates.
     let mirror_from = painter.add(egui::Shape::Noop);
+    painter.set_clip_rect(geo.mirror_rect(whole));
     // A rule over a whole column scans it for its statistics: done once per change of the sheet,
     // not every frame.
     let cf_sheet = wb.sheets.get(si).map(Arc::downgrade);
@@ -205,7 +208,7 @@ pub fn show(app: &mut SheetApp, ui: &mut egui::Ui) {
     if crate::chartview::objects_hidden(&wb) {
         app.selected_object = None;
     }
-    let objects = crate::chartview::paint_objects(app, &painter.with_clip_rect(geo.cells), &geo, &wb, si, sh);
+    let objects = crate::chartview::paint_objects(app, &painter.with_clip_rect(geo.painted()), &geo, &wb, si, sh);
     paint_overlays(OverlayInput {
         app,
         ui,
@@ -222,6 +225,7 @@ pub fn show(app: &mut SheetApp, ui: &mut egui::Ui) {
     }
     // Headers.
     if sh.show_headings {
+        paint_before_headers(&painter, &geo, &t);
         let headings = table_headings(&geo, sh, sel.active);
         paint_headers(&painter, &geo, sh, &sel, &t, &quads, &headings);
         paint_freeze_handles(&painter, &geo, sh, &app.grid.drag, &t);
@@ -231,26 +235,48 @@ pub fn show(app: &mut SheetApp, ui: &mut egui::Ui) {
         let mirror_to = painter.add(egui::Shape::Noop);
         mirror_painted(ui.ctx(), painter.layer_id(), mirror_from.0..mirror_to.0, &geo, &objects);
     }
+    painter.set_clip_rect(whole);
     if geo.paper.is_some() {
         crate::paper_view::paint_rulers(app, &painter, rect, &geo, &t);
     }
     show_grid_interactions(app, ui, &resp, &geo, sh, &wb);
-    let track_x = vertical_scroll_track(available, rect, rtl);
-    // The track starts below the column headings and frozen rows; the bar's column beside them
-    // takes its colour too instead of showing a light square in dark mode.
-    ui.painter().rect_filled(Rect::from_min_max(pos2(track_x.0, rect.top()), pos2(track_x.1, rect.bottom())), 0.0, t.tab_bar);
-    vertical_scrollbar(app, ui, sh, &geo, track_x, max_y, &t);
+    let track_x = if rtl { (available.left(), available.left() + bar) } else { (available.right() - cover - bar, available.right() - cover) };
+    vertical_scrollbar(app, ui, sh, &geo, track_x, ends.y, &t);
+    if wb.view.show_horizontal_scroll {
+        let clear = Rect::from_min_max(available.min, pos2((available.right() - cover).max(available.left()), available.bottom()));
+        floating_horizontal_scrollbar(app, ui, clear, &geo, &t);
+    }
     update_clipboard_repaint(app, ui, now);
+}
+
+/// How far the sheet scrolls at most, right and down.
+fn scroll_ends(geo: &Geo, lines: &super::geo::SheetLines) -> egui::Vec2 {
+    let Some(pages) = &geo.paper else {
+        return vec2(lines.ci.start(MAX_COLS - 20) as f32, lines.ri.start(MAX_ROWS - 40) as f32).max(geo.last_scroll());
+    };
+    // Page layout units run past sheet units (margins and gaps); the end is known once the pages
+    // reach the last row / column.
+    let (right, bottom) = pages.extent();
+    vec2(
+        if pages.cols_complete { (right as f32 - geo.clear().width() / geo.z).max(0.0) } else { 1.0e9 },
+        if pages.rows_complete { (bottom as f32 - geo.cells.height() / geo.z).max(0.0) } else { 1.0e9 },
+    )
+}
+
+/// The horizontal scroll bar on the grid's bottom edge, clear of the headings and of the vertical bar.
+fn floating_horizontal_scrollbar(app: &mut SheetApp, ui: &mut egui::Ui, available: Rect, geo: &Geo, t: &Tokens) {
+    let left = if geo.rtl { available.left() + 16.0 } else { geo.cells.left() + 4.0 };
+    let right = if geo.rtl { geo.cells.right() - 4.0 } else { available.right() - 16.0 };
+    if right > left + 24.0 {
+        let track = Rect::from_min_max(pos2(left, available.bottom() - 14.0), pos2(right, available.bottom()));
+        horizontal_scrollbar(app, ui, track, t);
+    }
 }
 
 /// The vertical scroll bar's width: none when the workbook hides it (File › Options ›
 /// Display options for this workbook), and the grid takes its room.
 fn vertical_bar_width(app: &SheetApp, available: Rect) -> f32 {
     if app.session.active().is_none_or(|d| d.wb.view.show_vertical_scroll) { 14.0_f32.min(available.width()) } else { 0.0 }
-}
-
-fn vertical_scroll_track(available: Rect, grid: Rect, rtl: bool) -> (f32, f32) {
-    if rtl { (available.left(), grid.left()) } else { (grid.right(), available.right()) }
 }
 
 fn update_clipboard_repaint(app: &mut SheetApp, ui: &egui::Ui, now: f64) {
@@ -288,7 +314,7 @@ fn selection_outline(
         view: geo.cells,
         now,
         frame_nr: ui.ctx().cumulative_frame_nr(),
-        animate: app.ui.animations && ui.ctx().global_style().animation_time > 0.0 && !app.shots.in_flight() && !pointer_selecting,
+        animate: app.animations_on() && ui.ctx().global_style().animation_time > 0.0 && !app.shots.in_flight() && !pointer_selecting,
     });
     if app.grid.glide.is_gliding() {
         ui.ctx().request_repaint();
@@ -323,28 +349,35 @@ impl<F: Fn(&mut SheetApp, egui::Vec2) -> Geo> ActiveCellVisibility<'_, F> {
             crate::paper_view::ensure_covers(app, wb, si, target);
             *geo = (self.make_geo)(app, view.scroll);
         }
-        let cr = geo.cell_rect(sh, target);
-        let area = Rect::from_min_max(pos2(geo.cells.left() + geo.frozen_w, geo.cells.top() + geo.frozen_h), geo.cells.max);
-        if target.row >= geo.fr {
-            if cr.top() < area.top() {
-                view.scroll.y -= (area.top() - cr.top()) / geo.z;
-            } else if cr.bottom() > area.bottom() - 2.0 {
-                view.scroll.y += (cr.bottom() - area.bottom() + 2.0) / geo.z;
+        // Twice: rows with longer numbers widen the headings, which moves the cells aside.
+        for _ in 0..2 {
+            let cr = geo.cell_rect(sh, target);
+            // Beside the side panel, where it will be once it stops sliding.
+            let clear = Geo { cover: if geo.rtl { 0.0 } else { app.sides.right_to }, ..geo.clone() }.clear();
+            let area = Rect::from_min_max(pos2(geo.cells.left() + geo.frozen_w, geo.cells.top() + geo.frozen_h), clear.max);
+            if target.row >= geo.fr {
+                if cr.top() < area.top() {
+                    view.scroll.y -= (area.top() - cr.top()) / geo.z;
+                } else if cr.bottom() > area.bottom() - 2.0 {
+                    view.scroll.y += (cr.bottom() - area.bottom() + 2.0) / geo.z;
+                }
+            } else if from.is_some_and(|f| f.row >= geo.fr) {
+                // A move from the scrolled rows into the frozen ones (Page Up or Ctrl+Up onto a frozen
+                // row 1) brings the scrolled rows back to their top; the rows it passed over would
+                // otherwise stay out of sight.
+                view.scroll.y = 0.0;
             }
-        } else if from.is_some_and(|f| f.row >= geo.fr) {
-            // A move from the scrolled rows into the frozen ones (Page Up or Ctrl+Up onto a frozen
-            // row 1) brings the scrolled rows back to their top; the rows it passed over would
-            // otherwise stay out of sight.
-            view.scroll.y = 0.0;
-        }
-        if target.col >= geo.fc {
-            if cr.left() < area.left() {
-                view.scroll.x -= (area.left() - cr.left()) / geo.z;
-            } else if cr.right() > area.right() - 2.0 {
-                view.scroll.x += ((cr.right() - area.right() + 2.0) / geo.z).min(cr.left() - area.left());
+            if target.col >= geo.fc {
+                if cr.left() < area.left() {
+                    view.scroll.x -= (area.left() - cr.left()) / geo.z;
+                } else if cr.right() > area.right() - 2.0 {
+                    view.scroll.x += (cr.right() - area.right() + 2.0).min(cr.left() - area.left()) / geo.z;
+                }
+            } else if from.is_some_and(|f| f.col >= geo.fc) {
+                view.scroll.x = 0.0;
             }
-        } else if from.is_some_and(|f| f.col >= geo.fc) {
-            view.scroll.x = 0.0;
+            view.scroll = view.scroll.max(egui::Vec2::ZERO);
+            *geo = (self.make_geo)(app, view.scroll);
         }
         if extended.is_some_and(|r| r.is_full_cols()) && from.is_some_and(|f| f.row == cell.row) {
             view.scroll.y = before.y;
@@ -390,7 +423,7 @@ fn show_grid_interactions(app: &mut SheetApp, ui: &mut egui::Ui, resp: &egui::Re
 fn update_zoom_glide(app: &mut SheetApp, ui: &egui::Ui, place: (u64, usize), zoom: u16, now: f64) {
     let mut zooming = WheelZoom::at(app, place, zoom, now);
     if let Some((to, shown)) = zooming.glide {
-        let glides = app.ui.animations && ui.ctx().global_style().animation_time > 0.0 && !app.shots.in_flight();
+        let glides = app.animations_on() && ui.ctx().global_style().animation_time > 0.0 && !app.shots.in_flight();
         let share = egui::emath::exponential_smooth_factor(0.9, 0.1, ui.input(|i| i.stable_dt).min(0.1));
         let z = if glides { zoom_glide_step(shown, to, share) } else { to };
         let from = Trace::key(app);
@@ -435,7 +468,25 @@ fn paint_panes(input: PanesInput<'_>, cf: &mut CfCache) -> Vec<PaneQuad> {
     if geo.fr > 0 && geo.fc > 0 {
         quads.push((fr_rows, fr_cols, Rect::from_min_max(geo.cells.min, split)));
     }
-    for (rows, cols, clip) in &quads {
+    // What of the scrolled cells (and of the frozen ones beside them) shows under the glass.
+    let mut under = Vec::new();
+    let (above, aside) = (geo.before_rows(), geo.before_cols());
+    if let Some((rows, (y0, y1))) = above {
+        under.push((rows, (sc0, sc1), Rect::from_min_max(pos2(split.x, y0), pos2(geo.cells.right(), y1))));
+        if geo.fc > 0 {
+            under.push((rows, fr_cols, Rect::from_min_max(pos2(geo.cells.left(), y0), pos2(split.x, y1))));
+        }
+    }
+    if let Some((cols, (x0, x1))) = aside {
+        under.push(((sr0, sr1), cols, Rect::from_min_max(pos2(x0, split.y), pos2(x1, geo.cells.bottom()))));
+        if geo.fr > 0 {
+            under.push((fr_rows, cols, Rect::from_min_max(pos2(x0, geo.cells.top()), pos2(x1, split.y))));
+        }
+        if let Some((rows, (y0, y1))) = above {
+            under.push((rows, cols, Rect::from_min_max(pos2(x0, y0), pos2(x1, y1))));
+        }
+    }
+    for (rows, cols, clip) in under.iter().chain(&quads) {
         if rows.0 > rows.1 || cols.0 > cols.1 {
             continue;
         }
@@ -491,9 +542,37 @@ fn vertical_scrollbar(app: &mut SheetApp, ui: &mut egui::Ui, sh: &Sheet, geo: &G
     let thumb_h = (track.height() * visible / (extent + visible)).clamp(24.0_f32.min(track.height()), track.height());
     let travel = track.height() - thumb_h;
     let thumb_top = track.top() + if extent > 0.0 { travel * (scroll / extent).clamp(0.0, 1.0) } else { 0.0 };
-    let thumb = Rect::from_min_size(pos2(track.left() + 3.0, thumb_top), vec2((track.width() - 6.0).max(0.0), thumb_h));
-    ui.painter().rect_filled(track, 0.0, t.tab_bar);
-    ui.painter().rect_filled(thumb, 4.0, if resp.hovered() || resp.dragged() { t.text_dim } else { t.text_disabled });
+    let ctx = ui.ctx();
+    let now = ctx.input(|i| i.time);
+    let prev_id = id.with("prev_scroll");
+    let prev_scroll = ctx.data(|d| d.get_temp::<f32>(prev_id)).unwrap_or(scroll);
+    ctx.data_mut(|d| d.insert_temp(prev_id, scroll));
+    let time_id = id.with("last_t");
+    let interacting = resp.hovered() || resp.dragged();
+    if (scroll - prev_scroll).abs() > 0.1 || interacting {
+        ctx.data_mut(|d| d.insert_temp(time_id, now));
+    }
+    let last_t = ctx.data(|d| d.get_temp::<f64>(time_id)).unwrap_or(-10.0);
+    let age = (now - last_t).max(0.0);
+    let alpha = if interacting || age < 0.85 {
+        1.0_f32
+    } else if age < 1.15 {
+        ctx.request_repaint();
+        (1.0 - (age - 0.85) / 0.30) as f32
+    } else {
+        0.0
+    };
+    if age < 0.85 && !interacting {
+        ctx.request_repaint_after(std::time::Duration::from_millis(60));
+    }
+    let w = if interacting { 8.0_f32 } else { 6.0_f32 }.min((track.width() - 2.0).max(0.0));
+    let thumb = Rect::from_min_size(pos2(track.right() - w - 2.0, thumb_top), vec2(w, thumb_h));
+    if alpha > 0.01 {
+        let base_a = if interacting { 0.52 } else { 0.30 };
+        let a = (alpha * base_a * 255.0).round().clamp(0.0, 255.0) as u8;
+        let fill = if t.dark { egui::Color32::from_white_alpha(a) } else { egui::Color32::from_rgba_unmultiplied(15, 23, 42, a) };
+        ui.painter().rect_filled(thumb, 4.0, fill);
+    }
     let mut next = scroll;
     if resp.dragged() && travel > 0.0 {
         next += resp.drag_delta().y / travel * extent;
@@ -521,7 +600,7 @@ fn vertical_scrollbar(app: &mut SheetApp, ui: &mut egui::Ui, sh: &Sheet, geo: &G
 /// The horizontal counterpart of `vertical_scrollbar`, drawn in the sheet tab bar as in Excel. The tab
 /// bar is laid out before the grid, so this reads the last frame's geometry and leaves clamping the
 /// far end to the grid, which runs later in the same frame.
-pub(crate) fn horizontal_scrollbar(app: &mut SheetApp, ui: &mut egui::Ui, track: Rect, t: &Tokens) {
+fn horizontal_scrollbar(app: &mut SheetApp, ui: &mut egui::Ui, track: Rect, t: &Tokens) {
     app.grid.hscroll = Some(track);
     if track.height() <= 0.0 || track.width() <= 0.0 {
         return;
@@ -529,7 +608,7 @@ pub(crate) fn horizontal_scrollbar(app: &mut SheetApp, ui: &mut egui::Ui, track:
     let Some(geo) = app.grid.geo.clone() else { return };
     let Some(wb) = app.session.active().map(|d| d.wb.clone()) else { return };
     let Some(sh) = wb.active() else { return };
-    let visible = ((geo.cells.width() - geo.frozen_w) / geo.z).max(0.0);
+    let visible = ((geo.clear().width() - geo.frozen_w) / geo.z).max(0.0);
     let scroll = app.view().scroll.x;
     let last = geo.used.map(|r| r.end.col.saturating_add(10)).unwrap_or(26).clamp(26, MAX_COLS - 1);
     let content = geo.scroll_left_of(sh, last);
@@ -547,9 +626,37 @@ pub(crate) fn horizontal_scrollbar(app: &mut SheetApp, ui: &mut egui::Ui, track:
     // A right-to-left sheet scrolls towards the left, so its thumb starts at the right end.
     let dir = if geo.rtl { -1.0 } else { 1.0 };
     let thumb_left = if geo.rtl { track.right() - thumb_w - offset } else { track.left() + offset };
-    let thumb = Rect::from_min_size(pos2(thumb_left, track.top() + 3.0), vec2(thumb_w, (track.height() - 6.0).max(0.0)));
-    ui.painter().rect_filled(track, 0.0, t.tab_bar);
-    ui.painter().rect_filled(thumb, 4.0, if resp.hovered() || resp.dragged() { t.text_dim } else { t.text_disabled });
+    let ctx = ui.ctx();
+    let now = ctx.input(|i| i.time);
+    let prev_id = id.with("prev_scroll");
+    let prev_scroll = ctx.data(|d| d.get_temp::<f32>(prev_id)).unwrap_or(scroll);
+    ctx.data_mut(|d| d.insert_temp(prev_id, scroll));
+    let time_id = id.with("last_t");
+    let interacting = resp.hovered() || resp.dragged();
+    if (scroll - prev_scroll).abs() > 0.1 || interacting {
+        ctx.data_mut(|d| d.insert_temp(time_id, now));
+    }
+    let last_t = ctx.data(|d| d.get_temp::<f64>(time_id)).unwrap_or(-10.0);
+    let age = (now - last_t).max(0.0);
+    let alpha = if interacting || age < 0.85 {
+        1.0_f32
+    } else if age < 1.15 {
+        ctx.request_repaint();
+        (1.0 - (age - 0.85) / 0.30) as f32
+    } else {
+        0.0
+    };
+    if age < 0.85 && !interacting {
+        ctx.request_repaint_after(std::time::Duration::from_millis(60));
+    }
+    let h = if interacting { 8.0_f32 } else { 6.0_f32 }.min((track.height() - 2.0).max(0.0));
+    let thumb = Rect::from_min_size(pos2(thumb_left, track.center().y - h * 0.5), vec2(thumb_w, h));
+    if alpha > 0.01 {
+        let base_a = if interacting { 0.52 } else { 0.30 };
+        let a = (alpha * base_a * 255.0).round().clamp(0.0, 255.0) as u8;
+        let fill = if t.dark { egui::Color32::from_white_alpha(a) } else { egui::Color32::from_rgba_unmultiplied(15, 23, 42, a) };
+        ui.painter().rect_filled(thumb, 4.0, fill);
+    }
     let mut next = scroll;
     if resp.dragged() && travel > 0.0 {
         next += dir * resp.drag_delta().x / travel * extent;
@@ -572,6 +679,18 @@ pub(crate) fn horizontal_scrollbar(app: &mut SheetApp, ui: &mut egui::Ui, track:
             v.scroll.x = next;
         }
         ui.ctx().request_repaint();
+    }
+}
+
+/// The headings' colour goes on under the glass before the grid: beside the scrolled rows under the
+/// ribbon, and over the scrolled columns under the side panel (right-to-left sheets).
+fn paint_before_headers(p: &Painter, geo: &Geo, t: &Tokens) {
+    let r = geo.rect;
+    if geo.before.y > 0.0 {
+        p.rect_filled(Rect::from_min_max(pos2(r.left(), r.top() - geo.before.y), pos2(geo.cells.left(), r.top())), 0.0, t.header_bg);
+    }
+    if geo.before.x > 0.0 {
+        p.rect_filled(Rect::from_min_max(pos2(r.left() - geo.before.x, r.top()), pos2(r.left(), geo.cells.top())), 0.0, t.header_bg);
     }
 }
 

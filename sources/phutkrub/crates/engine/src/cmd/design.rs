@@ -29,6 +29,7 @@ use master_view::{
 };
 pub use master_view::{handout_placeholder, notes_placeholder};
 use slide_background::{background, hide_bg_graphics};
+pub use slide_background::{background_style, edited_background, hides_background_graphics};
 pub use slide_setup::{civil, date_field_text, today};
 use slide_setup::{header_footer, scale_shapes, slide_size};
 

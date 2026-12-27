@@ -55,7 +55,7 @@ fn sequence(h: &mut Harness, seq: &str, text_first: bool) {
 fn keytip_f_() {
     let mut h = harness(blank());
     sequence(&mut h, "F", false);
-    assert!(h.state().backstage.is_some(), "F must open the File view");
+    assert!(h.state().file.menu_open(), "F must drop the File menu");
     assert_eq!(h.state().keytips.prefix(), Some("F"));
 }
 

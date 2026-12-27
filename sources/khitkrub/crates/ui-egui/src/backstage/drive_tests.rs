@@ -200,37 +200,41 @@ fn drive_is_in_thai() {
 }
 
 #[test]
-fn file_navigation_matches_the_suite_and_opens_recover() {
+fn the_browsers_file_menu_matches_the_suite_and_opens_recover() {
     let (services, _) = drive("Connected", Rc::default());
     let mut app = web_app(services, Rc::default());
     app.open_backstage(Page::Home);
     let mut h = harness(app);
-    for label in ["Home", "New", "Open", "Info", "Recover", "Save", "Print", "Export", "Options", "Back", "About"] {
-        assert!(h.query_all_by_label(label).any(|n| n.rect().left() < 210.0), "missing File navigation: {label}");
+    for label in
+        ["New Blank Workbook", "New from Template…", "Open…", "Workbook information…", "Recover drafts…", "Print…", "Export", "About KhitKrub"]
+    {
+        assert!(h.query_by_label(label).is_some(), "missing in the File menu: {label}");
     }
-    assert!(!h.query_all_by_label("Save As").any(|n| n.rect().left() < 210.0));
-    assert!(!h.query_all_by_label("Close").any(|n| n.rect().left() < 210.0));
-    h.query_all_by_label("Options").find(|n| n.rect().left() < 210.0).unwrap().click();
+    for label in ["Save As…", "Open Recent", "Close File"] {
+        assert!(h.query_by_label(label).is_none(), "not in the browser: {label}");
+    }
+    h.get_by_label("Settings…").click();
     h.run_steps(3);
     assert_eq!(h.state().backstage.as_ref().map(|b| b.page), Some(Page::Options));
-    h.query_all_by_label("Recover").find(|n| n.rect().left() < 210.0).unwrap().click();
+    h.state_mut().open_backstage(Page::Home);
+    h.run_steps(3);
+    h.get_by_label("Recover drafts…").click();
     h.run_steps(3);
     assert_eq!(h.state().backstage.as_ref().map(|b| b.page), Some(Page::Recover));
 }
 
 #[test]
-fn desktop_close_keeps_the_file_page_when_unsaved_work_needs_a_decision() {
+fn close_file_asks_first_when_there_is_unsaved_work() {
     let mut session = gridcraft_engine::Session::new();
     session.new_workbook();
     let mut app = SheetApp::new(session, Services::default());
     app.run("cell.set", json!({"cell": "A1", "input": "unsaved"})).unwrap();
     app.open_backstage(Page::Home);
     let mut h = harness(app);
-    h.query_all_by_label("Close").find(|n| n.rect().left() < 210.0).unwrap().click();
+    h.get_by_label("Close File").click();
     h.run_steps(3);
     assert!(h.state().session.active().is_some());
     assert!(h.state().dialog.is_some(), "unsaved work needs a decision");
-    assert!(h.state().backstage.is_some(), "the File page remains behind the prompt");
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -257,7 +261,7 @@ fn desktop_recover_page_restores_an_unsaved_copy() {
     h.get_by_label("Discard…").click();
     h.run_steps(2);
     assert!(h.query_by_label("Permanently discard this recovery copy?").is_some());
-    h.get_by_label("Cancel").click();
+    h.get_all_by_label("Cancel").last().unwrap().click();
     h.run_steps(2);
     assert!(dir.read_dir().unwrap().flatten().any(|e| e.path().extension().is_some_and(|e| e == "krubrecovery")));
     h.get_by_label("Restore").click();

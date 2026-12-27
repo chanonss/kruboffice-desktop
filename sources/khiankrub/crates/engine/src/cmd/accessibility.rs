@@ -1,6 +1,7 @@
 //! The accessibility checker (Review › Check Accessibility): what makes the body hard to use with
 //! a screen reader or hard to read, as `{"kind": "error|warning|tip", "rule", "issue", "where",
-//! "pos"?, "select"?, "fix"?, "action"?}` items.
+//! "pos"?, "select"?, "fix"?, "action"?, "values"?}` items (`values`: the numbers in `issue`, for an
+//! interface that words it itself).
 //!
 //! `where` is the paragraph (or table) path; `pos` a place to put the caret there; `select` the
 //! range that selects the object an issue is about; `action` a command (`{"label", "command",
@@ -77,7 +78,7 @@ impl Checker<'_> {
                 if let Some(prev) = last_level
                     && l > prev + 1
                 {
-                    self.push(json!({"kind": "warning", "rule": "headingOrder", "issue": format!("Heading level skipped (Heading {} after Heading {})", l + 1, prev + 1), "where": path.0, "pos": at(&path, 0), "fix": "Use the next heading level down, so the outline has no gaps"}));
+                    self.push(json!({"kind": "warning", "rule": "headingOrder", "issue": format!("Heading level skipped (Heading {} after Heading {})", l + 1, prev + 1), "values": [l + 1, prev + 1], "where": path.0, "pos": at(&path, 0), "fix": "Use the next heading level down, so the outline has no gaps"}));
                 }
                 last_level = Some(l);
             }
@@ -104,7 +105,7 @@ impl Checker<'_> {
         if blank.len() >= BLANK_RUN
             && let Some(first) = blank.first()
         {
-            self.push(json!({"kind": "tip", "rule": "blankParagraphs", "issue": format!("{} empty paragraphs in a row", blank.len()), "where": first.0, "pos": at(first, 0), "fix": "Use Space Before/After (Layout › Paragraph) or a page break instead of empty paragraphs"}));
+            self.push(json!({"kind": "tip", "rule": "blankParagraphs", "issue": format!("{} empty paragraphs in a row", blank.len()), "values": [blank.len()], "where": first.0, "pos": at(first, 0), "fix": "Use Space Before/After (Layout › Paragraph) or a page break instead of empty paragraphs"}));
         }
     }
 
@@ -176,7 +177,7 @@ impl Checker<'_> {
             let need = if large { 3.0 } else { 4.5 };
             if ratio < need {
                 let kind = if ratio < 3.0 { "warning" } else { "tip" };
-                self.push(json!({"kind": kind, "rule": "contrast", "issue": format!("Text is hard to read: contrast {:.1}:1, {need}:1 needed", ratio), "where": path.0, "pos": at(path, 0), "fix": "Use a darker or lighter text colour, or change the shading behind it"}));
+                self.push(json!({"kind": kind, "rule": "contrast", "issue": format!("Text is hard to read: contrast {:.1}:1, {need}:1 needed", ratio), "values": [format!("{ratio:.1}"), need.to_string()], "where": path.0, "pos": at(path, 0), "fix": "Use a darker or lighter text colour, or change the shading behind it"}));
                 return;
             }
         }
@@ -209,7 +210,7 @@ impl Checker<'_> {
         if t.rows.len() >= 2 && filled {
             for (r, row) in t.rows.iter().enumerate() {
                 if !row.cells.is_empty() && row.cells.iter().all(empty) {
-                    self.push(json!({"kind": "warning", "rule": "blankRow", "issue": format!("Row {} of a table is empty: it looks like spacing", r + 1), "where": tp.0, "pos": cell_pos(r, 0), "fix": "Delete the row and use cell margins or spacing instead"}));
+                    self.push(json!({"kind": "warning", "rule": "blankRow", "issue": format!("Row {} of a table is empty: it looks like spacing", r + 1), "values": [r + 1], "where": tp.0, "pos": cell_pos(r, 0), "fix": "Delete the row and use cell margins or spacing instead"}));
                 }
             }
         }
@@ -217,7 +218,7 @@ impl Checker<'_> {
         if cols >= 2 && t.rows.len() >= 2 && filled {
             for c in 0..cols.min(63) {
                 if t.rows.iter().all(|row| row.cells.get(c).is_none_or(empty)) {
-                    self.push(json!({"kind": "warning", "rule": "blankColumn", "issue": format!("Column {} of a table is empty: it looks like spacing", c + 1), "where": tp.0, "pos": cell_pos(0, c), "fix": "Delete the column and use cell margins instead"}));
+                    self.push(json!({"kind": "warning", "rule": "blankColumn", "issue": format!("Column {} of a table is empty: it looks like spacing", c + 1), "values": [c + 1], "where": tp.0, "pos": cell_pos(0, c), "fix": "Delete the column and use cell margins instead"}));
                 }
             }
         }
@@ -227,7 +228,8 @@ impl Checker<'_> {
     }
 }
 
-fn kind_of(o: &InlineObject) -> &'static str {
+/// What kind of drawing `o` is: `picture`, `chart`, `textBox`, `shape`, `group` or `object`.
+pub fn kind_of(o: &InlineObject) -> &'static str {
     match o {
         InlineObject::Image { ole: Some(_), .. } => "object",
         InlineObject::Image { .. } => "picture",

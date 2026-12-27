@@ -100,10 +100,21 @@ pub fn show(app: &mut SheetApp, ui: &mut egui::Ui) {
     let target = one_line(row_h) + (lines - 1) as f32 * row_h;
     let h = ui.ctx().animate_value_with_time(egui::Id::unique("formula_bar.height"), target, EASE_SECONDS);
     let mut layout = BarLayout { height: h, ..Default::default() };
+    // Glass over the cells with the see-through ribbon.
+    let floats = crate::floating::top_floats(app);
     let panel = egui::Panel::top("formula_bar")
         .exact_size(h)
-        .frame(egui::Frame::NONE.fill(t.window).inner_margin(egui::Margin { left: 8, right: 8, top: 3, bottom: 3 }))
+        .frame(egui::Frame::NONE.fill(if floats { egui::Color32::TRANSPARENT } else { t.window }).inner_margin(egui::Margin {
+            left: 8,
+            right: 8,
+            top: 3,
+            bottom: 3,
+        }))
+        .show_separator_line(!floats)
         .show(ui, |ui| {
+            if floats {
+                crate::floating::bar_glass(app, ui, ui.max_rect().expand2(vec2(8.0, 3.0)));
+            }
             // Top-aligned: the Name Box and buttons stay on the first line as the field grows.
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;

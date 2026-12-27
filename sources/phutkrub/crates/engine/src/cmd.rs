@@ -383,7 +383,9 @@ pub(crate) fn color_param(p: &Value, key: &str) -> Option<deckcraft_model::Color
     color_value(v)
 }
 
-pub(crate) fn color_value(v: &Value) -> Option<deckcraft_model::ColorRef> {
+/// The colour a command's `color` parameter names: a theme slot, a hex value, a colour's name, or
+/// an object with its changes.
+pub fn color_value(v: &Value) -> Option<deckcraft_model::ColorRef> {
     use deckcraft_model::ColorRef;
     match v {
         Value::String(s) => {
@@ -426,6 +428,20 @@ pub(crate) fn color_value(v: &Value) -> Option<deckcraft_model::ColorRef> {
 /// Look a shape up by id in the edited tree.
 pub(crate) fn shape_of(s: &Session, id: ShapeId) -> Result<deckcraft_model::Shape> {
     s.doc()?.shape(id).cloned().ok_or_else(|| EngineError::Other(format!("no shape {id}")))
+}
+
+/// The solid colours a shape's fill and outline are drawn in, also when they come from its style or
+/// placeholder; `None` for one that isn't a solid colour.
+pub fn shown_colors(st: &crate::DocState, shape: &deckcraft_model::Shape) -> (Option<deckcraft_color::Rgba>, Option<deckcraft_color::Rgba>) {
+    use deckcraft_model::Fill;
+    let Some(ctx) = text::ctx_for(&st.doc, &st.selection) else { return (None, None) };
+    let solid = |fill: Option<Fill>, ph| match fill {
+        Some(Fill::Solid { color }) => Some(ctx.color(&color, ph)),
+        _ => None,
+    };
+    let (fill, fill_ph) = deckcraft_model::resolve::fill(&ctx, shape);
+    let (line, line_ph) = deckcraft_model::resolve::line(&ctx, shape);
+    (solid(fill, fill_ph), solid(line.fill, line_ph))
 }
 
 /// Effective box of a shape (placeholders inherit theirs). A table's box is at least as tall as its

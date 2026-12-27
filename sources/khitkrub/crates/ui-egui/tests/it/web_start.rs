@@ -122,19 +122,19 @@ fn the_new_workbook_tiles_open_in_a_new_tab() {
     }
 }
 
-/// Options opens over the start screen as a page of its own, and Back returns to the start screen.
+/// The settings float over the start screen, which stays under them.
 #[test]
-fn options_opens_over_the_start_screen_and_back_returns_to_it() {
+fn the_settings_float_over_the_start_screen() {
     let (mut h, _) = web_start(Some(Vec::new()), None);
     h.get_by_label("Options").click();
     h.run_steps(3);
-    assert!(!h.state().web_start_screen(), "the Options page shows");
-    h.get_by_role_and_label(egui::accesskit::Role::Tab, "Language").click();
+    assert!(h.state().web_start_screen() && h.state().backstage.is_some(), "the settings show over it");
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Language").click();
     h.run_steps(3);
     assert!(h.query_all_by_label("Interface language").next().is_some(), "the Language category shows the picker");
-    h.get_by_role_and_label(egui::accesskit::Role::Button, "Back").click();
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Close panel").click();
     h.run_steps(3);
-    assert!(h.state().web_start_screen(), "Back returns to the start screen");
+    assert!(h.state().web_start_screen() && h.state().backstage.is_none());
     assert!(h.query_by_label("Hello! What would you like to work on?").is_some());
 }
 

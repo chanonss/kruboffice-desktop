@@ -283,25 +283,25 @@ pub(super) fn drive_list(app: &mut SheetApp, ui: &mut Ui) {
         );
         let menu = |ui: &mut Ui, todo: &mut Option<Do>| {
             if let Some(d) = unsaved {
-                if ui.button(lang.tr("Open with the unsaved changes")).clicked() {
+                if crate::widgets::named_icon_menu_item(ui, "keep-writing", lang.tr("Open with the unsaved changes"), 190.0).clicked() {
                     *todo = Some(Do::Draft(d.clone()));
                     ui.close();
                 }
-                if ui.button(lang.tr("Open the Google Drive version")).clicked() {
+                if crate::widgets::named_icon_menu_item(ui, "cloud", lang.tr("Open the Google Drive version"), 190.0).clicked() {
                     *todo = Some(Do::Drive(f.id.clone(), Some(d.clone())));
                     ui.close();
                 }
-            } else if ui.button(lang.tr("Open")).clicked() {
+            } else if crate::widgets::named_icon_menu_item(ui, "open", lang.tr("Open"), 190.0).clicked() {
                 *todo = Some(Do::Drive(f.id.clone(), None));
                 ui.close();
             }
             ui.separator();
-            if ui.button(lang.tr("Remove from list")).clicked() {
+            if crate::widgets::named_icon_menu_item(ui, "close", lang.tr("Remove from list"), 190.0).clicked() {
                 *todo = Some(Do::Forget(f.id.clone()));
                 ui.close();
             }
             ui.separator();
-            if ui.button(lang.tr("Clear all")).clicked() {
+            if crate::widgets::named_icon_menu_item(ui, "delete", lang.tr("Clear all"), 190.0).clicked() {
                 *todo = Some(Do::ForgetAll);
                 ui.close();
             }
@@ -421,16 +421,16 @@ pub(super) fn drafts_list(app: &mut SheetApp, ui: &mut Ui) {
             ui.painter().circle_filled(pos2(more_rect.center().x, more_rect.center().y + dy), 1.6, t.text);
         }
         let menu = |ui: &mut Ui, action: &mut Option<(DraftAction, String)>| {
-            if ui.button(lang.tr("Keep working")).clicked() {
+            if crate::widgets::named_icon_menu_item(ui, "keep-writing", lang.tr("Keep working"), 190.0).clicked() {
                 *action = Some((DraftAction::Open, draft.id.clone()));
                 ui.close();
             }
-            if ui.button(lang.tr("Download a copy")).clicked() {
+            if crate::widgets::named_icon_menu_item(ui, "download", lang.tr("Download a copy"), 190.0).clicked() {
                 *action = Some((DraftAction::Download, draft.id.clone()));
                 ui.close();
             }
             ui.separator();
-            if ui.button(lang.tr("Discard draft…")).clicked() {
+            if crate::widgets::named_icon_menu_item(ui, "delete", lang.tr("Discard draft…"), 190.0).clicked() {
                 ui.ctx().data_mut(|d| d.insert_temp(confirm_id, draft.id.clone()));
                 ui.close();
             }

@@ -20,22 +20,23 @@ pub(super) fn insert(app: &mut SheetApp, ui: &mut Ui) {
     anchor_keytip(app, ui, &pic, &["insert.picture"]);
     pic.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), "Pictures"));
     egui::Popup::menu(&pic).show(|ui| {
+        let lang = crate::i18n::current(ui.ctx());
         for (label, placement) in [("Place in Cell", "cell"), ("Place over Cells", "overCells")] {
-            if ui.button(label).clicked() {
+            if ui.button(lang.tr(label)).clicked() {
                 app.open_dialog("insertPicture", json!({"placement": placement}));
                 ui.close();
             }
         }
         ui.separator();
-        let lang = crate::i18n::current(ui.ctx());
-        ui.menu_button(lang.tr("Compress Pictures…"), |ui| crate::panes::compress_menu(app, ui, None, true));
+        ui.menu_button(lang.tr("Compress Pictures…"), |ui| crate::panes::compress_menu(app, ui));
     });
     let shapes = big_button(ui, Icon::Shapes, "Shapes", "Shapes", true);
     anchor_keytip(app, ui, &shapes, &["insert.shape"]);
     // The shared Insert › Shapes menu (owner, 2026-11-19; `krub_icons::shape_gallery`): the
     // standard shapes by group; the text box is in Basic Shapes, a line with an arrowhead at the
     // end of Lines.
-    egui::Popup::menu(&shapes).show(|ui| {
+    let forced = invoke(app, "insert.shape");
+    egui::Popup::menu(&shapes).open_memory(popup_command(forced, shapes.clicked())).show(|ui| {
         let lang = app.ui.language;
         let tools = [("lineArrow", lang.tr("Arrow"))];
         let opts = krub_icons::shape_gallery::Options { action_buttons: false, line_tools: &tools, extras: &[] };
@@ -51,7 +52,8 @@ pub(super) fn insert(app: &mut SheetApp, ui: &mut Ui) {
     });
     let icn = big_button(ui, Icon::InsertIcons, "Icons", "Insert an icon", true);
     anchor_keytip(app, ui, &icn, &["insert.icons"]);
-    egui::Popup::menu(&icn).show(|ui| {
+    let forced = invoke(app, "insert.icons");
+    egui::Popup::menu(&icn).open_memory(popup_command(forced, icn.clicked())).show(|ui| {
         ui.set_width(260.0);
         egui::Grid::new("icon_lib").show(ui, |ui| {
             for (i, (name, icon)) in icons::LIBRARY.iter().enumerate() {
@@ -240,7 +242,8 @@ pub(super) fn insert(app: &mut SheetApp, ui: &mut Ui) {
     let wa = big_button(ui, Icon::TextBox, &label, "Decorative Text", true);
     anchor_keytip(app, ui, &wa, &["insert.wordArt"]);
     // Menu invocation shows the style gallery; the command itself never opens a dialog.
-    egui::Popup::menu(&wa).show(|ui| crate::wordart::gallery(app, ui));
+    let forced = invoke(app, "insert.wordArt");
+    egui::Popup::menu(&wa).open_memory(popup_command(forced, wa.clicked())).show(|ui| crate::wordart::gallery(app, ui));
     let __k = big_button(ui, Icon::PageLayout, "Header &\nFooter", "Header & Footer", false);
     control_keytip(app, ui, &__k, "dialog:headerFooter");
     if __k.clicked() {

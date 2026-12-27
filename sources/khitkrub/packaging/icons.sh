@@ -30,13 +30,7 @@ render "$SVG" 1024 "$DIR/gridcraft-1024.png"
 # Runtime window/Dock icon on macOS (for apps/gridcraft to embed); other platforms use hicolor 256.
 render "$MAC" 512 "$DIR/gridcraft-macos-512.png"
 
-# Linux hicolor theme.
-for s in 16 24 32 48 64 128 256 512; do
-  mkdir -p "$DIR/hicolor/${s}x${s}/apps"
-  render "$SVG" "$s" "$DIR/hicolor/${s}x${s}/apps/$ID.png"
-done
-mkdir -p "$DIR/hicolor/scalable/apps"
-cp "$SVG" "$DIR/hicolor/scalable/apps/$ID.svg"
+# hicolor/ (Linux, and the update window) holds KhitKrub's glass icon: kruboffice-desktop packaging/logo writes it.
 
 # Windows .ico.
 ICO_PNGS=()

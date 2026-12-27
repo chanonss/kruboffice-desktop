@@ -5,11 +5,16 @@ use egui::{Ui, vec2};
 
 /// The one-line ribbon (owner, 2026-12-06, as in KhianKrub): one row of small buttons. Groups
 /// that had two rows draw them side by side ([`column`]), large buttons draw small.
-pub const CONTENT_H: f32 = 32.0;
-/// Space above and below the ribbon's line.
+pub const CONTENT_H: f32 = krub_icons::chrome::LINE_H;
+/// Space above and below the ribbon's line (single-bar style).
 pub const RIBBON_PAD: f32 = 5.0;
-/// The ribbon under the tab strip: one line and its padding.
+/// The ribbon under the tab strip in single-bar style: one line and its padding.
 pub const RIBBON_H: f32 = CONTENT_H + 2.0 * RIBBON_PAD;
+/// Space above and below the ribbon's line in grouped-capsule styles, as in the other apps.
+pub const BUBBLE_RIBBON_PAD: f32 = krub_icons::chrome::CAPSULE_LINE_PAD;
+pub const BUBBLE_RIBBON_PAD_BELOW: f32 = krub_icons::chrome::CAPSULE_LINE_PAD_BELOW;
+/// The ribbon under the tab strip in grouped-capsule styles.
+pub const BUBBLE_RIBBON_H: f32 = krub_icons::chrome::CAPSULE_RIBBON_H;
 /// A large button outside the ribbon line (two rows of small buttons, or one large button as tall
 /// as both: the former two-size ribbon of 2026-11-13).
 pub const BIG_H: f32 = krub_icons::chrome::CONTENT_H;
@@ -35,6 +40,64 @@ const _: () = assert!(BIG_ICON_Y + BIG_ICON / 2.0 <= BIG_LABEL_Y);
 thread_local! {
     /// Ribbon columns (and whole tabs) drawn taller than the two rows ([`CONTENT_H`]).
     pub(crate) static TALL_GROUPS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+struct CapsuleState {
+    slot: egui::layers::ShapeIdx,
+    start_x: f32,
+    after_pad_x: f32,
+    row_top: f32,
+    dark: bool,
+}
+
+thread_local! {
+    /// Active translucent pill capsule state while drawing a grouped-capsule ribbon row.
+    static CAPSULE: std::cell::RefCell<Option<CapsuleState>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Start tracking frosted pill capsules for the current horizontal ribbon row.
+pub(crate) fn begin_capsules(ui: &mut Ui, dark: bool) {
+    let slot = ui.painter().add(egui::Shape::Noop);
+    let start_x = ui.cursor().min.x;
+    let row_top = ui.cursor().min.y;
+    ui.add_space(6.0);
+    let after_pad_x = ui.cursor().min.x;
+    CAPSULE.with(|c| {
+        *c.borrow_mut() = Some(CapsuleState { slot, start_x, after_pad_x, row_top, dark });
+    });
+}
+
+fn finish_capsule(ui: &mut Ui, st: CapsuleState) -> bool {
+    if ui.cursor().min.x <= st.after_pad_x + 1.0 {
+        return false;
+    }
+    let gap = ui.spacing().item_spacing.x;
+    let end_x = ui.cursor().min.x - gap + 6.0;
+    ui.add_space((6.0 - gap).max(0.0));
+    let line = egui::Rect::from_min_max(egui::pos2(st.start_x, st.row_top), egui::pos2(end_x, st.row_top + CONTENT_H));
+    ui.painter().set(st.slot, krub_icons::chrome::capsule(krub_icons::chrome::capsule_rect(line), st.dark));
+    true
+}
+
+/// Close the current pill capsule and open a new one when `sep(ui)` is called inside a
+/// grouped-capsule ribbon. Returns `true` if handled (so the caller skips the flat vertical rule).
+pub(crate) fn split_capsule(ui: &mut Ui) -> bool {
+    let Some(st) = CAPSULE.with(|c| c.borrow_mut().take()) else {
+        return false;
+    };
+    let dark = st.dark;
+    if finish_capsule(ui, st) {
+        ui.add_space(6.0);
+    }
+    begin_capsules(ui, dark);
+    true
+}
+
+/// Close the trailing pill capsule at the end of a grouped-capsule ribbon row.
+pub(crate) fn end_capsules(ui: &mut Ui) {
+    if let Some(st) = CAPSULE.with(|c| c.borrow_mut().take()) {
+        finish_capsule(ui, st);
+    }
 }
 
 /// Center a column inside the ribbon body, using its measured height from the
@@ -165,16 +228,6 @@ pub fn in_ribbon(ui: &Ui) -> bool {
 /// Whether `ui` draws on the ribbon's one line (not in a side pane, where the same controls wrap).
 pub fn on_line(ui: &Ui) -> bool {
     !crate::widgets::pane_mode() && in_ribbon(ui)
-}
-
-pub fn control_surface(p: &egui::Painter, rect: egui::Rect, fill: egui::Color32, border: egui::Color32, ink: egui::Color32, pressed: bool) {
-    p.rect(rect, 3.0, fill, egui::Stroke::new(0.75, border), egui::StrokeKind::Inside);
-    if pressed && rect.width() >= 8.0 {
-        p.line_segment(
-            [egui::pos2(rect.left() + 3.0, rect.top() + 1.5), egui::pos2(rect.right() - 3.0, rect.top() + 1.5)],
-            egui::Stroke::new(1.0, ink.gamma_multiply(0.22)),
-        );
-    }
 }
 
 #[cfg(test)]

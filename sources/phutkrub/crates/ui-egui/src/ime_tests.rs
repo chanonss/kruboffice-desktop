@@ -851,11 +851,23 @@ fn a_second_window_keeps_the_canvas_owner_and_closing_the_last_document_tears_it
     h.state_mut().run("view.newWindow", json!({"on": false})).unwrap();
     h.run_steps(1);
 
+    keep_empty(&mut h);
     h.state_mut().run("file.close", json!({})).unwrap();
     h.run_steps(1);
     assert!(h.state().session.active().is_none(), "the last presentation closed");
     assert_eq!(h.state().ime_viewport, None, "its viewport's IME state is released");
     assert!(h.output().platform_output.ime.is_none());
+}
+
+/// A window that may show no presentation: the browser's, with its start screen. The desktop puts a
+/// blank presentation in place of the last one closed.
+fn keep_empty(h: &mut egui_kittest::Harness<'static, SlideApp>) {
+    h.state_mut().services.browser_recovery = Some(crate::BrowserRecoveryServices {
+        drafts: Box::new(|_| Some(Vec::new())),
+        act: Box::new(|_, _| {}),
+        fragile: Box::new(|| false),
+        open_draft: Box::new(|| None),
+    });
 }
 
 /// The text of the shape `id` in the active presentation.
@@ -1035,6 +1047,7 @@ fn closing_the_last_document_clears_a_pending_preedit_terminal() {
     clear_pending_preedit(&mut h);
     assert!(h.state().ime_terminal_pending.is_some());
 
+    keep_empty(&mut h);
     h.state_mut().run("file.close", json!({})).unwrap();
     assert!(h.state().session.active().is_none(), "the last presentation closed");
     // An interruption observed after the document disappeared has no destination at all. It must
@@ -1369,8 +1382,8 @@ fn opening_backstage_palette_and_modal_routes_are_explicitly_ineligible() {
     assert!(!h.state().ime_custom_canvas_route(&h.ctx), "the opening overlay hides the canvas");
     h.state_mut().opening = None;
 
-    h.state_mut().open_backstage(crate::backstage::Page::Home);
-    assert!(!h.state().ime_custom_canvas_route(&h.ctx), "Backstage hides the canvas");
+    h.state_mut().open_backstage(crate::backstage::Page::Info);
+    assert!(!h.state().ime_custom_canvas_route(&h.ctx), "File's window has the keyboard");
     h.state_mut().close_backstage();
 
     h.state_mut().palette = Some((String::new(), 0));
@@ -1412,7 +1425,7 @@ fn stock_focus_backstage_and_no_editor_routes_preserve_stock_output_and_rearm() 
 
     // Backstage hides the canvas and must not edit the hidden slide.
     let r3 = settled_title_reset(&mut h);
-    h.state_mut().open_backstage(crate::backstage::Page::Home);
+    h.state_mut().open_backstage(crate::backstage::Page::Info);
     h.run_steps(1);
     assert!(h.output().platform_output.ime.is_none(), "Backstage publishes no canvas descriptor");
     assert_eq!(title_text(h.state()), "日Y日", "hidden slide is untouched");

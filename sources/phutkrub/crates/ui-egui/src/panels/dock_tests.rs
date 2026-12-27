@@ -107,10 +107,19 @@ fn the_slide_keeps_the_keyboard_when_a_pane_opens() {
 fn panes_have_named_sections_and_labelled_buttons() {
     let mut s = blank();
     s.execute("insert.table", &json!({"rows": 2, "cols": 2, "rect": [100, 150, 500, 200]})).unwrap();
-    let h = harness(s);
+    let mut h = harness(s);
     assert_eq!(crate::panes::active_pane(&h.ctx), Some("obj:table"));
-    for section in ["Table Style Options", "Table Styles", "Rows & Columns", "Merge", "Cell Size", "Alignment"] {
-        assert!(h.query_by_label(section).is_some(), "the {section} section");
+    use krub_icons::table_pane::{Tab, set_tab};
+    for (tab, sections) in [
+        (Tab::Styles, &["Table Styles"][..]),
+        (Tab::Borders, &["Shading and Pen", "Draw Borders"]),
+        (Tab::RowsColumns, &["Insert", "Delete", "Merge and Size", "Alignment", "Arrange"]),
+    ] {
+        set_tab(&h.ctx, tab);
+        h.run_steps(3);
+        for section in sections {
+            assert!(h.query_all_by_label(section).next().is_some(), "the {section} section");
+        }
     }
     let below = h.get_by_label("Insert Below").rect();
     assert!(below.width() > crate::ribbon_layout::SMALL_W + 20.0, "Insert Below shows its name: {below:?}");
@@ -147,8 +156,9 @@ fn the_dock_stays_open_so_the_slide_keeps_still() {
 }
 
 /// The Shape pane has the layout shared by the three apps (owner, 2026-11-16; sub-panels
-/// 2026-11-18): Fill and Line (Area, Line, then PhutKrub's own sections), Effects (Shadow, Glow,
-/// Soft Edges) and Size and Position (Size, Arrange), each in that order.
+/// 2026-11-18; one design, 2026-12-22): Fill and Line (Fill, Line, Quick Styles), Effects
+/// (Shadow, Glow, Soft Edges, then PhutKrub's Reflection and 3-D), Text, and Size and Arrange, each
+/// in that order.
 #[test]
 fn the_shape_pane_has_the_shared_sections_in_order() {
     use krub_icons::shape_pane::Tab;
@@ -157,23 +167,56 @@ fn the_shape_pane_has_the_shared_sections_in_order() {
     let mut h = harness(s);
     assert_eq!(crate::panes::active_pane(&h.ctx), Some("obj:shape"));
     for (tab, sections, rows) in [
-        (Tab::FillLine, &["Fill and Line", "Area", "Line", "Insert Shapes"][..], &["Fill:", "Line style:", "Thickness:"][..]),
-        (Tab::Effects, &["Effects", "Shadow", "Glow", "Soft Edges"][..], &["Radius:"][..]),
-        (Tab::SizePosition, &["Size and Position", "Size", "Flip:"][..], &["Width:", "Height:", "Rotation:", "Flip:", "Align:", "Arrange:"][..]),
+        (
+            Tab::FillLine,
+            &["Fill and Line", "Fill", "Line", "Quick Styles"][..],
+            &["Fill type", "Fill color", "Line style", "Thickness", "Line color", "Compound type", "Begin arrow", "End arrow"][..],
+        ),
+        (
+            Tab::Effects,
+            &["Effects", "Shadow", "Glow", "Soft Edges", "Reflection", "3-D Format", "3-D Rotation"][..],
+            &["Radius", "Glow color", "Reset Effects"][..],
+        ),
+        (
+            Tab::Text,
+            &["Text", "Text color", "Text Box", "Margins"][..],
+            &["Text Fill", "Text Outline", "Autofit", "Columns", "Wrap text in shape", "Left", "Bottom"][..],
+        ),
+        (
+            Tab::SizePosition,
+            &["Size and Arrange", "Size", "Arrange", "Align with", "Position"][..],
+            &[
+                "Width",
+                "Height",
+                "Rotation",
+                "Keep ratio",
+                "Scale Height",
+                "Group",
+                "Ungroup",
+                "Regroup",
+                "Distribute Horizontally",
+                "Lock",
+                "Alt Text",
+                "From",
+            ][..],
+        ),
     ] {
         crate::panels::show_shape_tab(&h.ctx, tab);
         h.run_steps(3);
-        let top = |label: &str| h.get_all_by_label(label).map(|n| n.rect().top()).fold(f32::INFINITY, f32::min);
-        let order: Vec<f32> = sections.iter().map(|l| top(l)).collect();
+        // Only what is in the panel: the toolbar has a "Text Box" too.
+        let left = krub_glass::pane_rect(&h.ctx, crate::floating::RIGHT).unwrap().left();
+        let in_pane =
+            |label: &str| h.query_all_by_label(label).map(|n| n.rect()).filter(|r| r.left() >= left).map(|r| r.top()).fold(f32::INFINITY, f32::min);
+        let order: Vec<f32> = sections.iter().map(|l| in_pane(l)).collect();
         assert!(order.iter().all(|t| t.is_finite()) && order.windows(2).all(|w| w[0] < w[1]), "{tab:?}: sections out of order: {order:?}");
         for row in rows {
-            assert!(h.query_all_by_label(row).next().is_some(), "{tab:?}: the {row} row");
+            assert!(in_pane(row).is_finite(), "{tab:?}: {row}");
         }
     }
 }
 
-/// The chart pane (owner, 2026-11-19): Chart keeps the former Chart Design groups; Fill and Line
-/// formats the part chosen in the list, and a click there changes the chart.
+/// The chart pane: Chart holds the type, the data and Arrange (owner, 2026-12-22), and a type picked
+/// there keeps the chart's data; Fill and Line formats the part chosen in the list.
 #[test]
 fn the_chart_pane_formats_the_chosen_part() {
     use krub_chart_format::{Kind, Part};
@@ -181,7 +224,24 @@ fn the_chart_pane_formats_the_chosen_part() {
     let id = s.execute("insert.chart", &json!({"type": "column", "rect": [80, 140, 600, 300]})).unwrap()["id"].as_u64().unwrap();
     s.execute("edit.select", &json!({"ids": [id]})).unwrap();
     let mut h = harness(s);
-    assert!(h.query_by_label("Change Chart Type").is_some(), "the Chart sub-panel holds the chart's own commands");
+    let kind = |h: &Harness<'static, SlideApp>| {
+        h.state().session.active().unwrap().selected_shapes().into_iter().find_map(|s| match &s.kind {
+            deckcraft_model::ShapeKind::Chart(c) => Some((c.kind, c.series.clone())),
+            _ => None,
+        })
+    };
+    let before = kind(&h).unwrap();
+    for section in ["Chart type", "Data", "Arrange", "Lock"] {
+        assert!(h.query_by_label(section).is_some(), "the Chart sub-panel has {section}");
+    }
+    h.get_by_label("Pie").click();
+    h.run_steps(3);
+    assert_eq!(kind(&h).unwrap(), (deckcraft_model::chart::ChartType::Pie, before.1.clone()));
+    h.get_by_label("Other types").click();
+    h.run_steps(3);
+    h.get_by_label("Stacked Column").click();
+    h.run_steps(3);
+    assert_eq!(kind(&h).unwrap(), (deckcraft_model::chart::ChartType::StackedColumn, before.1));
     krub_icons::chart_pane::set_tab(&h.ctx, krub_icons::chart_pane::Tab::FillLine);
     krub_icons::chart_pane::set_part(&h.ctx, Part::PlotArea);
     h.run_steps(3);
@@ -194,4 +254,69 @@ fn the_chart_pane_formats_the_chosen_part() {
         _ => None,
     });
     assert_eq!(chart.map(|f| f.fill.kind()), Some(Kind::None));
+}
+
+/// Format Shape and Drawing are part of the Shape and Picture panes now (owner, 2026-12-22): asking
+/// for either opens the pane of what is selected at the sub-panel asked for, brings it in front of
+/// a tool, and nothing is lost for a chart, which has no Shape pane of its own.
+#[test]
+fn the_retired_panes_open_the_pane_that_took_them_over() {
+    use krub_icons::{picture_pane, shape_pane};
+    let mut s = blank();
+    let shape = s.execute("shape.insert", &json!({"preset": "rect", "rect": [80.0, 80.0, 200.0, 120.0]})).unwrap()["id"].clone();
+    let png = deckcraft_render::Image { width: 2, height: 2, pixels: [40, 120, 200, 255].repeat(4) }.to_png();
+    let data = deckcraft_engine::cmd::base64_encode(&png);
+    let picture = s.execute("insert.picture", &json!({"data": data, "name": "a.png"})).unwrap()["id"].clone();
+    let chart = s.execute("insert.chart", &json!({"type": "column", "rect": [80, 140, 600, 300]})).unwrap()["id"].clone();
+    s.execute("edit.select", &json!({"ids": [shape]})).unwrap();
+    let mut h = harness(s);
+    let ask = |h: &mut Harness<'static, SlideApp>, p: serde_json::Value| {
+        h.state_mut().run("view.pane", p).unwrap();
+        h.run_steps(4);
+        assert_eq!(h.state().ui.pane, None, "the old pane never stays open");
+    };
+    h.state_mut().run("view.pane", json!({"pane": "selection"})).unwrap();
+    h.run_steps(3);
+    for (tab, now) in [
+        ("effects", shape_pane::Tab::Effects),
+        ("text", shape_pane::Tab::Text),
+        ("size", shape_pane::Tab::SizePosition),
+        ("fill", shape_pane::Tab::FillLine),
+    ] {
+        ask(&mut h, json!({"pane": "format", "tab": tab}));
+        assert_eq!(crate::panes::active_pane(&h.ctx), Some("obj:shape"), "{tab}");
+        assert_eq!(shape_pane::current_tab(&h.ctx, crate::panels::shape_pane::CAPS), now, "{tab}");
+    }
+    // Closed and hidden, it comes back; with no tab named it stays at the one shown last.
+    ask(&mut h, json!({"pane": "format", "tab": "size"}));
+    crate::panes::close_object_pane(&h.ctx, "shape");
+    crate::panes::set_panel_hidden(&h.ctx, true);
+    h.run_steps(3);
+    ask(&mut h, json!({"pane": "drawing"}));
+    assert_eq!(crate::panes::active_pane(&h.ctx), Some("obj:shape"));
+    assert_eq!(shape_pane::current_tab(&h.ctx, crate::panels::shape_pane::CAPS), shape_pane::Tab::SizePosition);
+
+    h.state_mut().session.execute("edit.select", &json!({"ids": [picture]})).unwrap();
+    h.run_steps(3);
+    for (tab, now) in [
+        ("effects", picture_pane::Tab::Style),
+        ("size", picture_pane::Tab::SizePosition),
+        ("picture", picture_pane::Tab::Picture),
+        ("fill", picture_pane::Tab::Style),
+    ] {
+        ask(&mut h, json!({"pane": "format", "tab": tab}));
+        assert_eq!(crate::panes::active_pane(&h.ctx), Some("obj:picture"), "{tab}");
+        assert_eq!(picture_pane::current_tab(&h.ctx, true), now, "{tab}");
+    }
+
+    h.state_mut().session.execute("edit.select", &json!({"ids": [chart]})).unwrap();
+    h.run_steps(3);
+    assert_eq!(crate::panes::active_pane(&h.ctx), Some("obj:chart"));
+    ask(&mut h, json!({"pane": "format", "tab": "fill"}));
+    assert_eq!(crate::panes::active_pane(&h.ctx), Some("obj:shape"), "a chart's frame has a fill and a line too");
+    h.state_mut().session.execute("edit.select", &json!({"ids": []})).unwrap();
+    h.run_steps(3);
+    ask(&mut h, json!({"pane": "format"}));
+    assert_eq!(crate::panes::active_pane(&h.ctx), None);
+    assert_eq!(h.state().status.as_ref().map(|s| s.0.as_str()), Some("Select a shape to format it."));
 }

@@ -1,5 +1,5 @@
 use super::controls::{act, control_keytip, keytip, menu_items, sep};
-use super::{Icon, SheetApp, Ui, big_button, json, keytip_table, small_button};
+use super::{Icon, SheetApp, Ui, big_button, big_split_button, json, keytip_table, small_button};
 
 pub(super) fn data(app: &mut SheetApp, ui: &mut Ui) {
     let gd = big_button(ui, Icon::Folder, "Get Data\n(Text/CSV)", "Import a text or CSV file", false);
@@ -69,7 +69,10 @@ pub(super) fn data(app: &mut SheetApp, ui: &mut Ui) {
             ],
         );
     });
-    let dv = big_button(ui, Icon::Validation, "Data\nValidation", "Data Validation", true);
+    let (dv_main, dv) = big_split_button(ui, Icon::Validation, "Data\nValidation", "Data Validation");
+    if dv_main.clicked() {
+        app.open_dialog("dataValidation", json!({}));
+    }
     for sequence in keytip_table::group_extension(app.keytips.prefix().unwrap_or_default(), &["data.validation", "data.circleInvalid"]) {
         keytip(app, ui, sequence, dv.rect.center_bottom());
     }
@@ -96,72 +99,6 @@ pub(super) fn data(app: &mut SheetApp, ui: &mut Ui) {
             control_keytip(app, ui, &__k, "data.ungroup");
             if __k.clicked() {
                 act(app, "data.ungroup", json!({}));
-            }
-        });
-    });
-}
-
-/// The Data Tools pane (owner, 2026-12-06): what the one-line Data tab leaves out.
-pub(super) fn data_tools_pane(app: &mut SheetApp, ui: &mut Ui) {
-    let rows = |ui: &mut Ui, add: &mut dyn FnMut(&mut Ui)| {
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
-            add(ui);
-        });
-    };
-    crate::widgets::in_pane(|| {
-        crate::widgets::pane_section_title(ui, "Sort & Filter");
-        rows(ui, &mut |ui| {
-            if small_button(ui, Icon::Filter, "Advanced Filter", "Advanced Filter", false).clicked() {
-                app.open_dialog("advancedFilter", json!({}));
-            }
-        });
-        crate::widgets::pane_section_title(ui, "Data Tools");
-        rows(ui, &mut |ui| {
-            if big_button(ui, Icon::FillDown, "Flash\nFill", "Flash Fill", false).clicked() {
-                act(app, "edit.flashFill", json!({}));
-            }
-        });
-        crate::widgets::pane_section_title(ui, "Forecast");
-        rows(ui, &mut |ui| {
-            let wi = big_button(ui, Icon::Calc, "What-If\nAnalysis", "What-If Analysis", true);
-            egui::Popup::menu(&wi).show(|ui| {
-                menu_items(
-                    app,
-                    ui,
-                    &[
-                        ("Goal Seek…", "dialog:goalSeek", json!({})),
-                        ("Scenario Manager…", "data.scenarioManager", json!({})),
-                        ("Data Table…", "data.dataTable", json!({})),
-                    ],
-                );
-            });
-            if big_button(ui, Icon::ChartLine, "Forecast\nSheet", "Forecast Sheet", false).clicked() {
-                app.open_dialog("forecastSheet", json!({}));
-            }
-        });
-        crate::widgets::pane_section_title(ui, "Outline");
-        rows(ui, &mut |ui| {
-            if small_button(ui, Icon::Subtotal, "Subtotal", "Subtotal", false).clicked() {
-                app.open_dialog("subtotal", json!({}));
-            }
-            if small_button(ui, Icon::Plus, "Show Detail", "Show Detail", false).clicked() {
-                act(app, "data.showDetail", json!({}));
-            }
-            if small_button(ui, Icon::Minus, "Hide Detail", "Hide Detail", false).clicked() {
-                act(app, "data.hideDetail", json!({}));
-            }
-            if small_button(ui, Icon::Settings, "Outline Settings", "Outline Settings", false).clicked() {
-                app.open_dialog("outlineSettings", json!({}));
-            }
-        });
-        crate::widgets::pane_section_title(ui, "Analysis");
-        rows(ui, &mut |ui| {
-            if big_button(ui, Icon::ChartBar, "Data\nAnalysis", "Data Analysis", false).clicked() {
-                app.open_dialog("analysisToolPak", json!({}));
-            }
-            if big_button(ui, Icon::Function, "Solver", "Solver", false).clicked() {
-                app.open_dialog("solver", json!({}));
             }
         });
     });

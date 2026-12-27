@@ -25,7 +25,12 @@ pub struct Entry {
 ///   size); it falls back to the plain entry.
 /// - `crop side`: the one-letter side names beside Picture Format › Crop (L, T, R, B), which
 ///   must not translate a bare "B" or "L" anywhere else.
-pub const CONTEXTS: &[&str] = &["preview", "template", "crop side", "shapes", "pane tile"];
+/// - `paragraph spacing`, `style set`: the choices of the Design tab ("Double" is twice the space
+///   there, not two lines).
+/// - `color window`: the Colors window's new colour and the one set now.
+/// - `text pane`: names worded shorter to fit the side panel's Text and Paragraph pages.
+pub const CONTEXTS: &[&str] =
+    &["preview", "template", "crop side", "shapes", "pane tile", "paragraph spacing", "style set", "text pane", "color window", "file panel"];
 
 /// A parsed catalog. Values are owned for the life of the process (catalogs are built once).
 #[derive(Debug, Default)]

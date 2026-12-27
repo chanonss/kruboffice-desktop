@@ -5,6 +5,39 @@ Thai-speaking audience and called **พูดครับ · PhutKrub**. It foll
 This file lists what differs from the original, newest first. The original's own progress notes are in
 `ROADMAP.md` and `docs/`; they are not edited here. Each entry matches commits on the `my-changes` branch.
 
+## 2026-12-26
+
+### A file opens in one window only (SAMEFILE.1)
+
+- Opening a file that another window has open brings that window to the front; it is not opened a second time. Before, the
+  same file could be edited in several windows, and the last one saved silently replaced the others' changes (user report, Windows 0.13.0).
+- Files are told apart by their full path: two files with the same name in different folders both open.
+- The app's running copies list their open files in `open-files` in the settings folder (`krub-open-files` in krub-ui, shared by the apps).
+  A copy that ended or crashed leaves nothing behind; one that doesn't answer never keeps a file from opening.
+- Inside one window too: a presentation that is open is shown, where it used to open a second time beside itself.
+- Code: `apps/deckcraft/src/main.rs` (`share_open_files`, start-up) and `SlideApp::show_if_open` / `show_requested` in `crates/ui-egui/src/app/files.rs`.
+
+## 2026-12-24
+
+### The macOS menu bar (MACMENU.1)
+
+The Mac app has File, Edit, View, Insert, Format, Slide, Arrange, Slide Show, Tools, Window and Help in the menu bar, in Thai or English
+with the app, over the same commands as the ribbon (`crates/ui-egui/src/mac_menu.rs`; shown by the shared `krub-mac-menu`).
+
+### Every dialog floats on the same glass (FILEPANEL.2)
+- Every dialog has the frame of the settings: a rounded sheet of glass with a round ✕ and the name in its header
+  (`krub_icons::dialog_window`), also About, the password and opening questions, and the command palette.
+
+### File is a menu; the settings and File's pages float (FILEPANEL.1)
+- `crates/ui-egui/src/backstage/menu.rs` and `backstage.rs`: upstream's full-window File page is gone, its Home page with it. File
+  drops a menu; Settings is a floating glass panel (tiles, back and forward, search); New from Template, Open, Info, Recover, Save As,
+  Print, Export and About have a window each, and the slide can be worked on while one is open. Shared with the other apps:
+  `krub_icons::{file_menu, file_windows}`.
+- The desktop always has a presentation: it starts on a blank one, which goes away untouched when another is opened
+  (`SlideApp::keep_a_presentation`). The web keeps its start screen.
+- Settings apply at once: the old Preferences dialog with OK and Cancel (`dialogs/preferences.rs`) is removed, and
+  `app.preferences {pane}` opens the panel.
+
 ## 2026-11-06
 
 ### Upstream round: DeckCraft main 23ac4f7e → 9a95c3a6 (after v0.15.1)

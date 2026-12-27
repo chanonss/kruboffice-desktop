@@ -1,8 +1,9 @@
 //! Dialogs (Insert Table, Slide Size, Font, Paragraph, Tabs, Header & Footer, Hyperlink, Set Up Show, Zoom, …) and the
-//! About window. The start screen is File › Home (`backstage.rs`).
+//! About window. File's own windows are in `backstage.rs`.
 
 use deckcraft_color::SchemeSlot;
-use egui::{Align2, Color32, CornerRadius, Rect, Sense, Stroke, Ui, vec2};
+use egui::{Align2, Color32, Rect, Ui, vec2};
+use krub_icons::dialog_window::{self, Fit, Head};
 use serde_json::{Value, json};
 
 use crate::SlideApp;
@@ -54,7 +55,6 @@ fn title(id: &str) -> &'static str {
         "tabs" => "Tabs",
         "font" => "Font",
         "about" => "About DeckCraft",
-        "preferences" => "Preferences",
         "autocorrect" => "AutoCorrect",
         "gridOptions" => "Grid Options",
         "columns" => "Columns",
@@ -86,25 +86,19 @@ fn title(id: &str) -> &'static str {
 /// state as its close path requires.
 pub fn show(app: &mut SlideApp, ctx: &egui::Context) {
     let Some(mut d) = app.dialog.take() else { return };
-    // About is the dialog shared by the three KrubOffice apps (`krub_icons::about`), drawn with
-    // its own frame.
+    let look = crate::backstage::look(app);
+    // About is the dialog shared by the KrubOffice apps (`krub_icons::about`).
     if d.id == "about" {
-        if !about::window(ctx, &mut d) {
+        if !about::window(ctx, &look, &mut d) {
             app.dialog = Some(d);
         }
         return;
     }
-    let mut open = true;
     let mut close = false;
     // One dialog look for the three apps (owner, 2026-11-24, draft A): a grey body with a rim,
     // the content on a white card, the buttons in a row of their own (`krub_icons::dialog`).
     let window_id = egui::Id::unique(("dialog", d.id.clone()));
-    let mut window = egui::Window::new(tl!(title(&d.id)))
-        .frame(krub_icons::dialog::window_frame(&ctx.global_style()))
-        .id(window_id)
-        .collapsible(false)
-        .resizable(false)
-        .open(&mut open);
+    let mut window = egui::Window::new(tl!(title(&d.id))).id(window_id).collapsible(false).resizable(false);
     window = if d.id == "find" {
         // Find and Replace can be dragged off the slide, and moves off the match it found.
         find::place(ctx, window_id, &mut d, app.find_hits.current.as_ref(), window)
@@ -120,7 +114,8 @@ pub fn show(app: &mut SlideApp, ctx: &egui::Context) {
     }
     let width_key = window_id.with("content width");
     krub_icons::dialog::begin(ctx, ctx.data(|m| m.get_temp::<f32>(width_key)));
-    window.show(ctx, |ui| {
+    let head = Head { title: tl!(title(&d.id)), close: tl!("Close window") };
+    let shown = dialog_window::show(ctx, window, window_id, &look, &head, Fit::Content, |ui| {
         krub_icons::dialog::rim(ui, |ui| {
             krub_icons::dialog::field_style(ui.style_mut());
             let at = ui.painter().add(egui::Shape::Noop);
@@ -142,11 +137,9 @@ pub fn show(app: &mut SlideApp, ctx: &egui::Context) {
         })
     });
     let escape = ctx.input(|i| i.key_pressed(egui::Key::Escape));
-    if open && !close && !escape {
+    let closed = shown.is_some_and(|s| s.closed);
+    if !closed && !close && !escape {
         app.dialog = Some(d);
-    } else if !close && d.id == "preferences" {
-        // Esc or the window's close button: the same as Cancel.
-        restore_preferences(app, &d);
     } else if app.dialog.is_none()
         && let Some(ret) = d.params.get("returnParams").filter(|v| v.is_object()).cloned()
     {
@@ -253,10 +246,9 @@ mod font;
 mod grid_options;
 mod hyperlink;
 mod language;
-mod options;
+pub(crate) mod options;
 mod paragraph;
 mod photo_album;
-mod preferences;
 pub(crate) mod qr;
 mod size_position;
 mod slide_size;
@@ -273,7 +265,6 @@ use hyperlink::{
     CurrentLink, HyperlinkSeed, common_click, hyperlink_command, hyperlink_seed_of, hyperlink_should_apply, link_covering, seed_from, seed_of_link,
 };
 pub use language::selected_language;
-use preferences::restore_preferences;
 pub use zoom::parse_zoom_percent;
 
 fn seed_once(d: &mut Dialog, key: &str, val: String) {

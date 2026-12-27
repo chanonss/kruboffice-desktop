@@ -1,91 +1,215 @@
-use super::{Align2, Color32, CornerRadius, Sense, SlideApp, Stroke, Tokens, Ui, Value, json, run, theme, vec2};
+use krub_icons::kit::{self, Pill};
+use krub_icons::parts::{self, Tone};
+
+use super::{SlideApp, Ui, Value, json, run};
 
 /// Review › Compare: the revised copy's slide-level changes; click to go there, Accept to take it,
 /// Reject to drop it.
 pub(super) fn revisions(app: &mut SlideApp, ui: &mut Ui) {
-    let t = Tokens::get(ui.ctx());
     let Ok(v) = app.session.execute("review.revisions", &json!({})) else {
-        ui.label(egui::RichText::new(tl!("Compare this presentation with a revised copy from Review › Compare.")).color(t.text_dim));
+        kit::caption(ui, tl!("Compare this presentation with a revised copy from Review › Compare."));
         return;
     };
     let changes = v["changes"].as_array().cloned().unwrap_or_default();
-    ui.label(egui::RichText::new(crate::i18n::fmtp(tl!("Compared with {}"), &[&(v["name"].as_str().unwrap_or("?"))])).color(t.text_dim));
+    kit::caption(ui, &crate::i18n::fmtp(tl!("Compared with {}"), &[&(v["name"].as_str().unwrap_or("?"))]));
     if v["byPosition"].as_bool() == Some(true) {
-        ui.label(egui::RichText::new(tl!("Not a copy of this presentation: slides are matched by position.")).size(11.0).color(t.text_faint));
+        kit::caption(ui, tl!("Not a copy of this presentation: slides are matched by position."));
     }
     ui.add_space(4.0);
     if changes.is_empty() {
-        ui.label(tl!("No differences left."));
-        if ui.button(tl!("End Review")).clicked() {
-            run(app, "review.endCompare", json!({}));
-            app.ui.pane = None;
-        }
-        return;
-    }
-    ui.horizontal(|ui| {
-        if ui.button(crate::i18n::fmtp(tl!("Accept All ({})"), &[&(changes.len())])).clicked() {
-            run(app, "review.accept", json!({"all": true}));
-        }
-        if ui.button(crate::i18n::fmtp(tl!("Reject All ({})"), &[&(changes.len())])).clicked() {
-            run(app, "review.reject", json!({"all": true}));
-        }
-    });
-    ui.separator();
-    for (i, c) in changes.iter().enumerate() {
-        let slide = c["slide"].as_u64().unwrap_or(0);
-        let (head, col) = match c["kind"].as_str().unwrap_or("") {
-            "inserted" => (format!("Slide inserted after {slide}"), Color32::from_rgb(0x2E, 0xA3, 0x6F)),
-            "deleted" => (format!("Slide {} deleted", slide.saturating_add(1)), Color32::from_rgb(0xD8, 0x3F, 0x6B)),
-            _ => (format!("Slide {} changed", slide.saturating_add(1)), Color32::from_rgb(0x2E, 0x6F, 0xD8)),
-        };
-        egui::Frame::NONE.fill(t.chrome).corner_radius(CornerRadius::same(6)).inner_margin(egui::Margin::same(8)).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                let (r, _) = ui.allocate_exact_size(vec2(4.0, 16.0), Sense::hover());
-                ui.painter().rect_filled(r, CornerRadius::same(2), col);
-                if ui.link(egui::RichText::new(&head).font(theme::bold(12.5))).clicked() {
-                    let max = app.session.active().map(|d| d.doc.slides.len().saturating_sub(1)).unwrap_or(0);
-                    run(app, "slide.go", json!({"index": (slide as usize).min(max)}));
+        kit::text(ui, tl!("No differences left."));
+    } else {
+        let w = kit::col_w(ui, 2);
+        kit::grid(ui, |ui| {
+            for (icon, label, id) in [("check", tl!("Accept All ({})"), "review.accept"), ("close", tl!("Reject All ({})"), "review.reject")] {
+                if Pill::new(&crate::i18n::fmtp(label, &[&changes.len()])).icon(icon).width(w).show(ui).clicked() {
+                    run(app, id, json!({"all": true}));
                 }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.small_button(tl!("Reject")).clicked() {
-                        run(app, "review.reject", json!({"index": i}));
-                    }
-                    if ui.small_button(tl!("Accept")).clicked() {
-                        run(app, "review.accept", json!({"index": i}));
-                    }
-                });
-            });
-            for d in c["details"].as_array().into_iter().flatten().filter_map(Value::as_str).take(8) {
-                ui.label(egui::RichText::new(format!("• {d}")).size(11.5).color(t.text_dim));
             }
         });
         ui.add_space(4.0);
     }
+    let here = app.session.active().map(|d| d.selection.slide as u64);
+    for (i, c) in changes.iter().enumerate() {
+        change_card(app, ui, i, c, here);
+        ui.add_space(2.0);
+    }
+    ui.add_space(6.0);
+    let w = ui.available_width();
+    if Pill::new(tl!("End Review")).centred().width(w).show(ui).clicked() {
+        run(app, "review.endCompare", json!({}));
+        app.ui.pane = None;
+    }
 }
 
+/// One change: a click on its card goes to the slide, gold while that is the slide shown.
+fn change_card(app: &mut SlideApp, ui: &mut Ui, i: usize, c: &Value, here: Option<u64>) {
+    let slide = c["slide"].as_u64().unwrap_or(0);
+    let number = slide.saturating_add(1);
+    let kind = c["kind"].as_str().unwrap_or("");
+    let (head, tone) = match kind {
+        "inserted" => (crate::i18n::fmtp(tl!("Slide inserted after {}"), &[&slide]), Tone::Good),
+        "deleted" => (crate::i18n::fmtp(tl!("Slide {} deleted"), &[&number]), Tone::Bad),
+        _ => (crate::i18n::fmtp(tl!("Slide {} changed"), &[&number]), Tone::Info),
+    };
+    let bar = tone.color(ui);
+    let mut open = false;
+    let mut answer = None;
+    let card = parts::card(ui, ("revision", i), kind != "inserted" && here == Some(slide), Some(bar), |ui| {
+        let ink = kit::Colors::of(ui).text;
+        let title = egui::RichText::new(&head).size(12.5).strong().color(ink);
+        open = ui.add(egui::Label::new(title).selectable(false).sense(egui::Sense::click())).clicked();
+        for d in c["details"].as_array().into_iter().flatten().filter_map(Value::as_str).take(8) {
+            // A slide added or gone tells its title there.
+            let d = if matches!(kind, "inserted" | "deleted") { d.to_string() } else { detail(d) };
+            kit::caption(ui, &format!("• {d}"));
+        }
+        let w = kit::col_w(ui, 2);
+        kit::grid(ui, |ui| {
+            for (icon, label, id) in [("check", tl!("Accept"), "review.accept"), ("close", tl!("Reject"), "review.reject")] {
+                if Pill::new(label).icon(icon).width(w).show(ui).clicked() {
+                    answer = Some(id);
+                }
+            }
+        });
+    });
+    if let Some(id) = answer {
+        run(app, id, json!({"index": i}));
+    } else if open || card.clicked() {
+        let max = app.session.active().map(|d| d.doc.slides.len().saturating_sub(1)).unwrap_or(0);
+        run(app, "slide.go", json!({"index": (slide as usize).min(max)}));
+    }
+}
+
+/// A change's detail as the engine words it ("Title 1: text, moved"), in the interface's language;
+/// the object's name stays as it is.
+fn detail(d: &str) -> String {
+    for (end, said) in [
+        (" deleted (only in the deck)", tl!("{} deleted (only in the deck)")),
+        (" inserted (only in the file)", tl!("{} inserted (only in the file)")),
+    ] {
+        if let Some(name) = d.strip_suffix(end) {
+            return crate::i18n::fmtp(said, &[&name]);
+        }
+    }
+    match d.rsplit_once(": ") {
+        Some((name, what)) => format!("{name}: {}", what.split(", ").map(change_word).collect::<Vec<_>>().join(", ")),
+        None => change_word(d).to_string(),
+    }
+}
+
+fn change_word(word: &str) -> &str {
+    match word {
+        "text" => tl!("text"),
+        "text formatting" => tl!("text formatting"),
+        "moved" => tl!("moved"),
+        "resized" => tl!("resized"),
+        "rotated" => tl!("rotated"),
+        "flipped" => tl!("flipped"),
+        "shape" => tl!("shape"),
+        "formatting" => tl!("formatting"),
+        "picture" => tl!("picture"),
+        "properties" => tl!("properties"),
+        "order of objects" => tl!("order of objects"),
+        "layout" => tl!("layout"),
+        "notes" => tl!("notes"),
+        "transition" => tl!("transition"),
+        "animations" => tl!("animations"),
+        "background" => tl!("background"),
+        "hidden" => tl!("hidden"),
+        "shown" => tl!("shown"),
+        other => other,
+    }
+}
+
+/// What a thread is known by in the pane: its slide and its place on it.
+fn key(slide: usize, index: usize) -> u64 {
+    ((slide as u64) << 32) | (index as u64 & 0xFFFF_FFFF)
+}
+
+fn place(key: u64) -> (usize, usize) {
+    ((key >> 32) as usize, (key & 0xFFFF_FFFF) as usize)
+}
+
+/// Where the slide of the comment being written is kept.
+fn draft_id() -> egui::Id {
+    egui::Id::unique("comment-draft-slide")
+}
+
+/// The Comments pane: the list the three KrubOffice apps share (`krub_icons::comment_pane`; owner,
+/// 2026-12-22) with every slide's comments.
 pub(super) fn comments(app: &mut SlideApp, ui: &mut Ui) {
-    let t = Tokens::get(ui.ctx());
-    if ui.button(tl!("+ New Comment")).clicked() {
-        app.dialog = Some(crate::dialogs::Dialog::new("comment"));
+    use krub_icons::comment_pane::{self, Action, Card, Pane, Reply};
+    let Some(st) = app.session.active() else { return };
+    let (here, slides) = (st.selection.slide, st.doc.slides.len());
+    let badge = |slide: usize| crate::i18n::fmtp(tl!("Slide {}"), &[&(slide + 1)]);
+    let mut cards = Vec::new();
+    for (si, sl) in st.doc.slides.iter().enumerate() {
+        cards.extend(sl.comments.iter().enumerate().map(|(i, c)| {
+            Card {
+                key: key(si, i),
+                author: c.author.clone(),
+                initials: c.initials.clone(),
+                when: comment_pane::stamp(&c.date),
+                badge: badge(si),
+                text: c.text.clone(),
+                resolved: c.resolved,
+                replies: c
+                    .replies
+                    .iter()
+                    .map(|r| Reply { key: None, author: r.author.clone(), when: comment_pane::stamp(&r.date), text: r.text.clone() })
+                    .collect(),
+                ..Card::default()
+            }
+        }));
     }
-    ui.separator();
-    let threads: Vec<(usize, Vec<deckcraft_model::Comment>)> = app
-        .session
-        .active()
-        .map(|st| st.doc.slides.iter().enumerate().filter(|(_, sl)| !sl.comments.is_empty()).map(|(i, sl)| (i, sl.comments.clone())).collect())
-        .unwrap_or_default();
-    if threads.is_empty() {
-        ui.label(egui::RichText::new(tl!("No comments.")).color(t.text_dim));
-        return;
-    }
-    let focus = app.ui.comment_focus;
-    for (si, list) in threads {
-        ui.label(egui::RichText::new(crate::i18n::fmtp(tl!("Slide {}"), &[&(si + 1)])).font(theme::bold(12.0)).color(t.text_dim));
-        ui.add_space(2.0);
-        for (i, c) in list.iter().enumerate() {
-            comment_card(app, ui, si, i, c, focus == Some((si, i)));
-            ui.add_space(6.0);
+    let draft = ui.data(|d| d.get_temp::<usize>(draft_id())).filter(|s| *s < slides);
+    let draft_badge = draft.map(badge);
+    let pane = Pane { cards: &cards, selected: app.ui.comment_focus.map(|(s, i)| key(s, i)), draft: draft_badge.as_deref() };
+    for action in comment_pane::show(ui, &pane, &|s| crate::i18n::t(s).to_string()) {
+        match action {
+            Action::New => {
+                ui.data_mut(|d| d.insert_temp(draft_id(), here));
+                comment_pane::start_draft(ui.ctx(), "");
+            }
+            Action::Drafted(text) => {
+                ui.data_mut(|d| d.remove::<usize>(draft_id()));
+                if let (Some(slide), Some(text)) = (draft, text) {
+                    let _ = app.run("slide.go", json!({"index": slide}));
+                    if let Ok(v) = app.run("comment.add", json!({"text": text}))
+                        && let Some(index) = v.get("index").and_then(Value::as_u64)
+                    {
+                        app.ui.comment_focus = Some((slide, index as usize));
+                    }
+                }
+            }
+            Action::Select(k) => {
+                let (slide, index) = place(k);
+                focus_comment(app, slide, index);
+            }
+            // The engine has no command that edits a comment, so no card offers it.
+            Action::Edit(..) => {}
+            Action::Reply(k, text) => {
+                let (slide, index) = place(k);
+                focus_comment(app, slide, index);
+                run(app, "comment.reply", json!({"index": index, "text": text}));
+            }
+            Action::Resolve(k, on) => {
+                let (slide, index) = place(k);
+                focus_comment(app, slide, index);
+                run(app, "comment.resolve", json!({"index": index, "resolved": on}));
+            }
+            Action::Delete(k) => {
+                let (slide, index) = place(k);
+                let _ = app.run("slide.go", json!({"index": slide}));
+                if app.run("comment.delete", json!({"index": index})).is_ok() {
+                    app.ui.comment_focus = match app.ui.comment_focus {
+                        Some((s, i)) if s == slide && i == index => None,
+                        Some((s, i)) if s == slide && i > index => Some((s, i - 1)),
+                        other => other,
+                    };
+                }
+            }
         }
     }
 }
@@ -93,79 +217,4 @@ pub(super) fn comments(app: &mut SlideApp, ui: &mut Ui) {
 fn focus_comment(app: &mut SlideApp, slide: usize, index: usize) {
     let _ = app.run("slide.go", json!({"index": slide}));
     app.ui.comment_focus = Some((slide, index));
-}
-
-/// Render one comment card, preserving its slide/index identity and focus state through actions.
-fn comment_card(app: &mut SlideApp, ui: &mut Ui, slide: usize, index: usize, c: &deckcraft_model::Comment, focused: bool) {
-    let t = Tokens::get(ui.ctx());
-    let stroke = if focused { Stroke::new(2.0, t.accent) } else { Stroke::NONE };
-    let shown = egui::Frame::NONE
-        .fill(if focused { t.selected } else { t.chrome })
-        .stroke(stroke)
-        .corner_radius(CornerRadius::same(8))
-        .inner_margin(egui::Margin::same(8))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            let head = ui.horizontal(|ui| {
-                let (r, _) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::hover());
-                ui.painter().circle_filled(r.center(), 12.0, t.accent);
-                ui.painter().text(r.center(), Align2::CENTER_CENTER, &c.initials, theme::bold(11.0), Color32::WHITE);
-                ui.vertical(|ui| {
-                    let name = ui.add(egui::Label::new(egui::RichText::new(&c.author).font(theme::bold(12.5))).sense(Sense::click()));
-                    if name.clicked() {
-                        focus_comment(app, slide, index);
-                    }
-                    let when = c.date.replace('T', " ").trim_end_matches('Z').to_string();
-                    let when = if c.resolved { format!("{when} · Resolved") } else { when };
-                    ui.label(egui::RichText::new(when).size(10.5).color(t.text_faint));
-                });
-            });
-            if head.response.clicked() {
-                focus_comment(app, slide, index);
-            }
-            let body = ui.add(egui::Label::new(&c.text).sense(Sense::click()));
-            if body.clicked() {
-                focus_comment(app, slide, index);
-            }
-            for r in &c.replies {
-                ui.label(egui::RichText::new(format!("↳ {}: {}", r.author, r.text)).color(t.text_dim));
-            }
-            // The buttons are laid out first, from the right, so the reply field takes exactly the
-            // width they leave. A fixed allowance overflowed the card and widened the pane every
-            // frame until it stuck at its widest (#1431).
-            ui.horizontal(|ui| {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.small_button("🗑").clicked() {
-                        let _ = app.run("slide.go", json!({"index": slide}));
-                        let _ = app.run("comment.delete", json!({"index": index}));
-                        match app.ui.comment_focus {
-                            Some((fs, fi)) if fs == slide && fi == index => app.ui.comment_focus = None,
-                            Some((fs, fi)) if fs == slide && fi > index => app.ui.comment_focus = Some((fs, fi - 1)),
-                            _ => {}
-                        }
-                    }
-                    if ui.small_button(if c.resolved { tl!("Reopen") } else { tl!("Resolve") }).clicked() {
-                        focus_comment(app, slide, index);
-                        run(app, "comment.resolve", json!({"index": index, "resolved": !c.resolved}));
-                    }
-                    let id = ui.scope_id().with(("reply", slide, index));
-                    let mut txt: String = ui.data_mut(|d| d.get_temp(id).unwrap_or_default());
-                    let r = ui.add(egui::TextEdit::singleline(&mut txt).hint_text(tl!("Reply…")).desired_width(ui.available_width()));
-                    if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !txt.trim().is_empty() {
-                        focus_comment(app, slide, index);
-                        run(app, "comment.reply", json!({"index": index, "text": txt}));
-                        txt.clear();
-                    }
-                    ui.data_mut(|d| d.insert_temp(id, txt));
-                });
-            });
-        });
-    if focused {
-        let key = egui::Id::unique("comment-focus-scrolled");
-        let seen = ui.data(|d| d.get_temp::<(usize, usize)>(key));
-        if seen != Some((slide, index)) {
-            ui.scroll_to_rect(shown.response.rect, Some(egui::Align::Center));
-            ui.data_mut(|d| d.insert_temp(key, (slide, index)));
-        }
-    }
 }

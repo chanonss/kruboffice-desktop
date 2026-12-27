@@ -101,7 +101,7 @@ fn more_columns_sets_the_number_and_spacing_in_one_undo() {
     let ctx = h.ctx.clone();
     crate::ribbon::open_side_pane(h.state_mut(), &ctx, crate::ribbon::TEXT_PANE, 1);
     h.run_steps(2);
-    h.get_by_label("Columns").click();
+    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Columns").click();
     h.run_steps(2);
     h.get_by_label("More Columns…").click();
     h.run_steps(2);
@@ -143,6 +143,8 @@ fn format_shape_columns_button_opens_the_dialog() {
     h.state_mut().ui.pane = Some("format".into());
     h.state_mut().ui.format_tab = "text".into();
     h.run_steps(2);
+    h.get_by_label("Columns…").scroll_to_me();
+    h.run_steps(12);
     h.get_by_label("Columns…").click();
     h.run_steps(2);
     assert_eq!(h.state().dialog.as_ref().map(|d| d.id.as_str()), Some("columns"), "status {:?}", h.state().status);

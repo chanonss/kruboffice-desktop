@@ -41,6 +41,15 @@ pub fn specs() -> Vec<CommandSpec> {
         cmd!(noundo "slide.selectSlides", "Select Slides", [], None, "{ids?: [slide id], indices?: [index], add?: bool}", has_slide, select_slides),
         cmd!("slide.hide", "Hide Slide", ["Slide Show", "Set Up"], None, "{index?, hidden?: bool}", has_slide, hide),
         cmd!("slide.layout", "Layout", ["Home", "Slides"], None, "{layout: name or kind, index?}", has_slide, set_layout),
+        cmd!(
+            "slide.addTitle",
+            "Add Slide Title",
+            ["Home", "Slides"],
+            None,
+            "{index?, text}: a title for a slide that has none",
+            has_slide,
+            add_title
+        ),
         cmd!("slide.reset", "Reset", ["Home", "Slides"], None, "{index?}", has_slide, reset),
         cmd!(
             "slide.notes",
@@ -557,6 +566,31 @@ fn set_layout(s: &mut Session, p: &Value) -> Result<Value> {
     })
 }
 
+/// Gives a slide without a title placeholder one, from its layout or else its master.
+fn add_title(s: &mut Session, p: &Value) -> Result<Value> {
+    let i = index_of(s, p)?;
+    let text = str_param(p, "text").ok_or_else(|| bad("slide.addTitle", "missing `text`"))?.to_string();
+    let is_title = |x: &&deckcraft_model::Shape| x.ph_type().is_some_and(|k| k.is_title());
+    s.edit(|doc, _| {
+        let slide = doc.slides.get(i).ok_or_else(|| bad("slide.addTitle", "no slide"))?;
+        if slide.shapes.iter().any(|x| is_title(&x)) {
+            return Err(bad("slide.addTitle", "the slide has a title (see text.set)"));
+        }
+        let from = doc.master_for(slide).and_then(|(m, l)| {
+            let own = l.and_then(|l| l.shapes.iter().find(is_title)).map(|x| (x.name.clone(), x.ph.clone(), None));
+            // A layout without a title has no place for one: the master's is written on the shape.
+            own.or_else(|| m.shapes.iter().find(is_title).map(|x| (x.name.clone(), x.ph.clone(), x.xfrm)))
+        });
+        let (name, ph, xfrm) = from.ok_or_else(|| bad("slide.addTitle", "the slide's design has no title"))?;
+        let id = deckcraft_model::ShapeId(doc.alloc_id().ok_or_else(|| bad("slide.addTitle", NO_ID_SPACE))?);
+        let shape = deckcraft_model::Shape { id, name, ph, xfrm, text: Some(TextBody::from_text(&text)), ..Default::default() };
+        if let Some(sl) = doc.slides.get_mut(i) {
+            Arc::make_mut(sl).shapes.insert(0, shape);
+        }
+        Ok(json!({"id": id.0}))
+    })
+}
+
 fn reset(s: &mut Session, p: &Value) -> Result<Value> {
     let i = index_of(s, p)?;
     s.edit(|doc, sel| {
@@ -939,6 +973,26 @@ mod tests {
         let got: Vec<(u8, String)> = paras.iter().map(|p| (p.level, p.text())).collect();
         let want = [(0, "Level one"), (1, "Level two"), (2, "Level three"), (0, "Level one again")];
         assert_eq!(got, want.iter().map(|(l, t)| (*l, t.to_string())).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_slide_without_a_title_gets_one_and_undoes() {
+        let mut s = Session::with_new();
+        s.execute("slide.new", &json!({"layout": "blank"})).expect("new slide");
+        let title = |s: &Session| {
+            let st = s.doc().expect("doc");
+            st.doc.slides.get(st.selection.slide).expect("slide").title()
+        };
+        s.execute("slide.addTitle", &json!({"text": "Plan"})).expect("title");
+        assert_eq!(title(&s), "Plan");
+        let st = s.doc().expect("doc");
+        let slide = st.doc.slides.get(st.selection.slide).expect("slide");
+        let ctx = deckcraft_model::resolve::Ctx::for_slide(&st.doc, slide).expect("design");
+        let at = deckcraft_model::resolve::xfrm(&ctx, slide.shapes.first().expect("shape"));
+        assert!(at.w > 0.0 && at.h > 0.0, "it has a place on the slide: {at:?}");
+        assert!(s.execute("slide.addTitle", &json!({"text": "Twice"})).is_err());
+        s.execute("edit.undo", &json!({})).expect("undo");
+        assert_eq!(title(&s), "");
     }
 
     fn deck_of(n: usize) -> Session {

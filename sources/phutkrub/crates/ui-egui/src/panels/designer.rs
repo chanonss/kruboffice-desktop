@@ -1,4 +1,6 @@
-use super::{Color32, CornerRadius, Rect, Sense, SlideApp, Stroke, Tokens, Ui, json, pos2, run, vec2};
+use krub_icons::{kit, parts};
+
+use super::{Rect, SlideApp, Ui, json, pos2, rows, run, vec2};
 
 /// Design Ideas: offline suggestions — the current slide in each theme and layout variations.
 /// Rendered idea thumbnails, kept until the deck, slide or pane width changes (rendering eight
@@ -12,15 +14,14 @@ struct IdeaThumbs {
 /// Render per-slide Design Ideas and whole-presentation theme thumbnails; a click runs
 /// `design.applyIdea` or `design.theme`.
 pub(super) fn designer(app: &mut SlideApp, ui: &mut Ui) {
-    let t = Tokens::get(ui.ctx());
-    ui.label(egui::RichText::new(tl!("Pick a design for this slide. Ideas are generated on your device.")).color(t.text_dim));
-    ui.add_space(6.0);
+    kit::caption(ui, tl!("Pick a design for this slide. Ideas are generated on your device."));
     let Some(st) = app.session.active() else { return };
     let doc = st.doc.clone();
     let idx = st.selection.slide;
     let sel = st.selection.clone();
     let key_doc = (st.uid, st.revision);
-    let w = ui.available_width() - 8.0;
+    let tile_w = kit::col_w(ui, 2);
+    let w = tile_w - 10.0;
     let ppp = ui.ctx().pixels_per_point();
     let px = (w * ppp).round().max(16.0) as u32;
     let ideas = deckcraft_engine::cmd::ideas::ideas_for(&doc, idx);
@@ -58,37 +59,39 @@ pub(super) fn designer(app: &mut SlideApp, ui: &mut Ui) {
         }
         ui.ctx().data_mut(|d| d.insert_temp(cache_id, cache.clone()));
     }
-    let thumb = |ui: &mut Ui, name: &str, tip: &str| -> bool {
-        let Some((_, tex, tw, th)) = cache.tex.iter().find(|e| e.0 == name) else { return false };
-        let (r, resp) = ui.allocate_exact_size(vec2(w, w * *th as f32 / (*tw).max(1) as f32), Sense::click());
-        // On the physical pixel grid, one texel per device pixel (#184).
-        let at = crate::textures::device_pixel_rect(r, ppp);
-        let at = Rect::from_min_size(at.min, vec2(*tw as f32 / ppp, *th as f32 / ppp));
-        ui.painter().image(tex.id(), at, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-        ui.painter().rect_stroke(
-            at,
-            CornerRadius::same(2),
-            Stroke::new(if resp.hovered() { 2.5 } else { 1.0 }, if resp.hovered() { t.accent } else { t.border }),
-            egui::StrokeKind::Outside,
-        );
-        let clicked = resp.on_hover_text(tip).clicked();
-        ui.add_space(8.0);
-        clicked
+    let thumb = |ui: &mut Ui, key: &str, name: &str, on: bool| -> bool {
+        let Some((_, tex, tw, th)) = cache.tex.iter().find(|e| e.0 == key) else { return false };
+        let size = vec2(*tw as f32 / ppp, *th as f32 / ppp);
+        let draw = |ui: &mut Ui, r: Rect| {
+            // On the physical pixel grid, one texel per device pixel (#184).
+            let at = crate::textures::device_pixel_rect(r, ppp);
+            let at = Rect::from_min_size(at.min, size);
+            // pane_guard: a picture in its own colours
+            ui.painter().image(tex.id(), at, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), egui::Color32::WHITE);
+        };
+        parts::preview_tile(ui, vec2(tile_w, size.y + 28.0), name, name, on, draw).clicked()
     };
-    if ideas.is_empty() {
-        ui.label(egui::RichText::new(tl!("Add a title with a picture or some text to get layout ideas.")).color(t.text_dim));
-    }
-    for (id, label) in &ideas {
-        if thumb(ui, &format!("layout:{id}"), label) {
-            run(app, "design.applyIdea", json!({"id": id}));
+    rows::section(ui, "ideas-layout", "Layout for this slide", true, |ui| {
+        if ideas.is_empty() {
+            kit::caption(ui, tl!("Add a title with a picture or some text to get layout ideas."));
         }
-    }
-    ui.add_space(4.0);
-    ui.label(egui::RichText::new(tl!("Themes (whole presentation)")).color(t.text_dim));
-    ui.add_space(4.0);
-    for th in &themes {
-        if thumb(ui, &format!("theme:{}", th.name), &th.name) {
-            run(app, "design.theme", json!({"name": th.name}));
-        }
-    }
+        kit::grid(ui, |ui| {
+            for (id, label) in &ideas {
+                if thumb(ui, &format!("layout:{id}"), crate::i18n::t(label), false) {
+                    run(app, "design.applyIdea", json!({"id": id}));
+                }
+            }
+        });
+    });
+    // The theme of the slide's own master.
+    let current = doc.slides.get(idx).and_then(|s| doc.layout(s.layout)).map(|(m, _)| m.theme.name.clone());
+    rows::section(ui, "ideas-themes", "Themes (whole presentation)", true, |ui| {
+        kit::grid(ui, |ui| {
+            for th in &themes {
+                if thumb(ui, &format!("theme:{}", th.name), &th.name, current.as_ref() == Some(&th.name)) {
+                    run(app, "design.theme", json!({"name": th.name}));
+                }
+            }
+        });
+    });
 }

@@ -851,6 +851,54 @@ pub struct SectionProps {
     pub no_endnote: Option<bool>,
     /// Independent footnote column count (`w15:footnoteColumns`).
     pub footnote_columns: Option<u32>,
+    /// The section holds a page turned on its own (Rotate This Page), so turning it back takes
+    /// the whole section.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub turned: bool,
+    /// The break this section starts with was put in by Rotate This Page, and what it replaced:
+    /// turning the page back takes it out again.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turn_break: Option<TurnBreak>,
+}
+
+/// What a section break put in by Rotate This Page changed around it (saved as `kk:turnBreak`,
+/// which Word ignores).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TurnBreak {
+    /// Nothing: a paragraph ended there anyway.
+    Plain,
+    /// It split a paragraph that ran over two pages.
+    Split,
+    /// It took the place of a page break at the end of a paragraph.
+    Page,
+    /// It took the place of a page break inside a paragraph.
+    PageSplit,
+    /// It stands in a paragraph of its own, added after a table.
+    Added,
+}
+
+impl TurnBreak {
+    pub fn from_attr(value: &str) -> Option<Self> {
+        match value {
+            "plain" => Some(Self::Plain),
+            "split" => Some(Self::Split),
+            "page" => Some(Self::Page),
+            "pageSplit" => Some(Self::PageSplit),
+            "added" => Some(Self::Added),
+            _ => None,
+        }
+    }
+
+    pub const fn attr(self) -> &'static str {
+        match self {
+            Self::Plain => "plain",
+            Self::Split => "split",
+            Self::Page => "page",
+            Self::PageSplit => "pageSplit",
+            Self::Added => "added",
+        }
+    }
 }
 
 impl Default for SectionProps {
@@ -892,6 +940,8 @@ impl Default for SectionProps {
             paper_src_other: None,
             no_endnote: None,
             footnote_columns: None,
+            turned: false,
+            turn_break: None,
         }
     }
 }

@@ -267,8 +267,6 @@ fn settings_panel(app: &mut WordApp, ui: &mut Ui, panel: Rect, lay: &DocLayout, 
     let hook = native || app.services.print.is_some();
 
     ui.scope_builder(egui::UiBuilder::new().max_rect(body).layout(egui::Layout::top_down(egui::Align::Min)), |ui| {
-        ui.label(egui::RichText::new(tl!("Print")).font(semibold(22.0)));
-        ui.add_space(8.0);
         // The main actions: Print (when the host can print) and a PDF of the same pages.
         ui.horizontal(|ui| {
             let pdf_w = if hook { 92.0 } else { w };
@@ -398,6 +396,12 @@ pub(crate) struct Format {
     pub group: u8,
 }
 
+impl Format {
+    pub(crate) fn fill(&self) -> egui::Color32 {
+        egui::Color32::from_rgb(self.color.0, self.color.1, self.color.2)
+    }
+}
+
 const fn fmt(
     label: &'static str,
     name: &'static str,
@@ -426,16 +430,9 @@ pub(crate) const FORMATS: [Format; 12] = [
     fmt("Page image (*.png)", "Page image", ".png", "png", "PNG", (0xdb, 0x27, 0x77), 3),
 ];
 
-/// A file-type icon drawn in code: a page with a folded corner in the format's colour and its tag.
-pub(crate) fn paint_file_icon(p: &egui::Painter, r: Rect, f: &Format) {
-    let fill = egui::Color32::from_rgb(f.color.0, f.color.1, f.color.2);
-    let fold = r.width() * 0.32;
-    let pts = vec![r.left_top(), pos2(r.max.x - fold, r.min.y), pos2(r.max.x, r.min.y + fold), r.right_bottom(), r.left_bottom()];
-    p.add(egui::Shape::convex_polygon(pts, fill, Stroke::NONE));
-    let corner = vec![pos2(r.max.x - fold, r.min.y), pos2(r.max.x - fold, r.min.y + fold), pos2(r.max.x, r.min.y + fold)];
-    p.add(egui::Shape::convex_polygon(corner, egui::Color32::from_white_alpha(110), Stroke::NONE));
-    let size = (r.width() * 0.36).clamp(5.0, 9.0);
-    p.text(pos2(r.center().x, r.max.y - size * 0.75), Align2::CENTER_CENTER, f.tag, medium(size), egui::Color32::WHITE);
+/// A format's file icon: a page in its colour with its tag, drawn in code.
+fn paint_file_icon(p: &egui::Painter, r: Rect, f: &Format) {
+    krub_icons::file_menu::file_type(p, r, f.fill(), f.tag, medium);
 }
 
 /// The icon on an action button.
@@ -814,8 +811,8 @@ fn preview(app: &mut WordApp, ui: &mut Ui, lay: &DocLayout, total: usize) {
 /// The export "format" of a Word 2003 XML Document: an `.xml` file saved with `format: "wordml2003"`.
 pub(crate) const EXPORT_WORD_2003: &str = "wordml2003";
 
-/// The Export page's cards' width: the PDF card, and each column of file types.
-const EXPORT_CARD_W: f32 = 330.0;
+/// The narrowest a column of file types gets before the two stand in one.
+const EXPORT_COLUMN_MIN: f32 = 230.0;
 /// The space between the Export page's cards.
 const EXPORT_GAP: f32 = 14.0;
 /// The Export page's "Change file type" groups, in order, each with the formats' `group`.
@@ -825,30 +822,18 @@ const EXPORT_GROUPS: [(&str, u8); 4] = [("Microsoft Word", 0), ("Open formats", 
 /// a "Change file type" card listing every other format with its coloured file icon; one click on a
 /// format asks where to save the copy.
 pub fn export_formats(app: &mut WordApp, ui: &mut Ui) {
-    let avail = ui.available_width();
-    // Wide: the PDF card beside the file types in two columns; narrower: the PDF card above them,
-    // in two columns while they fit, else one.
-    let types_inner_two = 2.0 * EXPORT_CARD_W + EXPORT_GAP;
-    let side_by_side = avail >= EXPORT_CARD_W + EXPORT_GAP + types_inner_two + 4.0 * 16.0 + 4.0;
-    let two_columns = side_by_side || avail >= types_inner_two + 2.0 * 16.0 + 2.0;
-    if side_by_side {
-        ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = EXPORT_GAP;
-            pdf_card(app, ui);
-            file_types_card(app, ui, true);
-        });
-    } else {
-        ui.spacing_mut().item_spacing.y = EXPORT_GAP;
-        pdf_card(app, ui);
-        file_types_card(app, ui, two_columns);
-    }
+    ui.spacing_mut().item_spacing.y = EXPORT_GAP;
+    pdf_card(app, ui);
+    file_types_card(app, ui);
 }
 
 /// A card on the Export page, framed like the place cards on Save As.
-fn export_card<R>(ui: &mut Ui, width: f32, body: impl FnOnce(&mut Ui) -> R) -> R {
+fn export_card<R>(ui: &mut Ui, body: impl FnOnce(&mut Ui) -> R) -> R {
     let t = Tokens::get(ui.ctx());
+    let width = (ui.available_width() - 34.0).max(1.0);
     egui::Frame::new()
-        .stroke(Stroke::new(1.0, t.border_strong))
+        .fill(t.panel)
+        .stroke(Stroke::new(1.0, t.border))
         .corner_radius(10.0)
         .inner_margin(egui::Margin::same(16))
         .show(ui, |ui| {
@@ -866,7 +851,7 @@ fn export_card<R>(ui: &mut Ui, width: f32, body: impl FnOnce(&mut Ui) -> R) -> R
 /// button that saves the PDF.
 fn pdf_card(app: &mut WordApp, ui: &mut Ui) {
     let t = Tokens::get(ui.ctx());
-    export_card(ui, EXPORT_CARD_W, |ui| {
+    export_card(ui, |ui| {
         let (tile, _) = ui.allocate_exact_size(vec2(38.0, 38.0), Sense::hover());
         if let Some(pdf) = FORMATS.iter().find(|f| f.ext == "pdf") {
             paint_file_icon(ui.painter(), Rect::from_center_size(tile.center(), vec2(30.0, 38.0)), pdf);
@@ -886,11 +871,13 @@ fn pdf_card(app: &mut WordApp, ui: &mut Ui) {
 }
 
 /// The "Change file type" card: every format but PDF, under group headings, one click each.
-fn file_types_card(app: &mut WordApp, ui: &mut Ui, two_columns: bool) {
+fn file_types_card(app: &mut WordApp, ui: &mut Ui) {
     let t = Tokens::get(ui.ctx());
-    let col_w = if two_columns { EXPORT_CARD_W } else { (ui.available_width() - 32.0).clamp(220.0, EXPORT_CARD_W) };
-    let width = if two_columns { 2.0 * col_w + EXPORT_GAP } else { col_w };
-    export_card(ui, width, |ui| {
+    // Two columns where they fit, else one.
+    let inner = (ui.available_width() - 34.0).max(1.0);
+    let two_columns = inner >= 2.0 * EXPORT_COLUMN_MIN + EXPORT_GAP;
+    let col_w = if two_columns { ((inner - EXPORT_GAP) / 2.0).floor() } else { inner };
+    export_card(ui, |ui| {
         let (tile, _) = ui.allocate_exact_size(vec2(38.0, 38.0), Sense::hover());
         ui.painter().rect_filled(tile, 8.0, t.accent.linear_multiply(0.22));
         icons::paint(ui.painter(), tile.shrink(8.0), "share", t.icon, t.accent);

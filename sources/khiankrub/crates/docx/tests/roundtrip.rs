@@ -2876,3 +2876,27 @@ fn middle_line_leader_saves_as_hyphens_for_word_and_reads_back_as_a_line() {
     let back = wordcraft_docx::read(&bytes).unwrap();
     assert_eq!(paras(&back)[0].props.tabs.as_ref().unwrap()[0].leader, TabLeader::MiddleLine);
 }
+
+#[test]
+fn table_grid_inherits_table_normal_cell_margins_in_docx() {
+    use std::io::Read;
+    let doc = Document::new();
+    let bytes = wordcraft_docx::write(&doc).unwrap();
+    let mut xml = String::new();
+    zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap().by_name("word/styles.xml").unwrap().read_to_string(&mut xml).unwrap();
+    let grid_start = xml.find(r#"w:styleId="TableGrid""#).expect("TableGrid style");
+    let grid_end = xml[grid_start..].find("</w:style>").expect("end of TableGrid") + grid_start;
+    assert!(
+        xml[grid_start..grid_end].contains(r#"<w:basedOn w:val="TableNormal"/>"#),
+        "TableGrid must base on TableNormal: {}",
+        &xml[grid_start..grid_end]
+    );
+
+    let norm_start = xml.find(r#"w:styleId="TableNormal""#).expect("TableNormal style");
+    let norm_end = xml[norm_start..].find("</w:style>").expect("end of TableNormal") + norm_start;
+    let norm = &xml[norm_start..norm_end];
+    assert!(
+        norm.contains(r#"<w:left w:w="108" w:type="dxa"/>"#) && norm.contains(r#"<w:right w:w="108" w:type="dxa"/>"#),
+        "TableNormal must carry Word's 108 dxa cell margins: {norm}"
+    );
+}

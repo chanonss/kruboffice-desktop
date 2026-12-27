@@ -1131,6 +1131,14 @@ pub struct TableProps {
     /// the right margin.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub bidi_visual: bool,
+    /// Repeat the preceding caption paragraph above this table on continuation pages with this
+    /// suffix (e.g. `"(ต่อ)"` or `"(Continue)"`). `None` uses the automatic default (`"(ต่อ)"` for
+    /// Thai captions, `"(Continue)"` for English) unless `continued_caption_disabled` is true.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub continued_caption_suffix: Option<String>,
+    /// Explicitly disable automatic continued table captions on continuation pages.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub continued_caption_disabled: bool,
 }
 
 /// Where a floating table sits; the text after it wraps around it.

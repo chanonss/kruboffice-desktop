@@ -2,7 +2,7 @@
 //!
 //! `cargo run --release -p gridcraft-ui-egui --example snapshot -- [--sample sales] [--in file.xlsx]
 //!  [--size 1440x900] [--scale 2] [--cmd 'id={json}']... [--tab Insert] [--dark] [--language en|es|zh|ja|ko|ru|pt|de|cs|fr|tr]
-//!  [--ui 'ui.backstage={"page":"options"}'] [--pane name] [--object id] [--dialog 'name={json}'] [--refedit key=A1:B2] [--hf-edit header|footer] out.png`
+//!  [--ui 'ui.backstage={"page":"options"}'] [--pane name|side] [--scroll x,y] [--object id] [--click name]... [--dialog 'name={json}'] [--refedit key=A1:B2] [--hf-edit header|footer] out.png`
 //!
 //! `--refedit key=range` collapses the open dialog to its reference box `key`, then selects
 //! `range` on the grid, as a person picking a range for that box does.
@@ -20,8 +20,10 @@ fn main() {
     let mut cmds: Vec<String> = vec![];
     // Interface commands (`ui.*`), run through the app once it is built.
     let mut ui_cmds: Vec<String> = vec![];
+    let mut clicks: Vec<String> = vec![];
     let mut tab = None;
     let mut dark = false;
+    let mut scroll = None;
     let mut pane: Option<String> = None;
     let mut chart: Option<u32> = None;
     let mut dialog: Option<String> = None;
@@ -66,7 +68,17 @@ fn main() {
                 i += 1;
                 tab = args.get(i).cloned();
             }
+            // Clicks the control with this name (a side pane's sub-panel, say) before the picture.
+            "--click" => {
+                i += 1;
+                clicks.extend(args.get(i).cloned());
+            }
             "--dark" => dark = true,
+            // Scrolls the grid this many points right and down before the picture.
+            "--scroll" => {
+                i += 1;
+                scroll = args.get(i).and_then(|s| s.split_once(',')).and_then(|(x, y)| Some((x.parse::<f32>().ok()?, y.parse::<f32>().ok()?)));
+            }
             "--pane" => {
                 i += 1;
                 pane = args.get(i).cloned();
@@ -118,15 +130,25 @@ fn main() {
         }
     }
     let pane_page = pane.clone();
-    let mut harness =
-        egui_kittest::Harness::builder().with_size(egui::vec2(size.0, size.1)).with_pixels_per_point(scale).with_max_steps(12).wgpu().build_ui_state(
+    // The glass bars and panel too, which a plain offscreen window draws as a tint only.
+    let card = egui_kittest::wgpu::create_render_state(egui_kittest::wgpu::default_wgpu_setup(), egui_wgpu::RendererOptions::PREDICTABLE);
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(size.0, size.1))
+        .with_pixels_per_point(scale)
+        .with_max_steps(12)
+        .renderer(egui_kittest::wgpu::WgpuTestRenderer::from_render_state(card.clone()))
+        .build_ui_state(
             move |ui, app: &mut SheetApp| {
                 let ctx = ui.ctx().clone();
                 app.logic(&ctx);
-                app.ui(ui);
+                // Edge to edge, as the window is (the harness leaves a margin).
+                let mut window = ui.new_child(egui::UiBuilder::new().max_rect(ctx.content_rect()));
+                window.set_clip_rect(ctx.content_rect());
+                app.ui(&mut window);
             },
             {
                 let mut app = SheetApp::new(session, Default::default());
+                app.glass = krub_glass::Glass::even_in_software(card);
                 app.ui.dark = dark;
                 if let Some(code) = &language
                     && let Some(l) = gridcraft_ui_egui::i18n::Language::parse(code)
@@ -136,7 +158,11 @@ fn main() {
                 if let Some(t) = tab {
                     app.ui.ribbon_tab = t;
                 }
-                app.grid.pane = pane.as_deref().map(|p| p.split_once('/').map_or(p, |(id, _)| id).to_string());
+                if pane.as_deref() == Some("side") {
+                    app.open_default_pane();
+                } else {
+                    app.grid.pane = pane.as_deref().map(|p| p.split_once('/').map_or(p, |(id, _)| id).to_string());
+                }
                 app.select_object_id(chart);
                 if let Some(d) = &dialog {
                     let (name, p) =
@@ -165,6 +191,33 @@ fn main() {
         harness.ctx.data_mut(|d| d.insert_temp(egui::Id::unique("format_cells_pane_page"), page.to_string()));
     }
     harness.run_steps(14);
+    for c in &clicks {
+        // `@x,y` clicks at a point of the window, in points; `@@x,y` with the right button.
+        let secondary = c.starts_with("@@");
+        let button = if secondary { egui::PointerButton::Secondary } else { egui::PointerButton::Primary };
+        if let Some((x, y)) = c
+            .strip_prefix(if secondary { "@@" } else { "@" })
+            .and_then(|c| c.split_once(','))
+            .and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?)))
+        {
+            let pos = egui::pos2(x, y);
+            harness.event(egui::Event::PointerMoved(pos));
+            harness.run_steps(2);
+            for pressed in [true, false] {
+                harness.event(egui::Event::PointerButton { pos, button, pressed, modifiers: egui::Modifiers::NONE });
+                harness.run_steps(2);
+            }
+            harness.run_steps(6);
+            continue;
+        }
+        use egui_kittest::kittest::Queryable;
+        if let Some(node) = harness.query_all_by_label(c).last() {
+            node.click();
+        } else {
+            eprintln!("no control named {c}");
+        }
+        harness.run_steps(8);
+    }
     if let Some((key, range)) = refedit.as_deref().and_then(|r| r.split_once('=')) {
         let app = harness.state_mut();
         if let Some(mut d) = app.dialog.take() {
@@ -173,6 +226,17 @@ fn main() {
         }
         app.session.execute("selection.set", json!({"range": range})).expect("select");
         harness.run_steps(8);
+    }
+    if let Some((x, y)) = scroll {
+        harness.input_mut().events.push(egui::Event::PointerMoved(egui::pos2(size.0 * 0.4, size.1 * 0.6)));
+        harness.input_mut().events.push(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(-x, -y),
+            phase: egui::TouchPhase::Move,
+            modifiers: egui::Modifiers::NONE,
+            source: egui::MouseWheelSource::Trackpad,
+        });
+        harness.run_steps(20);
     }
     let img = harness.render().expect("render");
     img.save(&out).expect("save png");

@@ -8,7 +8,7 @@ use crate::DocState;
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         cmd!(noundo "file.new", "New Workbook", ["File"], Some("Cmd+N"), "{sample?: \"budget\"|\"sales\"|\"grades\"|\"thai\"}", always, new_workbook),
-        cmd!(noundo "file.open", "Open…", ["File"], Some("Cmd+O"), "{path} | {name, base64}, plus {password} for a password-protected workbook and {csvAsText?: bool} to keep every csv/tsv/txt field as text, with no number or date conversion, and {encoding?: auto|utf-8|windows-874|windows-1252} for the text encoding of a csv/tsv/txt file (auto: UTF-8, else Thai Windows-874 when it reads as Thai, else Western); the result's `encoding` names the legacy code page used, if any (xlsx, xlsm, xls import, xlsb and ods data import, csv, tsv, txt, json)", always, open),
+        cmd!(noundo "file.open", "Open…", ["File"], Some("Cmd+O"), "{path} | {name, base64}, plus {password} for a password-protected workbook and {csvAsText?: bool} to keep every csv/tsv/txt field as text, with no number or date conversion, and {encoding?: auto|utf-8|windows-874|windows-1252} for the text encoding of a csv/tsv/txt file (auto: UTF-8, else Thai Windows-874 when it reads as Thai, else Western), and {dateOrder?: system|dmy|mdy} for dates such a file leaves ambiguous (default: options.csvDateOrder); the result's `encoding` names the legacy code page used, if any (xlsx, xlsm, xls import, xlsb and ods data import, csv, tsv, txt, json)", always, open),
         cmd!(noundo "file.save", "Save", ["File"], Some("Cmd+S"), "{path?} (xlsx by default; .csv/.tsv/.json/.html/.pdf by extension)", has_doc, save),
         cmd!(noundo "file.saveAs", "Save As…", ["File"], Some("Cmd+Shift+S"), "{path} (.xlsx, .csv, .tsv, .json, .html, or .pdf: a PDF of the active sheet)", has_doc, save_as),
         #[cfg(not(target_arch = "wasm32"))]
@@ -52,6 +52,15 @@ pub fn specs() -> Vec<CommandSpec> {
             always,
             default_paper
         ),
+        cmd!(
+            noundo "options.csvDateOrder",
+            "Date Order in CSV Files",
+            ["File", "Options"],
+            None,
+            "{order?: system|dmy|mdy} → {order}: how the dates of opened CSV/text files are read when the file itself doesn't tell day from month (01/12/2026); a column with a date that reads one way (22/12/2026) settles it for the file. `system` follows the computer's short date (File › Options › General). Left out keeps it, {} returns it",
+            always,
+            csv_date_order
+        ),
         cmd!(noundo "window.activate", "Switch Window", ["Window"], None, "{window} | {doc} | {index} (a window id, a workbook id, or the workbook's position in the list)", has_doc, activate_window),
         cmd!(noundo "window.close", "Close Window", ["Window"], None, "{window?, doc?, force?: bool} → {closed, document}: closes a window (the active one by default); its workbook closes with its last window, asking first when it has unsaved changes unless `force`", has_doc, close_window),
         cmd!(query "window.list", "Windows", ["Window"], None, "{} → [{window, doc, index, title, dirty, active, hidden}]", always, |s, _| Ok(s.window_list())),
@@ -89,8 +98,12 @@ fn open(s: &mut Session, p: &Json) -> Result<Json> {
         Some(e) => gridcraft_xlsx::TextEncoding::parse(e).ok_or_else(|| bad("file.open", format!("unknown encoding `{e}`")))?,
         None => gridcraft_xlsx::TextEncoding::Auto,
     };
-    let (mut wb, warnings) =
-        crate::io::open_bytes_with_encoding(&name, &bytes, str_param(p, "password"), bool_param(p, "csvAsText").unwrap_or(false), encoding)?;
+    let dates = match str_param(p, "dateOrder") {
+        Some(o) => crate::CsvDateOrder::parse(o).ok_or_else(|| bad("file.open", format!("unknown date order `{o}`")))?,
+        None => s.prefs.csv_date_order(),
+    };
+    let text = crate::io::TextRead { as_text: bool_param(p, "csvAsText").unwrap_or(false), encoding, dates: s.ambiguous_dates(dates) };
+    let (mut wb, warnings) = crate::io::open_bytes_with_text(&name, &bytes, str_param(p, "password"), text)?;
     let text_encoding = wb.text_encoding;
     // A text file (CSV and the like) has no page setup of its own: it starts on the default paper.
     if matches!(
@@ -135,8 +148,10 @@ fn open(s: &mut Session, p: &Json) -> Result<Json> {
         doc.content_kind = Some(crate::io::FileKind::Xlsx);
     }
     let i = s.add_document(doc);
-    // The decrypted-workbook notice is for the info bar, not a message box.
-    let shown: Vec<&str> = warnings.iter().map(String::as_str).filter(|w| *w != crate::io::DECRYPTED_NOTICE).collect();
+    // The decrypted-workbook notice and the date order a text file was read in are for the info
+    // bar, not a message box.
+    let bar_only = |w: &str| w == crate::io::DECRYPTED_NOTICE || w.contains(": every date is ambiguous, ");
+    let shown: Vec<&str> = warnings.iter().map(String::as_str).filter(|w| !bar_only(w)).collect();
     if !shown.is_empty() {
         let mut message = shown.iter().take(5).copied().collect::<Vec<_>>().join("\n\n");
         if shown.len() > 5 {
@@ -397,6 +412,15 @@ fn default_paper(s: &mut Session, p: &Json) -> Result<Json> {
         s.prefs.default_paper = name.to_string();
     }
     Ok(json!({"paper": s.prefs.new_sheet_paper()}))
+}
+
+fn csv_date_order(s: &mut Session, p: &Json) -> Result<Json> {
+    if let Some(v) = p.get("order").filter(|v| !v.is_null()) {
+        let order =
+            v.as_str().and_then(crate::CsvDateOrder::parse).ok_or_else(|| bad("options.csvDateOrder", "`order` must be system, dmy or mdy"))?;
+        s.prefs.csv_date_order = order.id().to_string();
+    }
+    Ok(json!({"order": s.prefs.csv_date_order().id()}))
 }
 
 fn activate_window(s: &mut Session, p: &Json) -> Result<Json> {

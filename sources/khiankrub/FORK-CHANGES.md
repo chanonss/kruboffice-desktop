@@ -5,6 +5,22 @@ Thai-speaking audience. This file lists what differs from the original, newest f
 progress notes are in `ROADMAP.md` and `docs/`; they are not edited here. Each entry matches a commit on the
 `my-changes` branch.
 
+## 2026-12-26 (a file opens in one window only, SAMEFILE.1)
+
+- Opening a file that another window has open brings that window to the front; it is not opened a second time. Before, the
+  same file could be edited in several windows, and the last one saved silently replaced the others' changes (user report, Windows 0.13.0).
+- Files are told apart by their full path: two files with the same name in different folders both open.
+- The app's running copies list their open files in `open-files` in the settings folder (`krub-open-files` in krub-ui, shared by the apps).
+  A copy that ended or crashed leaves nothing behind; one that doesn't answer never keeps a file from opening.
+- Code: `apps/wordcraft/src/main.rs` (`share_open_file`, start-up) and `WordApp::show_open_file` in `crates/ui-egui/src/lib.rs`.
+
+## 2026-12-25 (the macOS menu bar in the app's language, MACMENU.1)
+
+- The Mac menu bar is in Thai or English with the app (it was English only). File has the rows of the in-app File menu; **Table**,
+  **References**, **Review** and **Tools** are new; View, Insert and Format have more; Help reports a problem or suggests an idea to KrubOffice.
+- The table is `crates/ui-egui/src/mac_menu.rs`, on `krub-mac-menu` (krub-ui), which the four KrubOffice apps share. It replaces
+  `apps/wordcraft/src/mac_menu.rs`.
+
 ## 2026-11-24 (own settings folder, no longer shared with WordCraft)
 
 - The settings folder was WordCraft's (`%APPDATA%\WordCraft`, `~/Library/Application Support/WordCraft`,

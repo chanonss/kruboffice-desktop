@@ -9,9 +9,11 @@ description = "DeckCraft egui frontend (PowerPoint-style UI); swappable — noth
 workspace = true
 
 [dependencies]
-krub-chart-format = { path = "../krub-chart-format" }
-krub-icons = { path = "../krub-icons" }
-krub-qr = { path = "../krub-qr" }
+krub-chart-format = { workspace = true }
+krub-glass = { workspace = true }
+krub-icons = { workspace = true }
+krub-mac-menu = { workspace = true }
+krub-qr = { workspace = true }
 krub-thai-find = { path = "../krub-thai-find" }
 krub-drive = { path = "../krub-drive" }
 deckcraft-geom = { workspace = true }
@@ -39,7 +41,13 @@ skrifa = { workspace = true }
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 craft-update = { workspace = true }
 
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+# The glass (`krub-glass`) with the browser's own graphics on, as in the web app: it doesn't
+# compile for wasm without.
+egui-wgpu = { version = "0.37" }
+
 [dev-dependencies]
+egui-wgpu = { workspace = true }
 # kittest's own dev-dependencies do not propagate; tests need both font features explicitly.
 egui = { workspace = true, features = ["default_fonts", "monochrome_emoji_fonts"] }
 egui_kittest = { workspace = true, features = ["wgpu", "snapshot"] }

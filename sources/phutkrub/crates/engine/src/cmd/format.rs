@@ -3,7 +3,7 @@
 
 use deckcraft_model::edit as ed;
 use deckcraft_model::resolve;
-use deckcraft_model::text::{Align, Anchor, AutoFit, Bullet, Caps, ParaProps, RunProps, Spacing, Strike, TabStop, TextDir};
+use deckcraft_model::text::{Align, Anchor, AutoFit, BodyProps, Bullet, Caps, ParaProps, RunProps, Spacing, Strike, TabStop, TextDir};
 use deckcraft_model::{ColorRef, ColorTransform, Effects, Fill, Line, SchemeSlot, Shape, ShapeKind};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -300,6 +300,50 @@ fn current_run(s: &Session) -> RunProps {
     }
 }
 
+/// The runs the selection covers: of the selected text, else of every selected shape.
+fn covered_runs(s: &Session) -> Vec<RunProps> {
+    let Ok(st) = s.doc() else { return vec![] };
+    let mut out = vec![];
+    if let Some(t) = st.selection.text.as_ref() {
+        let Some(body) = super::text::body_of(st, t) else { return out };
+        let (a, b) = t.ordered();
+        for (i, p) in body.paragraphs.iter().enumerate().take(b.0 + 1).skip(a.0) {
+            let (from, to) = (if i == a.0 { a.1 } else { 0 }, if i == b.0 { b.1 } else { usize::MAX });
+            let mut at = 0;
+            for r in &p.runs {
+                let end = at + r.char_len();
+                if at < to && end > from {
+                    out.push(r.props.clone());
+                }
+                at = end;
+            }
+        }
+        return out;
+    }
+    for sh in st.selected_shapes() {
+        out.extend(sh.text.iter().flat_map(|t| &t.paragraphs).flat_map(|p| &p.runs).map(|r| r.props.clone()));
+    }
+    out
+}
+
+/// The colour (or, with `highlight`, the highlight) of the selected text as `format.state` gives it;
+/// `None` when it has none or the selection's differ.
+pub fn text_color(s: &Session, highlight: bool) -> Option<ColorRef> {
+    let of = |r: &RunProps| match &r.fill {
+        _ if highlight => r.highlight.clone(),
+        Some(Fill::Solid { color }) => Some(color.clone()),
+        _ => None,
+    };
+    let runs = covered_runs(s);
+    let own = |r: &RunProps| (r.fill.clone().filter(|_| !highlight), r.highlight.clone().filter(|_| highlight));
+    if let Some(first) = runs.first()
+        && runs.iter().any(|r| own(r) != own(first))
+    {
+        return None;
+    }
+    of(&current_run(s))
+}
+
 fn current_para(s: &Session) -> ParaProps {
     let Ok(st) = s.doc() else { return ParaProps::default() };
     let ctx = super::text::ctx_for(&st.doc, &st.selection);
@@ -317,6 +361,20 @@ fn current_para(s: &Session) -> ParaProps {
     match ctx {
         Some(c) => resolve::para(&c, &shape, &para),
         None => para.props,
+    }
+}
+
+/// The text box settings of the edited or first selected shape, as drawn.
+fn current_body(s: &Session) -> BodyProps {
+    let Ok(st) = s.doc() else { return BodyProps::default() };
+    let id = match &st.selection.text {
+        Some(t) if !t.notes => Some(t.shape),
+        _ => st.selection.shapes.first().copied(),
+    };
+    let Some(sh) = id.and_then(|id| st.shape(id)) else { return BodyProps::default() };
+    match super::text::ctx_for(&st.doc, &st.selection) {
+        Some(c) => resolve::body(&c, sh),
+        None => sh.text.as_ref().map(|b| b.body.clone()).unwrap_or_default(),
     }
 }
 

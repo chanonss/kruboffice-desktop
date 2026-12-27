@@ -7942,3 +7942,37 @@ fn crop_mode_moves_the_picture_under_the_crop_and_ends_on_a_click_elsewhere() {
     s.pointer(ev(PointerKind::Up, 700.0, 450.0)).unwrap();
     assert_eq!(s.tool.crop, None);
 }
+
+/// The ring in the colour menus: the colour set now, and none when the selection's differ.
+#[test]
+fn colour_menus_know_the_colour_set_now() {
+    let mut s = session();
+    let id = s.execute("insert.table", &json!({"rows": 2, "cols": 2, "rect": [80.0, 90.0, 400.0, 120.0]})).unwrap()["id"].as_u64().unwrap();
+    let cells = |s: &Session| {
+        let sh = s.doc().unwrap().shape(deckcraft_model::ShapeId(id as u32)).unwrap();
+        let deckcraft_model::ShapeKind::Table(t) = &sh.kind else { panic!("not a table") };
+        cmd::table::cell_color(s, t)
+    };
+    assert_eq!(cells(&s), None);
+    s.execute("table.cellFill", &json!({"color": "#FF0000"})).unwrap();
+    assert_eq!(cells(&s), Some(cmd::color_value(&json!("#FF0000")).unwrap()));
+    s.execute("text.edit", &json!({"id": id, "cell": [0, 0]})).unwrap();
+    s.execute("table.cellFill", &json!({"color": "#00FF00"})).unwrap();
+    assert_eq!(cells(&s), Some(cmd::color_value(&json!("#00FF00")).unwrap()));
+    s.execute("text.insert", &json!({"text": "one two"})).unwrap();
+    s.execute("text.selectAll", &json!({})).unwrap();
+    s.execute("format.highlight", &json!({"color": "#FFFF00"})).unwrap();
+    assert!(cmd::format::text_color(&s, true).is_some());
+    s.execute("text.select", &json!({"anchor": [0, 0], "caret": [0, 3]})).unwrap();
+    s.execute("format.highlight", &json!({"color": "#00FFFF"})).unwrap();
+    assert!(cmd::format::text_color(&s, true).is_some());
+    s.execute("text.selectAll", &json!({})).unwrap();
+    assert_eq!(cmd::format::text_color(&s, true), None, "two highlights");
+    s.execute("text.exit", &json!({})).unwrap();
+    s.execute("selection.select", &json!({"ids": [id]})).unwrap();
+    assert_eq!(cells(&s), None, "one cell differs");
+    s.execute("design.background", &json!({"style": 6})).unwrap();
+    assert_eq!(cmd::design::background_style(s.doc().unwrap()), Some(6));
+    s.execute("design.background", &json!({"color": "#0000C8"})).unwrap();
+    assert_eq!(cmd::design::background_style(s.doc().unwrap()), None);
+}

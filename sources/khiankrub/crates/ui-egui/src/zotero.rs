@@ -225,12 +225,13 @@ pub fn show_alert(app: &mut WordApp, ctx: &egui::Context) {
         _ => &[("OK", 1)],
     };
     let mut picked = None;
-    egui::Window::new("Zotero")
-        .id(egui::Id::new("zotero-alert"))
-        .collapsible(false)
-        .resizable(false)
-        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, -40.0))
-        .show(ctx, |ui| {
+    let id = egui::Id::new("zotero-alert");
+    let window = egui::Window::new("Zotero").id(id).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, -40.0));
+    let head = krub_icons::dialog_window::Head { title: "Zotero", close: tl!("Close window") };
+    let look = crate::dialogs::look(app);
+    let shown = krub_icons::dialog_window::show(ctx, window, id, &look, &head, krub_icons::dialog_window::Fit::Content, |ui| {
+        krub_icons::dialog::rim_card(ui, |ui| {
+            krub_icons::dialog::field_style(ui.style_mut());
             ui.set_max_width(460.0);
             ui.label(a.text.trim_end());
             ui.add_space(8.0);
@@ -242,6 +243,11 @@ pub fn show_alert(app: &mut WordApp, ctx: &egui::Context) {
                 }
             });
         });
+    });
+    // ✕ is the last answer: Cancel, or No, or the only one.
+    if picked.is_none() && shown.is_some_and(|s| s.closed) {
+        picked = buttons.last().map(|(_, v)| *v);
+    }
     if let Some(v) = picked {
         let _ = answer(app, v);
         ctx.request_repaint();

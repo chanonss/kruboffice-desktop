@@ -146,6 +146,22 @@ pub(super) fn quick_layout(s: &mut Session, p: &Json) -> Result<Json> {
     })
 }
 
+/// The colour sets `chart.changeColors` knows, by their `palette` names.
+pub const PALETTES: [&str; 8] = ["colorful", "monochrome", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6"];
+
+/// The colour of series `i` in a colour set; `None` is the automatic colour.
+pub fn palette_color(palette: &str, i: usize) -> Option<Color> {
+    let shade = |from: i16, step: i16| {
+        let i = i16::try_from(i.min(100)).unwrap_or(100);
+        from.saturating_add(i.saturating_mul(step)).clamp(-800, 800)
+    };
+    if palette == "monochrome" {
+        return Some(Color::Theme(4, shade(-400, 200)));
+    }
+    let k: u8 = palette.strip_prefix("accent")?.parse().unwrap_or(1);
+    Some(Color::Theme(3 + k.clamp(1, 6), shade(-500, 250)))
+}
+
 pub(super) fn change_colors(s: &mut Session, p: &Json) -> Result<Json> {
     let explicit: Option<Vec<Color>> =
         p.get("colors").and_then(Json::as_array).map(|a| a.iter().filter_map(|c| c.as_str().and_then(Color::from_hex)).collect());
@@ -154,14 +170,7 @@ pub(super) fn change_colors(s: &mut Session, p: &Json) -> Result<Json> {
         for (i, se) in c.series.iter_mut().enumerate() {
             se.color = match &explicit {
                 Some(cols) if !cols.is_empty() => cols.get(i % cols.len()).copied(),
-                _ => match palette.as_str() {
-                    "monochrome" => Some(Color::Theme(4, (-400 + (i as i16 * 200)).clamp(-800, 800))),
-                    p if p.starts_with("accent") => {
-                        let k: u8 = p.trim_start_matches("accent").parse().unwrap_or(1);
-                        Some(Color::Theme(3 + k.clamp(1, 6), (-500 + i as i16 * 250).clamp(-800, 800)))
-                    }
-                    _ => None,
-                },
+                _ => palette_color(&palette, i),
             };
         }
         Ok(())

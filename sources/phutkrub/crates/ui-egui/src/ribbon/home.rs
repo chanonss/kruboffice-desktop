@@ -1,8 +1,11 @@
+use krub_icons::text_pane::Part;
+
 use super::galleries::{cref_param, shapes_gallery};
 use super::{
     Color32, CornerRadius, Icon, Rect, Sense, SlideApp, Stroke, Tokens, Ui, Value, big, big_button, big_button_ex, color_split, dropdown, enabled,
     fmt_state, group, icon_toggle, json, pos2, rows, run, scheme, small, small_button, small_button_ex, small_button_named, toggle, vec2, widgets,
 };
+use crate::theme;
 
 // ---------- Home ----------
 
@@ -53,6 +56,18 @@ fn clipboard_group(app: &mut SlideApp, ui: &mut Ui) {
     });
 }
 
+/// Paints layout `li` of the first master in the middle of `r`, in the slide's shape, and returns
+/// where.
+pub(crate) fn paint_layout(app: &mut SlideApp, ui: &Ui, r: Rect, li: usize) -> Option<Rect> {
+    let doc = app.session.active()?;
+    let tex = app.textures.layout(ui.ctx(), &doc.doc, li)?;
+    let size = tex.size_vec2();
+    let k = (r.width() / size.x.max(1.0)).min(r.height() / size.y.max(1.0));
+    let at = crate::textures::device_pixel_rect(Rect::from_center_size(r.center(), size * k), ui.ctx().pixels_per_point());
+    ui.painter().image(tex.id(), at, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+    Some(at)
+}
+
 pub(super) fn layout_menu(app: &mut SlideApp, ui: &mut Ui, cmd: &str) {
     let layouts: Vec<(String, deckcraft_model::LayoutId)> = app
         .session
@@ -69,21 +84,8 @@ pub(super) fn layout_menu(app: &mut SlideApp, ui: &mut Ui, cmd: &str) {
             let idx = app.session.active().and_then(|d| d.doc.masters.first().and_then(|m| m.layouts.iter().position(|l| l.id == *id)));
             let resp = ui.vertical(|ui| {
                 let (rect, resp) = ui.allocate_exact_size(vec2(tw, th), Sense::click());
-                if let (Some(d), Some(li)) = (app.session.active(), idx) {
-                    let img = deckcraft_render::render_layout(
-                        &d.doc,
-                        0,
-                        Some(li),
-                        &deckcraft_render::RenderOpts {
-                            scale: 192.0 / d.doc.slide_size.width.max(1.0),
-                            edit: true,
-                            size: Some((192, 108)),
-                            ..Default::default()
-                        },
-                    );
-                    let tex = crate::textures::upload_editor(ui.ctx(), format!("layout-{li}"), crate::textures::to_color_image(&img, false));
-                    let at = crate::textures::device_pixel_rect(rect, ui.ctx().pixels_per_point());
-                    ui.painter().image(tex.id(), at, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+                if let Some(li) = idx {
+                    paint_layout(app, ui, rect, li);
                 }
                 let t = Tokens::get(ui.ctx());
                 ui.painter().rect_stroke(
@@ -125,7 +127,7 @@ fn slides_group(app: &mut SlideApp, ui: &mut Ui) {
 }
 
 /// The New Slide button's menu: layouts, duplication, outline import and slide reuse.
-pub(super) fn new_slide_menu(app: &mut SlideApp, ui: &mut Ui) {
+pub(crate) fn new_slide_menu(app: &mut SlideApp, ui: &mut Ui) {
     layout_menu(app, ui, "slide.new");
     ui.separator();
     if ui.button(tl!("Duplicate Selected Slides")).clicked() {
@@ -145,7 +147,7 @@ pub(super) fn new_slide_menu(app: &mut SlideApp, ui: &mut Ui) {
 }
 
 /// The Section split button's menu.
-pub(super) fn section_menu(app: &mut SlideApp, ui: &mut Ui) {
+pub(crate) fn section_menu(app: &mut SlideApp, ui: &mut Ui) {
     if widgets::icon_menu_item(ui, Icon::Section, tl!("Add Section"), true).clicked() {
         run(app, "section.add", json!({}));
     }
@@ -170,9 +172,10 @@ fn font_group(app: &mut SlideApp, ui: &mut Ui, st: &Value) {
     group(ui, |ui| {
         rows(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 3.0;
-                font_box(app, ui, st, 148.0);
-                size_box(app, ui, st, 58.0);
+                ui.spacing_mut().item_spacing.x = 1.0;
+                // Home fits a 1440 pt window (`one_button_tests::home_fits_a_1440_window`).
+                font_box(app, ui, st, 126.0);
+                size_box(app, ui, st, 54.0);
                 toggle(app, ui, Icon::FontGrow, tl!("Increase Font Size"), "format.grow", false);
                 toggle(app, ui, Icon::FontShrink, tl!("Decrease Font Size"), "format.shrink", false);
                 toggle(app, ui, Icon::ClearFormatting, tl!("Clear All Formatting"), "format.clear", false);
@@ -188,24 +191,20 @@ fn font_group(app: &mut SlideApp, ui: &mut Ui, st: &Value) {
                 // Superscript, Subscript, Character Spacing and Change Case are in the Text side
                 // pane (owner, 2026-12-06: one-line ribbon).
                 let sc = scheme(app);
-                let (m, a) = color_split(ui, Icon::Highlight, tl!("Text Highlight Color"), Color32::from_rgb(255, 230, 0), en);
+                // The icon applies the colour it shows, the last one picked.
+                let shown = |c: &deckcraft_model::ColorRef| theme::to_color32(c.resolve(&sc, None));
+                let color = app.ui.highlight_color.clone();
+                let (m, a) = color_split(ui, Icon::Highlight, tl!("Text Highlight Color"), shown(&color), en);
                 if m.clicked() {
-                    run(app, "format.highlight", json!({"color": "#FFFF00"}));
+                    run(app, "format.highlight", json!({"color": cref_param(&color)}));
                 }
-                widgets::color_popup(&a).show(|ui| {
-                    if let Some(c) = widgets::color_grid(ui, &sc, Some("No Color")) {
-                        run(app, "format.highlight", json!({"color": c.map(|c| serde_json::to_value(cref_param(&c)).unwrap_or_default())}));
-                    }
-                });
-                let (m, a) = color_split(ui, Icon::FontColor, tl!("Font Color"), Color32::from_rgb(0xD8, 0x3F, 0x3F), en);
+                widgets::color_popup(&a).show(|ui| super::side_panels::colors(app, ui, Part::Highlight));
+                let color = app.ui.font_color.clone();
+                let (m, a) = color_split(ui, Icon::FontColor, tl!("Font Color"), shown(&color), en);
                 if m.clicked() {
-                    run(app, "format.color", json!({"color": "#C00000"}));
+                    run(app, "format.color", json!({"color": cref_param(&color)}));
                 }
-                widgets::color_popup(&a).show(|ui| {
-                    if let Some(Some(c)) = widgets::color_grid(ui, &sc, None) {
-                        run(app, "format.color", json!({"color": cref_param(&c)}));
-                    }
-                });
+                widgets::color_popup(&a).show(|ui| super::side_panels::colors(app, ui, Part::FontColor));
             });
         });
     });
@@ -249,17 +248,50 @@ fn font_category(name: &str) -> FontCategory {
     if name.starts_with("TH ") {
         return FontCategory::Sipa;
     }
-    const TLWG: &[&str] = &[
-        "Garuda", "Kinnari", "Laksaman", "Loma", "Lomaputta", "Norasi", "Purisa", "Sawasdee", "Tlwg", "Umpush", "Waree",
-    ];
+    const TLWG: &[&str] = &["Garuda", "Kinnari", "Laksaman", "Loma", "Lomaputta", "Norasi", "Purisa", "Sawasdee", "Tlwg", "Umpush", "Waree"];
     if TLWG.iter().any(|p| name == *p || name.starts_with(p)) {
         return FontCategory::Tlwg;
     }
     const GOOGLE: &[&str] = &[
-        "Anuphan", "Arimo", "Athiti", "Bai Jamjuree", "Caladea", "Carlito", "Chakra Petch", "Charm", "Chonburi", "Cousine",
-        "Fahkwang", "IBM Plex", "Inter", "Itim", "JetBrains Mono", "Kanit", "K2D", "Kodchasan", "KoHo", "Krub", "Lato",
-        "Mali", "Mitr", "Montserrat", "Niramit", "Noto ", "Open Sans", "Pattaya", "Poppins", "Pridi", "Prompt", "Roboto",
-        "Sarabun", "Source Sans", "Sriracha", "Srisakdi", "Taviraj", "Tinos", "Trirong",
+        "Anuphan",
+        "Arimo",
+        "Athiti",
+        "Bai Jamjuree",
+        "Caladea",
+        "Carlito",
+        "Chakra Petch",
+        "Charm",
+        "Chonburi",
+        "Cousine",
+        "Fahkwang",
+        "IBM Plex",
+        "Inter",
+        "Itim",
+        "JetBrains Mono",
+        "Kanit",
+        "K2D",
+        "Kodchasan",
+        "KoHo",
+        "Krub",
+        "Lato",
+        "Mali",
+        "Mitr",
+        "Montserrat",
+        "Niramit",
+        "Noto ",
+        "Open Sans",
+        "Pattaya",
+        "Poppins",
+        "Pridi",
+        "Prompt",
+        "Roboto",
+        "Sarabun",
+        "Source Sans",
+        "Sriracha",
+        "Srisakdi",
+        "Taviraj",
+        "Tinos",
+        "Trirong",
     ];
     if GOOGLE.iter().any(|p| name == *p || name.starts_with(p)) {
         return FontCategory::Google;
@@ -271,117 +303,120 @@ fn font_category(name: &str) -> FontCategory {
 pub(super) fn font_box(app: &mut SlideApp, ui: &mut Ui, st: &Value, width: f32) {
     let en = enabled(app, "format.bold");
     let font = st.get("font").and_then(Value::as_str).unwrap_or("").to_string();
-    let fams = font_families(app);
-    let theme_fonts: Vec<String> = fams.iter().take(2).cloned().collect();
-    // Theme fonts, then the pinned fonts and every font ([`krub_icons::fonts`]); the list
-    // stays open while fonts are pinned in it.
     // On the web the list stays open with nothing selected, so Add Font… is always there.
     let list_en = en || app.services.store_font.is_some();
-    widgets::dropdown_closing(ui, "Font", &font, width, list_en, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
-        let t = crate::theme::Tokens::get(ui.ctx());
-        let themed = if theme_fonts.len() == 2 { 2 } else { 0 };
-        let all = fams.get(themed..).unwrap_or_default();
-        let cat_id = egui::Id::unique("deckcraft_font_list_category");
-        let mut active: FontCategory = ui.ctx().data(|d| d.get_temp(cat_id)).unwrap_or_default();
-        let count_for = |c: FontCategory| match c {
-            FontCategory::All => all.len(),
-            _ => all.iter().filter(|n| font_category(n) == c).count(),
-        };
-        if active != FontCategory::All && count_for(active) == 0 {
-            active = FontCategory::All;
-        }
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            for c in FontCategory::ALL {
-                if c != FontCategory::All && count_for(c) == 0 {
-                    continue;
-                }
-                let label = if c == FontCategory::All { tl!("All") } else { c.pill() };
-                let selected = active == c;
-                let f = if selected { crate::theme::bold(11.5) } else { crate::theme::font(11.5) };
-                let galley = ui.ctx().fonts_mut(|fm| fm.layout_no_wrap(label.to_string(), f.clone(), egui::Color32::WHITE));
-                let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + 20.0, 24.0), egui::Sense::click());
-                let (fill, stroke, text_col) = if selected {
-                    (t.accent, egui::Stroke::NONE, egui::Color32::WHITE)
-                } else if resp.hovered() {
-                    (t.hover, egui::Stroke::new(1.0, t.border), t.text)
-                } else {
-                    (t.card, egui::Stroke::new(1.0, t.border), t.text)
-                };
-                ui.painter().rect(rect, egui::CornerRadius::same(12), fill, stroke, egui::StrokeKind::Inside);
-                ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, label, f, text_col);
-                if resp.clicked() {
-                    active = c;
-                }
+    widgets::dropdown_closing(ui, "Font", &font, width, list_en, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| font_items(app, ui));
+}
+
+/// The list of the font box: theme fonts, then the pinned fonts and every font
+/// ([`krub_icons::fonts`]). It has to stay open while fonts are pinned in it.
+pub(super) fn font_items(app: &mut SlideApp, ui: &mut Ui) {
+    let en = enabled(app, "format.bold");
+    let fams = font_families(app);
+    let theme_fonts: Vec<String> = fams.iter().take(2).cloned().collect();
+    let t = crate::theme::Tokens::get(ui.ctx());
+    let themed = if theme_fonts.len() == 2 { 2 } else { 0 };
+    let all = fams.get(themed..).unwrap_or_default();
+    let cat_id = egui::Id::unique("deckcraft_font_list_category");
+    let mut active: FontCategory = ui.ctx().data(|d| d.get_temp(cat_id)).unwrap_or_default();
+    let count_for = |c: FontCategory| match c {
+        FontCategory::All => all.len(),
+        _ => all.iter().filter(|n| font_category(n) == c).count(),
+    };
+    if active != FontCategory::All && count_for(active) == 0 {
+        active = FontCategory::All;
+    }
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        for c in FontCategory::ALL {
+            if c != FontCategory::All && count_for(c) == 0 {
+                continue;
             }
-        });
-        ui.ctx().data_mut(|d| d.insert_temp(cat_id, active));
-        ui.add_space(4.0);
-        let style = widgets::pin_style(ui);
-        let pins = krub_icons::fonts::pinned(ui.ctx());
-        let list_id = ui.scope_id().with("font_pins");
-        let mut pick = |ui: &mut Ui, label: String, f: &str, k: usize, pinned: bool| {
-            let b = ui.button(egui::RichText::new(label));
-            let pin = krub_icons::fonts::pin_button(ui, list_id.with(k), b.rect, f, pinned, &style);
-            if b.clicked() && !pin && en {
-                run(app, "format.font", json!({"family": f}));
-                ui.close();
+            let label = if c == FontCategory::All { tl!("All") } else { c.pill() };
+            let selected = active == c;
+            let f = if selected { crate::theme::bold(11.5) } else { crate::theme::font(11.5) };
+            let galley = ui.ctx().fonts_mut(|fm| fm.layout_no_wrap(label.to_string(), f.clone(), egui::Color32::WHITE));
+            let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + 20.0, 24.0), egui::Sense::click());
+            let (fill, stroke, text_col) = if selected {
+                (t.accent, egui::Stroke::NONE, egui::Color32::WHITE)
+            } else if resp.hovered() {
+                (t.hover, egui::Stroke::new(1.0, t.border), t.text)
+            } else {
+                (t.card, egui::Stroke::new(1.0, t.border), t.text)
+            };
+            ui.painter().rect(rect, egui::CornerRadius::same(12), fill, stroke, egui::StrokeKind::Inside);
+            ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, label, f, text_col);
+            if resp.clicked() {
+                active = c;
             }
-        };
-        if active == FontCategory::All {
-            for (k, f) in fams.iter().take(themed).enumerate() {
-                let label = if k == 0 { format!("{f} (Headings)") } else { format!("{f} (Body)") };
-                pick(ui, label, f, k, krub_icons::fonts::is_pinned(&pins, f));
-            }
-            if themed > 0 {
-                ui.separator();
-            }
-            for (k, row) in krub_icons::fonts::rows(all, &pins).into_iter().enumerate() {
-                match row {
-                    krub_icons::fonts::Row::Heading(h) => {
-                        if h == krub_icons::fonts::ALL_FONTS {
-                            ui.separator();
-                        }
-                        widgets::font_heading(ui, h);
-                    }
-                    krub_icons::fonts::Row::Font { index, pinned } => {
-                        if let Some(f) = all.get(index) {
-                            pick(ui, f.clone(), f, themed + k, pinned);
-                        }
-                    }
-                }
-            }
-        } else {
-            let n = count_for(active);
-            let (hr, _) = ui.allocate_exact_size(vec2(280.0, 22.0), egui::Sense::hover());
-            ui.painter().rect_filled(hr, 3.0, t.hover);
-            ui.painter().text(
-                egui::pos2(hr.min.x + 8.0, hr.center().y),
-                egui::Align2::LEFT_CENTER,
-                format!("{} — {n}", active.heading()),
-                crate::theme::bold(11.0),
-                t.text,
-            );
-            ui.add_space(2.0);
-            for (k, f) in all.iter().enumerate() {
-                if font_category(f) == active {
-                    pick(ui, f.clone(), f, themed + k, krub_icons::fonts::is_pinned(&pins, f));
-                }
-            }
-        }
-        ui.separator();
-        if app.services.store_font.is_some() {
-            // The web can't read the computer's fonts: the person adds a font file.
-            if ui.button(tl!("Add Font…")).clicked() {
-                app.pick_font();
-                ui.close();
-            }
-        } else if ui.button(tl!("Rescan Installed Fonts")).clicked() {
-            // Fonts installed while DeckCraft runs (e.g. into ~/.local/share/fonts).
-            run(app, "font.rescan", json!({}));
-            ui.close();
         }
     });
+    ui.ctx().data_mut(|d| d.insert_temp(cat_id, active));
+    ui.add_space(4.0);
+    let style = widgets::pin_style(ui);
+    let pins = krub_icons::fonts::pinned(ui.ctx());
+    let list_id = ui.scope_id().with("font_pins");
+    let mut pick = |ui: &mut Ui, label: String, f: &str, k: usize, pinned: bool| {
+        let b = ui.button(egui::RichText::new(label));
+        let pin = krub_icons::fonts::pin_button(ui, list_id.with(k), b.rect, f, pinned, &style);
+        if b.clicked() && !pin && en {
+            run(app, "format.font", json!({"family": f}));
+            ui.close();
+        }
+    };
+    if active == FontCategory::All {
+        for (k, f) in fams.iter().take(themed).enumerate() {
+            let label = if k == 0 { format!("{f} (Headings)") } else { format!("{f} (Body)") };
+            pick(ui, label, f, k, krub_icons::fonts::is_pinned(&pins, f));
+        }
+        if themed > 0 {
+            ui.separator();
+        }
+        for (k, row) in krub_icons::fonts::rows(all, &pins).into_iter().enumerate() {
+            match row {
+                krub_icons::fonts::Row::Heading(h) => {
+                    if h == krub_icons::fonts::ALL_FONTS {
+                        ui.separator();
+                    }
+                    widgets::font_heading(ui, h);
+                }
+                krub_icons::fonts::Row::Font { index, pinned } => {
+                    if let Some(f) = all.get(index) {
+                        pick(ui, f.clone(), f, themed + k, pinned);
+                    }
+                }
+            }
+        }
+    } else {
+        let n = count_for(active);
+        let (hr, _) = ui.allocate_exact_size(vec2(280.0, 22.0), egui::Sense::hover());
+        ui.painter().rect_filled(hr, 3.0, t.hover);
+        ui.painter().text(
+            egui::pos2(hr.min.x + 8.0, hr.center().y),
+            egui::Align2::LEFT_CENTER,
+            format!("{} — {n}", active.heading()),
+            crate::theme::bold(11.0),
+            t.text,
+        );
+        ui.add_space(2.0);
+        for (k, f) in all.iter().enumerate() {
+            if font_category(f) == active {
+                pick(ui, f.clone(), f, themed + k, krub_icons::fonts::is_pinned(&pins, f));
+            }
+        }
+    }
+    ui.separator();
+    if app.services.store_font.is_some() {
+        // The web can't read the computer's fonts: the person adds a font file.
+        if ui.button(tl!("Add Font…")).clicked() {
+            app.pick_font();
+            ui.close();
+        }
+    } else if ui.button(tl!("Rescan Installed Fonts")).clicked() {
+        // Fonts installed while DeckCraft runs (e.g. into ~/.local/share/fonts).
+        run(app, "font.rescan", json!({}));
+        ui.close();
+    }
 }
 
 /// The font size box `width` wide.
@@ -389,14 +424,17 @@ pub(super) fn size_box(app: &mut SlideApp, ui: &mut Ui, st: &Value, width: f32) 
     let en = enabled(app, "format.bold");
     let size = st.get("size").and_then(Value::as_f64);
     let size_text = size.map(|s| widgets::fmt_num(s, "")).unwrap_or_default();
-    dropdown(ui, "Font size", &size_text, width, en, |ui| {
-        for s in deckcraft_engine::cmd::format::SIZES.iter() {
-            if ui.button(widgets::fmt_num(*s, "")).clicked() {
-                run(app, "format.size", json!({"size": s}));
-                ui.close();
-            }
+    dropdown(ui, "Font size", &size_text, width, en, |ui| size_items(app, ui));
+}
+
+/// The list of the font size box.
+pub(super) fn size_items(app: &mut SlideApp, ui: &mut Ui) {
+    for s in deckcraft_engine::cmd::format::SIZES.iter() {
+        if ui.button(widgets::fmt_num(*s, "")).clicked() {
+            run(app, "format.size", json!({"size": s}));
+            ui.close();
         }
-    });
+    }
 }
 
 /// Render paragraph formatting controls using the current paragraph state.
@@ -417,7 +455,13 @@ fn paragraph_group(app: &mut SlideApp, ui: &mut Ui, st: &Value) {
                             run(app, "format.bullets", json!({"on": false}));
                         }
                         for ch in ["•", "○", "■", "□", "◆", "➢", "✓", "–", "★"] {
-                            if ui.button(egui::RichText::new(crate::i18n::fmt(tl!("{ch}  Bullet"), &[("ch", ch)])).size(14.0)).clicked() {
+                            if ui
+                                .button(
+                                    egui::RichText::new(crate::i18n::fmt(tl!("{ch}  Bullet"), &[("ch", super::side_panels::bullet_shown(ch))]))
+                                        .size(14.0),
+                                )
+                                .clicked()
+                            {
                                 run(app, "format.bullets", json!({"on": true, "char": ch}));
                             }
                         }
@@ -488,7 +532,7 @@ fn paragraph_group(app: &mut SlideApp, ui: &mut Ui, st: &Value) {
     });
 }
 
-/// Shapes and Text Box. Arrange, Quick Styles, fill, outline and effects are in the Drawing side
+/// Shapes and Text Box. Arrange, Quick Styles, fill, outline and effects are in the Shape
 /// pane (owner, 2026-12-06: one-line ribbon).
 fn drawing_group(app: &mut SlideApp, ui: &mut Ui) {
     group(ui, |ui| {

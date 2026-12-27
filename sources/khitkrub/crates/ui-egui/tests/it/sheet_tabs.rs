@@ -234,18 +234,6 @@ fn new_sheet_button_stays_reachable_and_reveals_the_inserted_tab() {
 }
 
 #[test]
-fn overflow_leaves_the_worksheet_scrollbar_reachable() {
-    // The tab bar's horizontal scrollbar track keeps its share of the bar however many tabs
-    // overflow; dragging its thumb is covered with a rendered grid in `interaction.rs`.
-    for width in [500.0, 700.0, 1200.0] {
-        let h = harness(width, 0);
-        let track = h.state().grid.hscroll.expect("the tab bar has a horizontal scrollbar");
-        assert!(track.width() >= 100.0, "{width}: the scrollbar keeps a usable width: {track:?}");
-        assert!(track.left() >= 0.0 && track.right() <= width + 0.5, "{width}: the scrollbar is offscreen: {track:?}");
-    }
-}
-
-#[test]
 fn right_clicking_a_tab_activates_its_sheet_so_the_menu_acts_on_it() {
     let mut h = harness(1200.0, 0);
     h.state_mut().run("sheet.activate", json!({"sheet":3})).unwrap();
@@ -277,9 +265,10 @@ fn right_clicking_a_tab_activates_its_sheet_so_the_menu_acts_on_it() {
     assert!(texts.iter().any(|t| t == "Unprotect Sheet…"), "menu should offer Unprotect Sheet…, painted: {texts:?}");
 }
 
-/// The New sheet button's left edge. The scrollbar track starts 8 px after the 26 px button.
+/// The New sheet button's left edge.
 fn new_sheet_left(h: &Harness) -> f32 {
-    h.state().grid.hscroll.expect("the tab bar has a horizontal scrollbar").left() - 8.0 - 26.0
+    use egui_kittest::kittest::Queryable as _;
+    h.get_by_label_contains("New sheet").rect().left()
 }
 
 /// The painted background of the active tab: the smallest fill enclosing its name (the bar's own fill encloses it too).
@@ -307,12 +296,12 @@ fn new_sheet_button_follows_the_last_tab() {
 }
 
 #[test]
-fn overflowing_tabs_keep_their_share_and_the_new_sheet_button_after_it() {
+fn overflowing_tabs_leave_room_for_the_new_sheet_button_after_them() {
     for width in [700.0, 1200.0] {
         let h = harness(width, 0);
         let (_, viewport) = tab(&h, "Tab00").unwrap();
-        assert!(viewport.width() <= width * 0.6, "{width}: the tab strip grew past its share: {viewport:?}");
         let plus = new_sheet_left(&h);
         assert!(plus >= viewport.right() && plus - viewport.right() <= 12.0, "{width}: + at {plus}, strip ends at {}", viewport.right());
+        assert!(plus + 26.0 <= width, "{width}: + at {plus} is cut off");
     }
 }

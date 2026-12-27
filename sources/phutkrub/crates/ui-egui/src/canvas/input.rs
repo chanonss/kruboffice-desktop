@@ -16,11 +16,11 @@ pub(crate) fn trackpad_twist(app: &mut SlideApp, ctx: &egui::Context) {
     let delta = if delta.is_finite() { delta.clamp(-std::f32::consts::PI, std::f32::consts::PI) } else { 0.0 };
     let turning = delta.abs() > 1e-4;
     let blocked = app.show.is_some()
-        || app.backstage_open()
+        || app.file.has_keys()
         || app.dialog.as_ref().is_some_and(|d| d.modal())
         || app.palette.is_some()
         || app.session.tool.dragging();
-    let over = app.canvas_rect.is_some_and(|r| ctx.input(|i| i.pointer.hover_pos()).is_some_and(|p| r.contains(p)));
+    let over = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|p| crate::floating::on_canvas(app, ctx, p));
     let rotatable = app.session.active().is_some_and(|d| {
         d.selection.text.is_none() && d.selection.shapes.iter().any(|id| d.shape(*id).is_some_and(|sh| !sh.locked && sh.xfrm.is_some()))
     });
@@ -103,7 +103,8 @@ pub(super) fn pointer(app: &mut SlideApp, ui: &Ui, resp: &egui::Response, xf: Xf
     let Some(pos) = resp.interact_pointer_pos().or(resp.hover_pos()) else { return };
     // The rulers have their own controls; a press there mustn't reach the slide (and end text
     // editing). A drag already under way keeps going over them.
-    if app.ui.ruler && !app.session.tool.dragging() && (pos.y < resp.rect.min.y + 16.0 || pos.x < resp.rect.min.x + 16.0) {
+    let on_ruler = |r: egui::Rect| r.contains(pos) && (pos.y < r.min.y + 16.0 || pos.x < r.min.x + 16.0);
+    if app.ui.ruler && !app.session.tool.dragging() && app.canvas_rect.is_some_and(on_ruler) {
         return;
     }
     let p = xf.to_slide(pos);

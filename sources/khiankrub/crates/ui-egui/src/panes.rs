@@ -1,41 +1,36 @@
 //! Side panes: Navigation (headings, pages, search results), Clipboard, Styles, Style Inspector,
-//! Accessibility and Alt Text (see `a11y_pane`), Restrict Editing ([`crate::dialogs_review`]), Comments,
-//! and the SmartArt Text Pane.
+//! Accessibility and Alt Text (see `a11y_pane`), Restrict Editing ([`crate::restrict_pane`]) and
+//! Comments.
 
-use crate::widgets::SteadyUi;
-use egui::{Stroke, Ui, vec2};
+use egui::{Rect, Stroke, Ui, vec2};
+use krub_glass::Place;
 use serde_json::{Value, json};
 use wordcraft_doc::{Pos, StoryRef};
 
 use crate::WordApp;
 use crate::theme::{Tokens, regular, semibold};
 
+/// The side panels, floating over the canvas (owner, 2026-12-23). Drawn before the page, which
+/// makes room for them ([`krub_glass::Sides`]), but on layers above it.
 pub fn show(app: &mut WordApp, ui: &mut Ui) {
-    // UI experiment: the navigation panel on the left and the right panel come first, so both
-    // run the full height under the bar.
+    let ctx = ui.ctx().clone();
+    crate::object_pane::follow_text_pane(app, &ctx, None);
+    make_room(app, &ctx);
     left_panel(app, ui);
     right_dock(app, ui);
-    // Clipboard and the SmartArt Text Pane sit beside Navigation, on its side.
+    let diagram = right_active(&ctx) == Some("smartArt") && !right_collapsed(&ctx);
+    crate::object_pane::follow_text_pane(app, &ctx, Some(diagram));
+    // Clipboard sits beside Navigation, on its side.
     let nav_right = app.ui.panels_swapped;
-    // SmartArt Design › Text Pane, while a SmartArt graphic WordCraft can edit is selected.
-    if app.session.view.smart_art_pane && wordcraft_engine::cmd::smart_art::selected_smart_art(&app.session).is_some() {
-        side_pane(ui, "smart_art_pane", nav_right, |ui| {
-            if header(ui, "Text Pane") {
-                let _ = app.run("smartArt.textPane", json!({"value": false}));
-                return;
-            }
-            crate::dialogs_smart_art::text_pane(app, ui);
-        });
-    }
-    if app.session.view.clipboard_pane {
-        side_pane(ui, "clipboard_pane", nav_right, |ui| clipboard(app, ui));
+    if let Some(place) = place(app, ui, "clipboard_pane", nav_right, app.session.view.clipboard_pane) {
+        side_pane(app, ui, place, clipboard);
     }
 }
 
 /// The right panel's panes: id, icon, name (UI experiment, branch `ui-pages-layout`,
 /// 2026-11-23). `text` and `page` are always there; the object panes while their object is
 /// selected; the tools while turned on.
-const RIGHT: [(&str, &str, &str); 16] = [
+const RIGHT: [(&str, &str, &str); 17] = [
     ("text", "fontcolor", "Text"),
     ("page", "margins", "Page"),
     ("headerFooter", "header", "Header & Footer"),
@@ -52,10 +47,11 @@ const RIGHT: [(&str, &str, &str); 16] = [
     ("restrict", "restrict", "Restrict Editing"),
     ("comments", "comment", "Comments"),
     ("stamps", "stamp", "Stamp"),
+    ("selection", "selectionPane", "Selection"),
 ];
 
 /// The tools: they open in the right panel from their command or the title menu, with ×.
-const TOOLS: [&str; 7] = ["lists", "inspector", "accessibility", "altText", "restrict", "comments", "stamps"];
+const TOOLS: [&str; 8] = ["lists", "inspector", "accessibility", "altText", "restrict", "comments", "stamps", "selection"];
 
 /// The right-hand panes open now, in [`RIGHT`]'s order. Every object pane's `wanted` runs each
 /// frame (they remember whether they were showing).
@@ -78,6 +74,7 @@ fn right_open(app: &WordApp, ctx: &egui::Context) -> Vec<&'static str> {
         app.restrict.open,
         v.comments_pane,
         app.stamp_pane,
+        app.selection_pane,
     ];
     RIGHT.iter().zip(on).filter(|(_, on)| *on).map(|((id, _, _), _)| *id).collect()
 }
@@ -159,14 +156,22 @@ pub(crate) fn toggle_side(app: &mut WordApp, ctx: &egui::Context, right: bool) {
     }
 }
 
+/// Where the window can't show both panels beside a page at 100%, Navigation gives way by itself
+/// (owner, 2026-12-23), on whichever side it is. Navigation's state is never saved.
+fn make_room(app: &mut WordApp, ctx: &egui::Context) {
+    let page = app.session.layout().pages.first().map_or(595.0, |p| p.w) * crate::canvas::PX_PER_PT;
+    let need = page + 2.0 * (PANE_W + krub_glass::GAP);
+    let shown = app.session.view.nav_pane;
+    app.session.view.nav_pane = app.make_room.step(ctx.content_rect().width(), need, shown, !right_collapsed(ctx));
+}
+
 /// The left navigation panel (UI experiment): the full height under the bar, the shared width.
 fn left_panel(app: &mut WordApp, ui: &mut Ui) {
     let ctx = ui.ctx().clone();
-    if !left_shown(app, &ctx) {
-        return;
-    }
+    let shown = left_shown(app, &ctx);
+    let Some(place) = place(app, ui, "left_nav", app.ui.panels_swapped, shown) else { return };
     // Accent colours (owner, 2026-11-24: style A, side panels batch 1).
-    side_pane(ui, "left_nav", app.ui.panels_swapped, |ui| krub_icons::tabler_colour::with_colour(&ctx, true, || nav(app, ui)));
+    side_pane(app, ui, place, |app, ui| krub_icons::tabler_colour::with_colour(&ctx, true, || nav(app, ui)));
 }
 
 /// The pane the right panel picks by itself: Page on Design and Layout, otherwise the selected
@@ -190,8 +195,9 @@ fn right_dock(app: &mut WordApp, ui: &mut Ui) {
     let auto = auto_pane(app, &open);
     let prev_auto: Option<&'static str> = ctx.data(|d| d.get_temp(id_of("auto")));
     let mut active: &'static str = right_active(&ctx).unwrap_or(auto);
-    // The Stamp pane stays while a stamp it put in is selected (that would show the Shape pane).
-    if prev_auto != Some(auto) && active != "stamps" {
+    // The Stamp pane stays while a stamp it put in is selected (that would show the Shape pane), and
+    // the Selection pane while its objects are.
+    if prev_auto != Some(auto) && !matches!(active, "stamps" | "selection") {
         active = auto;
     }
     // A tool turned on (its command, the title menu) comes to the front; Styles opens Text's
@@ -200,7 +206,7 @@ fn right_dock(app: &mut WordApp, ui: &mut Ui) {
         if TOOLS.contains(&id) {
             active = id;
             // Insert › Stamp and Show Comments show the panel if it was hidden.
-            if matches!(id, "stamps" | "comments") {
+            if matches!(id, "stamps" | "comments" | "selection") {
                 set_right_collapsed(&ctx, false);
             }
         } else if id == "styles" {
@@ -229,12 +235,10 @@ fn right_dock(app: &mut WordApp, ui: &mut Ui) {
     });
     // The Styles pane's flag means "Styles was asked for": read once above, then let go.
     app.session.view.styles_pane = false;
-    if right_collapsed(&ctx) {
-        return;
-    }
+    let Some(place) = place(app, ui, "right_dock", !app.ui.panels_swapped, !right_collapsed(&ctx)) else { return };
     // Accent colours (owner, 2026-11-24/25: style A, side panels batches 1–3): everything the
     // right panel draws, its title row and menu included.
-    side_pane(ui, "right_dock", !app.ui.panels_swapped, |ui| {
+    side_pane(app, ui, place, |app, ui| {
         krub_icons::tabler_colour::with_colour(&ctx, true, || {
             title_row(app, ui, active, auto, &open);
             ui.data_mut(|d| d.insert_temp(egui::Id::new(IN_PANEL), true));
@@ -247,16 +251,15 @@ fn right_dock(app: &mut WordApp, ui: &mut Ui) {
                     };
                     let key = id_of(if active == "text" { "sub_text" } else { "sub_page" });
                     let mut sub: &'static str = ui.data(|d| d.get_temp(key)).unwrap_or(tabs[0].0);
-                    let w = crate::table_pane::col_w(ui, tabs.len() as u8);
-                    crate::table_pane::grid(ui, |ui| {
-                        for (k, icon, l) in tabs {
-                            if crate::widgets::pane_tab(ui, icon, tl!(l), sub == *k, w).clicked() {
-                                sub = k;
-                            }
-                        }
-                    });
+                    let segments: Vec<krub_icons::pane_ui::Segment> =
+                        tabs.iter().map(|(_, icon, l)| krub_icons::pane_ui::Segment { icon, label: tl!(l).to_string() }).collect();
+                    let mut idx = tabs.iter().position(|(k, _, _)| *k == sub).unwrap_or(0);
+                    if krub_icons::pane_ui::segmented_at(ui, key.with("seg"), &segments, &mut idx)
+                        && let Some((k, _, _)) = tabs.get(idx)
+                    {
+                        sub = k;
+                    }
                     ui.data_mut(|d| d.insert_temp(key, sub));
-                    ui.add_space(6.0);
                     crate::widgets::set_compact(ui.ctx(), true);
                     match sub {
                         "styles" => styles(app, ui),
@@ -278,13 +281,8 @@ fn right_dock(app: &mut WordApp, ui: &mut Ui) {
                 "accessibility" => crate::a11y_pane::accessibility(app, ui),
                 "altText" => crate::a11y_pane::alt_text(app, ui),
                 "stamps" => crate::stamp_pane::show(app, ui),
-                "restrict" => {
-                    if header(ui, "Restrict Editing") {
-                        app.restrict.open = false;
-                        return;
-                    }
-                    crate::dialogs_review::restrict_pane(app, ui);
-                }
+                "selection" => crate::selection_pane::show(app, ui),
+                "restrict" => crate::restrict_pane::show(app, ui),
                 _ => comments(app, ui),
             }
             ui.data_mut(|d| d.insert_temp(egui::Id::new(IN_PANEL), false));
@@ -352,7 +350,7 @@ fn title_row(app: &mut WordApp, ui: &mut Ui, active: &'static str, auto: &'stati
             item(ui, "page", &mut pick);
             ui.separator();
             heading(ui, "Tools");
-            for id in ["comments", "stamps", "accessibility", "inspector", "lists", "restrict"] {
+            for id in ["comments", "selection", "stamps", "accessibility", "inspector", "lists", "restrict"] {
                 item(ui, id, &mut pick);
             }
         });
@@ -373,6 +371,7 @@ fn title_row(app: &mut WordApp, ui: &mut Ui, active: &'static str, auto: &'stati
             "lists" => app.lists_pane.open = true,
             "restrict" => app.restrict.open = true,
             "stamps" => app.stamp_pane = true,
+            "selection" => app.selection_pane = true,
             _ => {}
         }
         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("right_dock_active"), Some(id)));
@@ -384,13 +383,13 @@ fn title_row(app: &mut WordApp, ui: &mut Ui, active: &'static str, auto: &'stati
 /// Its label names the panel there (Navigation or the side panel, as File › Options › General ›
 /// Side panels puts them). Returns whether it was clicked; [`toggle_side`] acts on it.
 pub(crate) fn panel_toggle(ui: &mut Ui, app: &WordApp, right: bool) -> bool {
-    let t = Tokens::get(ui.ctx()).band();
+    let tok = Tokens::of(ui);
+    let (hover, ink) = (tok.hover, tok.text);
     let shown = side_shown(app, ui.ctx(), right);
     let (r, resp) = ui.allocate_exact_size(vec2(28.0, 28.0), egui::Sense::click());
     if resp.hovered() {
-        ui.painter().rect_filled(r, 5.0, t.hover);
+        ui.painter().rect_filled(r, 5.0, hover);
     }
-    let ink = t.text;
     let s = 20.0 / 24.0;
     let o = r.center() - vec2(10.0, 10.0);
     let at = |x: f32, y: f32| o + vec2(x * s, y * s);
@@ -423,15 +422,53 @@ pub fn pane_width(_ctx: &egui::Context) -> f32 {
     PANE_W
 }
 
-/// A side pane `id` on the left or `right`, at the shared width ([`PANE_W`]).
-pub(crate) fn side_pane(ui: &mut Ui, id: &'static str, right: bool, add: impl FnOnce(&mut Ui)) {
-    let t = Tokens::get(ui.ctx());
-    let panel = if right { egui::Panel::right(id) } else { egui::Panel::left(id) };
-    panel
-        .exact_size(PANE_W)
-        .resizable(false)
-        .frame(egui::Frame::NONE.fill(t.panel).inner_margin(10).stroke(Stroke::new(1.0, t.border)))
-        .show(ui, |ui| crate::table_pane::faces(ui, add));
+/// The side panels' names, which are also their layers' ids.
+const PANELS: [&str; 3] = ["left_nav", "right_dock", "clipboard_pane"];
+
+/// Where the panel `id` lies on the screen now; `None` while hidden.
+pub fn pane_rect(ctx: &egui::Context, id: &'static str) -> Option<Rect> {
+    krub_glass::pane_rect(ctx, id)
+}
+
+/// Whether `pos` is over a side panel (the gap around a panel belongs to the page).
+pub fn is_panel_point(ctx: &egui::Context, pos: egui::Pos2) -> bool {
+    krub_glass::is_panel_point(ctx, &PANELS, pos)
+}
+
+/// Find the place of the panel `name` on the screen's left or `right`, `shown` or not, sliding
+/// when that changes; the page gets the room beside it ([`krub_glass::Sides`]). `None` when nothing of it
+/// shows.
+fn place(app: &mut WordApp, ui: &Ui, name: &'static str, right: bool, shown: bool) -> Option<Place> {
+    // The canvas's part of the window, from the ribbon's lower edge down.
+    let mut room = ui.available_rect_before_wrap();
+    room.min.y += crate::ribbon::canvas_overlay_height(app);
+    let animate = app.animations_on();
+    app.canvas.sides.place(ui.ctx(), room, krub_glass::Spec { name, right, width: PANE_W, shown, animate })
+}
+
+/// A side panel of the shared width ([`PANE_W`]) at `place`: a rounded sheet of glass over the
+/// page. It takes every click, drag and turn of the wheel on it.
+fn side_pane(app: &mut WordApp, ui: &Ui, place: Place, add: impl FnOnce(&mut WordApp, &mut Ui)) {
+    let (glass, opacity) = (app.glass.clone(), app.ui.glass_opacity);
+    glass.float(ui.ctx(), place, opacity, egui::Margin::same(10), |ui| {
+        krub_icons::kit::draw_on_glass(ui, |ui| crate::table_pane::faces(ui, |ui| add(app, ui)));
+    });
+}
+
+/// A press on the ribbon or a side panel brings its layer to the front, over an open window (Find
+/// and Replace, say): put the windows back above it.
+pub(crate) fn keep_windows_above(ctx: &egui::Context, dialog: bool) {
+    let [nav, dock, clipboard] = PANELS.map(krub_glass::pane_id);
+    let chrome = [nav, dock, clipboard, egui::Id::new("liquid_glass_chrome"), egui::Id::new("liquid_glass_ribbon")];
+    // The File panel above those, and an open dialog above the panel.
+    krub_glass::keep_windows_above(ctx, &chrome);
+    if dialog {
+        let [a, b, c, d, e] = chrome;
+        krub_glass::keep_windows_above(
+            ctx,
+            &[a, b, c, d, e, krub_glass::pane_id(crate::file_panel::SETTINGS), krub_glass::pane_id(crate::file_panel::PAGE)],
+        );
+    }
 }
 
 pub(crate) fn header(ui: &mut Ui, title: &str) -> bool {
@@ -439,23 +476,20 @@ pub(crate) fn header(ui: &mut Ui, title: &str) -> bool {
         // In the right panel: its title row names the pane; its × closes a tool.
         return ui.data_mut(|d| d.remove_temp::<bool>(egui::Id::new(CLOSE))).unwrap_or(false);
     }
-    let mut close = false;
-    ui.horizontal(|ui| {
-        ui.label(egui::RichText::new(tl!(title)).font(semibold(15.0)));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            // Drawn, not the "✕" character: the interface fonts have no glyph for it.
-            if crate::widgets::icon_button(ui, "close", tl!("Close")).clicked() {
-                close = true;
-            }
-        });
-    });
+    let icon = RIGHT.iter().find(|(_, _, name)| *name == title).map_or("paste", |(_, icon, _)| icon);
+    let close = krub_icons::parts::title(ui, icon, egui::RichText::new(tl!(title)).font(semibold(15.0)), Some(tl!("Close")));
     ui.add_space(4.0);
     close
 }
 
+/// The views of the Navigation pane: key, icon, name.
+const NAV_TABS: [(&str, &str, &str); 4] =
+    [("headings", "chartTitle", "Headings"), ("pages", "onePage", "Pages"), ("objects", "shapes", "Objects"), ("results", "find", "Results")];
+
+/// The Navigation pane: search, then the headings, pages, objects or found places.
 fn nav(app: &mut WordApp, ui: &mut Ui) {
     // No ×: the navigation panel hides from the bar's button and View › Navigation Pane.
-    ui.label(egui::RichText::new(tl!("Navigation")).font(semibold(15.0)));
+    krub_icons::parts::title(ui, "navPane", egui::RichText::new(tl!("Navigation")).font(semibold(15.0)), None);
     ui.add_space(4.0);
     let qid = egui::Id::new("nav_query");
     let mut q = ui.data(|d| d.get_temp::<String>(qid)).unwrap_or_default();
@@ -465,14 +499,14 @@ fn nav(app: &mut WordApp, ui: &mut Ui) {
     if let Some(t) = &picked {
         q = t.clone();
     }
-    let mut out = egui::TextEdit::singleline(&mut q).hint_text(tl!("Search document")).desired_width(f32::INFINITY).show(ui);
-    let r = out.response.clone();
+    let r = krub_icons::kit::search_box(ui, egui::Id::new("nav_search"), tl!("Search document"), &mut q);
     if focus {
         // Focused with its text selected, so typing replaces it.
         r.request_focus();
         let all = egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(q.chars().count()));
-        out.state.cursor.set_char_range(Some(all));
-        out.state.store(ui.ctx(), r.id);
+        let mut state = egui::TextEdit::load_state(ui.ctx(), r.id).unwrap_or_default();
+        state.cursor.set_char_range(Some(all));
+        state.store(ui.ctx(), r.id);
     }
     if r.changed() || picked.is_some() {
         ui.data_mut(|d| d.insert_temp(qid, q.clone()));
@@ -484,49 +518,23 @@ fn nav(app: &mut WordApp, ui: &mut Ui) {
         }
     }
     ui.add_space(4.0);
-    // The four views as one even row of choices (owner, 2026-11-22).
-    let w = crate::table_pane::col_w(ui, 4);
-    crate::table_pane::grid(ui, |ui| {
-        for (k, icon, l) in
-            [("headings", "chartTitle", "Headings"), ("pages", "onePage", "Pages"), ("objects", "shapes", "Objects"), ("results", "find", "Results")]
-        {
-            if crate::widgets::pane_tab(ui, icon, tl!(l), app.ui.nav_tab == k, w).clicked() {
-                app.ui.nav_tab = k.into();
-            }
-        }
-    });
-    ui.separator();
+    // The four views as one row of choices.
+    let segments = NAV_TABS.map(|(_, icon, l)| krub_icons::pane_ui::Segment { icon, label: tl!(l).to_string() });
+    let mut idx = NAV_TABS.iter().position(|(k, _, _)| *k == app.ui.nav_tab).unwrap_or(0);
+    if krub_icons::pane_ui::segmented_at(ui, egui::Id::new("nav_tabs"), &segments, &mut idx)
+        && let Some((k, _, _)) = NAV_TABS.get(idx)
+    {
+        app.ui.nav_tab = (*k).into();
+    }
+    ui.add_space(4.0);
     if app.ui.nav_tab == "pages" {
         pages_columns_toggle(app, ui);
     }
-    egui::ScrollArea::vertical().show(ui, |ui| match app.ui.nav_tab.as_str() {
+    let list = egui::ScrollArea::vertical().id_salt(("nav_list", app.ui.nav_tab.as_str())).auto_shrink([false, true]);
+    list.show(ui, |ui| match app.ui.nav_tab.as_str() {
         "pages" => page_thumbnails(app, ui),
         "objects" => navigation_objects(app, ui),
-        "results" => {
-            // Searched again after an edit, so deleted text never lingers here.
-            let results = app.session.find_results().to_vec();
-            ui.label(egui::RichText::new(format!("{} results", results.len())).small().weak());
-            for (a, b) in results.iter().take(500) {
-                let Some(p) = app.session.doc.para_at(a) else { continue };
-                let from = p.clamp(a.off.saturating_sub(30));
-                let to = p.clamp((b.off + 40).min(p.len()));
-                let pre = p.text.get(from..a.off).unwrap_or("");
-                let hit = p.text.get(a.off..b.off).unwrap_or("");
-                let post = p.text.get(b.off..to).unwrap_or("");
-                let mut job = egui::text::LayoutJob::default();
-                let fmt = |c| egui::TextFormat { font_id: regular(12.0), color: c, ..Default::default() };
-                job.append(pre, 0.0, fmt(ui.visuals().text_color()));
-                // The match is marked the way Find marks it on the page, per theme (#656).
-                let mark = Tokens::get(ui.ctx()).find_highlight;
-                job.append(hit, 0.0, egui::TextFormat { font_id: semibold(12.0), background: mark, color: ui.visuals().text_color(), ..Default::default() });
-                job.append(post, 0.0, fmt(ui.visuals().text_color()));
-                job.wrap.max_width = ui.available_width();
-                if ui.add(egui::Button::new(job).frame(false)).clicked() {
-                    let _ = app.run("select.range", json!({"anchor": a, "focus": b}));
-                }
-                ui.separator();
-            }
-        }
+        "results" => found_places(app, ui, &q),
         _ => {
             let caret = app.session.sel.focus.clone();
             let mut current: Option<usize> = None;
@@ -565,7 +573,7 @@ fn nav(app: &mut WordApp, ui: &mut Ui) {
                 }
             }
             if items.is_empty() {
-                ui.label(egui::RichText::new(tl!("Create an interactive outline of your document.\n\nIt's a great way to keep track of where you are or quickly move your content around.\n\nTo get started, go to the Home tab and apply Heading styles to the headings in your document.")).weak());
+                krub_icons::kit::caption(ui, tl!("Create an interactive outline of your document.\n\nIt's a great way to keep track of where you are or quickly move your content around.\n\nTo get started, go to the Home tab and apply Heading styles to the headings in your document."));
             }
             // Headings fold like Word's: a triangle before each heading with subheadings hides
             // or shows them. Remembered per open document for this run, by heading key.
@@ -592,12 +600,12 @@ fn nav(app: &mut WordApp, ui: &mut Ui) {
                     changed = true;
                 }
                 resp.context_menu(|ui| {
-                    if ui.button(tl!("Expand All")).clicked() {
+                    if menu_line(ui, "outlineExpand", tl!("Expand All")) {
                         collapsed.clear();
                         changed = true;
                         ui.close();
                     }
-                    if ui.button(tl!("Collapse All")).clicked() {
+                    if menu_line(ui, "outlineCollapse", tl!("Collapse All")) {
                         collapsed = (0..levels.len())
                             .filter(|&j| levels.get(j + 1).zip(levels.get(j)).is_some_and(|(n, l)| n > l))
                             .filter_map(|j| keys.get(j).cloned())
@@ -620,6 +628,73 @@ fn nav(app: &mut WordApp, ui: &mut Ui) {
             }
         }
     });
+}
+
+/// The page each of `at` is on, by the number the page shows. Finding a place means laying out up to
+/// it, so the answers are kept, under `key`, until the document or the list (`of`) changes.
+fn page_numbers(app: &mut WordApp, ui: &Ui, key: &str, of: &str, at: &[Pos]) -> std::sync::Arc<Vec<String>> {
+    type Kept = ((u64, u64, usize, String), std::sync::Arc<Vec<String>>);
+    let stamp = (app.session.document_id(), app.session.rev(), at.len(), of.to_string());
+    let id = egui::Id::new(("nav_page_numbers", key));
+    if let Some((s, v)) = ui.data(|d| d.get_temp::<Kept>(id))
+        && s == stamp
+    {
+        return v;
+    }
+    let layout = app.session.layout();
+    let formats: Vec<wordcraft_doc::section::NumFormat> = app.session.doc.sections().iter().map(|(_, s)| s.page_num_format).collect();
+    let number = |pos: &Pos| layout.page_of(pos).and_then(|i| layout.pages.get(i)).map(|p| page_number(p, &formats)).unwrap_or_default();
+    let v = std::sync::Arc::new(at.iter().map(number).collect::<Vec<_>>());
+    ui.data_mut(|d| d.insert_temp::<Kept>(id, (stamp, v.clone())));
+    v
+}
+
+/// A page's number as its footer shows it (`ก`, `ii`, `1` after a restart).
+fn page_number(page: &wordcraft_layout::Page, formats: &[wordcraft_doc::section::NumFormat]) -> String {
+    let text = formats.get(page.section).copied().unwrap_or_default().format(page.number);
+    if text.trim().is_empty() { page.number.to_string() } else { text }
+}
+
+/// Navigation › Results: how many places the search found, and each with the text around it, the match
+/// marked, and its page.
+fn found_places(app: &mut WordApp, ui: &mut Ui, query: &str) {
+    // Searched again after an edit, so deleted text never lingers here.
+    let results = app.session.find_results().to_vec();
+    if results.is_empty() && query.is_empty() {
+        krub_icons::kit::caption(ui, tl!("Type in the box above to find text in the document."));
+        return;
+    }
+    krub_icons::kit::caption(ui, &crate::i18n::fmt(tl!("{n} found"), &[("n", &results.len().to_string())]));
+    let starts: Vec<Pos> = results.iter().take(500).map(|(a, _)| a.clone()).collect();
+    let pages = page_numbers(app, ui, "results", query, &starts);
+    let caret = app.session.sel.ordered();
+    for (i, (a, b)) in results.iter().take(500).enumerate() {
+        let Some(p) = app.session.doc.para_at(a) else { continue };
+        let from = p.clamp(a.off.saturating_sub(30));
+        let to = p.clamp((b.off + 40).min(p.len()));
+        let pre = p.text.get(from..a.off).unwrap_or("");
+        let hit = p.text.get(a.off..b.off).unwrap_or("");
+        let post = p.text.get(b.off..to).unwrap_or("");
+        let mut job = egui::text::LayoutJob::default();
+        let color = krub_icons::kit::Colors::of(ui).text;
+        let fmt = egui::TextFormat { font_id: regular(12.0), color, ..Default::default() };
+        job.append(pre, 0.0, fmt.clone());
+        // The match is marked the way Find marks it on the page, per theme (#656).
+        let mark = Tokens::get(ui.ctx()).find_highlight;
+        job.append(hit, 0.0, egui::TextFormat { font_id: semibold(12.0), background: mark, ..fmt.clone() });
+        job.append(post, 0.0, fmt);
+        let said = format!("{pre}{hit}{post}");
+        let page = pages.get(i).map_or("", String::as_str);
+        let on = caret.0 == *a && caret.1 == *b;
+        if krub_icons::parts::ListRow::new(&said).job(job).right(page).lines(3).on(on).show(ui).response.clicked() {
+            let _ = app.run("select.range", json!({"anchor": a, "focus": b}));
+        }
+    }
+}
+
+/// A line of a right-click menu, its icon before its name; whether it was clicked.
+fn menu_line(ui: &mut Ui, icon: &str, name: &str) -> bool {
+    krub_icons::kit::menu_item(ui, krub_icons::kit::Pic::Named(icon), name, false).clicked()
 }
 
 /// A key for each heading that survives edits elsewhere: its level, text and which repeat of
@@ -682,10 +757,23 @@ fn navigation_objects(app: &mut WordApp, ui: &mut Ui) {
         }
     }
     let bookmarks = app.session.doc.bookmarks();
-    for (label, items) in [("Tables", tables), ("Images", figures), ("Drawing Objects", drawings), ("Bookmarks", bookmarks)] {
-        egui::CollapsingHeader::new(format!("{} ({})", tl!(label), items.len())).default_open(true).show(ui, |ui| {
-            for (name, pos) in items {
-                if ui.add(egui::Button::new(name).truncate()).clicked() {
+    let caret = app.session.sel.ordered().0;
+    for (label, icon, items) in
+        [("Tables", "table", tables), ("Images", "picture", figures), ("Drawing Objects", "shapes", drawings), ("Bookmarks", "bookmark", bookmarks)]
+    {
+        let title = format!("{} ({})", tl!(label), items.len());
+        krub_icons::pane_ui::section(ui, egui::Id::new(("nav_objects", label)), &title, true, |ui| {
+            if items.is_empty() {
+                krub_icons::kit::caption(ui, tl!("None in this document"));
+                return;
+            }
+            let places: Vec<Pos> = items.iter().map(|(_, p)| p.clone()).collect();
+            let pages = page_numbers(app, ui, label, "", &places);
+            ui.spacing_mut().item_spacing.y = 2.0;
+            for (i, (name, pos)) in items.into_iter().enumerate() {
+                let page = pages.get(i).map_or("", String::as_str);
+                let row = krub_icons::parts::ListRow::new(&name).pic(krub_icons::kit::Pic::Named(icon)).right(page).on(pos == caret);
+                if row.show(ui).response.clicked() {
                     let _ = app.run("caret.set", json!({"pos": pos}));
                     app.canvas.nav_to_caret = true;
                     app.canvas.scroll_to_caret = false;
@@ -718,15 +806,13 @@ fn page_thumbnails(app: &mut WordApp, ui: &mut Ui) {
     let mut go = None;
     // Each page's number as its footer shows it (`ก`, `ii`, `1` after a restart).
     let formats: Vec<wordcraft_doc::section::NumFormat> = app.session.doc.sections().iter().map(|(_, s)| s.page_num_format).collect();
-    let number = |page: &wordcraft_layout::Page| {
-        let text = formats.get(page.section).copied().unwrap_or_default().format(page.number);
-        if text.trim().is_empty() { page.number.to_string() } else { text }
-    };
-    if two_columns(app, ui.ctx()) {
-        const GAP: f32 = 8.0;
-        let width = ((ui.available_width() - 24.0 - GAP) / 2.0).clamp(40.0, 160.0);
+    let number = |page: &wordcraft_layout::Page| page_number(page, &formats);
+    const GAP: f32 = 8.0;
+    let width = ((ui.available_width() - 24.0 - GAP) / 2.0).clamp(40.0, 160.0);
+    let facing = two_columns(app, ui.ctx());
+    if facing || width >= TWO_UP {
         let indent = ((ui.available_width() - 2.0 * width - GAP) / 2.0).max(0.0);
-        for row in spread_rows(l.pages.len()) {
+        for row in if facing { spread_rows(l.pages.len()) } else { reading_rows(l.pages.len()) } {
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 ui.add_space(indent);
@@ -740,9 +826,9 @@ fn page_thumbnails(app: &mut WordApp, ui: &mut Ui) {
                     };
                     // A landscape page fits its column's width, so it is shorter, not wider.
                     let size = vec2(width, width * page.1.h / page.1.w.max(1.0) + 30.0);
-                    let corner = if k == 0 { egui::Align::Min } else { egui::Align::Max };
-                    ui.allocate_ui_with_layout(size, egui::Layout::top_down(corner), |ui| {
-                        if thumbnail(app, ui, page, width, &number(page.1), Some(corner), &mut cache, &mut budget).is_some_and(|r| r.clicked()) {
+                    let corner = facing.then_some(if k == 0 { egui::Align::Min } else { egui::Align::Max });
+                    ui.allocate_ui_with_layout(size, egui::Layout::top_down(corner.unwrap_or(egui::Align::Center)), |ui| {
+                        if thumbnail(app, ui, page, width, &number(page.1), corner, &mut cache, &mut budget).is_some_and(|r| r.clicked()) {
                             go = Some(page.0);
                         }
                     });
@@ -780,21 +866,23 @@ pub(crate) fn set_two_columns(ctx: &egui::Context, two: bool) {
     ctx.data_mut(|d| d.insert_persisted(egui::Id::new(TWO_COLUMNS), two));
 }
 
-/// The Pages tab's choice between single pages in one column and facing pages in two, at the
-/// right above the thumbnails.
+/// The Pages tab's choice between single pages, in reading order, and facing pages.
 fn pages_columns_toggle(app: &WordApp, ui: &mut Ui) {
+    use krub_icons::kit::{Slot, strip};
     let two = two_columns(app, ui.ctx());
-    let row = vec2(ui.available_width(), 24.0);
-    ui.allocate_ui_with_layout(row, egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        ui.spacing_mut().item_spacing.x = 2.0;
-        if crate::widgets::icon_only_button(ui, "multiplePages", tl!("Facing pages"), Some(two)).clicked() {
-            set_two_columns(ui.ctx(), true);
-        }
-        if crate::widgets::icon_only_button(ui, "onePage", tl!("Single pages"), Some(!two)).clicked() {
-            set_two_columns(ui.ctx(), false);
-        }
-    });
+    let slots = [Slot::text(tl!("Single pages"), !two), Slot::text(tl!("Facing pages"), two)];
+    if let Some(i) = strip(ui, egui::Id::new("nav_pages_strip"), ui.available_width(), &slots) {
+        set_two_columns(ui.ctx(), i == 1);
+    }
     ui.add_space(2.0);
+}
+
+/// The narrowest thumbnail that still goes two in a row, points.
+const TWO_UP: f32 = 90.0;
+
+/// The rows of `n` single pages two in a row, by page index, in reading order.
+fn reading_rows(n: usize) -> Vec<[Option<usize>; 2]> {
+    (0..n).step_by(2).map(|i| [Some(i), (i + 1 < n).then_some(i + 1)]).collect()
 }
 
 /// The rows of a spread view of `n` pages, by page index, left then right: the first page alone
@@ -830,7 +918,7 @@ fn thumbnail(
     if page.w <= 0.0 || page.h <= 0.0 {
         return None;
     }
-    let t = Tokens::get(ui.ctx());
+    let c = krub_icons::kit::Colors::of(ui);
     let ppp = ui.ctx().pixels_per_point();
     let size = vec2(width, width * page.h / page.w);
     let current = app.session.page_hint == i;
@@ -853,26 +941,22 @@ fn thumbnail(
         } else if !fresh {
             ui.ctx().request_repaint();
         }
-        ui.painter().rect_filled(r, 0.0, egui::Color32::WHITE);
+        ui.painter().rect_filled(r, 0.0, egui::Color32::WHITE); // pane_guard: paper
         // A stale picture stays until its new one is ready, rather than a blank page.
         if let Some((_, tex)) = cache.get(&i) {
             let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-            ui.painter().image(tex.id(), r, uv, egui::Color32::WHITE);
+            ui.painter().image(tex.id(), r, uv, egui::Color32::WHITE); // pane_guard: the page as it is
         }
-        let (w, c) = if current {
-            (3.0, t.accent)
-        } else if resp.hovered() {
-            (2.0, t.accent.linear_multiply(0.6))
-        } else {
-            (1.0, t.border_strong)
-        };
-        ui.painter().rect_stroke(r.expand(if current { 2.0 } else { 0.0 }), 2.0, Stroke::new(w, c), egui::StrokeKind::Outside);
+        if crate::rotate_page::marks(app, i) {
+            ui.painter().rect_filled(r, 0.0, crate::theme::PAGE_MARK); // pane_guard: a mark on the paper
+        }
+        krub_icons::parts::thumb_frame(ui, r, current, resp.hovered());
     }
     let label = crate::i18n::fmt(tl!("Page {page}"), &[("page", number)]);
     ui.add_space(if current { 5.0 } else { 3.0 });
     let font = if current { semibold(11.5) } else { regular(11.5) };
     let shown = if corner.is_some() { number } else { label.as_str() };
-    ui.add(egui::Label::new(egui::RichText::new(shown).font(font).color(if current { t.accent_text } else { t.text_dim })).truncate());
+    ui.add(egui::Label::new(egui::RichText::new(shown).font(font).color(if current { c.text } else { c.muted })).truncate());
     resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, current, &label));
     Some(resp)
 }
@@ -882,44 +966,9 @@ fn thumbnail(
 /// `fold` is `Some(collapsed)` for a heading with subheadings: a triangle before it folds them
 /// (Word's navigation pane). Returns the heading's response and whether the triangle was clicked.
 fn nav_heading(ui: &mut Ui, level: u8, text: &str, selected: bool, fold: Option<bool>) -> (egui::Response, bool) {
-    ui.horizontal(|ui| {
-        ui.add_space(level as f32 * 14.0);
-        // The triangle sits snug against its heading.
-        ui.spacing_mut().item_spacing.x = 2.0;
-        // The triangle's column is always reserved, so headings of one level line up.
-        let h = ui.spacing().interact_size.y;
-        let (rect, tri) = ui.allocate_exact_size(vec2(12.0, h), if fold.is_some() { egui::Sense::click() } else { egui::Sense::hover() });
-        let mut toggled = false;
-        if let Some(folded) = fold {
-            let label = if folded { tl!("Expand") } else { tl!("Collapse") };
-            tri.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
-            let t = Tokens::get(ui.ctx());
-            let color = if tri.hovered() { t.text } else { t.text_dim };
-            let c = rect.center();
-            let pts = if folded {
-                // ▸ folded: points right.
-                vec![c + vec2(-2.5, -4.5), c + vec2(3.5, 0.0), c + vec2(-2.5, 4.5)]
-            } else {
-                // ▾ open: points down.
-                vec![c + vec2(-4.5, -2.5), c + vec2(4.5, -2.5), c + vec2(0.0, 3.5)]
-            };
-            ui.painter().add(egui::Shape::convex_polygon(pts, color, Stroke::NONE));
-            toggled = tri.on_hover_text(label).clicked();
-        }
-        let label = egui::RichText::new(text).font(if level == 0 { semibold(12.5) } else { regular(12.5) });
-        let resp = ui
-            .steady_scope(selected, |ui| {
-                ui.add_sized(
-                    vec2(ui.available_width(), ui.spacing().interact_size.y),
-                    // The trailing grow atom takes the spare width, so the text starts flush left
-                    // under its parent instead of centred, as in Word (#1199).
-                    egui::Button::selectable(selected, (label, egui::Atom::grow())).truncate(),
-                )
-            })
-            .on_hover_text(text);
-        (resp, toggled)
-    })
-    .inner
+    let fold = fold.map(|folded| (!folded, if folded { tl!("Expand") } else { tl!("Collapse") }));
+    let row = krub_icons::parts::ListRow::new(text).level(level.into()).strong(level == 0).on(selected).fold(fold).show(ui);
+    (row.response, row.folded)
 }
 
 /// Items collected by Copy and Cut, newest first; clicking one pastes it at the caret.
@@ -928,89 +977,105 @@ fn clipboard(app: &mut WordApp, ui: &mut Ui) {
         let _ = app.run("edit.clipboardPane", json!({"value": false}));
         return;
     }
-    let items: Vec<String> = app.session.clip_history.items().iter().map(|i| i.preview()).collect();
-    ui.horizontal(|ui| {
-        if ui.add_enabled(!items.is_empty(), egui::Button::new(tl!("Paste All"))).clicked() {
+    use krub_icons::kit::{self, Pic, Pill};
+    let kind = |i: &wordcraft_engine::cmd::edit::ClipItem| {
+        if i.fragment.blocks.iter().any(|b| matches!(b, wordcraft_doc::Block::Table(_))) {
+            "table"
+        } else if i.text.contains(wordcraft_doc::para::OBJ) {
+            "picture"
+        } else {
+            "fontcolor"
+        }
+    };
+    let items: Vec<(String, &str)> = app.session.clip_history.items().iter().map(|i| (i.preview(), kind(i))).collect();
+    let half = kit::col_w(ui, 2);
+    kit::grid(ui, |ui| {
+        let pill = |ui: &mut Ui, name: &str, icon: &str| {
+            ui.add_enabled(!items.is_empty(), |ui: &mut Ui| Pill::new(tl!(name)).icon(icon).width(half).show(ui)).clicked()
+        };
+        if pill(ui, "Paste All", "paste") {
             let _ = app.run("edit.pasteAllClipboard", json!({}));
             app.canvas.want_focus = true;
         }
-        if ui.add_enabled(!items.is_empty(), egui::Button::new(tl!("Clear All"))).clicked() {
+        if pill(ui, "Clear All", "delete") {
             let _ = app.run("edit.clearClipboard", json!({}));
         }
     });
     ui.add_space(4.0);
-    let hint = if items.is_empty() { "Nothing collected yet. Items you copy or cut appear here." } else { "Click an item to paste it." };
-    ui.label(egui::RichText::new(tl!(hint)).small().weak());
-    ui.separator();
-    let t = Tokens::get(ui.ctx());
-    egui::ScrollArea::vertical().show(ui, |ui| {
-        for (i, preview) in items.iter().enumerate() {
-            egui::Frame::NONE.fill(t.input).stroke(Stroke::new(1.0, t.border)).corner_radius(6).inner_margin(8).show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                let text = if preview.is_empty() { tl!("(picture or object)").to_string() } else { preview.clone() };
-                let mut job =
-                    egui::text::LayoutJob::single_section(text, egui::TextFormat { font_id: regular(12.5), color: t.text, ..Default::default() });
-                job.wrap.max_width = ui.available_width();
-                job.wrap.max_rows = 3;
-                if ui.add(egui::Button::new(job).frame(false)).on_hover_text(tl!("Paste")).clicked() {
-                    let _ = app.run("edit.pasteClipboardItem", json!({"index": i}));
-                    app.canvas.want_focus = true;
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                    if ui.small_button(tl!("Delete")).clicked() {
-                        let _ = app.run("edit.deleteClipboardItem", json!({"index": i}));
-                    }
+    kit::caption(ui, tl!(if items.is_empty() { "Nothing collected yet. Items you copy or cut appear here." } else { "Click an item to paste it." }));
+    ui.add_space(4.0);
+    egui::ScrollArea::vertical().id_salt("clipboard_items").auto_shrink([false, false]).show(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 6.0;
+        for (i, (preview, icon)) in items.iter().enumerate() {
+            let text = if preview.is_empty() { tl!("(picture or object)") } else { preview.as_str() };
+            let mut remove = false;
+            let card = krub_icons::parts::card(ui, ("clip", i), false, None, |ui| {
+                ui.horizontal_top(|ui| {
+                    let (r, _) = ui.allocate_exact_size(vec2(18.0, 18.0), egui::Sense::hover());
+                    let c = kit::Colors::of(ui);
+                    Pic::Named(icon).paint(ui, r, c.icon);
+                    let format = egui::TextFormat { font_id: regular(12.0), color: c.text, ..Default::default() };
+                    let mut job = egui::text::LayoutJob::single_section(text.to_string(), format);
+                    job.wrap.max_width = (ui.available_width() - 28.0).max(40.0);
+                    job.wrap.max_rows = 3;
+                    ui.add(egui::Label::new(job).selectable(false));
                 });
+                let at = egui::pos2(ui.max_rect().right() - 10.0, ui.min_rect().top() + 9.0);
+                remove = krub_icons::parts::close_button(ui, at, tl!("Delete")).clicked();
             });
-            ui.add_space(6.0);
+            card.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, text));
+            if remove {
+                let _ = app.run("edit.deleteClipboardItem", json!({"index": i}));
+            } else if card.on_hover_text(tl!("Paste")).clicked() {
+                let _ = app.run("edit.pasteClipboardItem", json!({"index": i}));
+                app.canvas.want_focus = true;
+            }
         }
     });
 }
 
+/// The Styles page: the commands as a strip of icons, then every style in a row, its name drawn in the
+/// style itself (side panels round 4).
 fn styles(app: &mut WordApp, ui: &mut Ui) {
+    use krub_icons::kit::{Pic, Slot};
     if header(ui, "Styles") {
         let _ = app.run("view.stylesPane", json!({"value": false}));
         return;
     }
     let st = app.session.run("format.state", &json!({})).unwrap_or_default();
     let cur = st.get("style").and_then(Value::as_str).unwrap_or("Normal").to_string();
-    let current_name = app
-        .session
-        .doc
-        .styles
-        .get(&cur)
-        .map(crate::i18n::style_name)
-        .unwrap_or_else(|| st.get("styleName").and_then(Value::as_str).unwrap_or("").to_string());
-    // The current style and the Hierarchical toggle share a line; New Style… and the four
-    // other actions share the next, as icons with tooltips.
     let hierarchy_id = egui::Id::new("styles_hierarchical");
     let mut hierarchical = ui.data(|d| d.get_temp::<bool>(hierarchy_id)).unwrap_or(false);
-    // The current style on its own line, then the six actions in one even row of icons with
-    // tooltips, Hierarchical last (owner, 2026-11-23: one line).
-    ui.add(egui::Label::new(egui::RichText::new(crate::i18n::fmt(tl!("Current style: {style}"), &[("style", &current_name)])).small()).truncate());
-    let w = crate::table_pane::col_w(ui, 6);
-    crate::table_pane::grid(ui, |ui| {
-        if crate::widgets::pane_icon(ui, "styles", tl!("New Style…"), None, w).clicked() {
-            app.dialog = crate::dialogs::Dialog::open("newStyle", app);
-        }
-        if crate::widgets::pane_icon(ui, "update", tl!("Update to Match"), None, w).clicked() {
+    let slots = [
+        ("styles", "New Style…", false),
+        ("update", "Update to Match", false),
+        ("clear", "Clear", false),
+        ("options", "Manage Styles…", false),
+        ("find", "Style Inspector", app.session.view.style_inspector),
+        ("outline", "Hierarchical", hierarchical),
+    ]
+    .map(|(icon, name, on)| Slot::icon(Pic::Named(icon), tl!(name), on));
+    match krub_icons::kit::strip(ui, egui::Id::new("styles_strip"), ui.available_width(), &slots) {
+        Some(0) => app.dialog = crate::dialogs::Dialog::open("newStyle", app),
+        Some(1) => {
             let _ = app.run("styles.updateToMatch", json!({}));
         }
-        if crate::widgets::pane_icon(ui, "clear", tl!("Clear"), None, w).clicked() {
+        Some(2) => {
             let _ = app.run("format.clear", json!({}));
         }
-        if crate::widgets::pane_icon(ui, "options", tl!("Manage Styles…"), None, w).clicked() {
+        Some(3) => {
             let _ = app.run("styles.manage", json!({}));
         }
-        if crate::widgets::pane_icon(ui, "find", tl!("Style Inspector"), Some(app.session.view.style_inspector), w).clicked() {
+        Some(4) => {
             let _ = app.run("styles.inspector", json!({}));
         }
-        if crate::widgets::pane_icon(ui, "outline", tl!("Hierarchical"), Some(hierarchical), w).clicked() {
+        Some(_) => {
             hierarchical = !hierarchical;
             ui.data_mut(|d| d.insert_temp(hierarchy_id, hierarchical));
         }
-    });
-    ui.separator();
+        None => {}
+    }
+    ui.add_space(6.0);
     let mut list: Vec<(String, String, bool, Option<String>)> = app
         .session
         .doc
@@ -1022,32 +1087,38 @@ fn styles(app: &mut WordApp, ui: &mut Ui) {
         .collect();
     list.sort_by_key(|s| s.1.to_lowercase());
     let list = if hierarchical { style_hierarchy(list) } else { list.into_iter().map(|s| (s, 0)).collect() };
-    egui::ScrollArea::vertical().show(ui, |ui| {
+    // The list follows the caret to another style, if that one is out of sight.
+    let seen = egui::Id::new("styles_pane_current");
+    let moved = ui.data(|d| d.get_temp::<String>(seen)).is_some_and(|was| was != cur);
+    ui.data_mut(|d| d.insert_temp(seen, cur.clone()));
+    egui::ScrollArea::vertical().id_salt("styles_list").auto_shrink([false, false]).show(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 2.0;
         for ((id, name, is_char, _), depth) in list {
-            ui.horizontal(|ui| {
-                ui.add_space(depth as f32 * 14.0);
-                let r = ui.steady_label(id == cur, &name);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(egui::RichText::new(if is_char { "a" } else { "¶" }).weak());
-                });
-                if r.clicked() {
-                    let _ = app.run("para.style", json!({"style": id}));
-                    app.canvas.want_focus = true;
+            let on = id == cur;
+            let hidden = egui::text::LayoutJob::single_section(name.clone(), egui::TextFormat::simple(regular(12.0), egui::Color32::TRANSPARENT));
+            let row = krub_icons::parts::ListRow::new(&name).job(hidden).right(if is_char { "a" } else { "¶" }).level(depth).on(on).show(ui);
+            crate::previews::style_name_in(app, ui, row.text, &id, &name, is_char);
+            let r = row.response;
+            if on && moved && !ui.clip_rect().contains_rect(r.rect) {
+                ui.scroll_to_rect_animation(r.rect, Some(egui::Align::Center), egui::style::ScrollAnimation::none());
+            }
+            if r.clicked() {
+                let _ = app.run("para.style", json!({"style": id}));
+                app.canvas.want_focus = true;
+            }
+            r.context_menu(|ui| {
+                if menu_line(ui, "pencil", tl!("Modify…")) {
+                    app.dialog = crate::dialogs::Dialog::modify_style(app, &id);
+                    ui.close();
                 }
-                r.context_menu(|ui| {
-                    if ui.button(tl!("Modify…")).clicked() {
-                        app.dialog = crate::dialogs::Dialog::modify_style(app, &id);
-                        ui.close();
-                    }
-                    if ui.button(tl!("Update to Match Selection")).clicked() {
-                        let _ = app.run("styles.updateToMatch", json!({"style": id}));
-                        ui.close();
-                    }
-                    if ui.button(tl!("Delete")).clicked() {
-                        let _ = app.run("styles.delete", json!({"style": id}));
-                        ui.close();
-                    }
-                });
+                if menu_line(ui, "update", tl!("Update to Match Selection")) {
+                    let _ = app.run("styles.updateToMatch", json!({"style": id}));
+                    ui.close();
+                }
+                if menu_line(ui, "delete", tl!("Delete")) {
+                    let _ = app.run("styles.delete", json!({"style": id}));
+                    ui.close();
+                }
             });
         }
     });
@@ -1098,68 +1169,90 @@ fn hierarchy_orders_children_and_survives_invalid_cycles() {
     assert_eq!(ordered[1].1, 1);
 }
 
+/// The Comments pane: the list the three KrubOffice apps share (`krub_icons::comment_pane`; owner,
+/// 2026-12-22). The selected card is the one last clicked, or the one the caret came to.
 fn comments(app: &mut WordApp, ui: &mut Ui) {
+    use krub_icons::comment_pane::{self, Action, Card, Pane, Reply};
     if header(ui, "Comments") {
         let _ = app.run("view.commentsPane", json!({"value": false}));
         return;
     }
-    if crate::widgets::icon_text_button(ui, "newComment", tl!("New Comment"), regular(12.5)).clicked() {
-        let _ = app.run("review.newComment", json!({"text": ""}));
+    let list = wordcraft_engine::cmd::review::comment_list(&app.session);
+    let layout = app.session.layout();
+    let page = |pos: &Pos| layout.page_of(pos).and_then(|i| layout.pages.get(i)).map(|p| p.number);
+    let doc = &app.session.doc;
+    let text = |part: u32| doc.plain_text(StoryRef::Part(part));
+    let mut cards: Vec<Card> = Vec::new();
+    let mut anchors: Vec<(u64, Pos)> = Vec::new();
+    // The threads first, then the replies: a reply goes under its thread, and one whose thread is gone
+    // stands by itself.
+    let is_reply = |id: &u32| doc.comments.get(id).and_then(|c| c.parent).is_some_and(|p| doc.comments.contains_key(&p));
+    let (replies, roots): (Vec<_>, Vec<_>) = list.iter().partition(|(id, _)| is_reply(id));
+    let mut under: std::collections::HashMap<u32, u64> = roots.iter().map(|(id, _)| (*id, u64::from(*id))).collect();
+    for (id, pos) in roots.into_iter().chain(replies) {
+        let Some(c) = doc.comments.get(id) else { continue };
+        let key = u64::from(*id);
+        let owner = c.parent.and_then(|p| under.get(&p).copied());
+        if let Some(root) = owner.and_then(|o| cards.iter_mut().find(|k| k.key == o)) {
+            under.insert(*id, root.key);
+            root.replies.push(Reply { key: Some(key), author: c.author.clone(), when: comment_pane::stamp(&c.date), text: text(c.part) });
+            continue;
+        }
+        if let Some(pos) = pos {
+            anchors.push((key, pos.clone()));
+        }
+        cards.push(Card {
+            key,
+            author: c.author.clone(),
+            initials: c.initials.clone(),
+            when: comment_pane::stamp(&c.date),
+            badge: pos.as_ref().and_then(page).map(|n| crate::i18n::fmt(tl!("Page {n}"), &[("n", &n.to_string())])).unwrap_or_default(),
+            text: text(c.part),
+            resolved: c.resolved,
+            editable: true,
+            ..Card::default()
+        });
     }
-    ui.separator();
-    let list = app.session.run("review.comments", &json!({})).unwrap_or_default();
-    let t = Tokens::get(ui.ctx());
+    let (picked, seen) = (egui::Id::new("comment_pane_selected"), egui::Id::new("comment_pane_caret"));
+    let mut selected = ui.data(|d| d.get_temp::<u64>(picked));
+    let caret = app.session.sel.focus.clone();
+    if ui.data(|d| d.get_temp::<Pos>(seen)).as_ref() != Some(&caret) {
+        if let Some((k, _)) = anchors.iter().find(|(_, p)| *p == caret).filter(|_| !anchors.iter().any(|(k, p)| Some(*k) == selected && *p == caret))
+        {
+            selected = Some(*k);
+        }
+        ui.data_mut(|d| d.insert_temp(seen, caret));
+    }
+    // New Comment opens its card ready to type.
+    if let Some(id) = app.comment_focus.take() {
+        let key = u64::from(id);
+        selected = Some(key);
+        let now = doc.comments.get(&id).map(|c| text(c.part)).unwrap_or_default();
+        comment_pane::start_edit(ui.ctx(), key, &now);
+    }
+    let selected = selected.filter(|k| cards.iter().any(|c| c.key == *k));
+    ui.data_mut(|d| match selected {
+        Some(k) => {
+            d.insert_temp(picked, k);
+        }
+        None => d.remove::<u64>(picked),
+    });
     egui::ScrollArea::vertical().show(ui, |ui| {
-        for c in list.as_array().cloned().unwrap_or_default() {
-            let id = c.get("id").and_then(Value::as_u64).unwrap_or(0);
-            let reply = c.get("parent").is_some_and(|p| !p.is_null());
-            egui::Frame::NONE.fill(t.input).stroke(Stroke::new(1.0, t.border)).corner_radius(6).inner_margin(8).show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                if reply {
-                    ui.add_space(0.0);
+        let pane = Pane { cards: &cards, selected, draft: None };
+        for action in comment_pane::show(ui, &pane, &|s| tl!(s).to_string()) {
+            let _ = match action {
+                Action::New => app.run("review.newComment", json!({"text": ""})),
+                Action::Drafted(_) => continue,
+                Action::Select(k) => {
+                    ui.data_mut(|d| d.insert_temp(picked, k));
+                    let Some((_, pos)) = anchors.iter().find(|(id, _)| *id == k) else { continue };
+                    app.run("caret.set", json!({"pos": pos}))
                 }
-                ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new(c.get("author").and_then(Value::as_str).unwrap_or("")).font(semibold(12.0)));
-                    ui.label(egui::RichText::new(comment_stamp(c.get("date").and_then(Value::as_str).unwrap_or(""))).small().weak());
-                    if c.get("resolved").and_then(Value::as_bool).unwrap_or(false) {
-                        ui.label(egui::RichText::new(tl!("Resolved")).small().color(t.green));
-                    }
-                });
-                // Editable comment text (one undo step per edit, like the balloons).
-                let focus = app.comment_focus == Some(id as u32);
-                if focus {
-                    app.comment_focus = None;
-                }
-                comment_editor(app, ui, id as u32, None, focus);
-                let open_key = egui::Id::new(("comment_reply_open", id));
-                let mut replying = ui.data(|d| d.get_temp::<bool>(open_key)).unwrap_or(false);
-                ui.horizontal(|ui| {
-                    if ui.small_button(tl!("Go to")).clicked()
-                        && let Some(a) = c.get("anchor").filter(|a| !a.is_null())
-                    {
-                        let _ = app.run("caret.set", json!({"pos": a}));
-                    }
-                    if ui.small_button(tl!("Reply")).clicked() {
-                        replying = true;
-                        ui.data_mut(|d| d.insert_temp(open_key, true));
-                        ui.data_mut(|d| d.insert_temp(egui::Id::new(("comment_reply_focus", id)), true));
-                    }
-                    let resolved = c.get("resolved").and_then(Value::as_bool).unwrap_or(false);
-                    if ui.small_button(if resolved { tl!("Reopen") } else { tl!("Resolve") }).clicked() {
-                        let _ = app.run("review.resolveComment", json!({"id": id}));
-                    }
-                    if ui.small_button(tl!("Delete")).clicked() {
-                        let _ = app.run("review.deleteComment", json!({"id": id}));
-                    }
-                });
-                if replying {
-                    let focus = ui.data_mut(|d| d.remove_temp::<bool>(egui::Id::new(("comment_reply_focus", id)))).unwrap_or(false);
-                    if reply_editor(app, ui, id as u32, None, focus) {
-                        ui.data_mut(|d| d.remove::<bool>(open_key));
-                    }
-                }
-            });
-            ui.add_space(6.0);
+                Action::Edit(k, text) => app.run("review.editComment", json!({"id": k, "text": text})),
+                Action::Reply(k, text) => app.run("review.reply", json!({"id": k, "text": text})),
+                Action::Resolve(k, on) => app.run("review.resolveComment", json!({"id": k, "value": on})),
+                Action::Delete(k) => app.run("review.deleteComment", json!({"id": k})),
+            };
         }
     });
 }
@@ -1179,11 +1272,8 @@ pub(crate) fn comment_editor(app: &mut WordApp, ui: &mut Ui, id: u32, font: Opti
     let Some(part) = app.session.doc.comments.get(&id).map(|c| c.part) else { return };
     let key = edit_key(id);
     let mut text = ui.data(|d| d.get_temp::<String>(key)).unwrap_or_else(|| app.session.doc.plain_text(StoryRef::Part(part)));
-    let mut edit = egui::TextEdit::multiline(&mut text).desired_rows(1).desired_width(f32::INFINITY).hint_text(tl!("Add a comment"));
-    if let Some(f) = font {
-        edit = edit.font(f);
-    }
-    let r = ui.add(edit);
+    let hint = tl!("Add a comment");
+    let r = krub_icons::kit::text_area_in(ui, key.with("box"), [hint, hint], &mut text, 1, font.unwrap_or(regular(12.5)));
     if focus {
         r.request_focus();
     }
@@ -1197,7 +1287,13 @@ pub(crate) fn comment_editor(app: &mut WordApp, ui: &mut Ui, id: u32, font: Opti
 
 /// Write a comment's draft text back, when it has one that differs from the comment.
 pub(crate) fn commit_comment(app: &mut WordApp, ctx: &egui::Context, id: u32) {
-    let Some(text) = ctx.data_mut(|d| d.remove_temp::<String>(edit_key(id))) else { return };
+    // Typed in a balloon, or in the pane's card.
+    let typed = ctx.data_mut(|d| d.remove_temp::<String>(edit_key(id))).or_else(|| {
+        let (_, text) = krub_icons::comment_pane::editing(ctx).filter(|(k, _)| *k == u64::from(id))?;
+        krub_icons::comment_pane::stop_edit(ctx);
+        Some(text)
+    });
+    let Some(text) = typed else { return };
     let Some(part) = app.session.doc.comments.get(&id).map(|c| c.part) else { return };
     if text != app.session.doc.plain_text(StoryRef::Part(part)) {
         let _ = app.run("review.editComment", json!({"id": id, "text": text}));
@@ -1217,11 +1313,8 @@ fn thread_root(app: &WordApp, id: u32) -> u32 {
 pub(crate) fn reply_editor(app: &mut WordApp, ui: &mut Ui, id: u32, font: Option<egui::FontId>, focus: bool) -> bool {
     let key = reply_key(id);
     let mut text = ui.data(|d| d.get_temp::<String>(key)).unwrap_or_default();
-    let mut edit = egui::TextEdit::multiline(&mut text).desired_rows(1).desired_width(f32::INFINITY).hint_text(tl!("Write a reply"));
-    if let Some(f) = font {
-        edit = edit.font(f);
-    }
-    let r = ui.add(edit);
+    let hint = tl!("Write a reply");
+    let r = krub_icons::kit::text_area_in(ui, key.with("box"), [hint, hint], &mut text, 1, font.unwrap_or(regular(12.5)));
     if focus {
         r.request_focus();
     }
@@ -1254,7 +1347,6 @@ fn inspector(app: &mut WordApp, ui: &mut Ui) {
     // Read-only, so call it directly: running the command every frame would pay for the command
     // machinery and consume per-command state (a pending `join_next_undo`) just to draw the pane.
     let r = wordcraft_engine::cmd::inspector::inspect(&app.session);
-    let t = Tokens::get(ui.ctx());
     let none = tl!("None").to_string();
     let para = &r["paragraph"];
     let chr = &r["character"];
@@ -1269,40 +1361,45 @@ fn inspector(app: &mut WordApp, ui: &mut Ui) {
     let pdirect = direct_list(&para["direct"]);
     let cdirect = direct_list(&chr["direct"]);
     let mut clear: Option<&str> = None;
-    egui::ScrollArea::vertical().show(ui, |ui| {
-        section(ui, &t, "Paragraph", |ui| {
-            if level_row(ui, &t, "Style", &pstyle_shown, false, "Reset to Normal", pstyle == "Normal" && para["style"] == "Normal") {
-                clear = Some("paragraphStyle");
-            }
-            let (txt, empty) = if pdirect.is_empty() { (none.clone(), true) } else { (pdirect.join(", "), false) };
-            if level_row(ui, &t, "Direct formatting", &txt, empty, "Clear Paragraph Formatting", empty) {
-                clear = Some("paragraphFormatting");
+    use krub_icons::{kit::Pill, parts::value_row};
+    let shown_or = |s: String| if s.is_empty() { none.clone() } else { s };
+    // A level's two rows: its style, and what is set on top of it; each can be cleared where it is set.
+    let level = |ui: &mut Ui, title: &str, [style, direct]: [(String, &str, Option<&'static str>); 2], out: &mut Option<&'static str>| {
+        krub_icons::pane_ui::section(ui, egui::Id::new(("inspector_section", title)), tl!(title), true, |ui| {
+            for (label, (value, tip, id)) in [("Style", style), ("Direct formatting", direct)] {
+                if value_row(ui, tl!(label), &value, id.map(|_| tl!(tip))) {
+                    *out = id;
+                }
             }
         });
+    };
+    egui::ScrollArea::vertical().id_salt("inspector_list").auto_shrink([false, false]).show(ui, |ui| {
+        let normal = pstyle == "Normal" && para["style"] == "Normal";
+        let direct = |list: &[String], id: &'static str| (shown_or(list.join(", ")), (!list.is_empty()).then_some(id));
+        let (ptext, pclear) = direct(&pdirect, "paragraphFormatting");
+        let (ctext, cclear) = direct(&cdirect, "characterFormatting");
+        level(
+            ui,
+            "Paragraph",
+            [(pstyle_shown.clone(), "Reset to Normal", (!normal).then_some("paragraphStyle")), (ptext, "Clear Paragraph Formatting", pclear)],
+            &mut clear,
+        );
+        let cid = cstyle_shown.is_some().then_some("characterStyle");
+        level(
+            ui,
+            "Characters",
+            [(cstyle_shown.clone().unwrap_or_else(|| none.clone()), "Clear Character Style", cid), (ctext, "Clear Character Formatting", cclear)],
+            &mut clear,
+        );
         ui.add_space(8.0);
-        section(ui, &t, "Characters", |ui| {
-            let (txt, empty) = match &cstyle_shown {
-                Some(n) => (n.clone(), false),
-                None => (none.clone(), true),
-            };
-            if level_row(ui, &t, "Style", &txt, empty, "Clear Character Style", empty) {
-                clear = Some("characterStyle");
-            }
-            let (txt, empty) = if cdirect.is_empty() { (none.clone(), true) } else { (cdirect.join(", "), false) };
-            if level_row(ui, &t, "Direct formatting", &txt, empty, "Clear Character Formatting", empty) {
-                clear = Some("characterFormatting");
-            }
-        });
-        ui.add_space(10.0);
-        ui.horizontal(|ui| {
-            if ui.button(tl!("Clear All")).on_hover_text(tl!("Clear All Formatting")).clicked() {
-                let _ = app.run("format.clear", json!({}));
-                app.canvas.want_focus = true;
-            }
-            if ui.button(tl!("Styles Pane")).clicked() {
-                let _ = app.run("view.stylesPane", json!({"value": true}));
-            }
-        });
+        if Pill::new(tl!("Clear All")).name(tl!("Clear All Formatting")).centred().show(ui).on_hover_text(tl!("Clear All Formatting")).clicked() {
+            let _ = app.run("format.clear", json!({}));
+            app.canvas.want_focus = true;
+        }
+        ui.add_space(2.0);
+        if Pill::new(tl!("Open the Styles page")).centred().show(ui).clicked() {
+            let _ = app.run("view.stylesPane", json!({"value": true}));
+        }
     });
     if let Some(level) = clear {
         let _ = app.run("styles.inspectorClear", json!({"level": level}));
@@ -1310,58 +1407,23 @@ fn inspector(app: &mut WordApp, ui: &mut Ui) {
     }
 }
 
-/// A titled, bordered group in the inspector.
-fn section(ui: &mut Ui, t: &Tokens, title: &str, body: impl FnOnce(&mut Ui)) {
-    ui.label(egui::RichText::new(tl!(title)).font(semibold(12.5)).color(t.text));
-    ui.add_space(2.0);
-    egui::Frame::NONE.fill(t.input).stroke(Stroke::new(1.0, t.border)).corner_radius(4).inner_margin(8).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        body(ui);
-    });
-}
-
-/// One level: a caption, its value, and a clear button (disabled when there's nothing to clear).
-/// Returns true when the button was clicked.
-fn level_row(ui: &mut Ui, t: &Tokens, caption: &str, value: &str, dim: bool, tip: &str, disabled: bool) -> bool {
-    ui.label(egui::RichText::new(tl!(caption)).font(regular(11.0)).color(t.text_dim));
-    let mut clicked = false;
-    ui.horizontal(|ui| {
-        let w = (ui.available_width() - 26.0).max(40.0);
-        ui.allocate_ui(vec2(w, 18.0), |ui| {
-            ui.set_width(w);
-            let text = egui::RichText::new(value).font(regular(12.5)).color(if dim { t.text_disabled } else { t.text });
-            ui.add(egui::Label::new(text).wrap());
-        });
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-            let (r, resp) = ui.allocate_exact_size(vec2(22.0, 20.0), egui::Sense::click());
-            let enabled = !disabled;
-            if enabled && resp.hovered() {
-                ui.painter().rect_filled(r, 3.0, t.hover);
-            }
-            let c = if enabled { t.icon } else { t.text_disabled };
-            crate::icons::paint(
-                ui.painter(),
-                egui::Rect::from_center_size(r.center(), vec2(16.0, 16.0)),
-                "clear",
-                c,
-                if enabled { t.accent } else { c },
-            );
-            let resp = resp.on_hover_text(tl!(tip));
-            clicked = enabled && resp.clicked();
-        });
-    });
-    ui.add_space(4.0);
-    clicked
-}
-
 /// Readable descriptions of the inspector's `direct` entries (`[{"prop", "value"}]`).
 fn direct_list(v: &Value) -> Vec<String> {
-    v.as_array().map(|a| a.iter().take(64).map(|d| describe(d["prop"].as_str().unwrap_or(""), &d["value"])).collect()).unwrap_or_default()
+    v.as_array().map(|a| describe_props(a)).unwrap_or_default()
 }
 
 /// Each `{"prop", "value"}` of a list (the Style Inspector's, or a formatting change's) as text.
 pub(crate) fn describe_props(list: &[Value]) -> Vec<String> {
-    list.iter().take(64).map(|d| describe(d["prop"].as_str().unwrap_or(""), &d["value"])).collect()
+    let mut out: Vec<String> = Vec::new();
+    for d in list.iter().take(64) {
+        // Bold is one thing to a reader, though a file keeps it for Latin and for Thai text apart.
+        let prop = d["prop"].as_str().unwrap_or("");
+        let text = describe(prop.strip_suffix("Cs").unwrap_or(prop), &d["value"]);
+        if !out.contains(&text) {
+            out.push(text);
+        }
+    }
+    out
 }
 
 /// "Bold", "Not Italic", "Font: Arial", "Size: 14 pt"…
@@ -1463,11 +1525,6 @@ fn trim_num(x: f64) -> String {
     s.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
-/// `2026-10-12T04:44:00Z` → `2026-10-12 04:44` (date and time, no seconds) for comment cards.
-fn comment_stamp(iso: &str) -> String {
-    iso.chars().take(16).map(|c| if c == 'T' { ' ' } else { c }).collect()
-}
-
 /// `dotDash` → `Dot dash` (enum values from the document model).
 fn camel_words(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 4);
@@ -1486,7 +1543,7 @@ fn camel_words(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::comment_stamp;
+    use krub_icons::comment_pane::stamp as comment_stamp;
 
     #[test]
     fn style_controls_wrap_and_hierarchy_and_inspector_toggle() {
@@ -1514,13 +1571,13 @@ mod tests {
         for r in &row {
             assert!((r.width() - row[0].width()).abs() < 0.5 && (r.top() - row[0].top()).abs() < 0.5, "the actions are one even row");
         }
-        h.get_by_role_and_label(Role::CheckBox, "Hierarchical").click();
+        h.get_by_role_and_label(Role::Button, "Hierarchical").click();
         h.run_steps(3);
         assert!(hierarchy.get());
-        h.get_by_role_and_label(Role::CheckBox, "Hierarchical").click();
+        h.get_by_role_and_label(Role::Button, "Hierarchical").click();
         h.run_steps(3);
         assert!(!hierarchy.get());
-        h.get_by_role_and_label(Role::CheckBox, "Style Inspector").click();
+        h.get_by_role_and_label(Role::Button, "Style Inspector").click();
         h.run_steps(3);
         assert!(h.state().session.view.style_inspector);
     }
@@ -1559,11 +1616,124 @@ mod tests {
         assert!(matches!(h.state().dialog, Some(crate::dialogs::Dialog::ModifyStyle { .. })));
     }
 
+    /// The style's right-click menu is as wide as its longest line, near the pointer and inside the
+    /// window (owner, 2026-12-25: it was 600 points wide).
+    #[test]
+    fn the_style_menu_is_as_wide_as_its_text() {
+        use egui_kittest::kittest::Queryable;
+        for (lang, lines) in [("en", ["Modify…", "Update to Match Selection", "Delete"]), ("th", ["ปรับเปลี่ยน…", "อัปเดตให้ตรงกับส่วนที่เลือก", "ลบ"])]
+        {
+            let mut app = crate::WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::new()), Default::default());
+            app.run("ui.language", serde_json::json!({"value": lang})).unwrap();
+            app.session.view.styles_pane = true;
+            let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_ui_state(
+                |ui, app: &mut crate::WordApp| {
+                    app.logic(ui.ctx());
+                    app.ui(ui);
+                },
+                app,
+            );
+            h.run_steps(4);
+            // A row of the list in sight (each language sorts them its own way).
+            let names: Vec<String> = h.state().session.doc.styles.styles.iter().map(crate::i18n::style_name).collect();
+            let seen = |r: &egui::Rect| r.min.x > 1000.0 && r.min.y > 250.0 && r.max.y < 700.0;
+            let row = names.iter().flat_map(|n| h.query_all_by_label(n)).map(|n| n.rect()).find(seen).unwrap();
+            let at = row.center();
+            h.event(egui::Event::PointerMoved(at));
+            for pressed in [true, false] {
+                h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed, modifiers: Default::default() });
+                h.step();
+            }
+            h.run_steps(3);
+            let rects = lines.map(|l| h.get_all_by_label(l).map(|n| n.rect()).max_by(|a, b| a.width().total_cmp(&b.width())).unwrap());
+            let font = egui::FontId::proportional(12.0);
+            let longest = lines
+                .iter()
+                .map(|l| h.ctx.fonts_mut(|f| f.layout_no_wrap((*l).to_string(), font.clone(), egui::Color32::BLACK).size().x))
+                .fold(0.0, f32::max);
+            for r in rects {
+                // Its icon's place, the text and the room at the end.
+                assert!((r.width() - (longest + 44.0).max(120.0)).abs() < 2.0, "{lang}: {r:?} for text of {longest}");
+                assert!(r.min.x >= 0.0 && r.max.x <= 1440.0 && r.max.y <= 900.0, "{lang}: {r:?} leaves the window");
+            }
+            assert!((rects[0].min.x - at.x).abs() < 200.0 && (rects[0].min.y - at.y).abs() < 60.0, "{lang}: {rects:?} is far from {at}");
+        }
+    }
+
+    /// The Comments pane nests replies, goes to a clicked comment and works on the selected one; an
+    /// edit left for another card is saved.
+    #[test]
+    fn the_comments_pane_works_on_the_selected_thread() {
+        use egui_kittest::kittest::Queryable;
+        use serde_json::json;
+        let mut a = crate::WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::new()), Default::default());
+        a.run("text.insert", json!({"text": "alpha beta"})).unwrap();
+        let mut ids = Vec::new();
+        for word in ["alpha", "beta"] {
+            a.run("select.text", json!({"text": word})).unwrap();
+            ids.push(a.session.run("review.newComment", &json!({"text": format!("on {word}")})).unwrap()["id"].as_u64().unwrap());
+        }
+        let reply = a.session.run("review.reply", &json!({"id": ids[0], "text": "an answer"})).unwrap()["id"].as_u64().unwrap() as u32;
+        a.run("view.commentsPane", json!({"value": true})).unwrap();
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1400.0, 1000.0)).build_ui_state(
+            |ui, app: &mut crate::WordApp| {
+                let ctx = ui.ctx().clone();
+                app.logic(&ctx);
+                app.ui(ui);
+            },
+            a,
+        );
+        h.run_steps(4);
+        let press = |h: &mut egui_kittest::Harness<crate::WordApp>, label: &str| {
+            h.get_all_by_label(label).max_by(|a, b| a.rect().left().total_cmp(&b.rect().left())).unwrap().click();
+            h.run_steps(3);
+        };
+        let text = |h: &egui_kittest::Harness<crate::WordApp>, id: u32| {
+            let doc = &h.state().session.doc;
+            doc.comments.get(&id).map(|c| doc.plain_text(wordcraft_doc::StoryRef::Part(c.part)))
+        };
+        h.get_by_label_contains(": on alpha").click();
+        h.run_steps(3);
+        press(&mut h, "Edit");
+        h.event(egui::Event::Text("!".into()));
+        h.run_steps(2);
+        // Going to the other card keeps what was typed.
+        h.get_by_label_contains(": on beta").click();
+        h.run_steps(4);
+        assert!(text(&h, ids[0] as u32).is_some_and(|t| t.contains('!')), "{:?}", text(&h, ids[0] as u32));
+        press(&mut h, "Mark as resolved");
+        assert!(h.state().session.doc.comments[&(ids[1] as u32)].resolved);
+        assert!(!h.state().session.doc.comments[&(ids[0] as u32)].resolved);
+        press(&mut h, "Delete");
+        assert_eq!(text(&h, ids[1] as u32), None);
+        // A reply is deleted by itself.
+        let first = h.get_all_by_label_contains("on alpha").max_by(|a, b| a.rect().area().total_cmp(&b.rect().area())).unwrap();
+        first.click();
+        h.run_steps(3);
+        press(&mut h, "Delete: an answer");
+        assert_eq!((text(&h, reply), text(&h, ids[0] as u32).is_some()), (None, true));
+    }
+
     #[test]
     fn comment_stamp_keeps_date_and_time() {
         assert_eq!(comment_stamp("2026-10-12T04:44:31Z"), "2026-10-12 04:44");
         assert_eq!(comment_stamp("2026-10-12"), "2026-10-12");
         assert_eq!(comment_stamp(""), "");
+    }
+}
+
+#[cfg(test)]
+mod describe_tests {
+    use super::*;
+
+    /// A property kept for Latin and Thai text apart reads once; different values both show.
+    #[test]
+    fn the_thai_half_of_a_property_reads_as_the_property() {
+        let list = [json!({"prop": "bold", "value": true}), json!({"prop": "boldCs", "value": true})];
+        assert_eq!(describe_props(&list), describe_props(&list[..1]));
+        let sizes = [json!({"prop": "size", "value": 12.0}), json!({"prop": "sizeCs", "value": 16.0})];
+        assert_eq!(describe_props(&sizes).len(), 2);
+        assert!(describe_props(&sizes).iter().all(|s| !s.contains("Cs")));
     }
 }
 
@@ -1580,7 +1750,7 @@ mod navigation_tests {
         app.run("insert.table", json!({"rows": 1, "cols": 1})).unwrap();
         app.run("view.navigationPane", json!({"value": true})).unwrap();
         app.ui.nav_tab = "objects".into();
-        let mut h = egui_kittest::Harness::builder().with_size(vec2(1200.0, 800.0)).build_ui_state(
+        let mut h = egui_kittest::Harness::builder().with_size(vec2(1440.0, 900.0)).build_ui_state(
             |ui, app: &mut crate::WordApp| {
                 let ctx = ui.ctx().clone();
                 app.logic(&ctx);
@@ -1639,7 +1809,7 @@ mod navigation_tests {
         a.run("select.text", json!({"text": "Intro"})).unwrap();
         a.run("list.define", json!({"levels": [{"format": "decimal", "text": "%1.", "style": "Heading1"}]})).unwrap();
         a.run("view.navigationPane", json!({"value": true})).unwrap();
-        let mut h = egui_kittest::Harness::builder().with_size(vec2(1200.0, 800.0)).build_ui_state(
+        let mut h = egui_kittest::Harness::builder().with_size(vec2(1440.0, 900.0)).build_ui_state(
             |ui, app: &mut crate::WordApp| {
                 let ctx = ui.ctx().clone();
                 app.logic(&ctx);
@@ -1687,7 +1857,7 @@ mod navigation_tests {
         a.run("select.text", json!({"text": "Section"})).unwrap();
         a.run("styles.apply", json!({"style": "Heading 2"})).unwrap();
         a.run("view.navigationPane", json!({"value": true})).unwrap();
-        let mut h = egui_kittest::Harness::builder().with_size(vec2(1200.0, 800.0)).build_ui_state(
+        let mut h = egui_kittest::Harness::builder().with_size(vec2(1440.0, 900.0)).build_ui_state(
             |ui, app: &mut crate::WordApp| {
                 let ctx = ui.ctx().clone();
                 app.logic(&ctx);
@@ -1752,11 +1922,12 @@ mod navigation_tests {
     }
 
     /// With mirror margins the thumbnails face each other as printed pages do: page 1 alone on the
-    /// right, then 2 beside 3 and 4 beside 5; without them, one column.
+    /// right, then 2 beside 3 and 4 beside 5; without them, two in a row in reading order.
     #[test]
     fn mirror_margins_show_the_thumbnails_in_spreads() {
         assert_eq!(spread_rows(0), Vec::<[Option<usize>; 2]>::new());
         assert_eq!(spread_rows(4), vec![[None, Some(0)], [Some(1), Some(2)], [Some(3), None]]);
+        assert_eq!(reading_rows(3), vec![[Some(0), Some(1)], [Some(2), None]]);
         let mut a = WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::new()), Default::default());
         for k in 1..=5 {
             if k > 1 {
@@ -1766,7 +1937,7 @@ mod navigation_tests {
         }
         a.run("layout.margins", json!({"preset": "mirrored"})).unwrap();
         a.run("ui.navTab", json!({"tab": "pages"})).unwrap();
-        let mut h = egui_kittest::Harness::builder().with_size(vec2(1200.0, 900.0)).build_ui_state(
+        let mut h = egui_kittest::Harness::builder().with_size(vec2(1440.0, 900.0)).build_ui_state(
             |ui, app: &mut WordApp| {
                 let ctx = ui.ctx().clone();
                 app.logic(&ctx);
@@ -1784,14 +1955,15 @@ mod navigation_tests {
         assert!((p1.min.x - p3.min.x).abs() < 1.0 && p1.max.y < p2.min.y, "page 1 alone, on the right");
         h.state_mut().run("layout.margins", json!({"preset": "normal"})).unwrap();
         h.run_steps(4);
-        let (p2, p3) = (at(&h, 2), at(&h, 3));
-        assert!((p2.min.x - p3.min.x).abs() < 1.0 && p2.max.y < p3.min.y, "one column again");
+        let (p1, p2, p3) = (at(&h, 1), at(&h, 2), at(&h, 3));
+        assert!((p1.min.y - p2.min.y).abs() < 1.0 && p1.max.x < p2.min.x, "1 beside 2 again");
+        assert!((p1.min.x - p3.min.x).abs() < 1.0 && p1.max.y < p3.min.y, "3 under 1");
     }
 
     /// The Pages tab's Facing pages button shows any document (no mirror margins here) as a bound
     /// report's spreads, remembered: the front page (numbered `i`) alone on the right, then 1 beside
     /// 2 and the landscape page 3 beside 4, within its column. Each page is named by the number it
-    /// shows; clicking one still goes to it, and Single pages goes back to one column.
+    /// shows; clicking one still goes to it, and Single pages goes back to reading order.
     #[test]
     fn facing_pages_button_shows_spreads() {
         let mut a = WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::new()), Default::default());
@@ -1825,7 +1997,7 @@ mod navigation_tests {
             egui_kittest::kittest::Queryable::get_by_role_and_label(h, egui::accesskit::Role::Button, &format!("Page {n}")).rect()
         };
         let (i, p1) = (at(&h, "i"), at(&h, "1"));
-        assert!((i.min.x - p1.min.x).abs() < 1.0 && i.max.y < p1.min.y, "one column by default");
+        assert!((i.min.y - p1.min.y).abs() < 1.0 && i.max.x < p1.min.x, "in reading order by default");
         egui_kittest::kittest::Queryable::get_by_label(&h, "Facing pages").click();
         h.run_steps(8);
         assert!(two_columns(h.state(), &h.ctx), "the choice is remembered");
@@ -1839,8 +2011,9 @@ mod navigation_tests {
         assert_eq!(h.state().session.page_hint, 3, "clicking a spread's page goes to it");
         egui_kittest::kittest::Queryable::get_by_label(&h, "Single pages").click();
         h.run_steps(4);
-        let (p1, p2) = (at(&h, "1"), at(&h, "2"));
-        assert!((p1.min.x - p2.min.x).abs() < 1.0 && p1.max.y < p2.min.y, "one column again");
+        let (i, p1, p2) = (at(&h, "i"), at(&h, "1"), at(&h, "2"));
+        assert!((i.min.y - p1.min.y).abs() < 1.0 && i.max.x < p1.min.x, "in reading order again");
+        assert!((i.min.x - p2.min.x).abs() < 1.0 && i.max.y < p2.min.y, "two in a row");
     }
 
     /// Navigation › Pages shows a thumbnail of every page, labelled with its number, and clicking
@@ -1853,7 +2026,7 @@ mod navigation_tests {
         a.run("text.insert", json!({"text": "Second"})).unwrap();
         a.run("ui.navTab", json!({"tab": "pages"})).unwrap();
         assert!(a.run("ui.navTab", json!({"tab": "thumbnails"})).is_err(), "an unknown tab is refused");
-        let mut h = egui_kittest::Harness::builder().with_size(vec2(1200.0, 900.0)).build_ui_state(
+        let mut h = egui_kittest::Harness::builder().with_size(vec2(1440.0, 900.0)).build_ui_state(
             |ui, app: &mut WordApp| {
                 let ctx = ui.ctx().clone();
                 app.logic(&ctx);

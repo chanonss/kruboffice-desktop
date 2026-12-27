@@ -645,7 +645,7 @@ pub enum SlicerAction {
 /// A click on a slicer's value tile or clear button, if any. A click elsewhere in a slicer returns
 /// `None` so the caller can treat it as a select/drag on the object.
 pub fn slicer_click(geo: &Geo, sh: &Sheet, wb: &Workbook, si: usize, p: Pos2) -> Option<(u32, SlicerAction)> {
-    if !geo.cells.contains(p) || objects_hidden(wb) {
+    if !geo.over_cells(p) || objects_hidden(wb) {
         return None;
     }
     for sl in sh.slicers.iter().rev() {
@@ -782,7 +782,7 @@ fn paint_chart_data(p: &Painter, geo: &Geo, sh: &Sheet, data: &gridcraft_engine:
 /// block. Like [`hit`], only over the cell area and while objects show; the caller asks
 /// [`hit`] first, since objects paint over the outline.
 pub fn chart_data_handle(app: &SheetApp, geo: &Geo, sh: &Sheet, p: Pos2) -> Option<(u32, gridcraft_engine::core::RangeRef, crate::objects::Handle)> {
-    if !geo.cells.contains(p) {
+    if !geo.over_cells(p) {
         return None;
     }
     let wb = &app.session.active()?.wb;
@@ -810,7 +810,7 @@ pub fn object_rect(geo: &Geo, sh: &Sheet, o: ObjRef) -> Option<Rect> {
 /// area: a handle that lies under the headers, the formula bar or a scroll bar leaves the press
 /// to them. Nothing while objects are hidden.
 pub fn selected_handle(app: &SheetApp, geo: &Geo, sh: &Sheet, p: Pos2) -> Option<(ObjRef, Rect, crate::objects::Handle)> {
-    if !geo.cells.contains(p) || app.session.active().is_some_and(|d| objects_hidden(&d.wb)) {
+    if !geo.over_cells(p) || app.session.active().is_some_and(|d| objects_hidden(&d.wb)) {
         return None;
     }
     let o = app.selected_object?;
@@ -824,7 +824,7 @@ pub fn selected_handle(app: &SheetApp, geo: &Geo, sh: &Sheet, p: Pos2) -> Option
 
 /// The selected shape and its rect when `p` is on its rotation handle.
 pub fn selected_rotate(app: &SheetApp, geo: &Geo, sh: &Sheet, p: Pos2) -> Option<(ObjRef, Rect)> {
-    if !geo.cells.contains(p) || app.session.active().is_some_and(|d| objects_hidden(&d.wb)) {
+    if !geo.over_cells(p) || app.session.active().is_some_and(|d| objects_hidden(&d.wb)) {
         return None;
     }
     let o = app.selected_object?;
@@ -835,7 +835,7 @@ pub fn selected_rotate(app: &SheetApp, geo: &Geo, sh: &Sheet, p: Pos2) -> Option
 
 /// The selected rounded rectangle and its rect when `p` is on its corner handle.
 pub fn selected_corner(app: &SheetApp, geo: &Geo, sh: &Sheet, p: Pos2) -> Option<(ObjRef, Rect)> {
-    if !geo.cells.contains(p) || app.session.active().is_some_and(|d| objects_hidden(&d.wb)) {
+    if !geo.over_cells(p) || app.session.active().is_some_and(|d| objects_hidden(&d.wb)) {
         return None;
     }
     let o = app.selected_object?;
@@ -856,7 +856,7 @@ fn corner_handle_of(sh: &Sheet, o: ObjRef, r: Rect, deg: f32) -> Option<Pos2> {
 /// then slicers, charts, pictures and shapes (equations included), each from the top of its stack.
 /// Nothing is hit outside the cell area or while objects are hidden.
 pub fn hit(app: &SheetApp, geo: &Geo, sh: &Sheet, p: Pos2) -> Option<(ObjRef, Rect)> {
-    if !geo.cells.contains(p) || app.session.active().is_some_and(|d| objects_hidden(&d.wb)) {
+    if !geo.over_cells(p) || app.session.active().is_some_and(|d| objects_hidden(&d.wb)) {
         return None;
     }
     for c in sh.controls.iter().rev() {

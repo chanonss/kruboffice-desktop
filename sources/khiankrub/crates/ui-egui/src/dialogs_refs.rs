@@ -232,6 +232,10 @@ pub struct CaptionForm {
     pub separator: String,
     /// New Label's text.
     pub new_label: String,
+    /// Repeat caption on continuation pages when the table flows across pages.
+    pub continued_caption: bool,
+    /// Suffix appended to the continued caption (e.g. `"(ต่อ)"` or `"(Continue)"`).
+    pub continued_suffix: String,
 }
 
 impl CaptionForm {
@@ -254,13 +258,15 @@ impl CaptionForm {
             label: if in_table { THAI_TABLE } else { THAI_FIGURE }.into(),
             labels,
             text: String::new(),
-            position: "below".into(),
+            position: if in_table { "above" } else { "below" }.into(),
             exclude_label: false,
             format: "ARABIC".into(),
             chapter: false,
             chapter_level: 1,
             separator: "-".into(),
             new_label: String::new(),
+            continued_caption: true,
+            continued_suffix: "(ต่อ)".into(),
         }
     }
 
@@ -291,7 +297,15 @@ impl CaptionForm {
             v["chapter"] = json!(self.chapter_level);
             v["separator"] = json!(self.separator);
         }
+        if self.is_table_caption() && self.position == "above" {
+            let suffix = if self.continued_caption { self.continued_suffix.trim() } else { "" };
+            v["continuedCaptionSuffix"] = if suffix.is_empty() { Value::Null } else { json!(suffix) };
+        }
         v
+    }
+
+    pub fn is_table_caption(&self) -> bool {
+        self.label == THAI_TABLE || self.label.eq_ignore_ascii_case("Table")
     }
 }
 
@@ -305,18 +319,57 @@ fn caption_ui(app: &mut WordApp, ui: &mut Ui, f: &mut CaptionForm) -> Next {
     let mut then = None;
     egui::Grid::new("cap_opts").num_columns(2).spacing(vec2(10.0, 6.0)).show(ui, |ui| {
         ui.label(tl!("Label:"));
+        let was_table = f.is_table_caption();
         let labels: Vec<(String, &str)> = f.labels.iter().map(|l| (l.clone(), l.as_str())).collect();
         egui::ComboBox::from_id_salt("cap_label").selected_text(tl!(&f.label)).width(150.0).show_ui(ui, |ui| {
             for (v, l) in &labels {
                 ui.steady_value(&mut f.label, v.clone(), tl!(l));
             }
         });
+        if !was_table && f.is_table_caption() {
+            f.position = "above".into();
+        }
         ui.end_row();
         ui.label(tl!("Position:"));
         choice(ui, "cap_pos", &mut f.position, &[("below".to_string(), "Below the item"), ("above".to_string(), "Above the item")]);
         ui.end_row();
     });
     ui.checkbox(&mut f.exclude_label, tl!("Leave the label out of the caption"));
+    if f.is_table_caption() && f.position == "above" {
+        ui.add_space(6.0);
+        ui.separator();
+        ui.add_space(4.0);
+        ui.checkbox(&mut f.continued_caption, tl!("Repeat caption on next page"));
+        if f.continued_caption {
+            ui.indent("cont_cap_opts", |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(tl!("Suffix:"));
+                    let presets = ["(ต่อ)", "(Continue)"];
+                    let current = presets.iter().copied().find(|p| *p == f.continued_suffix.trim()).unwrap_or("Custom…");
+                    egui::ComboBox::from_id_salt("cap_cont_preset").selected_text(tl!(current)).width(100.0).show_ui(ui, |ui| {
+                        for p in presets {
+                            if ui.selectable_label(f.continued_suffix.trim() == p, p).clicked() {
+                                f.continued_suffix = p.to_string();
+                            }
+                        }
+                    });
+                    ui.add(egui::TextEdit::singleline(&mut f.continued_suffix).desired_width(110.0));
+                });
+                let suffix = f.continued_suffix.trim();
+                if !suffix.is_empty() {
+                    ui.weak(format!("{}: {} {suffix}", tl!("Next page preview"), f.preview()));
+                }
+                ui.add_space(2.0);
+                ui.label(
+                    egui::RichText::new(tl!(
+                        "Note: Microsoft Word does not support automatic continued table captions. Opening and saving in Word will remove this feature."
+                    ))
+                    .small()
+                    .color(egui::Color32::from_rgb(180, 110, 20)),
+                );
+            });
+        }
+    }
     ui.add_space(4.0);
     ui.horizontal(|ui| {
         if ui.button(tl!("New Label…")).clicked() {

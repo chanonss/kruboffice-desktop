@@ -970,8 +970,9 @@ impl Reader<'_> {
         if !sheet.styles.iter().any(|s| s.quick) {
             sheet.add_default_gallery();
         }
-        // KhianKrub offers Header and Footer in the gallery too.
+        // KhianKrub offers Header and Footer in the gallery too, plus built-in table styles.
         sheet.add_header_footer_gallery();
+        sheet.add_table_gallery();
         self.doc.styles = sheet;
         Ok(())
     }

@@ -1,8 +1,32 @@
 use super::{SheetApp, control};
 
+/// macOS reads a Control-click as the right-click (winit reports the primary button with Control
+/// held), so context menus open on it just like a two-finger click or right-button click. The
+/// release follows its press even if Control was let go in between.
+fn control_click_as_secondary(events: &mut [egui::Event], held: &mut bool) {
+    for e in events {
+        if let egui::Event::PointerButton { button: button @ egui::PointerButton::Primary, pressed, modifiers, .. } = e {
+            if *pressed {
+                *held = modifiers.ctrl && !modifiers.mac_cmd;
+            }
+            if *held {
+                *button = egui::PointerButton::Secondary;
+                modifiers.ctrl = false;
+            }
+            if !*pressed {
+                *held = false;
+            }
+        }
+    }
+}
+
 impl SheetApp {
-    /// Records capture geometry from the fresh raw frame, then offers exactly one pending synthetic batch and tracks whether it was applied.
+    /// Records capture geometry from the fresh raw frame, translates macOS Control-click to
+    /// Secondary (right-click), then offers one pending synthetic batch and tracks whether it was applied.
     pub fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        if ctx.os() == egui::os::OperatingSystem::Mac {
+            control_click_as_secondary(&mut raw.events, &mut self.control_click);
+        }
         // Capture geometry from this frame's real input before any synthetic event is added. This
         // runs on every native frame, including hidden/minimized logic-only ticks, so a resize,
         // DPI/zoom change, Wayland frame without `inner_rect`, or minimize/restore is recorded
@@ -28,6 +52,41 @@ impl SheetApp {
             raw.events.extend(batch.iter().cloned());
             self.synthetic_pending = true;
             self.synthetic_injected_at_pass = Some(ctx.cumulative_pass_nr());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mac_control_click_becomes_secondary_press_and_release() {
+        let mut held = false;
+        let mut events = vec![
+            egui::Event::PointerButton {
+                pos: egui::pos2(100.0, 100.0),
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers { ctrl: true, ..Default::default() },
+            },
+            egui::Event::PointerButton {
+                pos: egui::pos2(100.0, 100.0),
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ];
+        control_click_as_secondary(&mut events, &mut held);
+        assert!(!held);
+        for e in &events {
+            match e {
+                egui::Event::PointerButton { button, modifiers, .. } => {
+                    assert_eq!(*button, egui::PointerButton::Secondary);
+                    assert!(!modifiers.ctrl);
+                }
+                _ => panic!("expected PointerButton"),
+            }
         }
     }
 }

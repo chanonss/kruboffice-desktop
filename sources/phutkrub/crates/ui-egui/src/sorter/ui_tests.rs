@@ -280,3 +280,34 @@ fn the_outline_view_leaves_footer_date_and_slide_number_out() {
     assert!(with_footer.shapes.iter().any(|x| x.ph_type().is_some_and(|k| k.is_footer_kind())), "the footers are on the slide");
     assert_eq!(super::outline_estimate(&with_footer), plain);
 }
+
+/// In the outline, a title typed for a slide that has none is kept, and a click on a card goes to
+/// its slide.
+#[test]
+fn the_outline_view_titles_an_untitled_slide() {
+    let mut h = harness(false);
+    h.state_mut().session.execute("slide.new", &json!({"layout": "blank"})).unwrap();
+    h.state_mut().ui.view = crate::ViewMode::Outline;
+    h.run_steps(3);
+    let n = h.state().session.active().unwrap().doc.slides.len();
+    let field = format!("Title of slide {n}");
+    h.get_by_label(&field).focus();
+    h.run_steps(2);
+    h.get_by_label(&field).type_text("Summary");
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    let title = |h: &Harness<'_, SlideApp>| h.state().session.active().unwrap().doc.slides[n - 1].title();
+    assert_eq!(title(&h), "Summary");
+    h.state_mut().session.execute("edit.undo", &json!({})).unwrap();
+    assert_eq!(title(&h), "", "one step");
+    // The number at the start of the first card.
+    let first = h.get_by_label("Title of slide 1").rect();
+    let at = egui::pos2(first.left() - 24.0, first.center().y);
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerMoved(at));
+        h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE });
+        h.run_steps(2);
+    }
+    assert_eq!(h.state().session.active().unwrap().selection.slide, 0);
+}

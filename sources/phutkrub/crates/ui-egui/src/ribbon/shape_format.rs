@@ -1,11 +1,7 @@
-use super::arrange::{arrange_group, size_group};
-use super::galleries::{cref_param, effects_menu, outline_menu, quick_styles, shapes_gallery};
-use super::{
-    Color32, CornerRadius, Icon, Rect, Sense, SlideApp, Stroke, Tokens, Ui, big, big_button, enabled, json, pos2, rows, run, scheme, small_button,
-    small_button_ex, theme, vec2, widgets,
-};
+//! The Shape pane's menus: Edit Shape, Merge Shapes and Text Effects.
 
-// ---------- contextual tabs ----------
+use super::galleries::shapes_gallery;
+use super::{Color32, CornerRadius, Rect, Sense, SlideApp, Stroke, Tokens, Ui, enabled, json, pos2, run, theme, vec2};
 
 /// Shape Format ▸ Text Effects ▸ Transform: No Transform, Follow Path, then the other presets.
 fn transform_gallery(app: &mut SlideApp, ui: &mut Ui) {
@@ -106,142 +102,40 @@ fn stroke_guide(p: &egui::Painter, g: &deckcraft_geom::warp::Guide, color: Color
     }
 }
 
-/// Render the Shape Format tab's shape, fill, outline, effects, text, arrange, and size controls.
-pub(super) fn shape_format(app: &mut SlideApp, ui: &mut Ui) {
-    let sc = scheme(app);
-    let sel = enabled(app, "shape.fill");
-    crate::widgets::group_named(ui, "Insert Shapes", |ui| {
-        let r = big_button(ui, Icon::Shapes, tl!("Shapes"), true);
-        egui::Popup::menu(&r).show(|ui| {
-            if let Some(p) = shapes_gallery(ui) {
-                app.session.set_tool(deckcraft_engine::ToolKind::Shape { preset: p.to_string() });
-            }
-        });
-        big(app, ui, Icon::TextBox, tl!("Text\nBox"), "insert.textBox", json!({}));
-        let r = big_button(ui, Icon::EditShape, tl!("Edit\nShape"), sel);
-        egui::Popup::menu(&r).show(|ui| {
-            ui.label(tl!("Change Shape"));
-            if let Some(p) = shapes_gallery(ui) {
-                run(app, "shape.change", json!({"preset": p}));
-            }
-            ui.separator();
-            if ui.add_enabled(enabled(app, "shape.editPoints"), egui::Button::new("Edit Points")).clicked() {
-                run(app, "shape.editPoints", json!({"on": true}));
-                ui.close();
-            }
-            ui.separator();
-            smooth_corners_row(app, ui);
-        });
-        let can_merge = enabled(app, "shape.merge");
-        let r = crate::widgets::own_tip(|| big_button(ui, Icon::MergeShapes, tl!("Merge\nShapes"), can_merge)).on_hover_text(tl!("Merge Shapes"));
-        egui::Popup::menu(&r).show(|ui| {
-            for (op, label) in deckcraft_engine::cmd::merge::OPS {
-                if ui.button(label).clicked() {
-                    run(app, "shape.merge", json!({"op": op}));
-                    ui.close();
-                }
-            }
-        });
-    });
-    // In the Shape pane, fill, outline, effects, arrange and size are its shared sections; only
-    // the quick styles stay here.
-    let pane = crate::widgets::pane_mode();
-    crate::widgets::group_named(ui, if pane { "Quick Styles" } else { "Shape Styles" }, |ui| {
-        let r = big_button(ui, Icon::QuickStyles, tl!("Shape\nStyles"), sel);
-        egui::Popup::menu(&r).width(330.0).show(|ui| quick_styles(app, ui));
-        if pane {
-            return;
-        }
-        rows(ui, |ui| {
-            widgets::line(ui, |ui| {
-                let (m, a) = small_button_ex(ui, Icon::ShapeFill, tl!("Shape Fill"), sel, false, true);
-                if m.clicked() {
-                    let c = app.last_fill.clone();
-                    run(app, "shape.fill", json!({"color": c}));
-                }
-                if let Some(a) = a {
-                    widgets::color_popup(&a).show(|ui| {
-                        if let Some(c) = widgets::color_grid(ui, &sc, Some("No Fill")) {
-                            match c {
-                                Some(c) => {
-                                    app.last_fill = cref_param(&c);
-                                    run(app, "shape.fill", json!({"color": cref_param(&c)}));
-                                }
-                                None => run(app, "shape.fill", json!({"none": true})),
-                            }
-                        }
-                        if ui.button(tl!("Gradient…")).clicked() {
-                            let _ = app.run("view.pane", json!({"pane": "format", "tab": "fill"}));
-                            ui.close();
-                        }
-                    });
-                }
-                let (m, a) = small_button_ex(ui, Icon::ShapeOutline, tl!("Shape Outline"), sel, false, true);
-                if m.clicked() {
-                    let c = app.last_outline.clone();
-                    run(app, "shape.line", json!({"color": c}));
-                }
-                if let Some(a) = a {
-                    widgets::color_popup(&a).show(|ui| outline_menu(app, ui, &sc));
-                }
-            });
-            crate::ribbon_layout::row_gap(ui);
-            widgets::line(ui, |ui| {
-                let (main, arrow) = small_button_ex(ui, Icon::ShapeEffects, tl!("Shape Effects"), sel, false, true);
-                if let Some(arrow) = arrow {
-                    widgets::split_menu(&main, &arrow, |ui| effects_menu(app, ui));
-                }
-            });
-        });
-    });
-    crate::widgets::group_named(ui, "Decorative Text Styles", |ui| {
-        rows(ui, |ui| {
-            widgets::line(ui, |ui| {
-                let (main, arrow) = small_button_ex(ui, Icon::TextFill, tl!("Text Fill"), sel, false, true);
-                if let Some(arrow) = arrow {
-                    widgets::split_color_popup(&main, &arrow).show(|ui| {
-                        if let Some(Some(c)) = widgets::color_grid(ui, &sc, None) {
-                            run(app, "format.color", json!({"color": cref_param(&c)}));
-                        }
-                        if let Some(sh) = app.session.active().and_then(|d| d.selected_shapes().first().map(|s| (*s).clone())) {
-                            ui.separator();
-                            crate::panes::text_transparency_slider(app, ui, &sh);
-                        }
-                    });
-                }
-                let (main, arrow) = small_button_ex(ui, Icon::TextOutline, tl!("Text Outline"), sel, false, true);
-                if let Some(arrow) = arrow {
-                    widgets::split_color_popup(&main, &arrow).show(|ui| {
-                        if let Some(c) = widgets::color_grid(ui, &sc, Some("No Outline")) {
-                            run(app, "format.textOutline", json!({"color": c.map(|c| cref_param(&c))}));
-                        }
-                    });
-                }
-            });
-            crate::ribbon_layout::row_gap(ui);
-            widgets::line(ui, |ui| {
-                let r = small_button(ui, Icon::TextEffects, tl!("Text Effects"), sel, false);
-                egui::Popup::menu(&r).width(312.0).show(|ui| {
-                    if ui.button(tl!("Shadow")).clicked() {
-                        run(app, "format.textShadow", json!({}));
-                        ui.close();
-                    }
-                    ui.separator();
-                    transform_gallery(app, ui);
-                });
-            });
-        });
-    });
-    crate::widgets::group_named(ui, "Accessibility", |ui| {
-        big(app, ui, Icon::AltText, tl!("Alt\nText"), "app.dialog", json!({"id": "altText"}));
-    });
-    if !pane {
-        arrange_group(app, ui);
-        size_group(app, ui);
+/// Edit Shape ▾: another preset, editing the points, smooth corners.
+pub fn edit_shape_menu(app: &mut SlideApp, ui: &mut Ui) {
+    ui.label(tl!("Change Shape"));
+    if let Some(p) = shapes_gallery(ui) {
+        run(app, "shape.change", json!({"preset": p}));
     }
-    crate::widgets::group_named(ui, "More Formatting", |ui| {
-        big(app, ui, Icon::FormatBackground, tl!("Format\nPane"), "view.pane", json!({"pane": "format"}));
-    });
+    ui.separator();
+    if ui.add_enabled(enabled(app, "shape.editPoints"), egui::Button::new(tl!("Edit Points"))).clicked() {
+        run(app, "shape.editPoints", json!({"on": true}));
+        ui.close();
+    }
+    ui.separator();
+    smooth_corners_row(app, ui);
+}
+
+/// Merge Shapes ▾: the five ways to combine the selected shapes.
+pub fn merge_menu(app: &mut SlideApp, ui: &mut Ui) {
+    for (op, label) in deckcraft_engine::cmd::merge::OPS {
+        if ui.button(tl!(label)).clicked() {
+            run(app, "shape.merge", json!({"op": op}));
+            ui.close();
+        }
+    }
+}
+
+/// Text Effects ▾: the text's shadow, and bending the text to a path or a shape.
+pub fn text_effects_menu(app: &mut SlideApp, ui: &mut Ui) {
+    ui.set_width(300.0);
+    if ui.button(tl!("Shadow")).clicked() {
+        run(app, "format.textShadow", json!({}));
+        ui.close();
+    }
+    ui.separator();
+    transform_gallery(app, ui);
 }
 
 /// Edit Shape ▸ Smooth Corners (#286): a slider that smooths a rectangle's corners into a

@@ -316,41 +316,19 @@ pub(crate) fn paint_border(p: &Painter, pts: [Pos2; 2], style: BorderStyle, col:
     }
 }
 
-pub(super) fn paint_cf_icon(p: &Painter, r: Rect, set: &str, idx: usize) {
-    let n = gridcraft_engine::cf::icon_count(set);
-    let palette3 = [Color32::from_rgb(0xD1, 0x3B, 0x2F), Color32::from_rgb(0xF2, 0xB8, 0x2E), Color32::from_rgb(0x2E, 0x9E, 0x4F)];
-    let col = if n <= 3 {
-        palette3.get(idx).copied().unwrap_or(Color32::GRAY)
-    } else {
-        let t = idx as f32 / (n - 1).max(1) as f32;
-        Color32::from_rgb(
-            (0xD1 as f32 * (1.0 - t) + 0x2E as f32 * t) as u8,
-            (0x3B as f32 * (1.0 - t) + 0x9E as f32 * t) as u8,
-            (0x2F as f32 * (1.0 - t) + 0x4F as f32 * t) as u8,
-        )
-    };
-    let lower = set.to_ascii_lowercase();
-    if lower.contains("arrow") {
-        let c = r.center();
-        let s = r.width() / 2.0;
-        let pts = if idx + 1 == n {
-            vec![pos2(c.x, c.y - s), pos2(c.x + s, c.y + 0.1 * s), pos2(c.x - s, c.y + 0.1 * s)]
-        } else if idx == 0 {
-            vec![pos2(c.x, c.y + s), pos2(c.x - s, c.y - 0.1 * s), pos2(c.x + s, c.y - 0.1 * s)]
-        } else {
-            vec![pos2(c.x + s, c.y), pos2(c.x - 0.1 * s, c.y - s), pos2(c.x - 0.1 * s, c.y + s)]
+/// Icon `idx` of the conditional formatting set `set` in the square `r`.
+pub(crate) fn paint_cf_icon(p: &Painter, r: Rect, set: &str, idx: usize) {
+    use gridcraft_engine::cf_icon::Piece;
+    let (c, k) = (r.center(), r.width() / 2.0);
+    let at = |v: [f32; 2]| pos2(c.x + v[0] * k, c.y + v[1] * k);
+    let ink = |c: [u8; 3]| Color32::from_rgb(c[0], c[1], c[2]);
+    for piece in gridcraft_engine::cf_icon::pieces(set, idx) {
+        match piece {
+            Piece::Disc { center, radius, color } => p.circle_filled(at(center), radius * k, ink(color)),
+            Piece::Ring { center, radius, width, color } => p.circle_stroke(at(center), radius * k, Stroke::new(width * k, ink(color))),
+            Piece::Polygon { points, color } => p.add(egui::Shape::convex_polygon(points.into_iter().map(at).collect(), ink(color), Stroke::NONE)),
+            Piece::Line { points, width, color } => p.line(points.into_iter().map(at).collect(), Stroke::new(width * k, ink(color))),
         };
-        p.add(egui::Shape::convex_polygon(pts, col, Stroke::NONE));
-    } else if lower.contains("rating") || lower.contains("quarter") {
-        p.circle_stroke(r.center(), r.width() / 2.0 - 0.5, Stroke::new(1.0, Color32::GRAY));
-        let frac = idx as f32 / (n - 1).max(1) as f32;
-        p.rect_filled(
-            Rect::from_min_size(pos2(r.left() + 2.0, r.bottom() - 2.0 - (r.height() - 4.0) * frac), vec2(r.width() - 4.0, (r.height() - 4.0) * frac)),
-            1.0,
-            Color32::from_rgb(0x2B, 0x7C, 0xD3),
-        );
-    } else {
-        p.circle_filled(r.center(), r.width() / 2.0 - 0.5, col);
     }
 }
 

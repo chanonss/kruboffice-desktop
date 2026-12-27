@@ -308,19 +308,19 @@ impl WordApp {
 pub(crate) fn show(app: &mut WordApp, ctx: &egui::Context) {
     let Some(mut b) = app.file_browser.open.take() else { return };
     let t = Tokens::get(ctx);
-    let mut open = true;
     let mut done: Option<Option<PathBuf>> = None;
-    egui::Window::new(tl!(b.title()))
-        .id(egui::Id::new("builtin_file_browser"))
-        .collapsible(false)
-        .resizable(false)
-        .anchor(Align2::CENTER_CENTER, vec2(0.0, -20.0))
-        .open(&mut open)
-        .show(ctx, |ui| {
+    let id = egui::Id::new("builtin_file_browser");
+    let title = tl!(b.title());
+    let window = egui::Window::new(title).id(id).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, vec2(0.0, -20.0));
+    let head = krub_icons::dialog_window::Head { title, close: tl!("Close window") };
+    let look = crate::dialogs::look(app);
+    let shown = krub_icons::dialog_window::show(ctx, window, id, &look, &head, krub_icons::dialog_window::Fit::Content, |ui| {
+        krub_icons::dialog::rim_card(ui, |ui| {
             ui.set_width(620.0);
             done = body(ui, &mut b, &t);
         });
-    if !open {
+    });
+    if shown.is_some_and(|s| s.closed) {
         done = Some(None);
     }
     app.file_browser.open = Some(b);

@@ -17,10 +17,10 @@ fn shape_format_size_boxes_show_centimetres_and_resize_the_shape() {
     h.state_mut().selected_object = Some(ObjRef::new(ObjKind::Shape, id));
     h.run_steps(3);
     crate::support::show_shape_tab(&mut h, krub_icons::shape_pane::Tab::SizePosition);
-    // The Shape pane's Width: and Height: boxes, named by their labels (1.5 by 1 inch).
-    for (label, cm) in [("Width:", 3.81), ("Height:", 2.54)] {
-        let n = h.get_by_role_and_label(Role::SpinButton, label);
-        assert!(n.accesskit_node().numeric_value().is_some_and(|v| (v - cm).abs() < 0.005), "{label}");
+    // The Shape pane's Width and Height boxes, named by their labels (1.5 by 1 inch).
+    for (label, cm) in [("Width", "3.81 cm"), ("Height", "2.54 cm")] {
+        let n = h.get_by_role_and_label(Role::TextInput, label);
+        assert_eq!(n.accesskit_node().value().as_deref(), Some(cm), "{label}");
     }
     let size = |h: &crate::common::Harness| {
         let a = h.state().session.active().unwrap().wb.active().unwrap().shapes[0].anchor;

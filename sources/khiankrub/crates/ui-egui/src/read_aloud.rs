@@ -6,6 +6,7 @@
 //! reading stopped) and the sentence is highlighted on the page.
 
 use egui::{Color32, Rect, Sense, Ui, vec2};
+use krub_icons::dialog_window;
 use serde_json::json;
 use wordcraft_engine::speech::{MAX_RATE, MIN_RATE, State};
 
@@ -57,17 +58,15 @@ pub fn show(app: &mut WordApp, ctx: &egui::Context) {
     let t = Tokens::get(ctx);
     let state = app.session.read_aloud.state();
     let (index, count) = app.session.read_aloud.progress();
-    let mut open = true;
     let mut run: Option<(&str, serde_json::Value)> = None;
     let right_top = app.canvas.canvas_rect.map_or(ctx.content_rect().right_top() + vec2(-24.0, 160.0), |r| r.right_top() + vec2(-24.0, 16.0));
-    egui::Window::new(tl!("Read Aloud"))
-        .id(egui::Id::new("read-aloud-player"))
-        .open(&mut open)
-        .collapsible(false)
-        .resizable(false)
-        .pivot(egui::Align2::RIGHT_TOP)
-        .default_pos(right_top)
-        .show(ctx, |ui| {
+    let id = egui::Id::new("read-aloud-player");
+    let window =
+        egui::Window::new(tl!("Read Aloud")).id(id).collapsible(false).resizable(false).pivot(egui::Align2::RIGHT_TOP).default_pos(right_top);
+    let head = dialog_window::Head { title: tl!("Read Aloud"), close: tl!("Close window") };
+    let look = crate::dialogs::look(app);
+    let shown = dialog_window::show(ctx, window, id, &look, &head, dialog_window::Fit::Content, |ui| {
+        krub_icons::dialog::rim_card(ui, |ui| {
             ui.set_width(236.0);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
@@ -134,7 +133,8 @@ pub fn show(app: &mut WordApp, ctx: &egui::Context) {
                 ui.label(egui::RichText::new(e.as_str()).color(t.red).small());
             }
         });
-    if !open {
+    });
+    if shown.is_some_and(|s| s.closed) {
         run = Some(("readAloud.stop", json!({})));
     }
     if let Some((id, params)) = run {

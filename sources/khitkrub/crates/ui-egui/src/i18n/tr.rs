@@ -272,6 +272,7 @@ pub(super) fn translate(text: &str) -> Option<&'static str> {
         "File" => "Dosya",
         "Back" => "Geri",
         "New" => "Yeni",
+        "More Colors|New" => "Yeni",
         "Open" => "Aç",
         "Info" => "Bilgi",
         "Save" => "Kaydet",

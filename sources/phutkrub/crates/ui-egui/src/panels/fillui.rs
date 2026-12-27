@@ -6,8 +6,11 @@ use deckcraft_color::{ColorScheme, ColorTransform, SchemeSlot};
 use deckcraft_model::ColorRef;
 use deckcraft_model::style::{Gradient, GradientFlip, GradientShape, GradientStop, PatternFill};
 use egui::{Color32, CornerRadius, Rect, Sense, Stroke, Ui, pos2, vec2};
+use krub_icons::kit;
+use krub_icons::swatch;
 use serde_json::{Value, json};
 
+use super::rows;
 use crate::ribbon::cref_param;
 use crate::theme::{self, Tokens};
 use crate::widgets;
@@ -69,6 +72,7 @@ fn paint_bar(ui: &Ui, r: Rect, g: &Gradient, sc: &ColorScheme) {
         for j in 0..((r.height() / 6.0).ceil() as i32) {
             if (i + j) % 2 == 0 {
                 let cell = Rect::from_min_size(pos2(r.min.x + i as f32 * 6.0, r.min.y + j as f32 * 6.0), vec2(6.0, 6.0)).intersect(r);
+                // pane_guard: what shows through a transparent colour
                 p.rect_filled(cell, CornerRadius::ZERO, Color32::from_gray(220));
             }
         }
@@ -107,15 +111,30 @@ const DIRECTIONS_PATH: [(&str, [f64; 4]); 5] = [
     ("From bottom right", [1.0, 1.0, 0.0, 0.0]),
 ];
 
+/// The colour of `g` at a point of its circle, each way from -1 to 1.
+fn preset_color(g: &Gradient, sc: &ColorScheme, at: egui::Vec2) -> Color32 {
+    let along = match &g.shape {
+        GradientShape::Linear { angle, .. } => (at.dot(egui::Vec2::angled((*angle as f32).to_radians())) + 1.0) / 2.0,
+        GradientShape::Path { .. } => at.length(),
+    };
+    let stops = || g.stops.iter().map(|s| (s.pos as f32, c32(&s.color, sc)));
+    let before = stops().take_while(|(p, _)| *p <= along).last();
+    let after = stops().find(|(p, _)| *p > along);
+    match (before, after) {
+        (Some((p, a)), Some((q, b))) => a.lerp_to_gamma(b, (along - p) / (q - p).max(1e-6)),
+        (Some((_, c)), None) | (None, Some((_, c))) => c,
+        (None, None) => Color32::TRANSPARENT,
+    }
+}
+
 /// The editor for `g`; returns the new gradient when the user changed something.
 pub fn gradient_editor(ui: &mut Ui, id: &str, g: &Gradient, sc: &ColorScheme) -> Option<Gradient> {
-    let t = Tokens::get(ui.ctx());
     let mut out: Option<Gradient> = None;
     let sel_id = ui.scope_id().with((id, "stop"));
     let mut sel: usize = ui.data_mut(|d| d.get_temp(sel_id).unwrap_or(0)).min(g.stops.len().saturating_sub(1));
 
     // Preset variations of the first stop's colour.
-    ui.label(tl!("Preset gradients"));
+    kit::caption(ui, tl!("Preset gradients"));
     ui.horizontal_wrapped(|ui| {
         let base = g.stops.first().map(|s| s.color.clone()).unwrap_or(ColorRef::scheme(SchemeSlot::Accent1));
         let mut light = base.clone();
@@ -154,12 +173,12 @@ pub fn gradient_editor(ui: &mut Ui, id: &str, g: &Gradient, sc: &ColorScheme) ->
             },
         ];
         for v in variants {
-            let (r, resp) = ui.allocate_exact_size(vec2(34.0, 22.0), Sense::click());
-            paint_bar(ui, r.shrink(2.0), &v, sc);
-            if resp.hovered() {
-                ui.painter().rect_stroke(r, CornerRadius::same(2), Stroke::new(1.5, t.accent), egui::StrokeKind::Inside);
-            }
-            if resp.clicked() {
+            let name = tl!("Preset gradients");
+            if swatch::drawn_button(ui, 30.0, name, v.stops == g.stops && v.shape == g.shape, |ui, r| {
+                swatch::shaded(ui, r, |at| preset_color(&v, sc, at))
+            })
+            .clicked()
+            {
                 out = Some(v);
             }
         }
@@ -172,64 +191,60 @@ pub fn gradient_editor(ui: &mut Ui, id: &str, g: &Gradient, sc: &ColorScheme) ->
         GradientShape::Path { path, .. } if path == "shape" => "Path",
         GradientShape::Path { .. } => "Radial",
     };
-    ui.horizontal(|ui| {
-        let field = ui.add_sized(vec2(70.0, 20.0), egui::Label::new(tl!("Type")));
-        let combo = craft_ui::ComboBox::from_id_salt((id, "kind")).selected_text(tl!(kind)).width(120.0).show_ui(ui, |ui| {
-            for k in ["Linear", "Radial", "Rectangular", "Path"] {
-                if ui.selectable_label(kind == k, tl!(k)).clicked() && kind != k {
-                    let focus = match &g.shape {
-                        GradientShape::Path { focus, .. } => *focus,
-                        _ => [0.5, 0.5, 0.5, 0.5],
-                    };
-                    let shape = match k {
-                        "Linear" => GradientShape::Linear { angle: 90.0, scaled: false },
-                        "Rectangular" => GradientShape::Path { path: "rect".into(), focus },
-                        "Path" => GradientShape::Path { path: "shape".into(), focus },
-                        _ => GradientShape::Path { path: "circle".into(), focus },
-                    };
-                    out = Some(Gradient { shape, ..g.clone() });
-                }
-            }
-        });
-        let _ = combo.response.labelled_by(field.id);
-    });
-    ui.horizontal_wrapped(|ui| {
-        ui.add_sized(vec2(70.0, 20.0), egui::Label::new(tl!("Direction")));
-        match &g.shape {
-            GradientShape::Linear { angle, .. } => {
-                for (l, a) in DIRECTIONS_LINEAR {
-                    let on = (angle - a).abs() < 0.5;
-                    if ui.selectable_label(on, tl!(l)).on_hover_text(format!("{a}°")).clicked() {
-                        out = Some(Gradient { shape: GradientShape::Linear { angle: a, scaled: false }, ..g.clone() });
-                    }
-                }
-            }
-            GradientShape::Path { path, focus } => {
-                for (l, f) in DIRECTIONS_PATH {
-                    let on = focus.iter().zip(f).all(|(a, b)| (a - b).abs() < 1e-3);
-                    if ui.selectable_label(on, l.trim_start_matches("From ")).on_hover_text(l).clicked() {
-                        out = Some(Gradient { shape: GradientShape::Path { path: path.clone(), focus: f }, ..g.clone() });
-                    }
-                }
+    let kinds = [("Linear", "Linear"), ("Radial", "Radial"), ("Rectangular", "Rectangular"), ("Path", "Path")];
+    if let Some(k) = rows::choice(ui, "Gradient type", kind, &kinds) {
+        let focus = match &g.shape {
+            GradientShape::Path { focus, .. } => *focus,
+            _ => [0.5, 0.5, 0.5, 0.5],
+        };
+        let shape = match k {
+            "Linear" => GradientShape::Linear { angle: 90.0, scaled: false },
+            "Rectangular" => GradientShape::Path { path: "rect".into(), focus },
+            "Path" => GradientShape::Path { path: "shape".into(), focus },
+            _ => GradientShape::Path { path: "circle".into(), focus },
+        };
+        out = Some(Gradient { shape, ..g.clone() });
+    }
+    match &g.shape {
+        GradientShape::Linear { angle, .. } => {
+            let names = DIRECTIONS_LINEAR.map(|(_, a)| format!("{a}°"));
+            let slots: Vec<kit::Slot> = DIRECTIONS_LINEAR
+                .iter()
+                .zip(&names)
+                .map(|((l, a), name)| kit::Slot { name, ..kit::Slot::text(l, (angle - a).abs() < 0.5) })
+                .collect();
+            kit::caption(ui, tl!("Direction"));
+            let w = ui.available_width();
+            let strip = ui.scope_id().with((id, "direction"));
+            if let Some((_, a)) = kit::strip(ui, strip, w, &slots).and_then(|i| DIRECTIONS_LINEAR.get(i)) {
+                out = Some(Gradient { shape: GradientShape::Linear { angle: *a, scaled: false }, ..g.clone() });
             }
         }
-    });
-    if let GradientShape::Linear { angle, .. } = &g.shape {
-        ui.horizontal(|ui| {
-            ui.add_sized(vec2(70.0, 20.0), egui::Label::new(tl!("Angle")));
-            if let Some(a) = widgets::spinner(ui, &format!("{id}-angle"), tl!("Angle"), *angle, 15.0, "°", 70.0) {
-                out = Some(Gradient { shape: GradientShape::Linear { angle: a.rem_euclid(360.0), scaled: false }, ..g.clone() });
+        GradientShape::Path { path, focus } => {
+            let items = DIRECTIONS_PATH.map(|(l, _)| (l, l));
+            let now = DIRECTIONS_PATH.iter().find(|(_, f)| focus.iter().zip(f).all(|(a, b)| (a - b).abs() < 1e-3)).map_or("", |(l, _)| *l);
+            let picked = rows::choice(ui, "Direction", now, &items);
+            if let Some((_, f)) = picked.and_then(|l| DIRECTIONS_PATH.iter().find(|(n, _)| *n == l)) {
+                out = Some(Gradient { shape: GradientShape::Path { path: path.clone(), focus: *f }, ..g.clone() });
             }
-        });
+        }
+    }
+    if let GradientShape::Linear { angle, .. } = &g.shape
+        && let Some(a) = rows::number(ui, "Angle", *angle, -360.0..=360.0, 15.0, "°")
+    {
+        out = Some(Gradient { shape: GradientShape::Linear { angle: a.rem_euclid(360.0), scaled: false }, ..g.clone() });
     }
 
     // Stop bar: click to add, drag a stop to move it.
     ui.add_space(4.0);
-    ui.label(tl!("Gradient stops"));
-    let (bar, bar_resp) = ui.allocate_exact_size(vec2(ui.available_width().min(260.0), 18.0), Sense::click());
+    kit::caption(ui, tl!("Gradient stops"));
+    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width().min(260.0), 18.0), Sense::hover());
+    // Room at both ends for half a stop's marker.
+    let bar = row.shrink2(vec2(6.0, 0.0));
+    let bar_resp = ui.interact(bar, ui.scope_id().with((id, "bar")), Sense::click());
     bar_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Unknown, true, tl!("Gradient bar")));
     paint_bar(ui, bar, g, sc);
-    let (marks, _) = ui.allocate_exact_size(vec2(bar.width(), 14.0), Sense::hover());
+    let (marks, _) = ui.allocate_exact_size(vec2(bar.width(), 18.0), Sense::hover());
     let drag_id = ui.scope_id().with((id, "drag"));
     let mut dragging: Option<(usize, f64)> = ui.data_mut(|d| d.get_temp(drag_id));
     // A double-clicked stop opens its colour menu, as in PowerPoint (#2175).
@@ -237,13 +252,12 @@ pub fn gradient_editor(ui: &mut Ui, id: &str, g: &Gradient, sc: &ColorScheme) ->
     for (i, s) in g.stops.iter().enumerate() {
         let pos = dragging.filter(|d| d.0 == i).map_or(s.pos, |d| d.1);
         let x = bar.min.x + pos as f32 * bar.width();
-        let r = Rect::from_center_size(pos2(x, marks.center().y), vec2(10.0, 12.0));
+        let r = Rect::from_center_size(pos2(x, marks.center().y), vec2(14.0, 14.0));
         let resp = ui.interact(r, ui.scope_id().with((id, "mark", i)), Sense::click_and_drag());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, crate::i18n::fmtp(tl!("Gradient stop {}"), &[&(i + 1)])));
         let fill = c32(&s.color, sc);
-        let stroke = if i == sel { Stroke::new(2.0, t.accent) } else { Stroke::new(1.0, t.handle_stroke) };
-        let tri = vec![pos2(x, r.min.y), pos2(r.max.x, r.min.y + 4.0), pos2(r.max.x, r.max.y), pos2(r.min.x, r.max.y), pos2(r.min.x, r.min.y + 4.0)];
-        ui.painter().add(egui::Shape::convex_polygon(tri, fill, stroke));
+        swatch::dot(ui, r.shrink(1.5), Some(fill));
+        swatch::ring(ui, r.expand(1.0), &resp, i == sel);
         if resp.clicked() || resp.drag_started() {
             sel = i;
         }
@@ -286,57 +300,53 @@ pub fn gradient_editor(ui: &mut Ui, id: &str, g: &Gradient, sc: &ColorScheme) ->
         out = Some(ng);
     }
 
-    // The selected stop.
-    if let Some(s) = g.stops.get(sel) {
-        ui.horizontal(|ui| {
-            ui.add_sized(vec2(70.0, 20.0), egui::Label::new(tl!("Color")));
-            let (sw, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
-            ui.painter().rect(sw, CornerRadius::same(3), c32(&s.color, sc), Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
-            let r = widgets::drop_button(ui, "", vec2(24.0, 20.0), true);
-            r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Stop color"));
+    // Every stop's colour, then the rest of the selected one.
+    for (i, stop) in g.stops.iter().enumerate() {
+        let label = crate::i18n::fmtp(tl!("Color {}"), &[&(i + 1)]);
+        kit::row(ui, &label, |ui, _, _| {
+            let c = c32(&stop.color, sc).to_opaque();
+            let r = kit::Field::new(&label, kit::color_name(c, crate::i18n::current().is_thai())).swatch(Some(c)).show(ui);
+            if r.clicked() {
+                sel = i;
+            }
             let mut popup = widgets::color_popup(&r);
-            if open_color {
+            if open_color && i == sel {
                 popup = popup.open_memory(egui::SetOpenCommand::Bool(true));
             }
             popup.show(|ui| {
-                if let Some(Some(c)) = widgets::color_grid(ui, sc, None) {
+                if let Some(Some(c)) = widgets::color_grid(ui, sc, None, Some(c)) {
                     let mut ng = g.clone();
-                    ng.stops[sel].color = with_alpha(c, alpha_of(&s.color));
+                    if let Some(s) = ng.stops.get_mut(i) {
+                        s.color = with_alpha(c, alpha_of(&stop.color));
+                    }
                     out = Some(ng);
                 }
             });
-            let can_remove = g.stops.len() > 2;
-            if ui.add_enabled(can_remove, egui::Button::new(tl!("Remove stop"))).clicked() {
-                let mut ng = g.clone();
-                ng.stops.remove(sel);
-                sel = sel.saturating_sub(1);
-                out = Some(ng);
-            }
         });
-        ui.horizontal(|ui| {
-            ui.add_sized(vec2(70.0, 20.0), egui::Label::new(tl!("Position")));
-            if let Some(v) = widgets::spinner(ui, &format!("{id}-pos-{sel}"), tl!("Position"), (s.pos * 100.0).round(), 5.0, "%", 70.0) {
-                let mut ng = g.clone();
-                ng.stops[sel].pos = (v / 100.0).clamp(0.0, 1.0);
-                ng.stops.sort_by(|a, b| a.pos.total_cmp(&b.pos));
-                out = Some(ng);
+    }
+    if let Some(s) = g.stops.get(sel) {
+        let edit = |change: &dyn Fn(&mut GradientStop)| {
+            let mut ng = g.clone();
+            if let Some(s) = ng.stops.get_mut(sel) {
+                change(s);
             }
-        });
-        ui.horizontal(|ui| {
-            let label = ui.add_sized(vec2(70.0, 20.0), egui::Label::new(tl!("Transparency")));
-            let key = ui.scope_id().with((id, "tr", sel));
-            let mut tr: f32 = ui.data_mut(|d| d.get_temp(key).unwrap_or(((1.0 - alpha_of(&s.color)) * 100.0) as f32));
-            let r = ui.add(egui::Slider::new(&mut tr, 0.0..=100.0).suffix("%")).labelled_by(label.id);
-            if r.changed() {
-                ui.data_mut(|d| d.insert_temp(key, tr));
-            }
-            if r.drag_stopped() || (r.changed() && !r.dragged()) {
-                let mut ng = g.clone();
-                ng.stops[sel].color = with_alpha(s.color.clone(), 1.0 - tr as f64 / 100.0);
-                ui.data_mut(|d| d.remove::<f32>(key));
-                out = Some(ng);
-            }
-        });
+            ng.stops.sort_by(|a, b| a.pos.total_cmp(&b.pos));
+            Some(ng)
+        };
+        kit::caption(ui, &crate::i18n::fmtp(tl!("Gradient stop {}"), &[&(sel + 1)]));
+        if let Some(v) = rows::number(ui, "Position", (s.pos * 100.0).round(), 0.0..=100.0, 5.0, "%") {
+            out = edit(&|s| s.pos = (v / 100.0).clamp(0.0, 1.0));
+        }
+        if let Some(v) = rows::number(ui, "Transparency", ((1.0 - alpha_of(&s.color)) * 100.0).round(), 0.0..=100.0, 5.0, "%") {
+            out = edit(&|s| s.color = with_alpha(s.color.clone(), 1.0 - v / 100.0));
+        }
+        let can_remove = g.stops.len() > 2;
+        if ui.add_enabled_ui(can_remove, |ui| kit::Pill::new(tl!("Remove stop")).centred().show(ui)).inner.clicked() {
+            let mut ng = g.clone();
+            ng.stops.remove(sel);
+            sel = sel.saturating_sub(1);
+            out = Some(ng);
+        }
     }
     ui.data_mut(|d| d.insert_temp(sel_id, sel));
     out
@@ -490,7 +500,7 @@ pub fn pattern_editor(ui: &mut Ui, pt: &PatternFill, sc: &ColorScheme) -> Option
     let t = Tokens::get(ui.ctx());
     let mut out: Option<PatternFill> = None;
     let (fg, bg) = (c32(&pt.fg, sc), c32(&pt.bg, sc));
-    ui.label(tl!("Pattern"));
+    kit::caption(ui, tl!("Pattern"));
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
         for name in pattern_gallery() {
@@ -506,21 +516,11 @@ pub fn pattern_editor(ui: &mut Ui, pt: &PatternFill, sc: &ColorScheme) -> Option
             }
         }
     });
-    for (label, foreground) in [("Foreground", true), ("Background", false)] {
-        ui.horizontal(|ui| {
-            ui.add_sized(vec2(80.0, 20.0), egui::Label::new(tl!(label)));
-            let cur = if foreground { &pt.fg } else { &pt.bg };
-            let (sw, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
-            ui.painter().rect(sw, CornerRadius::same(3), c32(cur, sc), Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
-            let r = widgets::drop_button(ui, "", vec2(24.0, 20.0), true);
-            let name = format!("{label} color");
-            r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
-            widgets::color_popup(&r).show(|ui| {
-                if let Some(Some(c)) = widgets::color_grid(ui, sc, None) {
-                    out = Some(if foreground { PatternFill { fg: c, ..pt.clone() } } else { PatternFill { bg: c, ..pt.clone() } });
-                }
-            });
-        });
+    for (label, name, foreground) in [("Foreground", "Foreground color", true), ("Background", "Background color", false)] {
+        let now = if foreground { fg } else { bg };
+        if let Some(Some(c)) = rows::color(ui, label, name, Some(now), sc, None) {
+            out = Some(if foreground { PatternFill { fg: c, ..pt.clone() } } else { PatternFill { bg: c, ..pt.clone() } });
+        }
     }
     out
 }

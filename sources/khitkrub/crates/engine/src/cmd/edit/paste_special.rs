@@ -325,11 +325,17 @@ pub(super) fn paste_special(s: &mut Session, p: &Json) -> Result<Json> {
                     match what {
                         What::Comments => {
                             if let Some(cm) = src_sheet.comments.get(&sc).cloned() {
+                                if cx.wb.sheets.get(dest_sheet).is_some_and(|sh| sh.is_protected()) {
+                                    return Err(EngineError::Other(crate::cmd::PROTECTED.into()));
+                                }
                                 cx.sheet_mut(dest_sheet)?.comments.insert(dest, cm);
                             }
                         }
                         What::All => {
                             if let Some(cm) = src_sheet.comments.get(&sc).cloned() {
+                                if cx.wb.sheets.get(dest_sheet).is_some_and(|sh| sh.is_protected()) {
+                                    return Err(EngineError::Other(crate::cmd::PROTECTED.into()));
+                                }
                                 cx.sheet_mut(dest_sheet)?.comments.insert(dest, cm);
                             }
                             if let Some(h) = src_sheet.hyperlinks.get(&sc).cloned() {

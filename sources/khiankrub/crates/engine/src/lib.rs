@@ -178,6 +178,8 @@ mod tests;
 #[cfg(test)]
 mod tests_bidi;
 #[cfg(test)]
+mod tests_comment_copy;
+#[cfg(test)]
 mod tests_define_bullet;
 #[cfg(test)]
 mod tests_fonts;

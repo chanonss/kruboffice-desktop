@@ -57,6 +57,11 @@ pub enum ViewMode {
 #[serde(default, rename_all = "camelCase")]
 pub struct UiState {
     pub brightness: theme::Brightness,
+    pub ribbon_style: theme::RibbonStyle,
+    /// Toolbar translucency (`0.0` = clearest, `0.5` = balanced default, `1.0` = solid).
+    pub glass_opacity: f32,
+    /// Animation effects: on, off, or as the system has it.
+    pub animations: krub_glass::Animations,
     pub tab: String,
     pub ribbon_collapsed: bool,
     pub show_ribbon_tab_numbers: bool,
@@ -65,16 +70,25 @@ pub struct UiState {
     /// the default start at the left too.
     #[serde(rename = "ribbonTabsCentred2")]
     pub ribbon_tabs_centered: bool,
-    /// The Draw tab is hidden until turned on (File › Options › General), as in KhianKrub.
+    /// The Draw tab is hidden until turned on (File › Settings › General), as in KhianKrub.
     pub show_draw_tab: bool,
     pub view: ViewMode,
     pub notes: bool,
     pub notes_height: f32,
     pub thumbs_width: f32,
+    pub outline_width: f32,
+    /// Whether the left slide thumbnails panel is shown (toggled by the left sidebar button).
+    pub show_thumbs: bool,
     /// Vertical scroll offset of the thumbnail pane, recorded each frame for the control
     /// channel and tests; not persisted.
     #[serde(skip)]
     pub thumbs_scroll: f32,
+    /// The colours the Font Color and Text Highlight Color buttons show and apply: the last ones
+    /// picked in their palettes.
+    #[serde(skip, default = "red")]
+    pub font_color: deckcraft_model::ColorRef,
+    #[serde(skip, default = "yellow")]
+    pub highlight_color: deckcraft_model::ColorRef,
     /// Open task pane: `format`, `animation`, `selection`, `comments`, `designer`, `background`,
     /// `smartart` (Text Pane).
     pub pane: Option<String>,
@@ -99,7 +113,8 @@ pub struct UiState {
     /// The mouse pointer's arrow: the system's (the default) or one of KrubOffice's pictures
     /// ([`crate::pointer`]). An unknown saved value reads as the system's.
     pub pointer: crate::pointer::Pointer,
-    /// Format Shape pane: tab (`fill`, `effects`, `size`, `picture`, `text`).
+    /// The sub-panel a Format Shape command asks for (`fill`, `effects`, `size`, `picture`, `text`);
+    /// empty keeps the one shown last.
     pub format_tab: String,
     /// The Text Pane's current SmartArt line (Add Shape, Promote and Demote act on it).
     pub smartart_row: usize,
@@ -113,14 +128,34 @@ pub struct UiState {
     pub comment_focus: Option<(usize, usize)>,
     /// Quick Access Toolbar buttons, left to right.
     pub qat: Vec<qat::QatItem>,
+    /// Ribbon command IDs hidden via the centered customize sheet.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub hidden_ribbon_items: std::collections::BTreeSet<String>,
+    /// Whether the centered toolbar customize sheet is open.
+    #[serde(skip)]
+    pub ribbon_customize_open: bool,
     /// Interface language: `auto` (follow the system) or a code from [`crate::i18n::LANGUAGES`].
     pub language: String,
+    /// Desktop AutoSave: save presentations that already have a file shortly after they change.
+    #[serde(default)]
+    pub autosave: bool,
+}
+
+fn red() -> deckcraft_model::ColorRef {
+    deckcraft_model::ColorRef::rgb(deckcraft_color::Rgba::rgb(0xC0, 0, 0))
+}
+
+fn yellow() -> deckcraft_model::ColorRef {
+    deckcraft_model::ColorRef::rgb(deckcraft_color::Rgba::rgb(0xFF, 0xFF, 0))
 }
 
 impl Default for UiState {
     fn default() -> Self {
         UiState {
             brightness: theme::Brightness::Light,
+            ribbon_style: theme::RibbonStyle::default(),
+            glass_opacity: 0.5,
+            animations: krub_glass::Animations::default(),
             tab: "Home".into(),
             ribbon_collapsed: false,
             show_ribbon_tab_numbers: true,
@@ -129,8 +164,12 @@ impl Default for UiState {
             view: ViewMode::Normal,
             notes: true,
             notes_height: 52.0,
-            thumbs_width: 236.0,
+            thumbs_width: crate::floating::THUMBS.1,
+            outline_width: crate::floating::OUTLINE.1,
+            show_thumbs: true,
             thumbs_scroll: 0.0,
+            font_color: red(),
+            highlight_color: yellow(),
             pane: None,
             pane_width: 300.0,
             ruler: false,
@@ -153,7 +192,10 @@ impl Default for UiState {
             grayscale: false,
             comment_focus: None,
             qat: qat::defaults(),
+            hidden_ribbon_items: std::collections::BTreeSet::new(),
+            ribbon_customize_open: false,
             language: crate::i18n::AUTO.into(),
+            autosave: false,
         }
     }
 }
@@ -200,7 +242,8 @@ impl UiState {
         if !short(&self.format_tab) {
             self.format_tab = d.format_tab;
         }
-        self.pane = self.pane.filter(short);
+        // A pane saved by an older version that is part of the Shape pane now is not opened again.
+        self.pane = self.pane.filter(|p| short(p) && !crate::panels::RETIRED.contains(&p.as_str()));
         if crate::i18n::normalize_pref(&self.language).is_none() {
             self.language = d.language;
         }

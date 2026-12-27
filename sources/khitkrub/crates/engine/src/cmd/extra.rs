@@ -15,6 +15,7 @@ use super::{
 
 mod cells;
 mod chart;
+pub use chart::{PALETTES, palette_color};
 mod data;
 mod objects;
 mod scripts;

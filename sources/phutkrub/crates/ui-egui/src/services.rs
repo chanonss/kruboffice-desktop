@@ -71,6 +71,9 @@ pub enum DraftAction {
     DiscardAll,
 }
 
+/// Whether another running copy of the app has the file open and shows it.
+pub type ShowOpenFile = Box<dyn Fn(&str) -> bool>;
+
 /// Platform services injected by the host (desktop or web).
 #[derive(Default)]
 pub struct Services {
@@ -88,6 +91,9 @@ pub struct Services {
     pub forget_fonts: Option<Box<dyn Fn()>>,
     /// Browser-owned presenter popup; absent on native hosts.
     pub presenter: Option<Box<dyn crate::presenter::Host>>,
+    /// Desktop: whether another running copy of the app has this file open; its window is then
+    /// brought to the front, and the file isn't opened a second time (SAMEFILE.1).
+    pub show_open_file: Option<ShowOpenFile>,
     /// Open-file dialog for a purpose (`open`, `picture`, `audio`, `video`) → path.
     pub pick_open: Option<PickFn>,
     /// Save dialog with a suggested name → path. Once the presentation has a file the name is a
@@ -118,6 +124,8 @@ pub struct Services {
     pub clipboard_set_html: Option<Box<dyn FnMut(&str, &str) -> bool>>,
     /// Audio output for media playback (cpal on desktop); without one media plays silently.
     pub audio_out: Option<Box<dyn deckcraft_media::AudioOut>>,
+    /// Whether the system has its animation effects on (`None`: it doesn't say). Asked every frame.
+    pub animations_enabled: Option<Box<dyn Fn() -> Option<bool>>>,
     /// How many displays are connected, when the host can tell: Presenter View needs a second.
     pub displays: Option<Box<dyn FnMut() -> Option<usize>>>,
     /// The displays the show can be placed on, when the host can tell. With two or more, the show

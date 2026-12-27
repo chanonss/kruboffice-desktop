@@ -33,6 +33,39 @@ const EDGE_MAX_DT: f32 = 0.1;
 /// are rendered again when they come back.
 const TEXTURE_KEEP_SCREENS: f32 = 3.0;
 
+/// A zoom still going on counts as one gesture while its steps come closer than this (seconds).
+const ZOOM_SETTLE: f64 = 0.12;
+
+/// During a zoom gesture the pages' pictures are stretched instead of drawn again in every frame,
+/// which takes too long to look smooth; they are drawn sharp as soon as it stops, and on the way
+/// when they would be stretched too far.
+#[derive(Clone, Copy, Debug, Default)]
+struct ZoomRun {
+    /// When the zoom last changed.
+    at: Option<f64>,
+    going: bool,
+    /// The zoom the pages were last drawn at.
+    drawn: f32,
+}
+
+impl ZoomRun {
+    /// The zoom to draw the pages at, when they are shown at `scale`.
+    fn hold(&mut self, scale: f32, changed: bool, now: f64) -> f32 {
+        let close = self.at.is_some_and(|t| (0.0..ZOOM_SETTLE).contains(&(now - t)));
+        if changed {
+            self.going = close;
+            self.at = Some(now);
+        } else if !close {
+            self.going = false;
+        }
+        let stretch = scale / self.drawn;
+        if !(self.going && (0.55..=1.6).contains(&stretch)) {
+            self.drawn = scale;
+        }
+        self.drawn
+    }
+}
+
 pub struct CanvasState {
     textures: HashMap<usize, (u64, TextureHandle)>,
     /// Visible full-resolution tiles of pages too tall for one GPU texture.
@@ -43,6 +76,15 @@ pub struct CanvasState {
     /// revision: finding out walks every paragraph, too slow for every frame (#811).
     markup_facts: std::cell::Cell<Option<((u64, u64), [bool; 3])>>,
     pub scroll_to_caret: bool,
+    /// A message bar (a new version, recovery drafts, a missing font) is shown under the ribbon, so
+    /// the canvas starts below it instead of under the ribbon overlay.
+    pub below_message_bar: bool,
+    /// The room the floating side panels take beside the page, in this frame and the last.
+    pub sides: krub_glass::Sides,
+    last_sides: krub_glass::Sides,
+    zoom_run: ZoomRun,
+    /// How many times a page (or a part of one) was drawn into a picture.
+    pub(crate) pages_drawn: usize,
     /// A heading navigation click aligns its page against the navigation pane, not just visible.
     pub(crate) nav_to_caret: bool,
     /// Touchpad travel not yet converted to an entire reading-column turn.
@@ -115,6 +157,8 @@ pub struct CanvasState {
     pub(crate) obj_drag: Option<crate::objects::ObjectDrag>,
     /// Crop mode (Picture Format › Crop) is on for the picture here (`crop`).
     pub(crate) crop: Option<wordcraft_doc::Pos>,
+    /// Rotate This Page is asking whether to turn the marked pages, or has just turned them.
+    pub(crate) rotate_page: Option<crate::rotate_page::Notice>,
     /// A crop handle being dragged.
     pub(crate) crop_drag: Option<crate::crop::CropDrag>,
     /// An ink stroke being drawn with a pen (Draw tab).
@@ -221,6 +265,11 @@ impl Default for CanvasState {
             page_keys: PageKeys::default(),
             markup_facts: std::cell::Cell::new(None),
             scroll_to_caret: true,
+            below_message_bar: false,
+            sides: Default::default(),
+            last_sides: Default::default(),
+            zoom_run: ZoomRun::default(),
+            pages_drawn: 0,
             nav_to_caret: false,
             read_wheel_accum: 0.0,
             read_viewport: None,
@@ -254,6 +303,7 @@ impl Default for CanvasState {
             context_synonyms: None,
             obj_drag: None,
             crop: None,
+            rotate_page: None,
             crop_drag: None,
             ink: None,
             erasing: None,
@@ -709,10 +759,12 @@ pub fn geometry(app: &WordApp, l: &DocLayout, avail: egui::Vec2) -> Geometry {
         let bands = rects.iter().map(|r| (0.0, r.height())).collect();
         return Geometry { rects, size, scale, cols: sizes.len().max(1), bands };
     }
+    let top_inset = crate::ribbon::canvas_top_inset(app);
+    let fit_h = (avail.y - top_inset).max(72.0);
     match v.fit.as_str() {
         "pageWidth" => scale = ((avail.x - 2.0 * GAP - 20.0) / maxw).clamp(0.1, 6.0),
-        "onePage" => scale = ((avail.y - 2.0 * GAP) / maxh).min((avail.x - 2.0 * GAP) / maxw).clamp(0.05, 6.0),
-        "multiplePages" => scale = ((avail.y - 2.0 * GAP) / maxh).min((avail.x - 3.0 * GAP) / (2.0 * maxw)).clamp(0.05, 6.0),
+        "onePage" => scale = ((fit_h - 2.0 * GAP) / maxh).min((avail.x - 2.0 * GAP) / maxw).clamp(0.05, 6.0),
+        "multiplePages" => scale = ((fit_h - 2.0 * GAP) / maxh).min((avail.x - 3.0 * GAP) / (2.0 * maxw)).clamp(0.05, 6.0),
         _ => {}
     }
     if web {
@@ -733,7 +785,8 @@ pub fn geometry(app: &WordApp, l: &DocLayout, avail: egui::Vec2) -> Geometry {
     };
     // As many across as the narrowest pages allow; wider (landscape) pages take fewer in their row.
     let minw = l.pages.iter().map(|p| sane_dim(p.w, 1e5)).fold(f32::INFINITY, f32::min).min(maxw - markup).max(1.0) + markup;
-    let cap = columns_for(avail.x, minw * scale, l.pages.len(), min_cols, auto);
+    // While a side panel slides, as many as will fit once it stops, so the rows change once.
+    let cap = columns_for(avail.x + app.canvas.sides.to_come(), minw * scale, l.pages.len(), min_cols, auto);
     let sizes: Vec<(f32, f32)> = l.pages.iter().map(|p| (p.w, p.h)).collect();
     let book = v.multi_page && v.book_pages && min_cols == 2;
     let (mut rects, mut size, cols) =
@@ -744,6 +797,12 @@ pub fn geometry(app: &WordApp, l: &DocLayout, avail: egui::Vec2) -> Geometry {
         let (r, b, h) = collapse_white_space(&rects, &bodies, scale, avail.y);
         (rects, bands) = (r, b);
         size.y = h;
+    }
+    if top_inset > 0.0 {
+        for r in &mut rects {
+            *r = r.translate(vec2(0.0, top_inset));
+        }
+        size.y += top_inset;
     }
     Geometry { rects, size, scale, cols, bands }
 }
@@ -1083,7 +1142,16 @@ fn drawing_grid_step(spacing: f32, scale: f32) -> f32 {
 
 pub fn show(app: &mut WordApp, ui: &mut Ui) {
     let t = Tokens::get(ui.ctx());
-    let full = ui.available_rect_before_wrap();
+    let mut full = ui.available_rect_before_wrap();
+    // The page runs under the floating side panels, with room for them at its sides. Reading
+    // columns turn a window's width at a time, so they stay between the panels (where those will
+    // be once they stop sliding, so the text flows again only once).
+    let mut sides = app.canvas.sides;
+    if app.session.view.read_mode {
+        full.min.x += sides.left_to;
+        full.max.x = (full.max.x - sides.right_to).max(full.min.x);
+        sides = Default::default();
+    }
     // Full pagination is expensive. During a resize keep the already laid-out columns and
     // reflow once the viewport has been stable briefly; ordinary reading controls update now.
     const RESIZE_SETTLE: f64 = 0.16;
@@ -1130,6 +1198,7 @@ pub fn show(app: &mut WordApp, ui: &mut Ui) {
         app.canvas.alt_code.clear();
     }
     crate::ink::replay_tick(app, ui.ctx());
+    crate::rotate_page::follow(app);
     let layout = app.session.layout();
     if let Some(anchor) = reflow_anchor
         && let Some(page) = reading_anchor_page(&layout, &anchor)
@@ -1145,13 +1214,22 @@ pub fn show(app: &mut WordApp, ui: &mut Ui) {
     // Either ruler can be left out (RULER.2): the horizontal one keeps the tab-selector corner
     // at its left, the vertical one runs the full height when it's alone.
     let (show_h, show_v) = (show_ruler && app.session.view.ruler_horizontal, show_ruler && app.session.view.ruler_vertical);
-    let top = if show_h { RULER } else { 0.0 };
+    let overlay_h = crate::ribbon::canvas_overlay_height(app);
+    let top = if show_h { overlay_h + RULER } else { 0.0 };
     let left = if show_v { RULER } else { 0.0 };
-    let hruler = show_h.then(|| Rect::from_min_max(pos2(full.min.x + RULER, full.min.y), pos2(full.max.x, full.min.y + RULER)));
-    let vruler = show_v.then(|| Rect::from_min_max(pos2(full.min.x, full.min.y + top), pos2(full.min.x + RULER, full.max.y)));
-    let area = Rect::from_min_max(pos2(full.min.x + left, full.min.y + top), full.max);
-    app.canvas.canvas_rect = Some(area);
-    // Ctrl/⌘ + wheel (and trackpad pinch) zooms the document, like Word. egui reports both as a
+    // The part of the canvas no panel covers: the rulers and the scroll bars stay in it.
+    let x0 = full.min.x + sides.left;
+    let x1 = (full.max.x - sides.right).max(x0 + left);
+    let hruler = show_h.then(|| Rect::from_min_max(pos2(x0 + RULER, full.min.y + overlay_h), pos2(x1, full.min.y + overlay_h + RULER)));
+    let vruler = show_v.then(|| Rect::from_min_max(pos2(x0, full.min.y + top.max(overlay_h)), pos2(x0 + RULER, full.max.y)));
+    let y0 = full.min.y + if show_h { top } else { 0.0 };
+    // Room at the pages' left for the panel and the vertical ruler, and at their right.
+    let inset_l = if sides.left > 0.0 { sides.left + left } else { 0.0 };
+    let inset_r = sides.right;
+    let area = Rect::from_min_max(pos2(if sides.left > 0.0 { full.min.x } else { full.min.x + left }, y0), full.max);
+    let clear = Rect::from_min_max(pos2(x0 + left, y0), pos2(x1, full.max.y));
+    app.canvas.canvas_rect = Some(clear);
+    // Ctrl + wheel (and trackpad pinch) zooms the document; ⌘ + scroll doesn't (`command_wheel_scrolls`). egui reports both as a
     // zoom factor and doesn't scroll for them. Start from the shown scale so fit modes zoom too.
     // With animation effects off the wheel zooms in whole steps, each at once.
     let animate = app.animations_on();
@@ -1168,8 +1246,41 @@ pub fn show(app: &mut WordApp, ui: &mut Ui) {
         let id = if reading { "view.readTextSize" } else { "view.zoom" };
         let _ = app.run(id, json!({"value": pct}));
     }
-    let avail = if app.session.view.read_mode { area.size() } else { area.size() - vec2(14.0, 0.0) };
-    let geo = geometry(app, &layout, avail);
+    let sides_before = std::mem::replace(&mut app.canvas.last_sides, sides);
+    // A fit zoom follows the room beside a sliding panel: keep the line at the top of the view.
+    if zoom_anchor.is_none() && sides != sides_before && !app.session.view.fit.is_empty() && app.canvas.scroll_offset.y > 1.0 {
+        let p = pos2(clear.center().x, area.min.y + crate::ribbon::canvas_top_inset(app) + 1.0);
+        zoom_anchor = page_at(&app.canvas.page_rects, &layout, app.canvas.scale, p).map(|at| (p, at));
+    }
+    let avail = if app.session.view.read_mode { area.size() } else { vec2(clear.width() - 14.0, clear.height()) };
+    let mut geo = geometry(app, &layout, avail);
+    if inset_l > 0.0 || inset_r > 0.0 {
+        for r in &mut geo.rects {
+            *r = r.translate(vec2(inset_l, 0.0));
+        }
+        geo.size.x += inset_l + inset_r;
+    }
+    // The fits leave 14 points for the scroll bar at the right. It lies over the page now, so a
+    // page with room to spare is in the very middle.
+    let spare = area.width() - geo.size.x;
+    if !app.session.view.read_mode && spare > 0.0 {
+        for r in &mut geo.rects {
+            *r = r.translate(vec2(spare / 2.0, 0.0));
+        }
+        geo.size.x += spare;
+    }
+    // The zoom the pages are drawn at. While a fit zoom follows a sliding panel it is the one it
+    // ends at, so they are drawn once and not for every step.
+    let raster = if sides.moving() && !app.session.view.fit.is_empty() {
+        geometry(app, &layout, avail + vec2(sides.to_come(), 0.0)).scale
+    } else {
+        let (now, changed) = (ui.input(|i| i.time), (geo.scale - app.canvas.scale).abs() > 1e-6);
+        let hold = app.canvas.zoom_run.hold(geo.scale, changed, now);
+        if hold != geo.scale {
+            ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(ZOOM_SETTLE));
+        }
+        hold
+    };
     // A pane or toolbar resize changes the reachable last column immediately. Navigation must
     // clamp against this frame's geometry, not the previous frame's scroll maximum.
     if app.session.view.read_mode {
@@ -1196,6 +1307,15 @@ pub fn show(app: &mut WordApp, ui: &mut Ui) {
     } else {
         false
     };
+    // A page wider than its room, scrolled sideways, stays where it is while the left panel slides.
+    if sides.left != sides_before.left
+        && app.canvas.scroll_offset.x > 0.5
+        && app.canvas.scroll_request.is_none()
+        && let Some(vp) = app.canvas.viewport
+    {
+        app.canvas.scroll_max = (geo.size - vec2(area.width(), vp.height())).max(egui::Vec2::ZERO);
+        app.canvas.scroll_request = Some(app.canvas.scroll_offset + vec2(sides.left - sides_before.left, 0.0));
+    }
     // Zooming or resizing reflowed the pages into a different number of columns: the caret's page
     // moved, so bring it back into view rather than leave the reader somewhere else. A zoom at the
     // pointer keeps the reader where the pointer is instead.
@@ -1215,13 +1335,16 @@ pub fn show(app: &mut WordApp, ui: &mut Ui) {
         app.session.page_hint = c.page;
     }
     let mut scroll_target: Option<Rect> = None;
+    // The ribbon covers the top of the canvas and the panels its sides: a caret brought into view
+    // must land clear of them.
+    let covered = crate::ribbon::canvas_top_inset(app);
     if app.canvas.nav_to_caret {
         app.canvas.read_target_page = None;
         if let Some(c) = caret
             && let Some(pr) = geo.rects.get(c.page)
         {
-            let x = (pr.left() - GAP).max(0.0);
-            let y = if app.session.view.read_mode { 0.0 } else { (pr.top() + c.top * geo.scale - 40.0).max(0.0) };
+            let x = (pr.left() - GAP - inset_l).max(0.0);
+            let y = if app.session.view.read_mode { 0.0 } else { (pr.top() + c.top * geo.scale - 40.0 - covered).max(0.0) };
             app.canvas.scroll_request = Some(vec2(x, y));
         }
         app.canvas.nav_to_caret = false;
@@ -1246,7 +1369,8 @@ pub fn show(app: &mut WordApp, ui: &mut Ui) {
             pos2(pr.min.x + c.x * geo.scale, pr.min.y + c.top * geo.scale),
             vec2((c.width * geo.scale).max(2.0), c.height * geo.scale),
         );
-        scroll_target = Some(r.expand2(vec2(40.0, 60.0)));
+        let r = r.expand2(vec2(40.0, 60.0));
+        scroll_target = Some(Rect::from_min_max(pos2(r.min.x - inset_l, r.min.y - covered), pos2(r.max.x + inset_r, r.max.y)));
     }
     app.canvas.scroll_to_caret = false;
     let mut origin = area.min;
@@ -1293,9 +1417,9 @@ pub fn show(app: &mut WordApp, ui: &mut Ui) {
     let auto_delta = if !app.session.view.read_mode
         && app.canvas.drag_selecting()
         && down
-        && let Some(vp) = app.canvas.viewport
         && let Some(p) = pointer
     {
+        let vp = clear;
         vec2(edge_scroll(p.x, vp.min.x, vp.max.x, dt), edge_scroll(p.y, vp.min.y, vp.max.y, dt))
     } else {
         egui::Vec2::ZERO
@@ -1308,15 +1432,16 @@ pub fn show(app: &mut WordApp, ui: &mut Ui) {
         app.canvas.auto_scroll.update(ui, area)
     };
     let delta = wheel_delta + auto_delta + middle_delta;
+    // The page runs clear to the window's edges, in the gaps beside the panels and under the
+    // glass: egui's fade there would wash it out.
+    ui_area.spacing_mut().scroll.fade.strength = 0.0;
     let mut scroll_area = egui::ScrollArea::both()
         .id_salt("canvas_scroll")
         .auto_shrink([false, false])
         // Bringing the caret into view glides there, or jumps with animation effects off.
         .animated(animate)
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
         .scroll_source(egui::scroll_area::ScrollSource { mouse_wheel: false, ..Default::default() });
-    if app.session.view.read_mode {
-        scroll_area = scroll_area.scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden);
-    }
     if delta != egui::Vec2::ZERO || app.canvas.scroll_request.is_some() || app.session.view.read_mode {
         let before = app.canvas.scroll_offset;
         let step = app.session.view.read_width * geo.scale + GAP;
@@ -1368,7 +1493,7 @@ pub fn show(app: &mut WordApp, ui: &mut Ui) {
             let (band_top, band_bot) = geo.bands.get(i).copied().unwrap_or((0.0, sr.height()));
             // A Web/Draft page can be arbitrarily tall. Shrinking the whole page into one GPU
             // texture makes the text blurry; split those pages into native-resolution tiles.
-            let width_scale = (geo.scale * ppp).min(max_tex / page.w.max(1.0)).max(0.05);
+            let width_scale = (raster * ppp).min(max_tex / page.w.max(1.0)).max(0.05);
             let tiled = page.h.clamp(1.0, 1e6) * width_scale > max_tex;
             let scale_px = if tiled { width_scale } else { width_scale.min(max_tex / page.h.clamp(1.0, 1e6)).max(0.05) };
             let tile_height_px = TILE_HEIGHT_PX.min(max_tex as usize).max(1);
@@ -1597,7 +1722,9 @@ pub fn show(app: &mut WordApp, ui: &mut Ui) {
                 painter.rect_filled(Rect::from_min_max(pos2(pair[0].min.x, y), pos2(pair[0].max.x, y + SEAM)), 0.0, t.border_strong);
             }
         }
+        app.canvas.pages_drawn += rendered;
         if rendered > 0 {
+            app.glass.content_changed();
             app.canvas.render_ms = crate::now_ms() - t0;
         }
         // Drop textures of pages that no longer exist, and of pages scrolled well out of view
@@ -1616,6 +1743,7 @@ pub fn show(app: &mut WordApp, ui: &mut Ui) {
             egui::Area::new(egui::Id::new("floating_comment")).order(egui::Order::Foreground).fixed_pos(Pos2::ZERO).sense(Sense::hover()).show(
                 &ctx,
                 |aui| {
+                    let view_rect = view_rect.intersect(clear);
                     aui.set_clip_rect(view_rect);
                     let ap = aui.painter().clone();
                     balloons(app, aui, &ap, &rects, &layout, geo.scale, view_rect);
@@ -1624,8 +1752,11 @@ pub fn show(app: &mut WordApp, ui: &mut Ui) {
         } else {
             balloons(app, ui, &painter, &rects, &layout, geo.scale, view_rect);
         }
-        // Find › Reading Highlight.
-        let marks: Vec<(Pos, Pos)> = app.session.find_highlights().iter().take(5000).cloned().collect();
+        // Find › Reading Highlight, plus all matches while Navigation › Search has results.
+        let mut marks: Vec<(Pos, Pos)> = app.session.find_highlights().iter().take(5000).cloned().collect();
+        if marks.is_empty() && app.session.view.nav_pane && !app.session.find.results.is_empty() {
+            marks.extend(app.session.find.results.iter().take(5000).cloned());
+        }
         for (a, b) in &marks {
             for (pi, r) in layout.selection_rects(&app.session.doc, a, b, app.session.page_hint) {
                 if let Some(pr) = rects.get(pi) {
@@ -1653,7 +1784,7 @@ pub fn show(app: &mut WordApp, ui: &mut Ui) {
         } else {
             Vec::new()
         };
-        let visible_clip = ui.clip_rect();
+        let visible_clip = ui.clip_rect().intersect(clear);
         let mut screen_rects: Vec<Rect> = Vec::with_capacity(selected.len());
         for (pi, r) in selected {
             if let Some(pr) = rects.get(pi) {
@@ -1801,11 +1932,15 @@ pub fn show(app: &mut WordApp, ui: &mut Ui) {
         paint_text_drop(app, &painter, &t, &layout, &rects, geo.scale);
         paint_format_painter_cursor(app, &painter, &t, &rects);
         crate::table_mouse::paint(app, &painter, &t, &layout, &rects, geo.scale);
+        crate::rotate_page::paint(app, &painter, &rects);
         (resp, rects)
     });
     app.canvas.scroll_offset = out.state.offset;
-    crate::ink::replay_bar(app, ui, out.inner_rect);
+    crate::ink::replay_bar(app, ui, clear);
     app.canvas.scroll_max = (out.content_size - out.inner_rect.size()).max(egui::Vec2::ZERO);
+    if !app.session.view.read_mode {
+        paint_canvas_scrollbars(app, ui, clear, out.content_size - vec2(inset_l + inset_r, 0.0), &t);
+    }
     if app.session.view.read_mode {
         let step = app.session.view.read_width * geo.scale + GAP;
         if step.is_finite() && step > 0.0 {
@@ -1981,14 +2116,19 @@ pub fn show(app: &mut WordApp, ui: &mut Ui) {
     app.canvas.auto_scroll.paint(ui, area);
     let _ = origin;
     if hruler.is_some() || vruler.is_some() {
+        // The vertical ruler lies over the canvas beside a panel: presses on it aren't the page's.
+        if let Some(v) = vruler.filter(|_| inset_l > 0.0) {
+            ui.interact(v, egui::Id::new("krub_vruler_cover"), Sense::click_and_drag());
+        }
         rulers(app, ui, hruler, vruler, &rects, &layout, geo.scale);
     }
     crate::mini_toolbar::track_dismissal(app, ui.ctx(), area);
     if let Some(sel) = app.canvas.mini_anchor
         && app.ui.mini_toolbar
     {
-        crate::mini_toolbar::show(app, ui.ctx(), sel, out.inner_rect);
+        crate::mini_toolbar::show(app, ui.ctx(), sel, out.inner_rect.intersect(clear));
     }
+    crate::rotate_page::bar(app, ui, out.inner_rect.intersect(clear));
     if app.session.view.read_mode {
         // Fixed navigation chrome, independent of the horizontally moving columns.
         let step = app.session.view.read_width * app.canvas.scale + GAP;
@@ -2505,6 +2645,140 @@ pub fn nearest_page(rects: &[Rect], p: Pos2) -> Option<usize> {
     best.map(|(i, _)| i)
 }
 
+/// Unified macOS-style auto-fade overlay pill scrollbars for the document canvas.
+///
+/// Starts strictly below the floating translucent ribbon bar (`canvas_top_inset`) so the
+/// scrollbar never runs underneath the top glass chrome.
+fn paint_canvas_scrollbars(app: &mut WordApp, ui: &mut Ui, viewport: Rect, content_size: egui::Vec2, t: &Tokens) {
+    let top_inset = crate::ribbon::canvas_top_inset(app);
+    let max_scroll = app.canvas.scroll_max;
+    let offset = app.canvas.scroll_offset;
+    let has_v = max_scroll.y > 0.5 && viewport.height() > top_inset + 32.0;
+    let has_h = max_scroll.x > 0.5 && viewport.width() > 32.0;
+    if !has_v && !has_h {
+        return;
+    }
+
+    let ctx = ui.ctx();
+    let now = ctx.input(|i| i.time);
+    let prev_id = egui::Id::new("krub_canvas_sb_prev_offset");
+    let prev_offset = ctx.data(|d| d.get_temp::<egui::Vec2>(prev_id)).unwrap_or(offset);
+    ctx.data_mut(|d| d.insert_temp(prev_id, offset));
+
+    let corner_pad = if has_v && has_h { 14.0 } else { 6.0 };
+
+    // Vertical scrollbar (strictly below ribbon!)
+    if has_v {
+        let track = Rect::from_min_max(
+            pos2(viewport.max.x - 14.0, viewport.min.y + top_inset + 4.0),
+            pos2(viewport.max.x - 2.0, viewport.max.y - corner_pad),
+        );
+        if track.height() > 20.0 {
+            let id = egui::Id::new("krub_canvas_vscroll");
+            let resp = ui.interact(track, id, Sense::click_and_drag());
+            let time_id = id.with("last_t");
+            let moved = (offset.y - prev_offset.y).abs() > 0.1;
+            let interacting = resp.hovered() || resp.dragged();
+            if moved || interacting {
+                ctx.data_mut(|d| d.insert_temp(time_id, now));
+            }
+            let last_t = ctx.data(|d| d.get_temp::<f64>(time_id)).unwrap_or(-10.0);
+            let age = (now - last_t).max(0.0);
+            let alpha = if interacting || age < 0.85 {
+                1.0_f32
+            } else if age < 1.15 {
+                ctx.request_repaint();
+                (1.0 - (age - 0.85) / 0.30) as f32
+            } else {
+                0.0
+            };
+            if age < 0.85 && !interacting {
+                ctx.request_repaint_after(std::time::Duration::from_millis(60));
+            }
+
+            let visible_frac = (viewport.height() / content_size.y.max(1.0)).clamp(0.05, 1.0);
+            let thumb_h = (track.height() * visible_frac).clamp(28.0_f32.min(track.height()), track.height());
+            let travel = (track.height() - thumb_h).max(0.0);
+            let thumb_y = track.min.y + if max_scroll.y > 0.0 { travel * (offset.y / max_scroll.y).clamp(0.0, 1.0) } else { 0.0 };
+
+            if resp.dragged() && travel > 0.0 {
+                let next_y = (offset.y + resp.drag_delta().y / travel * max_scroll.y).clamp(0.0, max_scroll.y);
+                app.canvas.scroll_request = Some(vec2(offset.x, next_y));
+            } else if resp.clicked()
+                && let Some(p) = resp.interact_pointer_pos()
+                && travel > 0.0
+            {
+                let frac = ((p.y - track.min.y - thumb_h * 0.5) / travel).clamp(0.0, 1.0);
+                app.canvas.scroll_request = Some(vec2(offset.x, frac * max_scroll.y));
+            }
+
+            if alpha > 0.01 {
+                let w = if interacting { 8.0 } else { 6.0 };
+                let x = track.max.x - w - 1.0;
+                let thumb = Rect::from_min_size(pos2(x, thumb_y), vec2(w, thumb_h));
+                let base_a = if interacting { 0.52 } else { 0.30 };
+                let a = (alpha * base_a * 255.0).round().clamp(0.0, 255.0) as u8;
+                let fill = if t.dark { Color32::from_white_alpha(a) } else { Color32::from_rgba_unmultiplied(15, 23, 42, a) };
+                ui.painter().rect_filled(thumb, egui::CornerRadius::same(4), fill);
+            }
+        }
+    }
+
+    // Horizontal scrollbar
+    if has_h {
+        let track = Rect::from_min_max(pos2(viewport.min.x + 6.0, viewport.max.y - 14.0), pos2(viewport.max.x - corner_pad, viewport.max.y - 2.0));
+        if track.width() > 20.0 {
+            let id = egui::Id::new("krub_canvas_hscroll");
+            let resp = ui.interact(track, id, Sense::click_and_drag());
+            let time_id = id.with("last_t");
+            let moved = (offset.x - prev_offset.x).abs() > 0.1;
+            let interacting = resp.hovered() || resp.dragged();
+            if moved || interacting {
+                ctx.data_mut(|d| d.insert_temp(time_id, now));
+            }
+            let last_t = ctx.data(|d| d.get_temp::<f64>(time_id)).unwrap_or(-10.0);
+            let age = (now - last_t).max(0.0);
+            let alpha = if interacting || age < 0.85 {
+                1.0_f32
+            } else if age < 1.15 {
+                ctx.request_repaint();
+                (1.0 - (age - 0.85) / 0.30) as f32
+            } else {
+                0.0
+            };
+            if age < 0.85 && !interacting {
+                ctx.request_repaint_after(std::time::Duration::from_millis(60));
+            }
+
+            let visible_frac = (viewport.width() / content_size.x.max(1.0)).clamp(0.05, 1.0);
+            let thumb_w = (track.width() * visible_frac).clamp(28.0_f32.min(track.width()), track.width());
+            let travel = (track.width() - thumb_w).max(0.0);
+            let thumb_x = track.min.x + if max_scroll.x > 0.0 { travel * (offset.x / max_scroll.x).clamp(0.0, 1.0) } else { 0.0 };
+
+            if resp.dragged() && travel > 0.0 {
+                let next_x = (offset.x + resp.drag_delta().x / travel * max_scroll.x).clamp(0.0, max_scroll.x);
+                app.canvas.scroll_request = Some(vec2(next_x, offset.y));
+            } else if resp.clicked()
+                && let Some(p) = resp.interact_pointer_pos()
+                && travel > 0.0
+            {
+                let frac = ((p.x - track.min.x - thumb_w * 0.5) / travel).clamp(0.0, 1.0);
+                app.canvas.scroll_request = Some(vec2(frac * max_scroll.x, offset.y));
+            }
+
+            if alpha > 0.01 {
+                let h = if interacting { 8.0 } else { 6.0 };
+                let y = track.max.y - h - 1.0;
+                let thumb = Rect::from_min_size(pos2(thumb_x, y), vec2(thumb_w, h));
+                let base_a = if interacting { 0.52 } else { 0.30 };
+                let a = (alpha * base_a * 255.0).round().clamp(0.0, 255.0) as u8;
+                let fill = if t.dark { Color32::from_white_alpha(a) } else { Color32::from_rgba_unmultiplied(15, 23, 42, a) };
+                ui.painter().rect_filled(thumb, egui::CornerRadius::same(4), fill);
+            }
+        }
+    }
+}
+
 /// Whether wheel input counts as being over the canvas. Another widget's drag (a scrollbar, say)
 /// owns the wheel, but a drag-select on the canvas itself keeps scrolling so a long passage can be selected.
 fn wheel_hovered(over_canvas: bool, any_drag: bool, drag_selecting: bool) -> bool {
@@ -2565,7 +2839,7 @@ fn mouse(app: &mut WordApp, ui: &Ui, resp: &egui::Response, rects: &[Rect], layo
     // selection keeps growing under a stationary pointer (#688).
     let p = if app.canvas.dragging
         && ui.input(|i| i.pointer.primary_down())
-        && let Some(vp) = app.canvas.viewport
+        && let Some(vp) = app.canvas.canvas_rect
     {
         vp.clamp(p)
     } else {
@@ -3440,6 +3714,7 @@ pub fn pos_from_screen(app: &mut WordApp, p: Pos2) -> Option<Pos> {
 
 /// Right-click inside an equation: its structures' actions, display and conversion.
 fn equation_menu(app: &mut WordApp, ui: &mut Ui) {
+    use crate::ribbon::menu_icon_button;
     ui.set_min_width(260.0);
     let acts = app.session.run("equation.structureActions", &json!({})).ok().and_then(|v| v.get("actions").cloned()).unwrap_or_default();
     let mut last_level = None;
@@ -3453,7 +3728,7 @@ fn equation_menu(app: &mut WordApp, ui: &mut Ui) {
             ui.separator();
         }
         last_level = Some(level);
-        if ui.button(tl!(label)).clicked() {
+        if menu_icon_button(ui, equation_icon(action), tl!(label), "", true, false).clicked() {
             let _ = app.run("equation.structure", json!({"action": action, "level": level}));
             app.canvas.want_focus = true;
             ui.close();
@@ -3463,19 +3738,46 @@ fn equation_menu(app: &mut WordApp, ui: &mut Ui) {
         ui.separator();
     }
     let display = app.session.run("equation.get", &json!({})).ok().and_then(|v| v.get("display").and_then(|d| d.as_bool())).unwrap_or(false);
-    let items: [(&str, &str, serde_json::Value); 5] = [
-        (if display { "Change to Inline" } else { "Change to Display" }, "equation.display", json!({"value": !display})),
-        ("Professional", "equation.convert", json!({"to": "professional"})),
-        ("Linear", "equation.convert", json!({"to": "linear"})),
-        ("Equation Number", "equation.number", json!({})),
-        ("Close Equation", "equation.exit", json!({})),
+    let (icon, label) = if display { ("alignLeft", "Change to Inline") } else { ("alignCenter", "Change to Display") };
+    let items: [(&str, &str, &str, serde_json::Value); 5] = [
+        (icon, label, "equation.display", json!({"value": !display})),
+        ("equation", "Professional", "equation.convert", json!({"to": "professional"})),
+        ("ccPlainText", "Linear", "equation.convert", json!({"to": "linear"})),
+        ("numbering", "Equation Number", "equation.number", json!({})),
+        ("close", "Close Equation", "equation.exit", json!({})),
     ];
-    for (label, id, params) in items {
-        if ui.button(tl!(label)).clicked() {
+    for (icon, label, id, params) in items {
+        if menu_icon_button(ui, icon, tl!(label), "", true, false).clicked() {
             let _ = app.run(id, params);
             app.canvas.want_focus = true;
             ui.close();
         }
+    }
+}
+
+/// The icon of a structure's action (`math_edit::structure_actions`). The kinds of fraction and the
+/// places of the limits have none in the shared set: theirs is empty, and the name stays in line.
+fn equation_icon(action: &str) -> &'static str {
+    match action {
+        "matrix.rowAbove" | "eqarr.rowAbove" => "insertAbove",
+        "matrix.rowBelow" | "eqarr.rowBelow" => "insertBelow",
+        "matrix.colBefore" => "insertLeft",
+        "matrix.colAfter" => "insertRight",
+        "matrix.deleteRow" | "eqarr.deleteRow" => "del_row",
+        "matrix.deleteCol" => "del_column",
+        "script.addSup" | "script.removeSup" => "superscript",
+        "script.addSub" | "script.removeSub" => "subscript",
+        "delim.addSeparator" => "plus",
+        "delim.deleteArgument" => "minus",
+        "frac.bar" | "frac.skewed" | "frac.linear" => "equation",
+        "frac.noBar" => "minus",
+        "nary.limitsSide" => "subscript",
+        "nary.limitsUnder" => "alignCenter",
+        "rad.toggleDegree" | "nary.toggleLower" | "nary.toggleUpper" => "eye",
+        "nary.toggleGrow" | "delim.toggleGrow" => "expand",
+        "group.flip" | "bar.flip" => "flip-v",
+        "remove" => "delete",
+        _ => "",
     }
 }
 
@@ -3575,9 +3877,12 @@ fn context_menu_icon(id: &str, params: &serde_json::Value) -> &'static str {
             Some("paragraph") => "pilcrow",
             Some("link") => "link",
             Some("qrCode") => "qrCode",
+            Some("modifyList") => "multilevel",
             _ => "properties",
         },
+        "para.continueNumbering" => "continue",
         "para.restartNumbering" => "numbering",
+        "shape.addText" => "addText",
         "list.define" => "multilevel",
         "para.indent" => "indent",
         "para.outdent" => "outdent",
@@ -5219,6 +5524,24 @@ mod tests {
         assert_ne!(st["bold"], json!(true), "pasted as plain text: {st}");
     }
 
+    /// Every command of the page's right-click menu has its own icon (owner, 2026-12-25); the
+    /// general one is Table Properties' only. The items are read from this file.
+    #[test]
+    fn every_item_of_the_page_menu_has_an_icon() {
+        let src = include_str!("canvas.rs");
+        let from = src.find("\nfn context_menu(").unwrap();
+        let menu = &src[from..from + src[from..].find("\n}\n").unwrap()];
+        let mut count = 0;
+        for line in menu.lines().map(str::trim).filter(|l| l.starts_with("item(ui, app,")) {
+            let (head, params) = line.split_once("json!(").unwrap();
+            let id = head.trim_end().trim_end_matches(',').rsplit('"').nth(1).unwrap();
+            let params: serde_json::Value = serde_json::from_str(params.trim_end_matches(");").trim_end_matches(')')).unwrap_or_default();
+            count += 1;
+            assert!(id == "table.properties" || super::context_menu_icon(id, &params) != "properties", "{line}");
+        }
+        assert!(count > 40, "only {count} items read");
+    }
+
     #[test]
     fn context_menu_puts_selected_thai_digits_back_to_arabic() {
         use egui_kittest::kittest::Queryable;
@@ -5981,6 +6304,19 @@ mod tests {
         assert_eq!(visible_tiles(page, viewport, screen_scale, f32::NAN, TILE_HEIGHT_PX), 0..0);
         assert_eq!(visible_tiles(page, viewport, screen_scale, raster_scale, 0), 0..0);
         assert!(visible_tiles(page, viewport, screen_scale, raster_scale, 512).len() <= 5);
+    }
+
+    #[test]
+    fn a_zoom_gesture_stretches_the_pages_and_ends_sharp() {
+        let mut z = ZoomRun::default();
+        assert_eq!(z.hold(1.0, false, 0.0), 1.0);
+        assert_eq!(z.hold(1.1, true, 1.0), 1.1, "one step is sharp at once");
+        assert_eq!(z.hold(1.2, true, 1.016), 1.1, "steps right after it stretch what is there");
+        assert_eq!(z.hold(1.7, true, 1.032), 1.1);
+        assert_eq!(z.hold(1.8, true, 1.048), 1.8, "too far: drawn again");
+        assert_eq!(z.hold(1.9, true, 1.064), 1.8);
+        assert_eq!(z.hold(1.9, false, 1.1), 1.8);
+        assert_eq!(z.hold(1.9, false, 1.2), 1.9, "sharp once it stops");
     }
 
     #[test]

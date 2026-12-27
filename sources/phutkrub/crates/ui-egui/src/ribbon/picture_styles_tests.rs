@@ -1,12 +1,15 @@
 //! The Picture pane's Picture Styles (owner, 2026-11-16: the Picture Format tab became a pane):
-//! the styles, Crop and Size fit in the pane, and More Picture Styles opens every style.
+//! Crop, the styles and Size fit in the pane, each on its own sub-panel (2026-12-22), and More
+//! Picture Styles opens every style.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use deckcraft_engine::Session;
 use deckcraft_engine::cmd::picture_style::STYLES;
 use deckcraft_model::{Geom, ShapeId};
+use egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
+use krub_icons::picture_pane::{Tab, set_tab};
 use serde_json::json;
 
 use crate::{Services, SlideApp};
@@ -32,7 +35,12 @@ fn picture_format(width: f32) -> (Harness<'static, SlideApp>, ShapeId) {
     (h, ShapeId(u32::try_from(id).unwrap()))
 }
 
-/// Picture Styles tiles in the ribbon row (the More menu is closed).
+fn show(h: &mut Harness<'_, SlideApp>, tab: Tab) {
+    set_tab(&h.ctx, true, tab);
+    h.run_steps(3);
+}
+
+/// Picture Styles tiles in the pane (the More menu is closed).
 fn inline_styles(h: &Harness<'_, SlideApp>) -> usize {
     STYLES.iter().filter(|(_, label)| h.query_by_label(label).is_some()).count()
 }
@@ -40,19 +48,26 @@ fn inline_styles(h: &Harness<'_, SlideApp>) -> usize {
 #[test]
 fn crop_and_size_sit_in_the_picture_pane() {
     for width in [1280.0, 1440.0, 1920.0] {
-        let (h, _) = picture_format(width);
+        let (mut h, _) = picture_format(width);
         assert_eq!(crate::panes::active_pane(&h.ctx), Some("obj:picture"));
-        assert!(inline_styles(&h) >= 2, "the pane shows some styles at {width} px");
-        for label in ["Crop", "Height value", "Width value"] {
-            let r = h.get_by_label(label).rect();
+        let fits = |h: &Harness<'_, SlideApp>, role: Role, label: &str| {
+            let r = h.get_by_role_and_label(role, label).rect();
             assert!(r.max.x <= width, "{label} at {r:?} is past the window ({width} px)");
-        }
+        };
+        show(&mut h, Tab::Picture);
+        fits(&h, Role::Button, "Crop");
+        show(&mut h, Tab::Style);
+        assert!(inline_styles(&h) >= 2, "the pane shows some styles at {width} px");
+        show(&mut h, Tab::SizePosition);
+        fits(&h, Role::TextInput, "Height");
+        fits(&h, Role::TextInput, "Width");
     }
 }
 
 #[test]
 fn more_picture_styles_lists_every_style_and_applies_the_one_clicked() {
     let (mut h, id) = picture_format(1440.0);
+    show(&mut h, Tab::Style);
     let (_, last) = STYLES[STYLES.len() - 1];
     assert!(h.query_by_label(last).is_none(), "{last} shows only under More Picture Styles");
     let undo = h.state().session.active().unwrap().history.undo.len();
@@ -63,6 +78,8 @@ fn more_picture_styles_lists_every_style_and_applies_the_one_clicked() {
     for (_, label) in STYLES {
         assert!(h.query_all_by_label(label).count() >= 1, "{label} is missing from More Picture Styles");
     }
+    h.get_by_label(last).scroll_to_me();
+    h.run_steps(12);
     h.get_by_label(last).click();
     h.run_steps(2);
 

@@ -64,3 +64,21 @@ fn a_utf8_csv_shows_no_encoding_notice() {
     assert_eq!(far(&h), "45");
     assert!(h.state().notice.is_none());
 }
+
+#[test]
+fn a_guessed_date_order_is_said_in_thai_without_a_message_box() {
+    let inbox: Inbox = Default::default();
+    let mut h = crate::support::services_harness(Services { inbox: Some(inbox.clone()), ..Default::default() }, 4);
+    h.state_mut().session.system_day_month = Some(gridcraft_engine::DayMonth::DayFirst);
+    inbox.lock().unwrap().push(("r.csv".into(), b"when\n01/12/2026\n".to_vec()));
+    // Opened and read before the next frame draws: the harness has no Thai font.
+    h.state_mut().ui.language = gridcraft_ui_egui::i18n::Language::En;
+    h.run_steps(3);
+    assert!(h.state().message.is_none(), "{:?}", h.state().message);
+    let notice = h.state().notice.clone().expect("the info bar says how the dates were read");
+    assert!(notice.text.contains("read day first (01/12/2026)  Choose the order in File › Options › General."), "{}", notice.text);
+    h.state_mut().ui.language = gridcraft_ui_egui::i18n::Language::Th;
+    h.state_mut().show_open_warnings(&json!({"warnings": ["column F: every date is ambiguous, so it was read day first (01/12/2026)"]}));
+    let notice = h.state().notice.clone().unwrap();
+    assert_eq!(notice.text, "คอลัมน์ F: วันที่อ่านได้สองแบบ (01/12/2026) จึงอ่านเป็นวัน/เดือน/ปี  เลือกลำดับได้ที่ ไฟล์ › ตัวเลือก › ทั่วไป");
+}

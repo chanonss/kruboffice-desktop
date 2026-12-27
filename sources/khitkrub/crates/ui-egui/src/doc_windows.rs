@@ -193,7 +193,12 @@ impl DocWindows {
                     .ctx()
                     .input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path().to_str().map(str::to_string)).filter(|p| !p.is_empty()).collect());
                 for path in dropped {
-                    app.open_path(&path);
+                    let lp = path.to_ascii_lowercase();
+                    if [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"].iter().any(|e| lp.ends_with(e)) {
+                        app.run_or_alert("insert.picture", serde_json::json!({"path": path, "mode": "moveAndSize"}));
+                    } else {
+                        app.open_path(&path);
+                    }
                 }
                 app.ui(ui);
                 if app.session.active_window() != Some(*w) {

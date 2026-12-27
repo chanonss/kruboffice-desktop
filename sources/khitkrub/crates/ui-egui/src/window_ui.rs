@@ -1,6 +1,6 @@
 //! The interface state each window keeps for itself.
 //!
-//! [`SheetApp`]'s per-window fields (the cell draft, dialog, Backstage view, grid gestures…) hold
+//! [`SheetApp`]'s per-window fields (the cell draft, dialog, File window, grid gestures…) hold
 //! the state of one window: the engine's active window. Every other window's state is parked in a
 //! [`WindowUi`] and swapped in when that window is activated or drawn, the way the engine swaps a
 //! window's selection and sheet into its workbook. So a draft, a dialog or a message stays in the
@@ -17,6 +17,7 @@ pub struct WindowUi {
     text_box_editor: Option<text_box::EditState>,
     dialog: Option<dialogs::Dialog>,
     backstage: Option<backstage::Backstage>,
+    file: backstage::FileUi,
     message: Option<(String, String)>,
     toast: Option<(String, f64)>,
     notice: Option<Notice>,
@@ -61,6 +62,7 @@ impl SheetApp {
             text_box_editor,
             dialog,
             backstage,
+            file,
             message,
             toast,
             notice,
@@ -78,6 +80,7 @@ impl SheetApp {
         std::mem::swap(&mut self.text_box_editor, text_box_editor);
         std::mem::swap(&mut self.dialog, dialog);
         std::mem::swap(&mut self.backstage, backstage);
+        std::mem::swap(&mut self.file, file);
         std::mem::swap(&mut self.message, message);
         std::mem::swap(&mut self.toast, toast);
         std::mem::swap(&mut self.notice, notice);

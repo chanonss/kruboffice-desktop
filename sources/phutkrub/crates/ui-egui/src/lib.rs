@@ -6,6 +6,8 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
 
+pub mod floating;
+mod glass;
 mod ribbon_layout;
 mod tab_keys_ui;
 
@@ -20,7 +22,7 @@ macro_rules! tl {
 /// PhutKrub's own version number, shown in File › About and read by `packaging/web/publish.sh`.
 /// The DeckCraft version this fork is based on is in the crates' own `Cargo.toml` and in
 /// `FORK-CHANGES.md`; change this one for each release.
-pub const APP_VERSION: &str = "0.15.0";
+pub const APP_VERSION: &str = "0.20.0";
 
 /// DeckCraft as craft-update knows it, with its 128 px icon and accent colour: the update
 /// prompt shows both, and an AppImage's menu entry gets the icon.
@@ -40,6 +42,8 @@ pub mod doc_window;
 pub mod eyedropper;
 pub mod i18n;
 pub mod icons;
+#[cfg(any(target_os = "macos", test))]
+pub mod mac_menu;
 pub mod media;
 pub mod menus;
 pub mod opening;
@@ -133,6 +137,8 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
     ("view.zoom", "Set Zoom", None, "{percent}"),
     ("view.zoomDialog", "Zoom…", None, "{}"),
     ("ui.language", "Interface Language", None, "{value: \"auto\" | \"en\" | \"th\"}"),
+    ("ui.ribbonStyle", "Ribbon Style", None, "{value?: \"navy-bubbles\" | \"full-glass\" | \"classic-glass\"}"),
+    ("ui.animations", "Animation Effects", None, "{value?: \"system\" | \"on\" | \"off\"} → {animations, enabled, system}"),
     ("view.fit", "Fit to Window", None, "{}"),
     ("view.pane", "Task Pane", None, "{pane: format|animation|selection|comments|designer|background|smartart|null}"),
     ("review.thesaurusPane", "Thesaurus", Some("Shift+F7"), "{word?}: open the Thesaurus pane on the selected word"),
@@ -157,7 +163,7 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
     ("show.keepCursor", "Keep Mouse Cursor Visible", None, "{on?: bool}"),
     ("show.end", "End Show", None, "{}"),
     ("animation.preview", "Preview Animations", None, "{on?: bool, from?: effect index}"),
-    ("app.home", "Home", None, "{on?}"),
+    ("app.home", "File menu", None, "{on?}"),
     ("app.backstage", "File", Some("Alt+F"), "{page?: home|new|open|info|saveAs|print|export|about, on?: bool}"),
     ("app.closePresentation", "Close", Some("Cmd+W"), "{}"),
     (
@@ -254,10 +260,12 @@ pub struct SlideApp {
     pub last_outline: serde_json::Value,
     /// Table Design's border pen (`color`, `width`, `dash` for `table.borders`).
     pub table_pen: serde_json::Value,
+    /// The pen draws the whole table's lines, not only the selected cells'.
+    pub pen_whole_table: bool,
     pub session: Session,
     pub services: Services,
     pub ui: UiState,
-    /// An interface size picked in File › Options waiting for "Keep" (SIZEGUARD.1): the size to
+    /// An interface size picked in File › Settings waiting for "Keep" (SIZEGUARD.1): the size to
     /// go back to when the user doesn't answer within 15 seconds ([`krub_icons::ui_size`]).
     pub size_trial: Option<krub_icons::ui_size::Pending<f32>>,
     /// The screen the window is on, in pixels, when the host reports it: a chosen interface size
@@ -322,6 +330,25 @@ pub struct SlideApp {
     opening_generation: u64,
     /// Canvas screen rect and points-per-slide-point scale (for control & tests).
     pub canvas_rect: Option<egui::Rect>,
+    /// The window's glass: what the ribbon and the side panels are made of. The host gives it the
+    /// graphics card.
+    pub glass: krub_glass::Glass,
+    /// The room the side panels take beside the slide in this frame.
+    pub(crate) sides: krub_glass::Sides,
+    /// The height the notes and the gap under them take from the canvas in this frame.
+    pub(crate) notes_room: f32,
+    make_room: krub_glass::MakeRoom,
+    /// The left panel closed by itself in a narrow window (never saved).
+    left_gave_way: bool,
+    /// The outline was hidden with the bar's left button.
+    outline_hidden: bool,
+    /// What the system last said about its animation effects ([`Services::animations_enabled`]).
+    system_animations: Option<bool>,
+    /// Whether egui's own animations were last switched on or off ([`theme::apply_animations`]).
+    applied_animations: bool,
+    /// The whole canvas below the ribbon, running under the side panels; `canvas_rect` is what
+    /// they leave clear.
+    pub canvas_view: Option<egui::Rect>,
     /// The Eyedropper is waiting for a click on the slide.
     pub eyedropper: Option<eyedropper::State>,
     pub canvas_scale: f32,
@@ -335,10 +362,13 @@ pub struct SlideApp {
     pub(crate) keytip_tabs: Vec<&'static str>,
     /// Integrated title bar (macOS traffic lights over our chrome).
     pub integrated_titlebar: bool,
-    /// The File tab's full-window view (Backstage). Over a presentation it replaces the ribbon,
-    /// slides and status bar until Esc or Back; with nothing open it is the start screen. Opening,
-    /// creating or closing a presentation leaves it.
+    /// The Insert gallery (`shapes`, `icons`) the macOS menu bar asked for: its button opens it.
+    pub open_gallery: Option<String>,
+    /// The page in File's window, over the slide. Opening, creating or closing a presentation
+    /// leaves it.
     pub backstage: Option<backstage::Backstage>,
+    /// File's menu and windows (see [`backstage::FileUi`]).
+    pub file: backstage::FileUi,
     pending_urls: Vec<String>,
     print_previews: app::files::PrintPreviews,
     #[cfg(not(target_arch = "wasm32"))]
@@ -357,6 +387,8 @@ pub struct SlideApp {
     last_time: f64,
     /// When AutoRecover data was last written (monotonic seconds, not wall time).
     pub last_recovery: f64,
+    /// When AutoSave last saved the active presentation (monotonic seconds).
+    pub last_autosave: f64,
     /// Quit was confirmed (changes saved or discarded): let the window close.
     pub quit_confirmed: bool,
     pub(crate) notes_buf: (u64, usize, notes::Draft),
@@ -368,6 +400,9 @@ pub struct SlideApp {
     pub selpane: selpane::State,
     /// Arrange ▸ Align: Align to Slide (`true`) or Align Selected Objects, ticked for that selection.
     pub(crate) align_to: Option<(Vec<deckcraft_model::ShapeId>, bool)>,
+    /// The selection Format Shape was opened for when it has no Shape pane of its own (a chart, a
+    /// table, a video): the pane is offered while it stays selected.
+    pub(crate) format_for: Vec<deckcraft_model::ShapeId>,
     /// View › New Window: a second window on one presentation. `None` when it is closed.
     pub doc_window: Option<doc_window::DocWindow>,
     /// Slide Sorter: folded sections, inline rename, dragging a whole section.
@@ -391,6 +426,8 @@ pub struct SlideApp {
     /// The empty presentation host mode starts with ([`SlideApp::start_for_host`]), until the
     /// first file the page sends takes its place.
     host_start: Option<u64>,
+    /// The blank presentation this window started with (its uid), until it is edited or replaced.
+    blank_start: Option<u64>,
     /// Owner/generation/cause bookkeeping for the canvas text IME producer.
     ime_tracker: egui::ime_context::ImeContextTracker,
     /// Canvas IME geometry for this pass: the caret while editing, or the selected shape.
@@ -518,6 +555,8 @@ mod ime_tests;
 #[cfg(test)]
 mod last_color_tests;
 #[cfg(test)]
+mod pane_guard_tests;
+#[cfg(test)]
 mod pinfonts_tests;
 #[cfg(test)]
 mod presenter_tests;
@@ -545,6 +584,9 @@ mod units_tests;
 mod datetime_tests;
 
 #[cfg(test)]
+mod one_button_tests;
+
+#[cfg(test)]
 mod inbox_tests;
 
 #[cfg(test)]
@@ -552,3 +594,6 @@ mod host_save_tests;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod floating_tests;

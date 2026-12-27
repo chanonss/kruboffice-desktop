@@ -861,6 +861,13 @@ fn set(s: &mut Session, v: &Value) -> CmdResult {
     })
 }
 
+/// The text effects of the selected text; `None` when it has none or they differ.
+pub fn text_effects(s: &Session) -> Option<wordcraft_doc::wordart::TextEffects> {
+    let mut all = resolved(s).into_iter().map(|r| r.text_effects);
+    let first = all.next()?;
+    all.all(|e| e == first).then_some(first)?.map(|e| *e)
+}
+
 /// What the ribbon shows: the formatting at the selection (mixed values are null).
 pub fn state(s: &Session) -> Value {
     let all = resolved(s);

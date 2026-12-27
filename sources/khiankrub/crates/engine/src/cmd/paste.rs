@@ -569,9 +569,11 @@ fn adopt(s: &mut Session, src: Document) -> Fragment {
         remap_table_changes(b, 0, &rev);
     }
     unlink_sections(&mut blocks);
-    // Text box stories the imported shapes show; pasting gives each a new story of its own.
-    let parts = src.parts.into_iter().filter(|(_, p)| p.kind == wordcraft_doc::PartKind::TextBox).collect();
-    Fragment { blocks, parts }
+    // Text box stories the imported shapes show and the text of its comments; pasting gives each
+    // a new story of its own.
+    let kept = [wordcraft_doc::PartKind::TextBox, wordcraft_doc::PartKind::Comment];
+    let parts = src.parts.into_iter().filter(|(_, p)| kept.contains(&p.kind)).collect();
+    Fragment { blocks, parts, comments: src.comments }
 }
 
 /// Where a copy's own content starts in its HTML: a comment other programs ignore.
@@ -580,13 +582,14 @@ const CLIP_MARK: &str = "<!--KhianKrubClip1:";
 const MAX_CLIP_PAYLOAD: usize = 8 << 20;
 
 /// A copy as a document of its own, for the system clipboard: the copied blocks with the source
-/// document's lists, styles, the pictures they show and their text boxes, so the HTML and RTF
+/// document's lists, styles, the pictures they show, their text boxes and comments, so the HTML and RTF
 /// carry the numbering and paragraph styles and another window can paste it as it is.
 pub fn clip_document(src: &Document, f: &Fragment) -> Document {
     let mut d = f.to_document();
     d.numbering = src.numbering.clone();
     d.styles = src.styles.clone();
     d.parts = f.parts.clone();
+    d.comments = f.comments.clone();
     let mut blocks = f.blocks.clone();
     for b in &mut blocks {
         each_para(b, 0, &mut |p| {

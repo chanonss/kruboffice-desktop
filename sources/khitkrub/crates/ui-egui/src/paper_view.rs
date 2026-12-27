@@ -110,8 +110,10 @@ fn screen_rect(geo: &Geo, (x, y, w, h): (f64, f64, f64, f64)) -> Rect {
 
 /// Visible pages (row band range, column band range).
 fn visible_pages(geo: &Geo, pg: &PageGrid) -> ((usize, usize), (usize, usize)) {
-    let (x0, y0) = (geo.scroll.x as f64, geo.scroll.y as f64);
-    let (x1, y1) = (x0 + (geo.cells.width() / geo.z) as f64, y0 + (geo.cells.height() / geo.z) as f64);
+    let area = geo.painted();
+    let at =
+        |p: Pos2| (geo.scroll.x as f64 + ((p.x - geo.cells.left()) / geo.z) as f64, geo.scroll.y as f64 + ((p.y - geo.cells.top()) / geo.z) as f64);
+    let ((x0, y0), (x1, y1)) = (at(area.min), at(area.max));
     pg.pages_in(x0, y0, x1, y1)
 }
 
@@ -137,18 +139,20 @@ pub(crate) fn paint_pages(input: PagePaintInput<'_>, cf: &mut CfCache) -> Vec<gr
     let PagePaintInput { app, painter: p, geo, workbook: wb, sheet_index: si, sheet: sh, selection: sel, outline, tokens: t } = input;
     let mut quads = Vec::new();
     let Some(pg) = geo.paper.clone() else { return quads };
-    p.rect_filled(geo.cells, 0.0, t.desk);
-    let cells = p.with_clip_rect(geo.cells);
+    // The headings and rulers are painted over it afterwards.
+    let area = geo.painted();
+    p.rect_filled(area, 0.0, t.desk);
+    let cells = p.with_clip_rect(area);
     let mut painted = 0usize;
     for (i, j) in pages_iter(geo, &pg) {
         let page = screen_rect(geo, pg.page_rect(i, j));
-        if !page.intersects(geo.cells) {
+        if !page.intersects(area) {
             continue;
         }
         cells.rect_filled(page.translate(vec2(1.5, 2.0)), 0.0, t.shadow);
         cells.rect_filled(page, 0.0, t.grid_bg);
         let (Some((r0, r1)), Some((c0, c1))) = (pg.row_band(i), pg.col_band(j)) else { continue };
-        let clip = screen_rect(geo, pg.content_rect(i, j)).intersect(geo.cells);
+        let clip = screen_rect(geo, pg.content_rect(i, j)).intersect(area);
         if !clip.is_positive() {
             continue;
         }
@@ -157,7 +161,9 @@ pub(crate) fn paint_pages(input: PagePaintInput<'_>, cf: &mut CfCache) -> Vec<gr
         if rows.0 > rows.1 || cols.0 > cols.1 {
             continue;
         }
-        quads.push((rows, cols, clip));
+        if clip.intersect(geo.cells).is_positive() {
+            quads.push((rows, cols, clip.intersect(geo.cells)));
+        }
         if painted >= MAX_PAGES_PAINTED {
             continue;
         }
@@ -187,7 +193,7 @@ pub(crate) fn paint_pages(input: PagePaintInput<'_>, cf: &mut CfCache) -> Vec<gr
             pc.text(clip.center(), Align2::CENTER_CENTER, tr(app, "Click to add data"), theme::ui_font(size), Color32::from_gray(150));
         }
         // The selection outline may straddle the margin edge (as at A1 in Normal view).
-        let sel_clip = clip.expand(3.0).intersect(page).intersect(geo.cells);
+        let sel_clip = clip.expand(3.0).intersect(page).intersect(area);
         grid::paint_selection(grid::SelectionPaintInput {
             painter: &p.with_clip_rect(sel_clip),
             geo,
@@ -234,9 +240,9 @@ fn hf_font(geo: &Geo, pg: &PageGrid, size_pt: Option<f32>, bold: bool) -> FontId
 pub(crate) fn paint_headers_footers(app: &SheetApp, ui: &egui::Ui, p: &Painter, geo: &Geo, wb: &Workbook, sh: &Sheet) {
     let Some(pg) = geo.paper.clone() else { return };
     let Some(d) = app.session.active() else { return };
-    let p = p.with_clip_rect(geo.cells);
+    let p = p.with_clip_rect(geo.painted());
     let editing = app.grid.hf_edit.as_ref().map(|e| (e.page, e.footer));
-    let hover = ui.input(|i| i.pointer.hover_pos()).filter(|q| geo.cells.contains(*q)).and_then(|q| {
+    let hover = ui.input(|i| i.pointer.hover_pos()).filter(|q| geo.over_cells(*q)).and_then(|q| {
         let (x, y) =
             (geo.scroll.x as f64 + ((q.x - geo.cells.left()) / geo.z) as f64, geo.scroll.y as f64 + ((q.y - geo.cells.top()) / geo.z) as f64);
         pg.hf_zone_at(x, y)
@@ -245,7 +251,7 @@ pub(crate) fn paint_headers_footers(app: &SheetApp, ui: &egui::Ui, p: &Painter, 
     let (date, time) = if needs_text { print::hf_date_time(wb) } else { Default::default() };
     for (i, j) in pages_iter(geo, &pg) {
         let page = screen_rect(geo, pg.page_rect(i, j));
-        if !page.intersects(geo.cells) {
+        if !page.intersects(geo.painted()) {
             continue;
         }
         let kind = page_kind(sh, &pg, (i, j));
@@ -323,7 +329,7 @@ pub(crate) fn interact(app: &mut SheetApp, ui: &mut egui::Ui, resp: &egui::Respo
         let (x, y) =
             (geo.scroll.x as f64 + ((p.x - geo.cells.left()) / geo.z) as f64, geo.scroll.y as f64 + ((p.y - geo.cells.top()) / geo.z) as f64);
         match pg.hf_zone_at(x, y) {
-            Some((page, zone)) if geo.cells.contains(p) => begin(app, wb.active_sheet(), sh, page, zone),
+            Some((page, zone)) if geo.over_cells(p) => begin(app, wb.active_sheet(), sh, page, zone),
             _ => {
                 // A click anywhere else ends the edit; the grid then handles the click.
                 if app.grid.hf_edit.is_some() {
@@ -522,6 +528,13 @@ fn editor(app: &mut SheetApp, ui: &mut egui::Ui, geo: &Geo, pg: &PageGrid) {
             .desired_rows(1)
             .lock_focus(true)
             .show(&mut child);
+        let name = tr(app, if e.footer { "Footer" } else { "Header" }).to_string();
+        let shown = text.clone();
+        output.response.widget_info(move || {
+            let mut info = egui::WidgetInfo::labeled(egui::Role::MultilineTextInput, true, &name);
+            info.current_text_value = Some(shown.clone());
+            info
+        });
         if e.request_focus {
             output.response.request_focus();
             e.request_focus = false;
@@ -930,22 +943,33 @@ pub fn ribbon_tab(app: &mut SheetApp, ui: &mut egui::Ui) {
         });
     crate::ribbon_layout::column(ui, |ui| {
         let (mut f, mut o) = (first, odd_even);
-        if ui.checkbox(&mut f, tr(app, "Different First Page")).changed() {
+        if check(ui, &mut f, tr(app, "Different First Page")) {
             set_option(app, "differentFirst", f);
         }
-        if ui.checkbox(&mut o, tr(app, "Different Odd & Even Pages")).changed() {
+        if check(ui, &mut o, tr(app, "Different Odd & Even Pages")) {
             set_option(app, "differentOddEven", o);
         }
     });
     crate::ribbon_layout::column(ui, |ui| {
         let (mut sd, mut am) = (scale_doc, align);
-        if ui.checkbox(&mut sd, tr(app, "Scale with Document")).changed() {
+        if check(ui, &mut sd, tr(app, "Scale with Document")) {
             set_option(app, "scaleWithDoc", sd);
         }
-        if ui.checkbox(&mut am, tr(app, "Align with Page Margins")).changed() {
+        if check(ui, &mut am, tr(app, "Align with Page Margins")) {
             set_option(app, "alignWithMargins", am);
         }
     });
+}
+
+/// A check box with room after its words: the next box, or the capsule's round end, follows them.
+/// True when it was changed.
+fn check(ui: &mut egui::Ui, on: &mut bool, label: &str) -> bool {
+    ui.horizontal(|ui| {
+        let changed = ui.checkbox(on, label).changed();
+        ui.add_space(8.0);
+        changed
+    })
+    .inner
 }
 
 /// A group separator as tall as the one-line ribbon (feedback 2026-12-14: the old 72 px one made

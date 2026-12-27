@@ -17,6 +17,9 @@ wordcraft-proof = { workspace = true }
 # Fonts the user added (#582) load from the settings folder at start-up.
 wordcraft-fonts = { workspace = true }
 wordcraft-ui-egui = { workspace = true }
+krub-glass = { workspace = true }
+# One window per file across the app's running copies (SAMEFILE.1).
+krub-open-files = { workspace = true }
 # The control key file's location (shared with the MCP bridge).
 wordcraft-control-key = { workspace = true }
 eframe = { workspace = true, features = ["default_fonts", "wgpu", "accesskit", "wayland", "x11", "links"] }
@@ -47,10 +50,8 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 # Closing the window must quit through NSApplication rather than by dropping the NSWindow
 # inside the AppKit run loop (see `schedule_macos_terminate`).
 dispatch2 = "0.3"
-# The native macOS menu bar (File, Edit, Insert, Format, View, Window, Help) over the app's own
-# commands (`mac_menu`). A widely used safe wrapper over NSMenu (MIT OR Apache-2.0), built on the
-# same objc2 bindings as above.
-muda = { version = "0.17", default-features = false }
+# The macOS menu bar over the app's own commands (`wordcraft_ui_egui::mac_menu`), shared by the KrubOffice apps.
+krub-mac-menu = { workspace = true }
 
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 winit = { version = "0.30", default-features = false, features = ["x11"] }
@@ -76,7 +77,9 @@ windows = { version = "0.62", features = ["UI_ViewManagement", "System_UserProfi
 clipboard-win = { version = "5.4", features = ["std"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-craft-print = { git = "https://github.com/storytold/craft-libs", rev = "d27646a5f7c8b4fc85d9dd3213b8c88b58e0088d" }
+# craft-libs d27646a with PRINTLAND.1: landscape pages print at full size on Windows
+# (vendor/craft-print/README.krub.md).
+craft-print = { path = "../../vendor/craft-print" }
 rfd = { workspace = true }
 # Waits for an `rfd::AsyncFileDialog` on a background thread (the dialogs don't block the UI, #94);
 # rfd itself already depends on it.

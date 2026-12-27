@@ -363,6 +363,7 @@ pub(super) fn translate(text: &str) -> Option<&'static str> {
         "File" => "文件",
         "Back" => "返回",
         "New" => "新建",
+        "More Colors|New" => "新建",
         "Open" => "打开",
         "Info" => "信息",
         "Save" => "保存",

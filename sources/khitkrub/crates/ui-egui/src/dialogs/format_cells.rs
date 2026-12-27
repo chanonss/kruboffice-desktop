@@ -222,7 +222,7 @@ pub(super) fn format_cells(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut Dialog
                 });
                 ui.label(lang.tr("Color:"));
                 let colors = app.session.active().map(|doc| doc.wb.theme.colors).unwrap_or_default();
-                if let Some(c) = crate::widgets::color_palette(ui, &colors, lang.tr("Automatic")) {
+                if let Some(c) = crate::widgets::color_palette(ui, &colors, lang.tr("Automatic"), crate::ribbon::shown_color(app, &st.font.color)) {
                     st.font.color = if c == "none" {
                         gridcraft_engine::model::Color::Auto
                     } else {
@@ -293,7 +293,7 @@ pub(super) fn format_cells(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut Dialog
             "Fill" => {
                 let colors = app.session.active().map(|doc| doc.wb.theme.colors).unwrap_or_default();
                 ui.label(lang.tr("Background Color:"));
-                if let Some(c) = crate::widgets::color_palette(ui, &colors, lang.tr("No Color")) {
+                if let Some(c) = crate::widgets::color_palette(ui, &colors, lang.tr("No Color"), crate::ribbon::shown_color(app, &st.fill.fg)) {
                     st.fill = if c == "none" {
                         Default::default()
                     } else {

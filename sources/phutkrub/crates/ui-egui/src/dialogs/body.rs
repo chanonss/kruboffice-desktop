@@ -10,7 +10,6 @@ use super::hyperlink::{hyperlink_command, hyperlink_seed_of, hyperlink_should_ap
 use super::language::selected_language;
 use super::paragraph::paragraph_dialog;
 use super::photo_album::photo_album_dialog;
-use super::preferences::{preferences_snapshot, restore_preferences};
 use super::size_position::size_position_dialog;
 use super::slide_size::{put_slide_dim, slide_dim_points, unit_abbr};
 use super::tabs::tabs_dialog;
@@ -59,7 +58,6 @@ pub(super) fn body(app: &mut SlideApp, ui: &mut Ui, d: &mut Dialog) -> bool {
         "autocorrect" => dlg_autocorrect(app, ui, d),
         "gridOptions" => grid_options(app, ui, d),
         "columns" => columns_dialog(app, ui, d),
-        "preferences" => dlg_preferences(app, ui, d),
         "photoAlbum" => photo_album_dialog(app, ui, d),
         "themeColors" => theme_colors_dialog(app, ui, d),
         "themeFonts" => theme_fonts_dialog(app, ui, d),
@@ -400,7 +398,7 @@ fn dlg_bullets(app: &mut SlideApp, ui: &mut Ui, d: &mut Dialog) -> bool {
             ("alphaLcPeriod", "a. b. c."),
         ]
     } else {
-        &[("•", "•"), ("○", "○"), ("■", "■"), ("□", "□"), ("◆", "◆"), ("➢", "➢"), ("✓", "✓"), ("–", "–"), ("★", "★")]
+        &[("•", "•"), ("○", "○"), ("■", "■"), ("□", "□"), ("◆", "◆"), ("➢", "➢"), ("✓", "✔"), ("–", "–"), ("★", "★")]
     };
     egui::Grid::new("bullet-styles").show(ui, |ui| {
         for (i, (k, l)) in styles.iter().enumerate() {
@@ -1308,22 +1306,3 @@ fn dlg_autocorrect(app: &mut SlideApp, ui: &mut Ui, d: &mut Dialog) -> bool {
     let (ok, cancel) = buttons(ui, "OK");
     ok || cancel
 }
-
-fn dlg_preferences(app: &mut SlideApp, ui: &mut Ui, d: &mut Dialog) -> bool {
-    // The controls apply as they change, so the dialog remembers what it opened with and
-    // Cancel (or Esc, or the close button: see `show`) puts that back.
-    if d.params.get("before").is_none() {
-        d.params = json!({ "before": preferences_snapshot(app) });
-    }
-    preferences_controls(app, ui, d);
-    if d.id != "preferences" {
-        return false;
-    }
-    let (ok, cancel) = buttons(ui, "Done");
-    if cancel {
-        restore_preferences(app, d);
-    }
-    ok || cancel
-}
-
-pub(crate) use super::options::preferences_controls;

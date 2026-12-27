@@ -47,6 +47,69 @@ pub(crate) use font_setup::{drop_unparseable_fonts, font_parses};
 pub use pdf_faces::prepare as prepare_pdf_faces;
 pub use pdf_faces::register_used as register_pdf_families;
 
+/// The ribbon bar's visual style (File › Options › Display › Ribbon, `ui.ribbonStyle`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(from = "String", into = "String")]
+pub enum RibbonStyle {
+    /// Style 1 (default): Full seamless frosted translucent sheet across both the tab strip and icon capsules.
+    #[default]
+    FullGlass,
+    /// Style 2: KrubOffice's coloured top band + seamless frosted pill capsules.
+    NavyBubbles,
+    /// Style 3: KrubOffice's coloured top band + a single continuous translucent icon bar.
+    ClassicGlass,
+}
+
+impl RibbonStyle {
+    /// In menu order.
+    pub const ALL: [RibbonStyle; 3] = [RibbonStyle::FullGlass, RibbonStyle::NavyBubbles, RibbonStyle::ClassicGlass];
+
+    /// The value used in `ui.json` and by `ui.ribbonStyle`.
+    pub fn code(self) -> &'static str {
+        match self {
+            RibbonStyle::NavyBubbles => "navy-bubbles",
+            RibbonStyle::FullGlass => "full-glass",
+            RibbonStyle::ClassicGlass => "classic-glass",
+        }
+    }
+
+    pub fn from_code(code: &str) -> Option<RibbonStyle> {
+        let key = code.trim();
+        RibbonStyle::ALL.into_iter().find(|s| s.code().eq_ignore_ascii_case(key))
+    }
+
+    /// The English label (translated with `i18n` where shown).
+    pub fn label(self) -> &'static str {
+        match self {
+            RibbonStyle::NavyBubbles => "Grouped capsules",
+            RibbonStyle::FullGlass => "Translucent",
+            RibbonStyle::ClassicGlass => "Single bar",
+        }
+    }
+
+    /// Whether icons are grouped into floating frosted pill capsules.
+    pub fn has_bubbles(self) -> bool {
+        matches!(self, RibbonStyle::NavyBubbles | RibbonStyle::FullGlass)
+    }
+
+    /// Whether the top tab strip itself renders as a seamless translucent sheet instead of the solid band.
+    pub fn full_glass(self) -> bool {
+        matches!(self, RibbonStyle::FullGlass)
+    }
+}
+
+impl From<String> for RibbonStyle {
+    fn from(s: String) -> Self {
+        RibbonStyle::from_code(&s).unwrap_or_default()
+    }
+}
+
+impl From<RibbonStyle> for String {
+    fn from(s: RibbonStyle) -> Self {
+        s.code().to_string()
+    }
+}
+
 /// KhitKrub's teal, the app icon's background (as KhianKrub's band is its icon's navy): the title bar
 /// and tab strip in the light theme.
 pub const BAND_TEAL: Color32 = Color32::from_rgb(0x0F, 0x6E, 0x56);
@@ -330,7 +393,12 @@ impl Tokens {
     }
 
     pub fn get(ctx: &egui::Context) -> Tokens {
-        if ctx.global_style().visuals.dark_mode { Tokens::dark() } else { Tokens::light() }
+        let mut t = if ctx.global_style().visuals.dark_mode { Tokens::dark() } else { Tokens::light() };
+        // On the see-through panel dim text would be too faint over what shows behind it.
+        if krub_icons::kit::on_glass(ctx) {
+            t.text_dim = t.text;
+        }
+        t
     }
 
     /// The colours for `ui`: the band's inside the title bar and tab row ([`band_ui`]), else
@@ -410,6 +478,7 @@ pub fn contrast(a: Color32, b: Color32) -> f32 {
 
 /// Installs light and dark token visuals in both theme slots, keeps the 2-3 px widget and 8-10 px window/menu corner radii from 0.36, and sets spacing, text styles and the active theme.
 pub fn apply(ctx: &egui::Context, dark: bool) {
+    krub_icons::kit::set_heading(ctx, BAND_TEAL);
     // Install both palettes before System can switch between the style slots.
     for theme in [egui::Theme::Light, egui::Theme::Dark] {
         let dark = theme == egui::Theme::Dark;
@@ -427,14 +496,13 @@ pub fn apply(ctx: &egui::Context, dark: bool) {
         v.widgets.hovered.weak_bg_fill = t.hover;
         v.widgets.active.weak_bg_fill = t.pressed;
         v.widgets.inactive.bg_stroke = Stroke::new(1.0, t.input_border);
-        // 0.37 raises the default widget corner radii; GridCraft keeps its 0.36 shape (#8617).
-        v.widgets.noninteractive.corner_radius = egui::CornerRadius::same(2);
-        v.widgets.inactive.corner_radius = egui::CornerRadius::same(2);
-        v.widgets.hovered.corner_radius = egui::CornerRadius::same(3);
-        v.widgets.active.corner_radius = egui::CornerRadius::same(2);
-        v.widgets.open.corner_radius = egui::CornerRadius::same(2);
-        v.window_corner_radius = egui::CornerRadius::same(10);
-        v.menu_corner_radius = egui::CornerRadius::same(8);
+        v.widgets.noninteractive.corner_radius = egui::CornerRadius::same(10);
+        v.widgets.inactive.corner_radius = egui::CornerRadius::same(12);
+        v.widgets.hovered.corner_radius = egui::CornerRadius::same(12);
+        v.widgets.active.corner_radius = egui::CornerRadius::same(12);
+        v.widgets.open.corner_radius = egui::CornerRadius::same(12);
+        v.window_corner_radius = egui::CornerRadius::same(12);
+        v.menu_corner_radius = egui::CornerRadius::same(10);
         v.popup_shadow = egui::epaint::Shadow { offset: [0, 4], blur: 16, spread: 0, color: t.shadow };
         ctx.set_visuals_of(theme, v);
     }

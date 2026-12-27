@@ -9,7 +9,7 @@ pub(super) fn page_layout(app: &mut SheetApp, ui: &mut Ui) {
             ui.horizontal(|ui| {
                 for c in colors.iter().skip(4).take(6) {
                     let (r, _) = ui.allocate_exact_size(vec2(12.0, 12.0), Sense::hover());
-                    ui.painter().rect_filled(r, 1.0, Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, *c as u8));
+                    krub_icons::swatch::dot(ui, r, Some(Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, *c as u8)));
                 }
                 if ui.button(name).clicked() {
                     act(app, "pageLayout.theme", json!({"name": name}));

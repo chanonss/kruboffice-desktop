@@ -65,7 +65,7 @@ fn draw_a_table_split_it_and_erase_the_border() {
     // The eraser on the vertical border merges the bottom cells again.
     let ids: Vec<u32> = h.state().session.active().unwrap().shapes().iter().map(|s| s.id.0).collect();
     h.state_mut().session.execute("edit.select", &json!({"ids": ids})).unwrap();
-    h.state_mut().ui.tab = "Table Design".into();
+    krub_icons::table_pane::set_tab(&h.ctx, krub_icons::table_pane::Tab::Borders);
     h.run_steps(3);
     h.get_by_label("Table Eraser").click();
     h.run_steps(2);

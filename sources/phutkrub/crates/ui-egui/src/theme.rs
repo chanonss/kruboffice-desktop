@@ -24,6 +24,69 @@ pub enum Brightness {
     Dark,
 }
 
+/// The ribbon bar's visual style (File › Settings › Display, `ui.ribbonStyle`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "String", into = "String")]
+pub enum RibbonStyle {
+    /// Style 1 (default): Seamless frosted translucent sheet across both the tab strip and icon capsules.
+    #[default]
+    FullGlass,
+    /// Style 2: PhutKrub's coloured top band + floating frosted pill capsules.
+    NavyBubbles,
+    /// Style 3: PhutKrub's coloured top band + a single continuous translucent icon bar.
+    ClassicGlass,
+}
+
+impl RibbonStyle {
+    /// In menu order.
+    pub const ALL: [RibbonStyle; 3] = [RibbonStyle::FullGlass, RibbonStyle::NavyBubbles, RibbonStyle::ClassicGlass];
+
+    /// The value used in `ui.json` and by `ui.ribbonStyle`.
+    pub fn code(self) -> &'static str {
+        match self {
+            RibbonStyle::NavyBubbles => "navy-bubbles",
+            RibbonStyle::FullGlass => "full-glass",
+            RibbonStyle::ClassicGlass => "classic-glass",
+        }
+    }
+
+    pub fn from_code(code: &str) -> Option<RibbonStyle> {
+        let key = code.trim();
+        RibbonStyle::ALL.into_iter().find(|s| s.code().eq_ignore_ascii_case(key))
+    }
+
+    /// The English label (translated with `tl!` where shown).
+    pub fn label(self) -> &'static str {
+        match self {
+            RibbonStyle::NavyBubbles => "Grouped capsules",
+            RibbonStyle::FullGlass => "Translucent",
+            RibbonStyle::ClassicGlass => "Single bar",
+        }
+    }
+
+    /// Whether icons are grouped into floating frosted pill capsules.
+    pub fn has_bubbles(self) -> bool {
+        matches!(self, RibbonStyle::NavyBubbles | RibbonStyle::FullGlass)
+    }
+
+    /// Whether the top tab strip itself renders as a seamless translucent sheet instead of the solid band.
+    pub fn full_glass(self) -> bool {
+        matches!(self, RibbonStyle::FullGlass)
+    }
+}
+
+impl From<String> for RibbonStyle {
+    fn from(s: String) -> Self {
+        RibbonStyle::from_code(&s).unwrap_or_default()
+    }
+}
+
+impl From<RibbonStyle> for String {
+    fn from(s: RibbonStyle) -> Self {
+        s.code().to_string()
+    }
+}
+
 /// Every colour the chrome uses.
 #[derive(Clone, Copy, Debug)]
 pub struct Tokens {
@@ -158,7 +221,12 @@ impl Tokens {
         }
     }
     pub fn get(ctx: &egui::Context) -> Self {
-        if ctx.global_style().visuals.dark_mode { Self::dark() } else { Self::light() }
+        let mut t = if ctx.global_style().visuals.dark_mode { Self::dark() } else { Self::light() };
+        // On a see-through panel dim text would be too faint over what shows behind it.
+        if krub_icons::kit::on_glass(ctx) {
+            (t.text_dim, t.text_faint) = (t.text, t.text_dim);
+        }
+        t
     }
 
     /// The colours for `ui`: the band's inside the title bar and tab row ([`band_ui`]), else
@@ -211,8 +279,20 @@ pub fn band_ui(ui: &mut Ui) {
     }
 }
 
+/// Turn egui's own animations on or off: hover and press fades, menus, tooltips and windows fading
+/// in, sections sliding open, and the glide when a scroll area brings something into view.
+pub fn apply_animations(ctx: &egui::Context, on: bool) {
+    let defaults = egui::Style::default();
+    ctx.all_styles_mut(|s| {
+        s.animation_time = if on { defaults.animation_time } else { 0.0 };
+        s.scroll_animation = if on { defaults.scroll_animation } else { egui::style::ScrollAnimation::none() };
+    });
+}
+
 /// Apply tokens to egui's style.
 pub fn apply(ctx: &egui::Context, t: &Tokens) {
+    // The side panel's section headings in PhutKrub's brown (owner, 2026-12-22).
+    krub_icons::kit::set_heading(ctx, Color32::from_rgb(0x8A, 0x30, 0x16));
     let mut v = if t.dark { Visuals::dark() } else { Visuals::light() };
     v.panel_fill = t.chrome;
     v.window_fill = t.card;
@@ -220,14 +300,15 @@ pub fn apply(ctx: &egui::Context, t: &Tokens) {
     v.text_edit_bg_color = Some(t.text_field);
     v.faint_bg_color = if t.dark { Color32::from_rgb(0x40, 0x40, 0x40) } else { Color32::from_rgb(0xEB, 0xEB, 0xEB) };
     v.window_stroke = Stroke::new(1.0, t.card_border);
-    v.window_corner_radius = CornerRadius::same(10);
-    v.menu_corner_radius = CornerRadius::same(8);
+    v.window_corner_radius = CornerRadius::same(12);
+    v.menu_corner_radius = CornerRadius::same(10);
     v.selection.bg_fill = t.accent.gamma_multiply(0.85);
     v.selection.stroke = Stroke::new(1.0, t.accent_text);
     v.hyperlink_color = t.accent;
     v.override_text_color = Some(t.text);
-    for w in [&mut v.widgets.noninteractive, &mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
-        w.corner_radius = CornerRadius::same(5);
+    v.widgets.noninteractive.corner_radius = CornerRadius::same(10);
+    for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
+        w.corner_radius = CornerRadius::same(12);
     }
     v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, t.separator);
     v.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;

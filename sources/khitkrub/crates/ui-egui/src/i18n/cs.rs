@@ -273,6 +273,7 @@ pub(super) fn translate(text: &str) -> Option<&'static str> {
         "File" => "Soubor",
         "Back" => "Zpět",
         "New" => "Nový",
+        "More Colors|New" => "Nový",
         "Open" => "Otevřít",
         "Info" => "Informace",
         "Save" => "Uložit",

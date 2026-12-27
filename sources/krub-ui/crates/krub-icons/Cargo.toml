@@ -1,0 +1,32 @@
+[package]
+name = "krub-icons"
+version = "0.2.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Icons and side panel parts shared by the KrubOffice applications"
+
+[lints]
+workspace = true
+
+[features]
+default = ["drawingml"]
+# KhianKrub's egui 0.36 (without it: 0.37).
+egui-036 = []
+# The standard shapes from the craft-libs revision the app itself uses, so the Shapes menu never
+# offers one its engine lacks. KhianKrub and PhutKrub: `drawingml`. KhitKrub: `drawingml-khit`
+# with default features off.
+drawingml = ["dep:craft-drawingml"]
+drawingml-khit = ["dep:craft-drawingml-khit"]
+
+[dependencies]
+egui = { workspace = true, features = ["default_fonts"] }
+krub-glass = { path = "../krub-glass" }
+krub-chart-format = { path = "../krub-chart-format" }
+krub-qr = { path = "../krub-qr" }
+# Where Thai words are, to end lines of interface text between them (the apps have it already).
+icu_segmenter = { version = "2.3", default-features = false, features = ["compiled_data"] }
+craft-drawingml = { git = "https://github.com/storytold/craft-libs", rev = "44d83fa8f635333dcb3c231f87381387a1f5631b", version = "0.1.0", optional = true }
+craft-drawingml-khit = { package = "craft-drawingml", git = "https://github.com/storytold/craft-libs", rev = "bb57d422d0bc842cbde430955825553ab7b976f4", version = "0.1.0", optional = true }
+kurbo = { workspace = true }
+image = { workspace = true }

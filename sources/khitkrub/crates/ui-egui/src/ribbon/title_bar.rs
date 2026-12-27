@@ -1,5 +1,5 @@
 use super::controls::control_keytip;
-use super::{Icon, Sense, SheetApp, Tokens, Ui, icon_button, json, pos2, theme, theme_choices, vec2};
+use super::{Icon, Sense, SheetApp, Tokens, Ui, icon_button, json, theme_choices, vec2};
 
 /// macOS draws the window into the title bar (`with_fullsize_content_view`) and AppKit paints the
 /// traffic lights itself, 16 pt from the top of the window on current macOS. Moving them would take
@@ -31,10 +31,17 @@ pub(super) const TITLE_BAR_H: f32 = if MAC { MAC_TITLE_BAR } else { krub_icons::
 /// The tallest title-bar controls, smaller on macOS to keep a margin in the shorter bar.
 pub(super) const TITLE_CONTROL_H: f32 = if MAC { 22.0 } else { 26.0 };
 
+/// Tokens for top-bar controls: white-on-band when on the coloured band, or standard light/dark
+/// ink when on the seamless translucent top sheet (`glass_top`).
+fn bar_tokens(ctx: &egui::Context, glass_top: bool) -> Tokens {
+    let t = Tokens::get(ctx);
+    if glass_top { t } else { t.on_band() }
+}
+
 /// The Quick Access Toolbar (`krub_icons::qat`): Undo ▾ · Redo · ⌄, with Save first once it is
 /// turned on in ⌄ (only Undo and Redo by default, RIBBON.2 owner 2026-12-06).
-fn quick_access(app: &mut SheetApp, ui: &mut Ui) {
-    let t = Tokens::get(ui.ctx()).on_band();
+fn quick_access(app: &mut SheetApp, ui: &mut Ui, glass_top: bool) {
+    let t = bar_tokens(ui.ctx(), glass_top);
     let ch = TITLE_CONTROL_H;
     if app.ui.qat_save
         && icon_button(ui, Icon::Save, t.text_dim, "Save", vec2(26.0, ch)).clicked()
@@ -47,40 +54,78 @@ fn quick_access(app: &mut SheetApp, ui: &mut Ui) {
     // the document (an action that spans several calls is still running).
     let can_undo = gridcraft_engine::cmd::can_undo(&app.session).is_ok();
     let can_redo = gridcraft_engine::cmd::can_redo(&app.session).is_ok();
-    // Named and marked enabled or not for assistive technology (and the UI tests).
-    let undo = icon_button(ui, Icon::Undo, if can_undo { t.text_dim } else { t.text_disabled }, "Undo", vec2(26.0, ch));
-    undo.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, can_undo, "Undo"));
-    if undo.clicked() && can_undo {
-        app.run_or_alert("edit.undo", json!({}));
-    }
     let lang = app.ui.language;
-    let undo_list = krub_icons::qat::history_arrow(ui, egui::Id::unique("qat_undo_list"), can_undo, t.text_dim, t.text_disabled, t.hover);
-    undo_list.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, can_undo, lang.tr("Undo list")));
-    egui::Popup::menu(&undo_list.on_hover_text(lang.tr("Undo list"))).show(|ui| {
-        let labels: Vec<String> = if can_undo {
-            app.session.active().map(|d| d.undo.iter().rev().take(20).map(|e| e.label.clone()).collect()).unwrap_or_default()
-        } else {
-            Vec::new()
-        };
-        if labels.is_empty() {
-            ui.label(lang.tr("Can't Undo"));
+    krub_icons::qat::one_button(ui, can_undo, t.hover, |ui| {
+        // Named and marked enabled or not for assistive technology (and the UI tests).
+        let undo = icon_button(ui, Icon::Undo, if can_undo { t.text_dim } else { t.text_disabled }, "Undo", vec2(26.0, ch));
+        undo.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, can_undo, "Undo"));
+        if undo.clicked() && can_undo {
+            app.run_or_alert("edit.undo", json!({}));
         }
-        for (i, l) in labels.iter().enumerate() {
-            if ui.button(format!("{} {}", lang.tr("Undo"), lang.tr(l))).clicked() {
-                app.run_or_alert("edit.undo", json!({"steps": i + 1}));
+        let undo_list = krub_icons::qat::history_arrow(ui, egui::Id::unique("qat_undo_list"), can_undo, t.text_dim, t.text_disabled, t.hover);
+        undo_list.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, can_undo, lang.tr("Undo list")));
+        let undo_list = undo_list.on_hover_text(lang.tr("Undo list"));
+        egui::Popup::menu(&undo_list).show(|ui| {
+            let labels: Vec<String> = if can_undo {
+                app.session.active().map(|d| d.undo.iter().rev().take(20).map(|e| e.label.clone()).collect()).unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            if labels.is_empty() {
+                ui.label(lang.tr("Can't Undo"));
             }
-        }
+            for (i, l) in labels.iter().enumerate() {
+                if ui.button(format!("{} {}", lang.tr("Undo"), lang.tr(l))).clicked() {
+                    app.run_or_alert("edit.undo", json!({"steps": i + 1}));
+                }
+            }
+        });
+        (undo, undo_list)
     });
     let redo = icon_button(ui, Icon::Redo, if can_redo { t.text_dim } else { t.text_disabled }, "Redo", vec2(26.0, ch));
     redo.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, can_redo, "Redo"));
     if redo.clicked() && can_redo {
         app.run_or_alert("edit.redo", json!({}));
     }
+    if app.ui.qat_camera {
+        let (rect, resp) = ui.allocate_exact_size(vec2(26.0, ch), Sense::click());
+        if resp.hovered() {
+            ui.painter().rect_filled(rect, 6.0, t.hover);
+        }
+        crate::camera::paint_camera_icon(ui.painter(), rect, t.text_dim);
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, lang.tr("Camera")));
+        let resp = resp.on_hover_text(lang.tr("Camera: copy selected cells as a picture (right-click to save PNG)"));
+        if resp.clicked() {
+            crate::camera::copy_selection_as_picture(app, ui.ctx());
+        }
+        resp.context_menu(|ui| {
+            if crate::widgets::named_icon_menu_item(ui, "picture", lang.tr("Copy as Picture (Camera)"), 220.0).clicked() {
+                crate::camera::copy_selection_as_picture(app, ui.ctx());
+                ui.close();
+            }
+            if crate::widgets::named_icon_menu_item(ui, "save", lang.tr("Save Selection as Picture…"), 220.0).clicked() {
+                crate::camera::save_selection_as_picture(app, ui.ctx());
+                ui.close();
+            }
+        });
+    }
     let more = krub_icons::qat::customize_button(ui, egui::Id::unique("qat_more"), t.text_dim, t.hover);
     more.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, lang.tr("More commands")));
     egui::Popup::menu(&more.on_hover_text(lang.tr("More commands"))).show(|ui| {
         // Save on the bar itself, off by default (RIBBON.2).
         if ui.checkbox(&mut app.ui.qat_save, lang.tr("Show Save on the toolbar")).changed() {
+            ui.close();
+        }
+        if ui.checkbox(&mut app.ui.qat_camera, lang.tr("Show Camera on the toolbar")).changed() {
+            ui.close();
+        }
+        ui.separator();
+        if crate::widgets::named_icon_menu_item(ui, "picture", lang.tr("Copy as Picture (Camera)"), 220.0).clicked() {
+            crate::camera::copy_selection_as_picture(app, ui.ctx());
+            ui.close();
+        }
+        if crate::widgets::named_icon_menu_item(ui, "save", lang.tr("Save Selection as Picture…"), 220.0).clicked() {
+            crate::camera::save_selection_as_picture(app, ui.ctx());
             ui.close();
         }
         ui.separator();
@@ -102,18 +147,19 @@ fn quick_access(app: &mut SheetApp, ui: &mut Ui) {
 }
 
 /// The Quick Access Toolbar on the bar's left, after File (owner, 2026-11-18).
-pub(super) fn bar_quick_access(app: &mut SheetApp, ui: &mut Ui) {
+pub(super) fn bar_quick_access(app: &mut SheetApp, ui: &mut Ui, glass_top: bool) {
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing = vec2(krub_icons::qat::GAP, 0.0);
-        quick_access(app, ui);
+        quick_access(app, ui, glass_top);
     });
 }
 
-/// The Quick Access Toolbar's width: Undo, its list arrow, Redo and ⌄, and Save when shown.
+/// The Quick Access Toolbar's width: Undo, its list arrow, Redo and ⌄, plus Save and Camera when shown.
 pub(super) fn quick_access_width(app: &SheetApp) -> f32 {
     let save = if app.ui.qat_save { 26.0 + krub_icons::qat::GAP } else { 0.0 };
+    let camera = if app.ui.qat_camera { 26.0 + krub_icons::qat::GAP } else { 0.0 };
     // Undo, Redo and ⌄ are each a full button wide; the list arrow is narrower.
-    3.0 * 26.0 + krub_icons::qat::ARROW.x + 3.0 * krub_icons::qat::GAP + save
+    3.0 * 26.0 + krub_icons::qat::ARROW.x + 3.0 * krub_icons::qat::GAP + save + camera
 }
 
 /// The user's initials for the user icon: the first letters of the first two words of the name
@@ -125,14 +171,15 @@ fn initials(name: &str) -> String {
 
 /// The right end of the one bar (owner, 2026-11-18), right to left: room for the window buttons
 /// (a frameless window) and the user icon with its menu. Returns its left edge.
-pub(super) fn bar_right(app: &mut SheetApp, ui: &mut Ui) -> f32 {
-    let t = Tokens::get(ui.ctx()).on_band();
+pub(super) fn bar_right(app: &mut SheetApp, ui: &mut Ui, glass_top: bool) -> f32 {
+    let t = bar_tokens(ui.ctx(), glass_top);
     let lang = app.ui.language;
     if app.window_controls {
         ui.add_space(3.0 * CONTROL_W);
     }
     ui.add_space(4.0);
-    let resp = krub_icons::chrome::avatar(ui, &initials(&app.session.prefs.user_name), t.accent, t.on_accent, lang.tr("Account"));
+    let (av_bg, av_fg) = if glass_top { (t.band, egui::Color32::WHITE) } else { (t.accent, t.on_accent) };
+    let resp = krub_icons::chrome::avatar(ui, &initials(&app.session.prefs.user_name), av_bg, av_fg, lang.tr("Account"));
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, lang.tr("Account")));
     control_keytip(app, ui, &resp, "commandSearch");
     egui::Popup::menu(&resp).show(|ui| {
@@ -182,34 +229,6 @@ fn user_menu(app: &mut SheetApp, ui: &mut Ui) {
     }
 }
 
-/// The one bar where the ribbon is hidden (File): the same band and height as the ribbon's bar,
-/// the traffic lights' room on macOS, the file pill and the right end, no tabs.
-pub fn title_bar(app: &mut SheetApp, ui: &mut Ui) {
-    let t = Tokens::get(ui.ctx()).on_band();
-    egui::Panel::top("title_bar").exact_size(krub_icons::chrome::ONE_BAR_H).frame(egui::Frame::NONE.fill(t.band)).show_separator_line(false).show(
-        ui,
-        |ui| {
-            theme::band_ui(ui);
-            let rect = ui.max_rect();
-            window_drag(ui, rect);
-            let row = egui::Rect::from_min_max(
-                pos2(rect.left() + TITLE_LEFT_PAD, rect.top() + krub_icons::chrome::ONE_BAR_GAP),
-                pos2(rect.right() - 8.0, rect.bottom() - krub_icons::chrome::ONE_BAR_FOOT),
-            );
-            let right = ui
-                .scope_builder(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| bar_right(app, ui))
-                .inner;
-            let left = ui
-                .scope_builder(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
-                    bar_quick_access(app, ui);
-                    ui.min_rect().right()
-                })
-                .inner;
-            file_pill(app, ui, krub_icons::chrome::pill_area(row, left, right));
-        },
-    );
-}
-
 /// Dragging the bar's empty parts moves the window; a double-click maximises it. Registered
 /// before the bar's buttons, which take their own clicks.
 pub(super) fn window_drag(ui: &mut Ui, bar: egui::Rect) {
@@ -225,8 +244,14 @@ pub(super) fn window_drag(ui: &mut Ui, bar: egui::Rect) {
 
 /// The file pill (`krub_icons::chrome::file_pill`) centred in `area`: the workbook's name. A click
 /// opens its card: the whole name, its state, where it is kept and Save As (owner, 2026-11-18).
-pub(super) fn file_pill(app: &mut SheetApp, ui: &mut Ui, area: egui::Rect) {
-    let t = Tokens::get(ui.ctx()).on_band();
+pub(super) fn file_pill(app: &mut SheetApp, ui: &mut Ui, area: egui::Rect, glass_top: bool) {
+    let tok = Tokens::get(ui.ctx());
+    let (accent, text) = if glass_top {
+        (if tok.dark { tok.on_band().accent } else { tok.separator }, tok.text)
+    } else {
+        let b = tok.on_band();
+        (b.accent, b.text)
+    };
     let lang = app.ui.language;
     let Some(d) = app.session.active() else { return };
     let name = d.display_title();
@@ -244,7 +269,7 @@ pub(super) fn file_pill(app: &mut SheetApp, ui: &mut Ui, area: egui::Rect) {
         (None, Some(_)) => Some(lang.tr("Draft in this browser").to_string()),
         (None, None) => None,
     };
-    let Some(resp) = krub_icons::chrome::file_pill(ui, area, &name, t.accent, t.text, None) else { return };
+    let Some(resp) = krub_icons::chrome::file_pill(ui, area, &name, accent, text, None) else { return };
     let label = if draft.is_some() { format!("{name} ({}) — {state}", lang.tr("draft")) } else { format!("{name} — {state}") };
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
     let place_icon = match (&d.path, draft) {
@@ -266,7 +291,7 @@ pub(super) fn file_pill(app: &mut SheetApp, ui: &mut Ui, area: egui::Rect) {
             ui.close();
         }
         if krub_icons::chrome::card_row(ui, Some("save-as"), lang.tr("Save As…")) {
-            app.open_backstage(crate::backstage::Page::SaveAs);
+            crate::backstage::save_as_or_ask(app);
             ui.close();
         }
         ui.separator();

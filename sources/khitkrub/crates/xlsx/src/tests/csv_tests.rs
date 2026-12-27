@@ -445,3 +445,53 @@ fn csv_used_range_limit_is_enforced_while_reading() {
     // No limit by default.
     assert!(read_csv(dense, &CsvOptions::default()).is_ok());
 }
+
+fn day_first(chosen: bool) -> CsvOptions {
+    CsvOptions { dates: crate::AmbiguousDates { order: crate::DayMonth::DayFirst, chosen }, ..Default::default() }
+}
+
+fn code(wb: &Workbook, r: u32, c: u32) -> String {
+    wb.styles.get(wb.sheet(0).unwrap().style_id(CellRef::new(r, c))).num_fmt.as_str().to_string()
+}
+
+#[test]
+fn an_unambiguous_date_settles_the_order_of_the_other_columns() {
+    // The reported file: the period's start (F2) is ambiguous, its end (G2) is not.
+    let src = b"from,to\n01/12/2026,22/12/2026\n0,01/12/2026\n";
+    let (wb, report) = read_csv_with_report(src, &CsvOptions::default()).unwrap();
+    assert_eq!(v(&wb, 1, 0), date(2026, 12, 1));
+    assert_eq!(v(&wb, 1, 1), date(2026, 12, 22));
+    assert_eq!(v(&wb, 2, 1), date(2026, 12, 1));
+    // Shown in the order the file writes them.
+    assert_eq!((code(&wb, 1, 0), code(&wb, 2, 1)), ("d/m/yyyy".into(), "d/m/yyyy".into()));
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    // The same the other way round, even where day first is the default.
+    let (wb, report) = read_csv_with_report(b"from,to\n01/12/2026,12/22/2026\n", &day_first(true)).unwrap();
+    assert_eq!(v(&wb, 1, 0), date(2026, 1, 12));
+    assert_eq!(code(&wb, 1, 0), "m/d/yyyy");
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    // Columns that disagree settle nothing.
+    let (wb, report) = read_csv_with_report(b"01/12/2026,22/12/2026,12/22/2026\n", &day_first(false)).unwrap();
+    assert_eq!(v(&wb, 0, 0), date(2026, 12, 1));
+    assert_eq!(report.warnings.len(), 1, "{:?}", report.warnings);
+}
+
+#[test]
+fn an_all_ambiguous_file_is_read_in_the_callers_order() {
+    let src = b"a,b\n01/12/2026,02/12/2026 10:30\n";
+    let (wb, report) = read_csv_with_report(src, &day_first(false)).unwrap();
+    assert_eq!(v(&wb, 1, 0), date(2026, 12, 1));
+    assert_eq!((code(&wb, 1, 0), code(&wb, 1, 1)), ("d/m/yyyy".into(), "d/m/yyyy h:mm".into()));
+    // One warning for all the guessed columns; none when the person chose the order.
+    assert_eq!(report.warnings, ["column A, B: every date is ambiguous, so it was read day first (01/12/2026)"]);
+    let (_, report) = read_csv_with_report(src, &day_first(true)).unwrap();
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+}
+
+#[test]
+fn dates_below_the_sample_follow_the_callers_order() {
+    let src = format!("{}01/12/2026\n22/12/2026\n", "x\n".repeat(300));
+    let wb = read_csv(src.as_bytes(), &day_first(false)).unwrap();
+    assert_eq!(v(&wb, 300, 0), date(2026, 12, 1));
+    assert_eq!(v(&wb, 301, 0), date(2026, 12, 22));
+}

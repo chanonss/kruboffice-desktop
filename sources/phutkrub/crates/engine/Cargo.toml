@@ -9,8 +9,8 @@ description = "DeckCraft engine: sessions, undo history, selection, the command 
 workspace = true
 
 [dependencies]
-krub-chart-format = { path = "../krub-chart-format" }
-krub-qr = { path = "../krub-qr" }
+krub-chart-format = { workspace = true }
+krub-qr = { workspace = true }
 krub-thai-find = { path = "../krub-thai-find" }
 craft-mime = { workspace = true }
 deckcraft-geom = { workspace = true }

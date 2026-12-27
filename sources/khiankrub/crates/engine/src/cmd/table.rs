@@ -448,6 +448,7 @@ fn properties(s: &mut Session, v: &Value) -> CmdResult {
         "cellMargins",
         "background",
         "borders",
+        "continuedCaptionSuffix",
     ];
     if !keys.iter().any(|k| v.get(*k).is_some()) {
         let t = s.doc.table(s.sel.focus.story, &tp).cloned().unwrap_or_default();
@@ -523,6 +524,8 @@ fn properties(s: &mut Session, v: &Value) -> CmdResult {
         }
     }
     let rtl = p::bool(v, "rtl");
+    let continued_caption_suffix: Option<Option<String>> =
+        v.get("continuedCaptionSuffix").map(|x| x.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string));
     let background = v.get("background");
     if background.is_some_and(|value| !value.is_object()) {
         return Err(CmdError::Params("background must be an object".into()));
@@ -574,6 +577,10 @@ fn properties(s: &mut Session, v: &Value) -> CmdResult {
         }
         if let Some(on) = rtl {
             t.props.bidi_visual = on;
+        }
+        if let Some(cs) = &continued_caption_suffix {
+            t.props.continued_caption_disabled = cs.is_none();
+            t.props.continued_caption_suffix = cs.clone();
         }
         if let Some(i) = indent {
             t.props.indent = Some(i);
@@ -741,6 +748,15 @@ fn with_cells(s: &mut Session, f: impl Fn(&mut wordcraft_doc::Cell)) -> CmdResul
     }
     touch_cells(s, &tp)?;
     sel_result(s)
+}
+
+/// The shading of the selected cells; `None` when they have none or differ.
+pub fn shading(s: &Session) -> Option<Rgb> {
+    let (tp, _, _) = cell(s).ok()?;
+    let t = s.doc.table(s.sel.focus.story, &tp)?;
+    let mut all = selected_cells(s).into_iter().filter_map(|(r, c)| Some(t.rows.get(r)?.cells.get(c)?.props.shading));
+    let first = all.next()?;
+    all.all(|c| c == first).then_some(first)?
 }
 
 /// Table Layout › Text Direction: turn the selected cells' text. Without a value it cycles the
@@ -1030,7 +1046,7 @@ fn fill_cells(
         let Some((a, b)) = text_spans(s, story, &[pre]).into_iter().next() else { continue };
         s.column = None;
         s.sel = Selection { anchor: a, focus: b };
-        super::paste::insert(s, wordcraft_doc::edit::Fragment { blocks, parts: frag.parts.clone() })?;
+        super::paste::insert(s, wordcraft_doc::edit::Fragment { blocks, parts: frag.parts.clone(), comments: frag.comments.clone() })?;
         last = Some(s.sel.focus.clone());
     }
     s.column = None;

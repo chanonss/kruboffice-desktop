@@ -155,7 +155,6 @@ fn the_start_screen_leads_to_drive() {
         fragile: Box::new(|| false),
         open_draft: Box::new(|| None),
     });
-    app.open_backstage(Page::Home);
     let mut h = harness(app);
     h.get_by_label("Google Drive").click();
     h.run_steps(3);

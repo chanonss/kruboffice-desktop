@@ -1,4 +1,4 @@
-use super::{Align2, Color32, CornerRadius, Rect, Sense, SlideApp, Stroke, Tokens, Ui, Value, json, pos2, run, scheme, theme, vec2, widgets};
+use super::{Align2, Color32, CornerRadius, Rect, Sense, SlideApp, Stroke, Tokens, Ui, Value, json, pos2, run, scheme, theme, vec2};
 
 /// A ColorRef as a command colour parameter.
 pub fn cref_param(c: &deckcraft_model::ColorRef) -> Value {
@@ -54,7 +54,7 @@ pub fn cref_param(c: &deckcraft_model::ColorRef) -> Value {
 /// Clicking runs `cmd` with `{"kind": …}` plus `extra`; hovering shows the layout larger, drawn
 /// with `nodes` (the selected graphic's outline) when given: a live preview without touching the
 /// document.
-pub(super) fn smartart_gallery(
+pub(crate) fn smartart_gallery(
     app: &mut SlideApp,
     ui: &mut Ui,
     cmd: &str,
@@ -197,124 +197,8 @@ pub(super) fn kurbo_flatten(path: &deckcraft_geom::BezPath, mut f: impl FnMut(Fl
     });
 }
 
-pub fn outline_menu(app: &mut SlideApp, ui: &mut Ui, sc: &deckcraft_color::ColorScheme) {
-    if let Some(c) = widgets::color_grid(ui, sc, Some("No Outline")) {
-        match c {
-            Some(c) => {
-                app.last_outline = cref_param(&c);
-                run(app, "shape.line", json!({"color": cref_param(&c)}));
-            }
-            None => run(app, "shape.line", json!({"none": true})),
-        }
-    }
-    ui.menu_button(tl!("Weight"), |ui| {
-        for w in [0.25, 0.5, 0.75, 1.0, 1.5, 2.25, 3.0, 4.5, 6.0] {
-            if ui.button(format!("{w} pt")).clicked() {
-                run(app, "shape.line", json!({"width": w}));
-                ui.close();
-            }
-        }
-    });
-    ui.menu_button(tl!("Dashes"), |ui| {
-        for (l, d) in [
-            ("Solid", "solid"),
-            ("Round Dot", "sysDot"),
-            ("Square Dot", "sysDash"),
-            ("Dash", "dash"),
-            ("Dash Dot", "dashDot"),
-            ("Long Dash", "lgDash"),
-            ("Long Dash Dot", "lgDashDot"),
-        ] {
-            if ui.button(l).clicked() {
-                run(app, "shape.line", json!({"dash": d}));
-                ui.close();
-            }
-        }
-    });
-    ui.menu_button(tl!("Arrows"), |ui| {
-        for (l, h, tl) in [
-            ("None", "none", "none"),
-            ("Arrow at end", "none", "triangle"),
-            ("Arrow at start", "triangle", "none"),
-            ("Arrows at both ends", "triangle", "triangle"),
-            ("Stealth end", "none", "stealth"),
-            ("Oval ends", "oval", "oval"),
-        ] {
-            if ui.button(l).clicked() {
-                run(app, "shape.line", json!({"head": h, "tail": tl}));
-                ui.close();
-            }
-        }
-    });
-}
-
-pub fn effects_menu(app: &mut SlideApp, ui: &mut Ui) {
-    crate::widgets::picture_submenu(ui, "pm_fx_shadow", tl!("Shadow"), |ui| {
-        for (l, v) in [
-            ("No Shadow", "none"),
-            ("Outer", "outer"),
-            ("Bottom", "bottom"),
-            ("Centered", "center"),
-            ("Inner", "inner"),
-            ("Perspective", "perspective"),
-        ] {
-            let pic = krub_icons::picture_menus::shadow_name(v).unwrap_or("pm_shadow_bottom_right");
-            if crate::widgets::named_icon_menu_item(ui, pic, l, true).clicked() {
-                run(app, "shape.effects", json!({"shadow": v}));
-            }
-        }
-    });
-    crate::widgets::picture_submenu(ui, "pm_fx_reflection", tl!("Reflection"), |ui| {
-        for (l, v) in [("No Reflection", "none"), ("Tight", "tight"), ("Half", "half"), ("Full", "full")] {
-            if ui.button(l).clicked() {
-                run(app, "shape.effects", json!({"reflection": v}));
-            }
-        }
-    });
-    crate::widgets::picture_submenu(ui, "pm_fx_glow", tl!("Glow"), |ui| {
-        if ui.button(tl!("No Glow")).clicked() {
-            run(app, "shape.effects", json!({"glow": null}));
-        }
-        for r in [5.0, 8.0, 11.0, 18.0] {
-            if ui.button(crate::i18n::fmt(tl!("{r} pt glow"), &[("r", &r.to_string())])).clicked() {
-                run(app, "shape.effects", json!({"glow": r}));
-            }
-        }
-    });
-    crate::widgets::picture_submenu(ui, "pm_fx_soft_edges", tl!("Soft Edges"), |ui| {
-        for r in [0.0, 1.0, 2.5, 5.0, 10.0, 25.0] {
-            if ui.button(if r == 0.0 { "No Soft Edges".to_string() } else { format!("{r} pt") }).clicked() {
-                run(app, "shape.effects", json!({"softEdges": r}));
-            }
-        }
-    });
-    crate::widgets::picture_submenu(ui, "pm_fx_bevel", tl!("Bevel"), |ui| {
-        for b in [
-            "none",
-            "circle",
-            "relaxedInset",
-            "cross",
-            "coolSlant",
-            "angle",
-            "softRound",
-            "convex",
-            "slope",
-            "divot",
-            "riblet",
-            "hardEdge",
-            "artDeco",
-        ] {
-            if ui.button(b).clicked() {
-                run(app, "shape.effects", json!({"bevel": b}));
-            }
-        }
-    });
-    if ui.button(tl!("Format Shape…")).clicked() {
-        let _ = app.run("view.pane", json!({"pane": "format", "tab": "effects"}));
-    }
-}
-
-pub(super) fn quick_styles(app: &mut SlideApp, ui: &mut Ui) {
+/// Quick Styles: six looks in the theme's seven colours.
+pub fn quick_styles(app: &mut SlideApp, ui: &mut Ui) {
     let sc = scheme(app);
     let slots = [
         deckcraft_color::SchemeSlot::Dk1,
@@ -337,6 +221,7 @@ pub(super) fn quick_styles(app: &mut SlideApp, ui: &mut Ui) {
                     5 => (c.lerp_to_gamma(Color32::BLACK, 0.25), Color32::WHITE, Color32::WHITE),
                     _ => (c, c.lerp_to_gamma(Color32::BLACK, 0.3), Color32::WHITE),
                 };
+                // swatch_guard: a whole look of a shape (fill, outline and text), not a colour.
                 p.rect(rect.shrink(2.0), CornerRadius::same(3), fill, Stroke::new(1.5, stroke), egui::StrokeKind::Inside);
                 p.text(rect.center(), Align2::CENTER_CENTER, tl!("Abc"), theme::font(11.0), text);
                 if resp.hovered() {

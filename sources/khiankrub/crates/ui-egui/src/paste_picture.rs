@@ -6,9 +6,11 @@
 //! clipboard comes from other programs, so sizes are hostile — and inserts it with
 //! `insert.picture`, one undoable step like any inserted picture.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
+use unicode_normalization::UnicodeNormalization;
 
 use crate::WordApp;
 
@@ -153,10 +155,27 @@ fn read_picture_file(path: &Path, limit: u64) -> Option<Vec<u8>> {
     wordcraft_engine::io::read_regular_file_within(path, limit)
 }
 
-/// Paste text naming copied picture files: insert the pictures when the clipboard holds those
-/// files. False leaves the text to the usual paste.
-pub(crate) fn paste_named_files(app: &mut WordApp, text: &str) -> bool {
-    names_picture_files(text) && paste(app).is_some()
+/// Whether pasted `text` only names the copied `files`, all of them pictures. macOS's Finder puts
+/// the bare name of a copied file on the clipboard as its text (`photo.jpg`), not its path, and
+/// for several files egui is given the first one's. The name can lack its extension, which Finder
+/// can hide. Any other text beside copied files is text to paste.
+fn names_copied_pictures(text: &str, files: &[PathBuf]) -> bool {
+    // Finder shows a `/` in a name that is stored as `:`, and accented letters can be stored
+    // decomposed.
+    let fold = |s: &str| s.trim().nfc().map(|c| if c == ':' { '/' } else { c }).collect::<String>();
+    if files.is_empty() || text.len() > 64 << 10 || !files.iter().all(|f| is_picture_file(f)) {
+        return false;
+    }
+    let names: HashSet<String> = files.iter().flat_map(|f| [f.file_name(), f.file_stem()]).flatten().map(|n| fold(&n.to_string_lossy())).collect();
+    let mut lines = text.split(['\r', '\n']).filter(|l| !l.trim().is_empty()).peekable();
+    lines.peek().is_some() && lines.all(|l| names.contains(&fold(l)))
+}
+
+/// Paste text naming copied picture files (their paths, or their bare names from Finder): insert
+/// the pictures when the clipboard holds those files. `None` leaves the text to the usual paste.
+pub(crate) fn paste_named_files(app: &mut WordApp, text: &str) -> Option<Result<Value, String>> {
+    let named = names_picture_files(text) || app.services.clipboard_files.as_ref().is_some_and(|files| names_copied_pictures(text, &files()));
+    if named { paste(app) } else { None }
 }
 
 #[cfg(test)]
@@ -249,6 +268,62 @@ mod tests {
         assert_eq!(pictures(&mut a), 1);
         let focus = a.session.sel.focus.clone();
         assert_eq!(a.session.doc.para_at(&focus).map(|p| p.text.contains("wc-ribbon-paste")), Some(false));
+    }
+
+    /// Finder gives a copied file's bare name as the clipboard's text: ⌘V and the ribbon's Paste
+    /// insert the picture, not that name (owner report, 2026-12-24).
+    #[test]
+    fn picture_files_copied_in_finder_paste_as_pictures() {
+        let dir = std::env::temp_dir().join(format!("wc-finder-paste-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("S__121094193.png");
+        std::fs::write(&file, png_from_rgba(4, 4, vec![200; 4 * 4 * 4]).unwrap()).unwrap();
+        let app = |text: &'static str| {
+            let (a, b) = (file.clone(), file.clone());
+            let services = Services {
+                clipboard_text: Some(Box::new(move || Some(text.into()))),
+                clipboard_files: Some(Box::new(move || vec![a.clone()])),
+                clipboard_picture: Some(Box::new(move || Some(ClipboardPicture::Files(vec![b.clone()])))),
+                ..Default::default()
+            };
+            WordApp::new(Session::new(wordcraft_doc::Document::new()), services)
+        };
+        let text = |a: &WordApp| a.session.doc.para_at(&a.session.sel.focus).map(|p| p.text.clone()).unwrap_or_default();
+        for key in [true, false] {
+            for (copied, picture) in [("S__121094193.png", true), ("S__121094193", true), ("a caption", false)] {
+                let mut a = app(copied);
+                if key {
+                    // As the macOS menu sends ⌘V: the text, then the key's release.
+                    let cmd = egui::Modifiers { mac_cmd: true, command: true, ..Default::default() };
+                    let release = egui::Event::Key { key: egui::Key::V, physical_key: None, pressed: false, repeat: false, modifiers: cmd };
+                    let events = vec![egui::Event::Paste(copied.into()), release];
+                    let mut out = egui::Context::default()
+                        .run_ui(egui::RawInput { events, ..Default::default() }, |ui| crate::keys::canvas_events(&mut a, ui.ctx()));
+                    out.textures_delta.clear();
+                } else {
+                    a.run("edit.paste", json!({})).unwrap();
+                }
+                assert_eq!(pictures(&mut a), usize::from(picture), "{copied}, key {key}");
+                assert_eq!(text(&a).contains(copied), !picture, "{copied}, key {key}");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        // Keep Text Only still pastes the name.
+        let mut a = app("S__121094193.png");
+        a.run("edit.pasteText", json!({})).unwrap();
+        assert_eq!((pictures(&mut a), text(&a).as_str()), (0, "S__121094193.png"));
+    }
+
+    #[test]
+    fn copied_names_match_their_files() {
+        let files = |names: &[&str]| names.iter().map(|n| PathBuf::from("/tmp").join(n)).collect::<Vec<_>>();
+        assert!(names_copied_pictures("a.jpg\rb.PNG", &files(&["a.jpg", "b.PNG"])));
+        assert!(names_copied_pictures("a.jpg", &files(&["a.jpg", "b.png"])), "only the first file's name");
+        assert!(names_copied_pictures("รูปที่ 1.jpg", &files(&["รูปที่ 1.jpg"])));
+        assert!(names_copied_pictures("caf\u{e9} 1/2.png", &files(&["cafe\u{301} 1:2.png"])));
+        assert!(!names_copied_pictures("a.jpg", &files(&["a.jpg", "notes.txt"])), "not only pictures");
+        assert!(!names_copied_pictures("see a.jpg", &files(&["a.jpg"])));
+        assert!(!names_copied_pictures("a.jpg", &[]) && !names_copied_pictures(" ", &files(&["a.jpg"])));
     }
 
     /// A pasted picture is selected, with handles, as one inserted from Insert › Pictures is

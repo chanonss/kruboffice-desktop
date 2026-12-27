@@ -13,6 +13,7 @@ use super::spelling::spelling;
 use super::zoom::zoom;
 use super::{Dialog, Field, Json, Key, Map, RefPick, SheetApp, json, vec2};
 use gridcraft_engine::model::PageOrder;
+use krub_icons::dialog_window::{self, Fit, Head};
 
 /// Builds the command params from form values for dialogs that need translation.
 /// The parameters OK sends to the dialog's command: its field values, reshaped per dialog.
@@ -155,7 +156,7 @@ fn own_frame(app: &mut SheetApp, ctx: &egui::Context, mut d: Dialog) -> Option<D
             None
         }
         "about" => {
-            if !super::about::window(ctx, &mut d) {
+            if !super::about::window(ctx, &crate::backstage::look(app, ctx), &mut d) {
                 app.dialog = Some(d);
             }
             None
@@ -172,7 +173,6 @@ pub fn show(app: &mut SheetApp, ctx: &egui::Context) {
         paste_special_shortcuts(&mut d, ctx);
     }
     let mut open = true;
-    let mut win_open = true;
     let mut confirm = false;
     let width = match d.name.as_str() {
         "formatCells" => 560.0,
@@ -191,16 +191,15 @@ pub fn show(app: &mut SheetApp, ctx: &egui::Context) {
     let window_id = egui::Id::unique("dialog").with(&d.name);
     // One dialog look for the three apps (owner, 2026-11-24, draft A): a grey body with a rim,
     // the content on a white card, the buttons in a row of their own (`krub_icons::dialog`).
-    let window = egui::Window::new(app.ui.language.tr(&d.title))
-        .frame(krub_icons::dialog::window_frame(&ctx.global_style()))
+    let title = app.ui.language.tr(&d.title).to_owned();
+    let window = egui::Window::new(title.as_str())
         .id(window_id)
         .collapsible(false)
         .resizable(false)
         .default_width(width)
         // A default position, not an anchor: egui anchors can't be dragged, and dialogs move by their title bar.
         .pivot(egui::Align2::CENTER_CENTER)
-        .default_pos(ctx.content_rect().center() + vec2(0.0, -40.0))
-        .open(&mut win_open);
+        .default_pos(ctx.content_rect().center() + vec2(0.0, -40.0));
     let window = match d.name.as_str() {
         "insertPicture" => window.default_height(240.0),
         "advancedFilter" => window.default_height(0.0),
@@ -210,7 +209,12 @@ pub fn show(app: &mut SheetApp, ctx: &egui::Context) {
     let (window, collapsed) = place_window(app, ctx, &mut d, window, window_id);
     let width_key = window_id.with("content width");
     krub_icons::dialog::begin(ctx, ctx.data(|m| m.get_temp::<f32>(width_key)));
-    let shown = window.show(ctx, |ui| krub_icons::dialog::rim(ui, |ui| {
+    let head = Head { title: &title, close: app.ui.language.tr("Close window") };
+    let look = crate::backstage::look(app, ctx);
+    // Sort can be dragged larger; every other dialog is as large as what is in it.
+    let fit = if d.name == "sort" && collapsed.is_none() { Fit::Window } else { Fit::Content };
+    let shown = dialog_window::show(ctx, window, window_id, &look, &head, fit, |ui| {
+        krub_icons::dialog::rim(ui, |ui| {
             krub_icons::dialog::field_style(ui.style_mut());
             if let Some(key) = &collapsed {
                 let title = d.title.clone();
@@ -430,8 +434,10 @@ pub fn show(app: &mut SheetApp, ctx: &egui::Context) {
             krub_icons::dialog::card_behind(ui, at, r.shrink(pad), bottom.min(r.max.y));
             let w = ui.min_rect().width();
             ui.ctx().data_mut(|m| m.insert_temp(width_key, w));
-        }));
-    window_shown(ctx, &mut d, collapsed.is_some(), shown.map(|r| r.response.rect));
+        })
+    });
+    let win_open = !shown.as_ref().is_some_and(|s| s.closed);
+    window_shown(ctx, &mut d, collapsed.is_some(), shown.map(|s| s.rect));
     // Hyperlinks inside dialogs (About ▸ Contributors) open through the host's `open_url`, since
     // the native shell has no browser integration of its own.
     if let Some(open_url) = &app.services.open_url {
