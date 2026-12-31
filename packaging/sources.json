@@ -11,12 +11,12 @@
  },
  "phutkrub": {
   "repo": "chanonss/phutkrub-web-source",
-  "ref": "92b0d7a70d82d71a4d13736c5f23b063a0626b22",
+  "ref": "4b66f56e6a2f7e526c3df1154d07e5bc5fae9330",
   "version": "0.20.1"
  },
  "kaekrub": {
   "repo": "chanonss/kaekrub-web-source",
-  "ref": "e581efdbdd0b5d83666332a61fff4fc8b8c542a4",
+  "ref": "713cb87743020086bbc6e3da957418c47e4f13fb",
   "version": "0.1.1"
  },
  "craft_fonts": {
