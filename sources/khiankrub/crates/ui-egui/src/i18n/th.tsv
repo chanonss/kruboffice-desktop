@@ -2929,6 +2929,8 @@ file panel	Settings	การตั้งค่า
 	Atmosphere	บรรยากาศ
 	Attach…	แนบ…
 	AutoSave failed: {error}. Save the document to turn AutoSave back on.	บันทึกอัตโนมัติไม่สำเร็จ: {error} กรุณาบันทึกเอกสารเพื่อเปิดใช้บันทึกอัตโนมัติอีกครั้ง
+	AutoSave stopped: another program changed or removed {name}. Save to replace it with your version, or save under another name.	หยุดบันทึกอัตโนมัติ: โปรแกรมอื่นแก้ไขหรือลบไฟล์ {name} แล้ว กดบันทึกหากต้องการเขียนทับด้วยงานของคุณ หรือบันทึกเป็นชื่ออื่น
+	{name} wasn't saved: this file type can't keep the document's password. Save as .docx, or remove the password first.	ยังไม่ได้บันทึก {name}: ไฟล์ชนิดนี้เก็บรหัสผ่านของเอกสารไม่ได้ กรุณาบันทึกเป็น .docx หรือนำรหัสผ่านออกก่อน
 	AutoSave isn't available in the browser: it can't write to your files. Save downloads a copy.	บันทึกอัตโนมัติไม่รองรับบนเบราว์เซอร์ เพราะเขียนทับไฟล์ในเครื่องไม่ได้ การบันทึกจะดาวน์โหลดสำเนาแทน
 	AutoSave only keeps .docx, .odt and .rtf files; {name} can't keep all formatting. Save as .docx to turn on AutoSave.	บันทึกอัตโนมัติรองรับเฉพาะไฟล์ .docx, .odt และ .rtf เท่านั้น ไฟล์ {name} เก็บรูปแบบได้ไม่ครบ ให้บันทึกเป็น .docx เพื่อเปิดใช้บันทึกอัตโนมัติ
 	AutoSave saves every change to the file (needs a saved document)	บันทึกอัตโนมัติจะบันทึกทุกการแก้ไขลงไฟล์ทันที (ต้องเป็นเอกสารที่บันทึกไว้แล้ว)

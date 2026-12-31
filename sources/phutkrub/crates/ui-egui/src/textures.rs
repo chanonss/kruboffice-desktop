@@ -42,7 +42,6 @@ struct MasterEntry {
     doc: Arc<Presentation>,
     target: Target,
     size: (u32, u32),
-    visible: Region,
     editing_text: Option<ShapeId>,
     tex: TextureHandle,
     region: Region,
@@ -158,10 +157,13 @@ pub fn device_pixel_rect(rect: egui::Rect, ppp: f32) -> egui::Rect {
         let p = v * ppp;
         if p.is_finite() { p.round() / ppp } else { v }
     };
-    let min = egui::pos2(snap(rect.min.x), snap(rect.min.y));
     let step = 1.0 / ppp;
-    let max = egui::pos2(snap(rect.max.x).max(min.x + step), snap(rect.max.y).max(min.y + step));
-    egui::Rect::from_min_max(min, max)
+    // Snap origin and size separately (not min and max independently), so translating the rect
+    // during panning/scrolling never oscillates its snapped pixel width/height by ±1 px and
+    // thrashes the canvas texture cache.
+    let min = egui::pos2(snap(rect.min.x), snap(rect.min.y));
+    let size = egui::vec2(snap(rect.width()).max(step), snap(rect.height()).max(step));
+    egui::Rect::from_min_size(min, size)
 }
 
 /// Editor slide textures. Nearest magnification keeps a texel that is stretched by a
@@ -325,7 +327,9 @@ impl Textures {
         };
         // The GPU's (or software fallback's) texture limit: a larger canvas texture panics in egui.
         let max_side = max_side(ctx);
-        let want = fit_texture(deckcraft_render::pasteboard_region(size, scale, reach, visible), visible, max_side);
+        let full = deckcraft_render::pasteboard_region(size, scale, reach, visible);
+        let want = fit_texture(full, visible, max_side);
+        let need = visible_need(full, visible, max_side);
         let key = Key {
             slide: Arc::as_ptr(&slide) as usize,
             master: master.as_ref().map(|m| Arc::as_ptr(m) as usize).unwrap_or(0),
@@ -336,7 +340,13 @@ impl Textures {
             editing_text,
         };
         if let Some(e) = &self.canvas
-            && e.key == key
+            && e.key.slide == key.slide
+            && e.key.master == key.master
+            && e.key.size == key.size
+            && e.key.edit == key.edit
+            && e.key.extra == key.extra
+            && e.key.editing_text == key.editing_text
+            && e.region.contains(&need)
         {
             return Some((e.tex.clone(), e.region));
         }
@@ -417,12 +427,6 @@ impl Textures {
         visible: Region,
         editing_text: Option<ShapeId>,
     ) -> Option<(TextureHandle, Region)> {
-        if let Some(e) = &self.master
-            && Arc::ptr_eq(&e.doc, doc)
-            && (e.target, e.size, e.visible, e.editing_text) == (target, size, visible, editing_text)
-        {
-            return Some((e.tex.clone(), e.region));
-        }
         let page;
         let (p, master, layout): (&Presentation, usize, Option<usize>) = match target {
             Target::Master { master } => (doc, master, None),
@@ -434,7 +438,17 @@ impl Textures {
         };
         let scale = size.0 as f64 / p.slide_size.width.max(1.0);
         let extent = deckcraft_render::layout_extent(p, master, layout);
-        let region = fit_texture(deckcraft_render::pasteboard_region(size, scale, extent, visible), visible, max_side(ctx));
+        let max = max_side(ctx);
+        let full = deckcraft_render::pasteboard_region(size, scale, extent, visible);
+        let need = visible_need(full, visible, max);
+        if let Some(e) = &self.master
+            && Arc::ptr_eq(&e.doc, doc)
+            && (e.target, e.size, e.editing_text) == (target, size, editing_text)
+            && e.region.contains(&need)
+        {
+            return Some((e.tex.clone(), e.region));
+        }
+        let region = fit_texture(full, visible, max);
         let opts = RenderOpts { scale, edit: true, editing_text, offset: region.offset(), size: Some(region.size()), ..Default::default() };
         let img = to_color_image(&deckcraft_render::render_layout(p, master, layout, &opts), false);
         self.canvas_renders += 1;
@@ -445,7 +459,7 @@ impl Textures {
             }
             None => upload_editor(ctx, "master-canvas", img),
         };
-        self.master = Some(MasterEntry { doc: Arc::clone(doc), target, size, visible, editing_text, tex: tex.clone(), region });
+        self.master = Some(MasterEntry { doc: Arc::clone(doc), target, size, editing_text, tex: tex.clone(), region });
         Some((tex, region))
     }
 
@@ -567,6 +581,23 @@ mod tests {
     }
 
     #[test]
+    fn device_pixel_rect_keeps_constant_pixel_size_while_panning() {
+        let ppp = 2.0;
+        let base = Rect::from_min_size(pos2(10.0, 20.0), vec2(2044.8, 1150.2));
+        let expected_px = {
+            let s = device_pixel_rect(base, ppp);
+            ((s.width() * ppp).round() as u32, (s.height() * ppp).round() as u32)
+        };
+        for step in 0..40 {
+            let offset = vec2(step as f32 * 0.17, step as f32 * 0.23);
+            let s = device_pixel_rect(base.translate(-offset), ppp);
+            assert!(on_grid(s.min.x, ppp) && on_grid(s.min.y, ppp) && on_grid(s.max.x, ppp) && on_grid(s.max.y, ppp));
+            let px = ((s.width() * ppp).round() as u32, (s.height() * ppp).round() as u32);
+            assert_eq!(px, expected_px, "panning offset {offset:?} must not oscillate texture size");
+        }
+    }
+
+    #[test]
     fn a_bad_scale_does_not_move_the_rect() {
         let r = Rect::from_min_size(pos2(3.0, 4.0), vec2(10.0, 12.0));
         assert_eq!(device_pixel_rect(r, 0.0), r);
@@ -574,18 +605,44 @@ mod tests {
     }
 }
 
-/// `r` cut to at most `max` pixels a side, keeping as much of `visible` as fits.
+/// `r` cut to at most `max` pixels a side, centered around `visible` so panning in either
+/// direction has margin before another render is needed.
 pub(crate) fn fit_texture(mut r: Region, visible: Region, max: u32) -> Region {
-    fn axis(start: &mut i32, len: &mut u32, vis: i32, max: u32) {
+    fn axis(start: &mut i32, len: &mut u32, vis: i32, vis_len: u32, max: u32) {
         if *len > max {
-            let hi = *start as i64 + (*len - max) as i64;
-            *start = (vis as i64).clamp(*start as i64, hi) as i32;
+            let lo = *start as i64;
+            let hi = lo + (*len - max) as i64;
+            let ideal = vis as i64 + (vis_len as i64 - max as i64) / 2;
+            *start = ideal.clamp(lo, hi) as i32;
             *len = max;
         }
     }
-    axis(&mut r.x, &mut r.w, visible.x, max);
-    axis(&mut r.y, &mut r.h, visible.y, max);
+    axis(&mut r.x, &mut r.w, visible.x, visible.w, max);
+    axis(&mut r.y, &mut r.h, visible.y, visible.h, max);
     r
+}
+
+/// The portion of `full` that must be present in the cached texture for this frame's `visible`
+/// viewport (bounded by `max`).
+fn visible_need(full: Region, visible: Region, max: u32) -> Region {
+    fn axis(f0: i32, flen: u32, v0: i32, vlen: u32, max: u32) -> (i32, u32) {
+        if flen <= max {
+            return (f0, flen);
+        }
+        let f1 = f0 as i64 + flen as i64;
+        let v1 = v0 as i64 + vlen as i64;
+        let lo = (f0 as i64).max(v0 as i64);
+        let hi = f1.min(v1);
+        if lo >= hi {
+            let c = (v0 as i64).clamp(f0 as i64, f1 - 1);
+            return (c as i32, 1);
+        }
+        let len = (hi - lo).min(max as i64).max(1) as u32;
+        (lo as i32, len)
+    }
+    let (x, w) = axis(full.x, full.w, visible.x, visible.w, max);
+    let (y, h) = axis(full.y, full.h, visible.y, visible.h, max);
+    Region { x, y, w, h }
 }
 
 #[cfg(test)]
@@ -595,8 +652,10 @@ mod fit_tests {
     #[test]
     fn canvas_textures_stay_within_the_texture_limit() {
         let r = Region { x: -100, y: -50, w: 5000, h: 1000 };
-        let f = fit_texture(r, Region { x: 300, y: 0, w: 800, h: 600 }, 2048);
-        assert_eq!((f.x, f.y, f.w, f.h), (300, -50, 2048, 1000));
+        let vis = Region { x: 300, y: 0, w: 800, h: 600 };
+        let f = fit_texture(r, vis, 2048);
+        assert_eq!((f.w, f.h), (2048, 1000));
+        assert!(f.contains(&visible_need(r, vis, 2048)), "centered window covers visible region");
         // Visible past the far end: the cut is pinned there.
         let f = fit_texture(r, Region { x: 4800, y: 0, w: 800, h: 600 }, 2048);
         assert_eq!((f.x, f.w), (-100 + 5000 - 2048, 2048));

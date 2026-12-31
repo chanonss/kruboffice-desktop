@@ -1,0 +1,111 @@
+//! Community links: the About dialog shows the credits, and KaeKrub's home screen offers no ArtCraft community card.
+
+use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
+use pdfcraft_ui_egui::PdfCraftApp;
+
+fn harness(setup: impl FnOnce(&mut PdfCraftApp) + 'static) -> Harness<'static, PdfCraftApp> {
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |cc| {
+        crate::support::install_runtime(&cc.egui_ctx);
+        {
+            let mut app = crate::control::new_app();
+            app.set_option(&egui::Context::default(), "language", "en").unwrap();
+            setup(&mut app);
+            app
+        }
+    });
+    h.run_steps(4);
+    h
+}
+
+/// KaeKrub shows none of ArtCraft's community links (upstream's brand licence forbids suggesting the ArtCraft team
+/// supports a fork): the home screen has no community card, and nothing offers its Discord.
+#[test]
+fn home_shows_no_artcraft_community_card() {
+    let h = harness(|_| {});
+    assert!(h.query_by_label("Join the ArtCraft community").is_none());
+    assert!(h.query_by_label("Join our Discord").is_none());
+}
+
+/// Runs frames until the node labelled `label` exists and has stopped moving, then returns it. A table row is named by
+/// its first cell, so a name may be the row's and its cell's: the first (outer) node is the one returned.
+///
+/// The About dialog is a modal centred on its own size, and switching tabs changes that size, so
+/// for a few frames afterwards the modal grows and recentres and every control in it moves. A
+/// fixed number of frames is a guess at how long that takes: it was too few after the 0.5.0
+/// contributors refresh (78 names instead of 5) on some machines, the click on Table landed where
+/// the button had been, and the table never opened (#671).
+fn settled<'a>(h: &'a mut Harness<'static, PdfCraftApp>, label: &'a str) -> egui_kittest::Node<'a> {
+    let mut last = None;
+    for _ in 0..60 {
+        h.run_steps(1);
+        let now = h.query_all_by_label(label).next().map(|n| n.rect());
+        if now.is_some() && now == last {
+            return h.query_all_by_label(label).next().expect("the node was just found");
+        }
+        last = now;
+    }
+    panic!("{label:?} never appeared or never stopped moving");
+}
+
+/// KaeKrub's About (KAEABOUT) keeps the credits craft's dialog had: the Contributors tab lists the PdfCraft
+/// contributors from the compiled-in credits (contributors/contributors.json) by display name, under the rows that credit
+/// the Thai adaptation and the original project; AI models lists the credited models; Licences lists the materials.
+#[test]
+fn about_dialog_has_contributors_and_models_tabs() {
+    let mut h = harness(|app| app.set_option(&egui::Context::default(), "dialog", "about").unwrap());
+    settled(&mut h, "Contributors").click();
+    settled(&mut h, "Adapted for Thai");
+    settled(&mut h, "Original project");
+    // The upstream owner is always in the credits, shown by display name rather than username.
+    settled(&mut h, "Brandon Thomas");
+    assert!(h.query_all_by_label("@echelon").next().is_none(), "contributors show by display name");
+    assert!(h.query_all_by_label_contains("Lines added").next().is_some(), "the table has its count columns");
+    assert_eq!(h.query_all_by_label("Anthropic").count(), 0, "the models table is on its own tab");
+
+    settled(&mut h, "AI models").click();
+    settled(&mut h, "Anthropic");
+    assert!(h.query_all_by_label("Claude Opus").count() >= 1, "the model rows are listed");
+    assert_eq!(h.query_all_by_label("Brandon Thomas").count(), 0, "the contributors table is put away");
+
+    settled(&mut h, "Licences").click();
+    h.run_steps(4);
+    assert!(h.query_all_by_label_contains("Program libraries").next().is_some(), "the Licences tab lists the materials");
+    assert_eq!(h.query_all_by_label("Anthropic").count(), 0, "the models table is put away");
+}
+
+#[test]
+fn embedded_mode_hides_community_links_and_discord_button() {
+    let h = harness(|app| {
+        app.embedded = true;
+    });
+    assert!(h.query_by_label("Join the ArtCraft community").is_none());
+    assert!(h.query_by_label("Join our Discord").is_none());
+    assert!(h.query_by_label("PdfCraft web page").is_none());
+    assert!(h.query_by_label("PdfCraft on GitHub").is_none());
+    assert!(h.query_by_label("ArtCraft website").is_none());
+    assert!(h.query_by_label("Discord").is_none());
+}
+
+#[test]
+fn set_option_embedded_configures_flag() {
+    let mut app = crate::control::new_app();
+    let ctx = egui::Context::default();
+    assert!(!app.embedded);
+    app.set_option(&ctx, "embedded", "true").unwrap();
+    assert!(app.embedded);
+    app.set_option(&ctx, "embedded", "off").unwrap();
+    assert!(!app.embedded);
+    app.set_option(&ctx, "embedded", "1").unwrap();
+    assert!(app.embedded);
+    app.set_option(&ctx, "embedded", "0").unwrap();
+    assert!(!app.embedded);
+    app.set_option(&ctx, "embedded", "on").unwrap();
+    assert!(app.embedded);
+    app.set_option(&ctx, "embedded", "false").unwrap();
+    assert!(!app.embedded);
+    for value in ["yes", ""] {
+        assert!(app.set_option(&ctx, "embedded", value).is_err());
+        assert!(!app.embedded, "a refused value leaves the flag unchanged");
+    }
+}

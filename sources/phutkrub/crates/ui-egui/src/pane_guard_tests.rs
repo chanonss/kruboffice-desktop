@@ -38,10 +38,6 @@ fn every_colour_to_choose_is_round() {
 const WITHOUT_ICON: &[(&str, &str)] = &[
     // Spelling suggestions.
     ("canvas/context_menu.rs", "RichText::new(to)"),
-    // The names of the layouts.
-    ("canvas/context_menu.rs", "ui.button(n)"),
-    // The names of the layouts.
-    ("panels/thumbs.rs", "tl!(&n)"),
     // The button under the choices of Compress Pictures.
     ("ribbon/picture_format.rs", "Compress"),
     // Spelling suggestions.

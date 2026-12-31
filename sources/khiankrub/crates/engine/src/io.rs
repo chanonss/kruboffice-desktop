@@ -698,6 +698,47 @@ fn only_case_differs(source: &std::path::Path, destination: &std::path::Path) ->
     std::fs::read_dir(dir).is_ok_and(|entries| entries.filter_map(Result::ok).all(|entry| entry.file_name() != to))
 }
 
+/// How a file looks on disk without reading it: its size and last-modified time. Another
+/// program's write changes one or both, so a document compares the stamp it took when it read or
+/// saved the file with the file's stamp now before AutoSave writes over it (WordCraft #7069). A
+/// writer that keeps both goes unseen: the check reads no content.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FileStamp {
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+}
+
+impl FileStamp {
+    #[cfg(not(target_arch = "wasm32"))]
+    fn of(meta: &std::fs::Metadata) -> FileStamp {
+        FileStamp { len: meta.len(), modified: meta.modified().ok() }
+    }
+}
+
+/// The [`FileStamp`] of the file at `path`, `None` when there is none (or it can't be looked at).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn file_stamp(path: &std::path::Path) -> Option<FileStamp> {
+    std::fs::metadata(path).ok().filter(std::fs::Metadata::is_file).map(|meta| FileStamp::of(&meta))
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn file_stamp(_path: &std::path::Path) -> Option<FileStamp> {
+    None
+}
+
+const CHANGED_ON_DISK: &str = "was changed or removed by another program after it was opened or saved here";
+
+/// Whether a failed save's message is [`changed_on_disk`]'s, for the app to say it in its language.
+pub fn is_changed_on_disk(error: &str) -> bool {
+    error.contains(CHANGED_ON_DISK)
+}
+
+/// Why a conditional save of the file at `path` wrote nothing.
+pub(crate) fn changed_on_disk(path: &std::path::Path) -> String {
+    let name = path.file_name().map_or_else(|| path.to_string_lossy(), |n| n.to_string_lossy());
+    format!("{name} {CHANGED_ON_DISK}")
+}
+
 /// Write `bytes` to the file at `path`, inside the automation write root when there is one.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn write_file(path: &str, bytes: &[u8]) -> Result<(), String> {
@@ -728,9 +769,46 @@ pub fn save_path(path: &std::path::Path, doc: &Document) -> Result<(), String> {
 /// [`save_path`], encrypted with `password` as [`save_bytes_with`] does.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn save_path_with(path: &std::path::Path, doc: &Document, password: Option<&str>, opts: &ExportOptions) -> Result<(), String> {
+    save_path_checked(path, doc, password, opts, None).map(|_| ())
+}
+
+/// [`save_path_with`], returning the written file's stamp. With `unchanged`, only while the file
+/// at `path` still has that stamp, checked once the new bytes are ready, just before they replace
+/// it (AutoSave): otherwise nothing is written.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn save_path_checked(
+    path: &std::path::Path,
+    doc: &Document,
+    password: Option<&str>,
+    opts: &ExportOptions,
+    unchanged: Option<FileStamp>,
+) -> Result<FileStamp, String> {
     crate::file_access::check_write(&path.to_string_lossy())?;
     let bytes = save_bytes_with(&path.to_string_lossy(), doc, password, opts)?;
-    safe_save::write(path, &bytes).map_err(|e| format!("{}: {e}", path.display()))
+    let mut changed = false;
+    let written = safe_save::write_checked(path, &bytes, || match unchanged {
+        Some(stamp) if file_stamp(path) != Some(stamp) => {
+            changed = true;
+            Err(std::io::Error::other("changed on disk"))
+        }
+        _ => Ok(()),
+    });
+    match written {
+        Ok(meta) => Ok(FileStamp::of(&meta)),
+        Err(_) if changed => Err(changed_on_disk(path)),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn save_path_checked(
+    path: &std::path::Path,
+    _doc: &Document,
+    _password: Option<&str>,
+    _opts: &ExportOptions,
+    _unchanged: Option<FileStamp>,
+) -> Result<FileStamp, String> {
+    Err(format!("{}: files are saved through the browser on the web", path.display()))
 }
 
 #[cfg(target_arch = "wasm32")]

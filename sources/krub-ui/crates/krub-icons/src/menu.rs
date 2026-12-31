@@ -282,29 +282,51 @@ fn draw_2(p: &egui::Painter, r: Rect, name: &str, ink: egui::Color32, _accent: e
                 }
             }
         }
-        // Borders: a 2 × 2 table; the borders the choice sets are solid, the rest dotted.
+        // Borders: a 2 × 2 table; active edges in navy, inactive guides in soft yellow at the same
+        // weight so guides stay visible even on low-contrast displays.
         _ if name.starts_with("tb_") => {
             let k = name.strip_prefix("tb_").unwrap_or("");
             let outer = matches!(k, "all" | "outside");
             let inner = matches!(k, "all" | "inside");
-            let edge = |a: (f32, f32), b: (f32, f32), on: bool| {
-                if on {
-                    p.line_segment([pt(a.0, a.1), pt(b.0, b.1)], Stroke::new(1.7 * s.max(0.8), accent));
-                } else {
-                    // Dark enough to read at 1× (a faint 0.8 pt dotted line vanished there).
-                    p.extend(egui::Shape::dashed_line(&[pt(a.0, a.1), pt(b.0, b.1)], Stroke::new(1.0, ink.gamma_multiply(0.85)), 1.6 * s, 1.2 * s));
-                }
+            let dark = p.ctx().theme() == egui::Theme::Dark;
+            let disabled = ink.a() < 200;
+            let w = (1.5 * s.max(0.85)).max(1.3);
+            let active_col = if disabled {
+                ink
+            } else if dark {
+                egui::Color32::from_rgb(0x7A, 0xA7, 0xFF)
+            } else {
+                egui::Color32::from_rgb(0x1E, 0x3A, 0x8A)
             };
-            edge((4.0, 2.0), (20.0, 2.0), outer || k == "top");
-            edge((4.0, 18.0), (20.0, 18.0), outer || k == "bottom");
-            edge((4.0, 2.0), (4.0, 18.0), outer || k == "left");
-            edge((20.0, 2.0), (20.0, 18.0), outer || k == "right");
-            edge((4.0, 10.0), (20.0, 10.0), inner || k == "insideH");
-            edge((12.0, 2.0), (12.0, 18.0), inner || k == "insideV");
+            let guide_col = if disabled {
+                ink.gamma_multiply(0.45)
+            } else {
+                egui::Color32::from_rgb(0xF2, 0xB7, 0x05).gamma_multiply(if dark { 0.45 } else { 0.55 })
+            };
+            let active_stroke = Stroke::new(w, active_col);
+            let guide_stroke = Stroke::new(w, guide_col);
+            let edges = [
+                ((4.0, 2.0), (20.0, 2.0), outer || k == "top"),
+                ((4.0, 18.0), (20.0, 18.0), outer || k == "bottom"),
+                ((4.0, 2.0), (4.0, 18.0), outer || k == "left"),
+                ((20.0, 2.0), (20.0, 18.0), outer || k == "right"),
+                ((4.0, 10.0), (20.0, 10.0), inner || k == "insideH"),
+                ((12.0, 2.0), (12.0, 18.0), inner || k == "insideV"),
+            ];
+            for (a, b, on) in edges {
+                if !on {
+                    p.line_segment([pt(a.0, a.1), pt(b.0, b.1)], guide_stroke);
+                }
+            }
+            for (a, b, on) in edges {
+                if on {
+                    p.line_segment([pt(a.0, a.1), pt(b.0, b.1)], active_stroke);
+                }
+            }
             if k == "diagDown" {
-                edge((4.0, 2.0), (20.0, 18.0), true);
+                p.line_segment([pt(4.0, 2.0), pt(20.0, 18.0)], active_stroke);
             } else if k == "diagUp" {
-                edge((4.0, 18.0), (20.0, 2.0), true);
+                p.line_segment([pt(4.0, 18.0), pt(20.0, 2.0)], active_stroke);
             }
         }
         // Horizontal Line: text above and below a full-width rule.

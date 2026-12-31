@@ -53,7 +53,7 @@ pub fn specs() -> Vec<CommandSpec> {
             adopt
         ),
         cmd!(noundo "file.openBytes", "Open Data", [], None, "{name, data: base64}", always, open_bytes),
-        cmd!(noundo "file.save", "Save", ["File"], Some("Cmd+S"), "{path?, format?: deckcraft|pptx} → {path, bytes, notEmbedded?: fonts File › Options › Save couldn't embed}", has_doc, save),
+        cmd!(noundo "file.save", "Save", ["File"], Some("Cmd+S"), "{path?, format?: deckcraft|pptx|potx|ppsx} → {path, bytes, notEmbedded?: fonts File › Options › Save couldn't embed}", has_doc, save),
         cmd!(noundo "file.saveAs", "Save As…", ["File"], Some("Cmd+Shift+S"), "{path, format?}", has_doc, save_as),
         cmd!(noundo "file.saveTemplate", "Save as Template…", ["File"], None, "{path}", has_doc, save_as),
         cmd!(
@@ -583,6 +583,33 @@ pub fn writable_format_for_path(path: &str) -> Option<&'static str> {
     WRITABLE_EXTENSIONS.contains(&ext.as_str()).then(|| format_for_path(path))
 }
 
+/// The formats that can be a presentation's own file. Every other writable format is a copy that
+/// loses something (`file.export`), so Save never makes it the presentation's file.
+pub fn is_presentation_save_format(format: &str) -> bool {
+    matches!(format, "deckcraft" | "pptx" | "potx" | "ppsx")
+}
+
+/// The format Save writes a presentation at `path` in, or `None` when `path` names an export copy
+/// or a type DeckCraft can't write.
+pub fn presentation_save_format(path: &str) -> Option<&'static str> {
+    writable_format_for_path(path).filter(|format| is_presentation_save_format(format))
+}
+
+/// [`presentation_save_format`], or why `path` (or the explicit `format`) can't be saved to.
+fn checked_save_format(path: &str, format: Option<&str>) -> Result<&'static str> {
+    let Some(path_format) = presentation_save_format(path) else {
+        return Err(EngineError::Other(format!(
+            "{path}: cannot save a presentation as this file type; save as .deckcraft, .pptx, .potx or .ppsx, or use Export to make a copy"
+        )));
+    };
+    match format {
+        Some(format) if format != path_format => Err(EngineError::Other(format!(
+            "{path}: format `{format}` does not match the file type; save as {path_format} or choose a matching extension"
+        ))),
+        _ => Ok(path_format),
+    }
+}
+
 /// The format a save path names, or an error listing the file types DeckCraft writes.
 fn writable_format(path: &str) -> Result<&'static str> {
     writable_format_for_path(path).ok_or_else(|| {
@@ -590,18 +617,6 @@ fn writable_format(path: &str) -> Result<&'static str> {
             "{path}: DeckCraft cannot save this file type; save as .pptx, .potx, .ppsx, .deckcraft, .pdf, .png, .jpg/.jpeg, .gif, .txt, .md or .rtf"
         ))
     })
-}
-
-/// Whether an explicit save format names the same writer as the path. `txt`/`outline` are the
-/// same writer only for a `.txt` path, and `jpg`/`jpeg` are aliases; every other mismatch would
-/// write bytes that lie about the file type.
-fn same_save_format(path: &str, path_format: &str, format: &str) -> bool {
-    if format == path_format {
-        return true;
-    }
-    let lower = path.to_ascii_lowercase();
-    (lower.ends_with(".txt") && matches!((path_format, format), ("outline", "txt") | ("txt", "outline")))
-        || matches!((path_format, format), ("jpeg", "jpg") | ("jpg", "jpeg"))
 }
 
 /// Animated GIF bytes for `doc` with the options in `p` (see [`crate::gif_export::GifOptions::from_params`]).
@@ -661,13 +676,9 @@ fn save(s: &mut Session, p: &Value) -> Result<Value> {
         s.ui_requests.push(crate::UiRequest::PickFile { purpose: "saveAs".into() });
         return Ok(json!({"needsPath": true}));
     };
-    let path_format = writable_format(&path)?;
-    let format = str_param(p, "format").unwrap_or(path_format);
-    if !same_save_format(&path, path_format, format) {
-        return Err(EngineError::Other(format!(
-            "{path}: format `{format}` does not match the file type; save as {path_format} or choose a matching extension"
-        )));
-    }
+    // Before anything is written: a PDF, picture or outline would leave the presentation marked as
+    // saved in a file that doesn't hold it.
+    let format = checked_save_format(&path, str_param(p, "format"))?;
     let bytes = save_bytes(&s.doc()?.doc, format)?;
     write_file(&path, &bytes)?;
     mark_saved(s, Some(path.clone()))?;

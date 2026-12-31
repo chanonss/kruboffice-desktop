@@ -7596,7 +7596,8 @@ fn supported_paths_still_save() {
     let dir = std::env::temp_dir().join(format!("deckcraft-save-ok-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    for (name, magic) in [("a.pptx", b"PK".as_slice()), ("a.deckcraft", b"PK".as_slice()), ("a.txt", b"")] {
+    for (name, magic) in [("a.pptx", b"PK".as_slice()), ("a.potx", b"PK".as_slice()), ("a.ppsx", b"PK".as_slice()), ("a.deckcraft", b"PK".as_slice())]
+    {
         let mut s = Session::new();
         sample::open_sample(&mut s).unwrap();
         let path = dir.join(name).to_string_lossy().to_string();
@@ -7645,14 +7646,14 @@ fn existing_unsupported_destination_is_untouched() {
 }
 
 #[test]
-fn explicit_txt_format_is_allowed_for_a_txt_path() {
-    let dir = std::env::temp_dir().join(format!("deckcraft-save-txt-alias-{}", std::process::id()));
+fn explicit_txt_format_is_allowed_for_a_txt_export() {
+    let dir = std::env::temp_dir().join(format!("deckcraft-export-txt-alias-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let mut s = Session::new();
     sample::open_sample(&mut s).unwrap();
     let path = dir.join("outline.txt").to_string_lossy().to_string();
-    s.execute("file.saveAs", &json!({"path": path, "format": "txt"})).unwrap();
+    s.execute("file.export", &json!({"path": path, "format": "txt"})).unwrap();
     assert!(!std::fs::read(&path).unwrap().is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -7975,4 +7976,37 @@ fn colour_menus_know_the_colour_set_now() {
     assert_eq!(cmd::design::background_style(s.doc().unwrap()), Some(6));
     s.execute("design.background", &json!({"color": "#0000C8"})).unwrap();
     assert_eq!(cmd::design::background_style(s.doc().unwrap()), None);
+}
+
+/// UP.1230: a PDF, picture or outline is a copy. Saving to one is refused before anything is
+/// written, so the presentation stays unsaved and keeps its own file.
+#[test]
+fn saving_to_an_export_format_is_refused_and_keeps_the_changes_unsaved() {
+    let dir = std::env::temp_dir().join(format!("deckcraft-save-policy-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut s = Session::new();
+    sample::open_sample(&mut s).unwrap();
+    let own = dir.join("own.deckcraft").to_string_lossy().to_string();
+    s.execute("file.saveAs", &json!({"path": own})).unwrap();
+    s.execute("slide.notes", &json!({"text": "Only the presentation keeps these"})).unwrap();
+    for command in ["file.save", "file.saveAs", "file.saveTemplate"] {
+        for ext in ["txt", "md", "rtf", "pdf", "gif", "png", "jpg", "jpeg"] {
+            let target = dir.join(format!("copy.{ext}"));
+            std::fs::write(&target, b"existing").unwrap();
+            let err = s.execute(command, &json!({"path": target.to_string_lossy()})).unwrap_err();
+            assert!(err.to_string().contains("Export"), "{command} {ext}: {err}");
+            assert_eq!(std::fs::read(&target).unwrap(), b"existing", "{command} {ext}");
+            assert!(s.doc().unwrap().is_dirty(), "{command} {ext}");
+            assert_eq!(s.doc().unwrap().path.as_deref(), Some(own.as_str()), "{command} {ext}");
+        }
+    }
+    // Export still makes the copy, and the presentation is still unsaved.
+    let copy = dir.join("export.txt");
+    s.execute("file.export", &json!({"path": copy.to_string_lossy()})).unwrap();
+    assert!(copy.exists() && s.doc().unwrap().is_dirty());
+    assert_eq!(s.doc().unwrap().path.as_deref(), Some(own.as_str()));
+    s.execute("file.save", &json!({})).unwrap();
+    assert!(!s.doc().unwrap().is_dirty());
+    let _ = std::fs::remove_dir_all(&dir);
 }

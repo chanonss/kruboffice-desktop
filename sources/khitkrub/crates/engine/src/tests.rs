@@ -5169,6 +5169,31 @@ fn line_sizes_and_freeze_panes_take_a_sheet() {
 }
 
 #[test]
+fn a_row_taller_than_excels_limit_survives_saving_and_autofit_stays_within_it() {
+    let mut s = s();
+    s.execute("home.rowHeight", json!({"rows": "1:1", "points": 1500})).unwrap();
+    s.execute("home.rowHeight", json!({"rows": "2:2", "height": 900})).unwrap();
+    let bytes = gridcraft_xlsx::write_xlsx(&s.doc().unwrap().wb).unwrap();
+    let (back, _) = gridcraft_xlsx::read_xlsx(&bytes).unwrap();
+    let sheet = back.active().unwrap();
+    assert_eq!([sheet.row_height(0), sheet.row_height(1)], [2000.0, 900.0]);
+
+    // AutoFit keeps Excel's limit, also for a row that was taller.
+    s.execute("cell.set", json!({"cell": "A1", "input": "ข้อความยาว ".repeat(400)})).unwrap();
+    s.execute("home.wrapText", json!({"range": "A1"})).unwrap();
+    assert_eq!(s.doc().unwrap().wb.active().unwrap().row_height(0), 2000.0, "a height set by hand stays");
+    s.execute("home.autofitRowHeight", json!({"rows": "1:1"})).unwrap();
+    assert_eq!(s.doc().unwrap().wb.active().unwrap().row_height(0), 546.0);
+
+    // On paper a row taller than the page takes one page, cut at its edge; the rows after it follow.
+    s.execute("home.rowHeight", json!({"rows": "1:1", "height": 2000})).unwrap();
+    s.execute("cell.set", json!({"cell": "A2", "input": "next"})).unwrap();
+    let doc = s.doc().unwrap();
+    let lay = crate::cmd::print::layout_sheet(&doc.wb, 0, &Default::default(), None).unwrap();
+    assert_eq!(lay.row_bands, vec![(0, 0), (1, 1)]);
+}
+
+#[test]
 fn row_height_and_column_width_take_pixels_or_excel_units() {
     // `height` and `width` are pixels at 96 dpi (the model's unit); `points` and `chars` are
     // Excel's units, those of its Row Height and Column Width dialogs. A row is saved in points.
@@ -5191,8 +5216,8 @@ fn row_height_and_column_width_take_pixels_or_excel_units() {
 
     // Out of range, the message gives the limit in the unit that was passed.
     for (id, params, message) in [
-        ("home.rowHeight", json!({"height": 547}), "Row height must be between 0 and 546 pixels (409.5 points)."),
-        ("home.rowHeight", json!({"points": 410}), "Row height must be between 0 and 409.5 points."),
+        ("home.rowHeight", json!({"height": 2001}), "Row height must be between 0 and 2000 pixels (1500 points)."),
+        ("home.rowHeight", json!({"points": 1501}), "Row height must be between 0 and 1500 points."),
         ("home.columnWidth", json!({"width": 1801}), "Column width must be between 0 and 1800 pixels."),
         ("home.columnWidth", json!({"chars": 256}), "Column width must be between 0 and 255 characters."),
     ] {
@@ -7586,4 +7611,32 @@ fn empty_cell_in_formatted_column_can_be_reset_to_default_format() {
     let sh = d.wb.sheet(0).unwrap();
     assert!(d.wb.styles.get(sh.style_id(CellRef::parse("B2").unwrap())).protection.locked);
     assert!(!d.wb.styles.get(sh.style_id(CellRef::parse("B3").unwrap())).protection.locked);
+}
+
+#[test]
+fn conditional_formats_cannot_change_when_a_protected_sheet_disallows_formatting() {
+    let mut s = s();
+    s.execute("cell.set", json!({"cell": "B1", "input": "8"})).unwrap();
+    let rule = |op: &str| json!({"range": "B1", "rule": {"type": "cellIs", "operator": op, "value": 4, "preset": "lightRedFill"}});
+    s.execute("home.conditionalFormat", rule("greater")).unwrap();
+    s.execute("review.protectSheet", json!({"formatCells": false})).unwrap();
+    let count = |s: &Session| s.doc().unwrap().wb.sheets[0].cond_formats.len();
+    for (cmd, params) in [
+        ("home.manageRules", json!({"delete": 0})),
+        ("home.manageRules", json!({"moveUp": 0})),
+        ("home.conditionalFormat", rule("less")),
+        ("home.clearRules", json!({"sheet": true})),
+    ] {
+        let err = s.execute(cmd, params).expect_err(cmd);
+        assert!(err.to_string().contains("protected"), "{cmd}: {err}");
+        assert_eq!(count(&s), 1, "{cmd} left the rules alone");
+    }
+    // Listing the rules still works, and with Format cells allowed the rules can change.
+    s.execute("home.manageRules", json!({})).unwrap();
+    s.execute("review.unprotectSheet", json!({})).unwrap();
+    s.execute("review.protectSheet", json!({"formatCells": true})).unwrap();
+    s.execute("home.conditionalFormat", rule("less")).unwrap();
+    assert_eq!(count(&s), 2);
+    s.execute("home.manageRules", json!({"delete": 0})).unwrap();
+    assert_eq!(count(&s), 1);
 }

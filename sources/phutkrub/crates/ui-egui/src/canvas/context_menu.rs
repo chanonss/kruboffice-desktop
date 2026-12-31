@@ -299,17 +299,7 @@ fn shape_items(app: &mut SlideApp, ui: &mut egui::Ui) {
 
 fn slide_items(app: &mut SlideApp, ui: &mut egui::Ui) {
     crate::widgets::picture_submenu(ui, "layout", tl!("Layout"), |ui| {
-        let layouts: Vec<(String, u32)> = app
-            .session
-            .active()
-            .and_then(|d| d.doc.masters.first().map(|m| m.layouts.iter().map(|l| (l.name.clone(), l.id.0)).collect()))
-            .unwrap_or_default();
-        for (n, id) in layouts {
-            if ui.button(n).clicked() {
-                let _ = app.run("slide.layout", json!({"layout": id}));
-                ui.close();
-            }
-        }
+        crate::ribbon::layout_submenu_grid(app, ui);
     });
     crate::widgets::picture_submenu(ui, "gridlines", tl!("Grid and Guides"), |ui| {
         let mut on = app.ui.guides;

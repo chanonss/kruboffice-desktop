@@ -104,16 +104,23 @@ pub(crate) mod home_menu {
         let scale = size / 24.0;
         let origin = r.center() - vec2(size, size) * 0.5;
         let pt = |x: f32, y: f32| origin + vec2(x, y) * scale;
-        let solid = Stroke::new((1.45 * scale).max(0.85), ink);
-        let guide = Stroke::new((1.0 * scale).max(0.8), ink.gamma_multiply(0.42));
-        let edge = |a: (f32, f32), b: (f32, f32), selected: bool| {
-            let points = [pt(a.0, a.1), pt(b.0, b.1)];
-            if selected {
-                p.line_segment(points, solid);
-            } else {
-                p.line_segment(points, guide);
-            }
+        let dark = p.ctx().theme() == egui::Theme::Dark;
+        let disabled = ink == crate::theme::Tokens::get(p.ctx()).text_disabled;
+        let w = (1.8 * scale).max(1.4);
+        let active_col = if disabled {
+            ink
+        } else if dark {
+            Color32::from_rgb(0x7A, 0xA7, 0xFF)
+        } else {
+            crate::theme::BAND_NAVY
         };
+        let guide_col = if disabled {
+            ink.gamma_multiply(0.45)
+        } else {
+            crate::theme::BAND_GOLD.gamma_multiply(if dark { 0.45 } else { 0.55 })
+        };
+        let solid = Stroke::new(w, active_col);
+        let guide = Stroke::new(w, guide_col);
         if kind == "hline" {
             for y in [5.0, 8.0, 16.0, 19.0] {
                 p.line_segment([pt(5.0, y), pt(19.0, y)], guide);
@@ -123,17 +130,29 @@ pub(crate) mod home_menu {
         }
         let outer = matches!(kind, "all" | "outside");
         let inner = matches!(kind, "all" | "inside");
-        edge((4.0, 4.0), (20.0, 4.0), outer || kind == "top");
-        edge((4.0, 20.0), (20.0, 20.0), outer || kind == "bottom");
-        edge((4.0, 4.0), (4.0, 20.0), outer || kind == "left");
-        edge((20.0, 4.0), (20.0, 20.0), outer || kind == "right");
-        edge((4.0, 12.0), (20.0, 12.0), inner || kind == "insideH");
-        edge((12.0, 4.0), (12.0, 20.0), inner || kind == "insideV");
+        let edges = [
+            ((4.0, 4.0), (20.0, 4.0), outer || kind == "top"),
+            ((4.0, 20.0), (20.0, 20.0), outer || kind == "bottom"),
+            ((4.0, 4.0), (4.0, 20.0), outer || kind == "left"),
+            ((20.0, 4.0), (20.0, 20.0), outer || kind == "right"),
+            ((4.0, 12.0), (20.0, 12.0), inner || kind == "insideH"),
+            ((12.0, 4.0), (12.0, 20.0), inner || kind == "insideV"),
+        ];
+        for (a, b, selected) in edges {
+            if !selected {
+                p.line_segment([pt(a.0, a.1), pt(b.0, b.1)], guide);
+            }
+        }
+        for (a, b, selected) in edges {
+            if selected {
+                p.line_segment([pt(a.0, a.1), pt(b.0, b.1)], solid);
+            }
+        }
         if kind == "diagDown" {
-            edge((4.0, 4.0), (20.0, 20.0), true);
+            p.line_segment([pt(4.0, 4.0), pt(20.0, 20.0)], solid);
         }
         if kind == "diagUp" {
-            edge((4.0, 20.0), (20.0, 4.0), true);
+            p.line_segment([pt(4.0, 20.0), pt(20.0, 4.0)], solid);
         }
         true
     }

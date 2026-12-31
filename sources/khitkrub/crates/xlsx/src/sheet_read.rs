@@ -17,7 +17,7 @@ use crate::fmla::{from_file, unwrap_google_sheets};
 use crate::package::Rel;
 use crate::read::Ctx;
 use crate::styles::read_color;
-use crate::tables::{col_width_to_px, paper_name, pt_to_px};
+use crate::tables::{col_width_to_px, paper_name, pt_to_px, row_pt_to_px};
 use crate::xml::{self, El};
 
 mod parts;
@@ -320,12 +320,15 @@ pub fn read_sheet(cx: &mut Ctx<'_>, part: &str, name: &str) -> Result<(Sheet, cr
                     format_cells: !e.flag("formatCells", true),
                     format_columns: !e.flag("formatColumns", true),
                     format_rows: !e.flag("formatRows", true),
+                    insert_hyperlinks: !e.flag("insertHyperlinks", true),
                     insert_columns: !e.flag("insertColumns", true),
                     insert_rows: !e.flag("insertRows", true),
                     delete_columns: !e.flag("deleteColumns", true),
                     delete_rows: !e.flag("deleteRows", true),
                     sort: !e.flag("sort", true),
                     autofilter: !e.flag("autoFilter", true),
+                    edit_objects: !e.flag("objects", false),
+                    edit_scenarios: !e.flag("scenarios", false),
                 });
             }
             "drawing" => {
@@ -553,8 +556,8 @@ fn read_row(cx: &mut Ctx<'_>, sheet: &mut Sheet, st: &mut RowState, row: &El) ->
     if let Some(ht) = row.attr_f64("ht") {
         info.custom = row.flag("customHeight", false);
         // Automatic heights equal to the default are noise.
-        if info.custom || (pt_to_px(ht) - sheet.default_row_height).abs() > 0.5 {
-            info.size = Some(pt_to_px(ht));
+        if info.custom || (row_pt_to_px(ht) - sheet.default_row_height).abs() > 0.5 {
+            info.size = Some(row_pt_to_px(ht));
         }
     }
     info.hidden = row.flag("hidden", false);

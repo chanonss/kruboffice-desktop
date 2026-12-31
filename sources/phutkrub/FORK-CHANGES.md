@@ -5,6 +5,12 @@ Thai-speaking audience and called **พูดครับ · PhutKrub**. It foll
 This file lists what differs from the original, newest first. The original's own progress notes are in
 `ROADMAP.md` and `docs/`; they are not edited here. Each entry matches commits on the `my-changes` branch.
 
+## 2026-12-30 (security and fixes from upstream, UP.1230)
+
+- Security updates of libraries: zbus 5.19.2, zvariant 5.15.2; accesskit_macos 0.27.3 (Touch Bar crash in full screen).
+- A damaged fragmented MP4 can't make the app run out of memory and close (from DeckCraft #2891).
+- Save and Save As refuse PDF, picture and text names, which are copies made with Export; the presentation stays unsaved (from DeckCraft #2909, #3202).
+
 ## 2026-12-26
 
 ### A file opens in one window only (SAMEFILE.1)

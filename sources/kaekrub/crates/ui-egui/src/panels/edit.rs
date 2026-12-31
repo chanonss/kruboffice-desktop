@@ -1,0 +1,436 @@
+use craft::behavior::Selection;
+use craft::ui::contract::{
+    Bind, Entry, Outcome as _, Props as _, Scroll, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Trigger, clicked,
+};
+use craft::ui::display::{Shade, Text};
+use craft::ui::layout_components::Stack;
+use craft::ui::list::ThumbAspect;
+use craft::ui::menu::Menu;
+use craft::ui::runtime::env::Label;
+use craft::ui::sections::{HeaderAction, Panel};
+use craft::ui::tile_grid::{CaptionPlace, Tile, TileGrid, TileGroup};
+
+use super::pills::{self, Tool, section};
+use super::{PdfCraftApp, ToolGroup, ToolItem, catalog};
+
+/// The page operations Edit shows as a row of icon buttons, as Acrobat's Edit panel does.
+const EDIT_PAGE_BUTTONS: [&str; 4] = ["page.rotate", "page.insert", "page.delete", "page.extract"];
+
+/// Add content items shown before More.
+const EDIT_CONTENT_SHOWN: usize = 5;
+
+/// Other options: the tools Acrobat's Edit panel links to.
+const EDIT_OTHER_TOOLS: [&str; 3] = ["combine", "redact", "form"];
+
+/// Tabler icon for an Edit panel command, falling back to the catalogue's icon.
+fn edit_tabler_icon(command: &str, fallback: &'static str) -> &'static str {
+    match command {
+        "page.rotate" => "tb-rotate-clockwise",
+        "page.insert" => "tb-file-plus",
+        "page.delete" => "tb-trash",
+        "page.extract" => "tb-file-export",
+        "page.organize" => "tb-layout-grid",
+        "edit.text" => "tb-text-plus",
+        "edit.image" => "tb-photo-plus",
+        "page.header_footer" => "tb-layout-navbar",
+        "page.watermark" => "tb-droplet-half-2",
+        "edit.link" => "tb-link",
+        "page.bates" => "tb-hash",
+        "page.crop" => "tb-crop",
+        "page.background" => "tb-color-swatch",
+        "edit.article" => "tb-file-description",
+        "edit.clip" => "tb-scissors",
+        _ => fallback,
+    }
+}
+
+/// Edit a PDF, laid out in KrubOffice's section headings and framed Tabler tiles: Format text
+/// while text is being edited or added; Modify page as framed Tabler icon buttons and Organize pages;
+/// Add content as a two-column tile grid with More; and Other options as tool tiles.
+pub(super) fn edit_panel(app: &mut PdfCraftApp, ui: &mut egui::Ui, g: &'static ToolGroup) {
+    let items = || g.sections.iter().flat_map(|s| s.items.iter());
+    let item = |command: &str| items().find(|i| i.command == command);
+    let mut run = None;
+    let mut tool = None;
+    // As wide as Back to all tools over it, and scrolling where the window is short.
+    Stack::new().label(tl!(g.label).to_string()).fill().scroll(Scroll::vertical()).show(ui, |ui, _| {
+        // Several objects selected: how many, and how to move them.
+        let count =
+            app.active_ids().filter(|_| app.quick_tool == crate::QuickTool::EditText).map_or(0, |(i, _)| app.views[i].session.objects.count());
+        if count > 0 {
+            Text::new(crate::i18n::trn(crate::i18n::current(), count as u64, "{n} object selected", "{n} objects selected")).show(ui);
+            Text::new(tl!("Drag the selection to move it. Esc clears the selection.").to_string()).show(ui);
+        }
+        // Format text at the top while text is selected or being added.
+        // KaeKrub (draft `03-edit`): while text is being formatted the panel is the text's alone; the page and
+        // content tools come back when the editing ends.
+        if format_section(app, ui) {
+            return;
+        }
+
+        let pill = |i: &ToolItem| Tool::new(i.command, edit_tabler_icon(i.command, i.icon), tl!(i.label));
+        section(ui, tl!("Modify page"), |ui| {
+            let pages: Vec<Tool> = EDIT_PAGE_BUTTONS.iter().filter_map(|c| item(c)).map(|i| pill(i).enabled(enabled(app, i.command))).collect();
+            if let Some(tool) = pills::icons(ui, &pages).and_then(|at| pages.get(at)) {
+                run = Some(tool.id);
+            }
+            if let Some(i) = item("page.organize")
+                && pills::tools(ui, &[pill(i)]).is_some()
+            {
+                if app.active.is_some() {
+                    tool = Some("organize");
+                } else {
+                    run = Some("page.organize");
+                }
+            }
+        });
+
+        section(ui, tl!("Add content"), |ui| {
+            let content: Vec<&'static ToolItem> = g
+                .sections
+                .iter()
+                .filter(|s| s.title == "Add content")
+                .flat_map(|s| s.items.iter())
+                .filter(|i| i.command != "edit.edit_text")
+                .collect();
+            let shown: Vec<_> = content.iter().copied().take(if app.edit_more { usize::MAX } else { EDIT_CONTENT_SHOWN }).collect();
+            let tools: Vec<Tool> = shown.iter().map(|i| pill(i).enabled(!i.actions.is_empty() || enabled(app, i.command))).collect();
+            // A tool with further commands opens their menu; the others run theirs.
+            let mut chosen = None;
+            let picked = pills::tools_with(ui, &tools, |ui, at, response| {
+                if let Some(i) = shown.get(at).filter(|i| !i.actions.is_empty()) {
+                    chosen = chosen.or(actions_menu(app, ui, response, i));
+                }
+            });
+            run = run.or(chosen).or(picked.and_then(|at| shown.get(at)).filter(|i| i.actions.is_empty()).map(|i| i.command));
+            if content.len() > EDIT_CONTENT_SHOWN {
+                let label = if app.edit_more { tl!("Less") } else { tl!("More") };
+                if clicked(craft::ui::buttons::Link::new(label.to_string()).show(ui).response()) {
+                    app.edit_more = !app.edit_more;
+                }
+            }
+        });
+
+        section(ui, tl!("Other options"), |ui| {
+            let others: Vec<Tool> = EDIT_OTHER_TOOLS
+                .iter()
+                .filter_map(|id| catalog::group(id))
+                .map(|g| Tool::new(g.id, crate::chrome::ribbon::group_icon(g.id), crate::chrome::ribbon::tile_name(g)).tooltip(tl!(g.label)))
+                .collect();
+            if let Some(other) = pills::tools(ui, &others).and_then(|at| others.get(at)) {
+                tool = Some(other.id);
+            }
+        });
+    });
+    if let Some(id) = tool {
+        app.select_tool(ui.ctx(), id);
+    }
+    if let Some(cmd) = run {
+        app.run_command(&ui.ctx().clone(), cmd);
+    }
+}
+
+/// Whether command `id` works now.
+fn enabled(app: &PdfCraftApp, id: &str) -> bool {
+    app.active.is_none() || pdfcraft_engine::commands::command(id).is_some_and(|spec| app.command_enabled(spec))
+}
+
+/// A tool entry with further commands (Add / Update / Remove): pressing the row `opener` opens a
+/// menu (a click or the activation key), and each command is enabled by its own needs. Returns the command chosen.
+pub(super) fn actions_menu(app: &PdfCraftApp, ui: &mut egui::Ui, opener: &egui::Response, item: &ToolItem) -> Option<&'static str> {
+    let entries: Vec<Entry<usize>> = item
+        .actions
+        .iter()
+        .enumerate()
+        .filter_map(|(n, id)| {
+            let spec = pdfcraft_engine::commands::command(id)?;
+            // Add stays usable with no document open: it asks for a file first.
+            let enabled = (n == 0 && app.active.is_none()) || app.command_enabled(spec);
+            Some(Entry::new(n, Label::from(crate::i18n::menu_label(spec.id, spec.label))).enabled(enabled))
+        })
+        .collect();
+    let picked = Menu::new(tl!(item.label).to_string()).opened_by(opener, Trigger::Click).pick(ui, &entries).picked?;
+    item.actions.get(picked).and_then(|id| pdfcraft_engine::commands::command(id)).map(|spec| spec.id)
+}
+
+/// The stamps a [`TileGrid`] lists: one tile per kind, in the order of their groups.
+struct Stamps(usize);
+
+impl craft::behavior::DisplayOrder<usize> for Stamps {
+    fn len(&self) -> usize {
+        self.0
+    }
+
+    fn key(&self, at: usize) -> usize {
+        at
+    }
+
+    fn index_of(&self, key: &usize) -> Option<usize> {
+        (*key < self.0).then_some(*key)
+    }
+}
+
+impl craft::behavior::ItemSource<usize> for Stamps {
+    /// Every stamp is a wide strip, as production draws them: six parts wide to one high.
+    fn size_hint(&self, _at: usize) -> craft::behavior::SizeHint {
+        craft::behavior::SizeHint::Aspect(6.0)
+    }
+}
+
+/// Add a stamp: Dynamic, Sign Here and Standard Business stamps; click one, then click on the
+/// page to place it.
+pub(super) fn stamp_palette(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
+    use pdfcraft_engine::{StampGroup, StampKind};
+    // The dock's group header already names the tool and closes it; a second title here showed "Add a stamp" twice.
+    let shown = Panel::new(tl!("Add a stamp").to_string()).show(ui, |ui, _| {
+        Stack::new().scroll(Scroll::vertical()).show(ui, |ui, _| {
+            Text::new(tl!("Choose a stamp, then click on the page to place it.").to_string()).shade(Shade::Faint).show(ui);
+            let titles = [
+                (StampGroup::Dynamic, tl!("Dynamic")),
+                (StampGroup::SignHere, tl!("Sign Here")),
+                (StampGroup::StandardBusiness, tl!("Standard Business")),
+            ];
+            // The kinds in group order, and the headers' keys after every tile's.
+            let mut kinds: Vec<(StampGroup, StampKind)> = Vec::new();
+            let mut groups = Vec::new();
+            for (n, (group, title)) in titles.iter().enumerate() {
+                let start = kinds.len();
+                kinds.extend(StampKind::ALL.into_iter().filter(|k| k.group() == *group).map(|k| (*group, k)));
+                groups.push(TileGroup::new(1_000_000 + n, start, kinds.len() - start, title.to_uppercase()));
+            }
+            let mut selection = match app.quick_tool {
+                crate::QuickTool::Stamp(current) => kinds.iter().position(|(_, kind)| *kind == current).map(Selection::single).unwrap_or_default(),
+                _ => Selection::default(),
+            };
+            let before = selection.clone();
+            let _ = TileGrid::<usize>::new(tl!("Stamps").to_string())
+                .natural_height(true)
+                .justified()
+                // Pictures this high keep every strip, the last of a group included, at one size across the panel.
+                .zoom(craft::ui::tile_grid::GridZoom::Fixed(0.22))
+                .caption(CaptionPlace::None)
+                .select(SelectMode::Single)
+                .selection(Bind::bound(&mut selection))
+                .groups(&groups)
+                .show_items(ui, &Stamps(kinds.len()), &mut |key, _| {
+                    let Some((group, kind)) = kinds.get(*key).copied() else { return Tile::new(String::new()) };
+                    let [r, g, b] = kind.color().map(|v| (v * 255.0) as u8);
+                    let color = egui::Color32::from_rgb(r, g, b);
+                    let (label, by) = (kind.label().to_string(), tl!("By name at time, date").to_string());
+                    Tile::new(label.clone()).thumb(ThumbAspect::new(6, 1), move |cx, rect| paint_chip(cx, rect, group, &label, &by, color))
+                });
+            if selection != before
+                && let Some(&at) = selection.items.first()
+                && let Some((_, kind)) = kinds.get(at)
+            {
+                app.quick_tool = crate::QuickTool::Stamp(*kind);
+            }
+            crate::stamps_ui::palette_section(app, ui);
+        });
+    });
+    if shown.output.closed.is_some() || shown.output.action == Some(HeaderAction::Close) {
+        app.set_left_open(false);
+    }
+}
+
+/// A stamp's chip: its colour as a tinted frame (Sign Here as a pentagon pointing left, with the label
+/// in white), the label, and the Dynamic stamps' second line.
+fn paint_chip(
+    cx: &craft::ui::primitives::ContentPainterCx<'_>,
+    chip: egui::Rect,
+    group: pdfcraft_engine::StampGroup,
+    label: &str,
+    by: &str,
+    col: egui::Color32,
+) {
+    use craft::ui::primitives::{PaintShape, StrokeWidth};
+    use craft::ui::style::DataColor;
+    use egui::vec2;
+    use pdfcraft_engine::StampGroup;
+    // Sizes follow the chip's height, so the chip scales with its tile.
+    let height = chip.height();
+    let line = cx.stroke_width(StrokeWidth::Thin);
+    let chip = chip.shrink2(vec2(0.0, line));
+    if group == StampGroup::SignHere {
+        let tip = height * 0.45;
+        let pts =
+            vec![chip.left_center(), chip.left_top() + vec2(tip, 0.0), chip.right_top(), chip.right_bottom(), chip.left_bottom() + vec2(tip, 0.0)];
+        cx.with_draw(|draw| draw.data_fill(&PaintShape::Polygon(pts), DataColor::new(col)));
+        centred_text(cx, chip.center() + vec2(tip / 2.0, 0.0), label, height * 0.28, egui::Color32::WHITE);
+    } else {
+        let shape = PaintShape::Rect(chip, egui::CornerRadius::same((height * 0.12).round().clamp(0.0, 255.0) as u8));
+        cx.with_draw(|draw| {
+            draw.data_fill(&shape, DataColor::new(col.gamma_multiply(0.1)));
+            draw.stroke(&shape, StrokeWidth::Thin, DataColor::new(col));
+        });
+        let y = if group == StampGroup::Dynamic { chip.center().y - height * 0.1 } else { chip.center().y };
+        centred_text(cx, egui::pos2(chip.center().x, y), label, height * 0.28, col);
+        if group == StampGroup::Dynamic {
+            centred_text(cx, egui::pos2(chip.center().x, chip.bottom() - height * 0.15), by, height * 0.19, col);
+        }
+    }
+}
+
+/// `text` in the proportional face, centred on `at`, in a colour from the stamp's data.
+fn centred_text(cx: &craft::ui::primitives::ContentPainterCx<'_>, at: egui::Pos2, text: &str, size: f32, color: egui::Color32) {
+    use craft::ui::fonts::FontRef;
+    use craft::ui::primitives::{DocRun, DocText};
+    use craft::ui::style::DataColor;
+    let runs = [DocRun::new(text, FontRef::proportional(), size, DataColor::new(color))];
+    let layout = cx.layout(&DocText::new(&runs));
+    let pos = at - layout.galley.size() / 2.0;
+    cx.with_draw(|draw| draw.galley(pos, &layout));
+}
+
+/// Edit a PDF ▸ Format text: for the selected added text (one undoable change), or the style
+/// new text gets.
+/// Whether it showed anything.
+fn format_section(app: &mut PdfCraftApp, ui: &mut egui::Ui) -> bool {
+    use crate::format_text_ui::{Target, panel};
+    let page_fonts = |app: &PdfCraftApp, view: usize, page: usize, include_choice_only: bool| -> Vec<(String, String)> {
+        app.views
+            .get(view)
+            .and_then(|v| app.session.get(v.id))
+            .map(|d| d.text_editor_fonts(page))
+            .inspect(|fonts| {
+                // KaeKrub: the family names the programs give, for the font list's names.
+                crate::format_text_ui::remember_names(fonts.iter().map(|f| (f.face.as_str(), f.bytes.as_slice())));
+            })
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|f| include_choice_only || !f.choice_only)
+            .map(|f| (f.resource, f.face))
+            .collect()
+    };
+    // Editing a paragraph of existing text: its formatting, applied as it changes.
+    if let Some((i, _)) = app.active_ids()
+        && let Some(ed) = app.views.get(i).and_then(|v| v.session.line_editor.clone())
+    {
+        let mut ed = ed;
+        let sources = page_fonts(app, i, ed.page, true);
+        let fmt = ed.selection_formatting(&sources);
+        ed.sync_selection_look(&fmt);
+        panel(app, ui, i, Target::Paragraph(Box::new(ed)), Some(&fmt), &sources);
+        return true;
+    }
+    // Typing added text: the box's formatting, and alignment for the lines a selection touches.
+    if let Some(i) = app.active_ids().map(|(i, _)| i)
+        && let Some(draft) = app.views.get(i).and_then(|v| v.session.content.draft.clone())
+    {
+        if draft.index.is_none() && app.quick_tool == crate::QuickTool::AddText {
+            crate::content_ui::hint(ui);
+        }
+        let sources = page_fonts(app, i, draft.page, false);
+        panel(app, ui, i, Target::Draft(Box::new(draft)), None, &sources);
+        return true;
+    }
+    let image = app.active_ids().and_then(|(i, id)| {
+        let (page, index) = app.views.get(i)?.session.content.selected?;
+        let doc = app.session.get(id)?;
+        match &doc.added().iter().filter(|a| a.page == page).nth(index)?.content {
+            pdfcraft_engine::AddedContent::Image(img) => Some((page, index, img.clone())),
+            _ => None,
+        }
+    });
+    if let Some((page, index, img)) = image {
+        match crate::content_ui::image_panel(ui, &img) {
+            Some(crate::content_ui::ImageAction::Update(content)) => {
+                app.apply_edit(ui.ctx(), pdfcraft_engine::Edit::UpdateContent { page, index, content });
+            }
+            Some(crate::content_ui::ImageAction::Replace) => app.replace_image_dialog(page, index),
+            None => {}
+        }
+        return true;
+    }
+    let selected = app.active_ids().and_then(|(i, id)| {
+        let (page, index) = app.views.get(i)?.session.content.selected?;
+        let doc = app.session.get(id)?;
+        let a = doc.added().iter().filter(|a| a.page == page).nth(index)?;
+        match &a.content {
+            pdfcraft_engine::AddedContent::Text(text) => Some((i, page, index, text.clone())),
+            _ => None,
+        }
+    });
+    match selected {
+        Some((i, page, index, text)) => {
+            let sources = page_fonts(app, i, page, false);
+            panel(app, ui, i, Target::Added { page, index, text }, None, &sources);
+            true
+        }
+        None if app.quick_tool == crate::QuickTool::AddText => {
+            crate::content_ui::hint(ui);
+            let mut armed = app.text_style.clone();
+            let owner = app.active_ids().map(|(i, id)| (id, app.views[i].current()));
+            if owner != app.text_font_page {
+                armed.font_resource = None;
+            }
+            let (view, sources) = match app.active_ids().and_then(|(i, _)| app.views.get(i).map(|v| (i, v.current()))) {
+                Some((i, page)) => (i, page_fonts(app, i, page, false)),
+                None => (0, Vec::new()),
+            };
+            panel(app, ui, view, Target::Armed(armed), None, &sources);
+            true
+        }
+        None => false,
+    }
+}
+
+impl PdfCraftApp {
+    /// Format text changed while added text is being typed in view `index`: the box takes the new
+    /// style at once and stays open. Text already on the page is updated with what has been typed,
+    /// as one undoable change; new text waits until it is finished. Text typed after this styling
+    /// starts from it too.
+    pub(crate) fn restyle_draft(&mut self, ctx: &egui::Context, index: usize, mut style: pdfcraft_engine::AddedText) {
+        // A gray or CMYK ink the colour no longer shows goes now (#6440): kept, the draft would
+        // differ from the item the page reads back without it, and a later pick of the ink's
+        // look would bring it back.
+        style.drop_stale_ink();
+        let Some(view) = self.views.get_mut(index) else { return };
+        let Some(d) = view.session.content.draft.as_mut() else { return };
+        let committed = d.style.clone();
+        // `text` and `rect` stay what the page has; the rest is the new style.
+        d.style = pdfcraft_engine::AddedText { text: committed.text.clone(), rect: committed.rect, ..style };
+        d.focus = true;
+        self.text_font_page = d.style.font_resource.as_ref().map(|_| (view.id, d.page));
+        self.text_style = pdfcraft_engine::AddedText { text: String::new(), rect: [0.0; 4], aligns: Vec::new(), ..d.style.clone() };
+        let (page, item, raw_text, rect, next_style) = (d.page, d.index, d.text.clone(), d.rect, d.style.clone());
+        // Text the selected font can't draw stays in the box, unwritten, until it is corrected (#125).
+        let blocked = view.session.content.blocked().is_some();
+        let text = raw_text.trim_end().to_string();
+        let Some(item) = item.filter(|_| !text.trim().is_empty() && !blocked) else { return };
+        let aligns = pdfcraft_engine::paragraph_align::remap(&raw_text, &text, &next_style.aligns);
+        let updated = pdfcraft_engine::AddedText { text, rect, aligns, ..next_style };
+        if updated == committed {
+            return;
+        }
+        if self.apply_edit(
+            ctx,
+            pdfcraft_engine::Edit::UpdateContent { page, index: item, content: pdfcraft_engine::AddedContent::Text(updated.clone()) },
+        ) && let Some(d) = self.views.get_mut(index).and_then(|v| v.session.content.draft.as_mut())
+        {
+            // What the page has now. The aligns stay those of the text in the box.
+            d.style = pdfcraft_engine::AddedText { aligns: std::mem::take(&mut d.style.aligns), ..updated };
+            // The page has the box's text: its typing history restarts from it, even when the
+            // restyle left the text as it was, so a Redo can't put undone typing back.
+            let now = crate::edit_text_ui::Typed::of(d.text.clone(), d.selection, d.style.aligns.clone());
+            d.history.restart(now);
+        }
+    }
+
+    /// Apply the open paragraph's formatting as one change; the paragraph stays open.
+    pub(crate) fn apply_line_format(&mut self, ctx: &egui::Context, index: usize, mut ed: crate::edit_text_ui::LineEditor) {
+        let edit = pdfcraft_engine::Edit::EditTextBlock { page: ed.page, block: ed.block, text: ed.text.clone(), style: ed.style() };
+        if self.apply_edit(ctx, edit) {
+            ed.applied();
+            if let Some(doc) = self.session.get(self.views[index].id)
+                && let Some(block) = doc.text_blocks(ed.page).get(ed.block)
+            {
+                ed.refresh_source(block, doc.text_lines(ed.page));
+                // The page has the paragraph's text: its typing history restarts from it.
+                let now = crate::edit_text_ui::Typed::of(ed.text.clone(), ed.selection, ed.look.aligns.clone());
+                ed.history.restart(now);
+            }
+        }
+        self.views[index].session.line_editor = Some(ed);
+    }
+}

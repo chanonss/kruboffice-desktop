@@ -18,7 +18,7 @@ use gridcraft_model::{
     Workbook,
 };
 
-use crate::tables::{col_width_to_px, pt_to_px};
+use crate::tables::{col_width_to_px, pt_to_px, row_pt_to_px};
 use crate::{FunctionInfo, IoError, ReadReport};
 
 pub(crate) fn invalid(msg: impl Into<String>) -> IoError {
@@ -233,7 +233,7 @@ fn sheet_of(s: &x::Sheet, styles: &[StyleId], unparsed: &mut bool) -> Sheet {
         }
     }
     for (&r, row) in &s.rows {
-        let px = pt_to_px(f64::from(row.height) / 20.0);
+        let px = row_pt_to_px(f64::from(row.height) / 20.0);
         let info = LineInfo {
             custom: row.custom_height,
             hidden: row.hidden,

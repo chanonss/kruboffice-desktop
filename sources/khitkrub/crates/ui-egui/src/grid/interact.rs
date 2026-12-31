@@ -895,17 +895,18 @@ fn handle_release(app: &mut SheetApp, input: &InteractionInput<'_>) {
                 }
             }
             Drag::ResizeCol { col, to: Some(w), .. } => {
-                // The preview already sized the dragged column; the other selected ones follow now.
+                // The preview already sized the dragged column; the other selected ones (and any
+                // grouped sheets) follow now.
                 let cols = resize_targets(&sel.ranges, col, true);
-                if cols != RangeRef::cols(col, col).a1() {
-                    let _ = app.session.run("home.columnWidth", json!({"cols": cols, "width": w.round()}));
+                if cols != RangeRef::cols(col, col).a1() || crate::sheet_group::grouped(app).len() >= 2 {
+                    let _ = crate::sheet_group::run(app, "home.columnWidth", json!({"cols": cols, "width": w.round()}));
                     coalesce_resize_undo(app);
                 }
             }
             Drag::ResizeRow { row, to: Some(h), .. } => {
                 let rows = resize_targets(&sel.ranges, row, false);
-                if rows != format!("{}:{}", row + 1, row + 1) {
-                    let _ = app.session.run("home.rowHeight", json!({"rows": rows, "height": h.round()}));
+                if rows != format!("{}:{}", row + 1, row + 1) || crate::sheet_group::grouped(app).len() >= 2 {
+                    let _ = crate::sheet_group::run(app, "home.rowHeight", json!({"rows": rows, "height": h.round()}));
                     coalesce_resize_undo(app);
                 }
             }

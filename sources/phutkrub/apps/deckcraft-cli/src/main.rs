@@ -456,10 +456,8 @@ fn convert(args: &[String]) -> Result<(), String> {
     open(&mut s, Some(input), false)?;
     let r = if matches!(fmt, "png" | "jpeg") {
         s.execute("file.export", &json!({"path": out, "slide": 0}))
-    } else if fmt == "gif" {
-        s.execute("file.export", &json!({"path": out}))
     } else {
-        s.execute("file.saveAs", &json!({"path": out}))
+        s.execute("file.export", &json!({"path": out}))
     };
     r.map_err(|e| e.to_string())?;
     outln!("{out}");
@@ -583,7 +581,9 @@ fn run(args: &[String]) -> Result<(), String> {
         }
     }
     if let Some(p) = save {
-        s.execute("file.saveAs", &json!({"path": p})).map_err(|e| e.to_string())?;
+        // A PDF or an outline is a copy, which only Export writes.
+        let own = deckcraft_engine::cmd::file::presentation_save_format(&p).is_some();
+        s.execute(if own { "file.saveAs" } else { "file.export" }, &json!({"path": p})).map_err(|e| e.to_string())?;
     }
     if let Some(p) = export {
         export_params["path"] = json!(p);

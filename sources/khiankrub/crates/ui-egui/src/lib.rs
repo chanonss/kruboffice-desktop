@@ -1280,6 +1280,19 @@ impl WordApp {
         {
             return self.save_to_drive(&name);
         }
+        // The engine refuses this too; said here first, in the interface's language.
+        if self.services.download.is_none()
+            && matches!(id, "file.save" | "file.saveAs")
+            && params.get("password").is_none_or(Value::is_null)
+            && params.get("unprotected").and_then(Value::as_bool) != Some(true)
+            && let Some(name) = params
+                .get("path")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .or_else(|| self.session.path.as_ref().map(|p| p.to_string_lossy().to_string()))
+        {
+            self.refuse_losing_password(&name)?;
+        }
         // Web: saving and exporting become downloads.
         if self.services.download.is_some() && matches!(id, "file.save" | "file.saveAs" | "file.exportPdf" | "file.exportPng") {
             let name = params.get("path").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| self.default_save_name());
@@ -1292,6 +1305,9 @@ impl WordApp {
                     return Err("only Word documents (.docx, .docm, .dotx, .dotm) can be saved with a password, and it can't be empty".into());
                 }
                 self.session.run("file.encrypt", &json!({"password": pw})).map_err(|e| e.to_string())?;
+            }
+            if matches!(id, "file.save" | "file.saveAs") {
+                self.refuse_losing_password(&name)?;
             }
             // Like a failed native save, a failed serialization or download keeps the save stamps
             // (from WordCraft #6824).
@@ -1752,10 +1768,16 @@ impl WordApp {
         if id == "view.readMode" {
             self.canvas.read_first_visible = None;
         }
-        // Drawing leaves the caret where it was: following it would pull the view off the ink.
+        // Drawing and pure view toggles (including Table › View Gridlines) leave the caret where
+        // it was: following it would pull the scrolled viewport back to the caret's page.
         if self.session.selects_whole_story() || id == "select.all" {
             self.canvas.scroll_to_caret = false;
-        } else if !id.starts_with("view.") && !id.starts_with("document.") && !id.starts_with("format.state") && !id.starts_with("draw.") {
+        } else if !id.starts_with("view.")
+            && !id.starts_with("document.")
+            && !id.starts_with("format.state")
+            && !id.starts_with("draw.")
+            && id != "table.viewGridlines"
+        {
             self.canvas.scroll_to_caret = true;
         }
         for req in std::mem::take(&mut self.session.ui_requests) {
@@ -2872,15 +2894,43 @@ impl WordApp {
         Ok(json!({"value": on}))
     }
 
+    /// Refuses a save to `name` when the document has a password and that format can't keep it.
+    fn refuse_losing_password(&mut self, name: &str) -> Result<(), String> {
+        if wordcraft_engine::cmd::file::check_keeps_password(&self.session, name).is_ok() {
+            return Ok(());
+        }
+        let file = std::path::Path::new(name).file_name().map_or_else(|| name.to_string(), |n| n.to_string_lossy().to_string());
+        let msg = i18n::fmt(
+            tl!("{name} wasn't saved: this file type can't keep the document's password. Save as .docx, or remove the password first."),
+            &[("name", &file)],
+        );
+        self.status(msg.clone());
+        Err(msg)
+    }
+
     /// AutoSave: write a saved document a couple of seconds after the last change. A failure is
     /// shown in the status bar and turns AutoSave off for the file until the user saves it again.
+    /// It never writes over the file once another program has changed it: that is such a failure,
+    /// and the user decides by saving or reopening the file.
     fn autosave_tick(&mut self, now: f64) {
         if self.autosaves() && self.session.dirty && now - self.last_autosave > 2500.0 && now - self.canvas.caret_visible_since > 1500.0 {
             self.last_autosave = now;
-            if let Err(e) = self.session.run("file.save", &json!({})) {
+            if let Err(e) = self.session.run("file.save", &json!({"ifUnchanged": true})) {
                 log::warn!("AutoSave failed: {e}");
                 self.autosave_path = None;
-                self.status(i18n::fmt(tl!("AutoSave failed: {error}. Save the document to turn AutoSave back on."), &[("error", &e.to_string())]));
+                let e = e.to_string();
+                let msg = if wordcraft_engine::io::is_changed_on_disk(&e) {
+                    let name = self.session.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                    i18n::fmt(
+                        tl!(
+                            "AutoSave stopped: another program changed or removed {name}. Save to replace it with your version, or save under another name."
+                        ),
+                        &[("name", &name)],
+                    )
+                } else {
+                    i18n::fmt(tl!("AutoSave failed: {error}. Save the document to turn AutoSave back on."), &[("error", &e)])
+                };
+                self.status(msg);
             }
         }
     }
@@ -7819,6 +7869,55 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// UP.1230: AutoSave doesn't write over a file another program changed after it was saved
+    /// here: it says so and stops until the user saves.
+    #[test]
+    fn autosave_leaves_a_file_another_program_changed() {
+        let dir = scratch("autosave-theirs");
+        let path = dir.join("shared.docx");
+        let mut a = typed();
+        a.run("file.save", json!({"path": path.to_string_lossy()})).unwrap();
+        assert!(a.autosaves());
+        let theirs = wordcraft_engine::io::save_bytes("shared.docx", &wordcraft_doc::Document::from_text("Theirs")).unwrap();
+        std::fs::write(&path, &theirs).unwrap();
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(10);
+        std::fs::File::options().write(true).open(&path).unwrap().set_modified(later).unwrap();
+        a.run("text.insert", json!({"text": "More "})).unwrap();
+        a.autosave_tick(now_ms() + 10_000.0);
+        assert_eq!(std::fs::read(&path).unwrap(), theirs, "their changes stay");
+        let msg = a.status_msg.clone().unwrap_or_default().0;
+        assert!(msg.contains("AutoSave stopped") && msg.contains("shared.docx"), "{msg:?}");
+        assert!(!a.autosaves() && a.session.dirty);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// UP.1230: neither a native save nor a web download puts a password-protected document out
+    /// in the clear under a name whose format can't keep the password.
+    #[test]
+    fn a_save_that_cannot_keep_the_password_is_refused_with_a_reason() {
+        let dir = scratch("password-refused");
+        for web in [false, true] {
+            let mut a = typed();
+            let sent = std::rc::Rc::new(std::cell::Cell::new(0));
+            if web {
+                let sent = sent.clone();
+                a.services.download = Some(Box::new(move |_: &str, _: &[u8]| {
+                    sent.set(sent.get() + 1);
+                    Ok(())
+                }));
+            }
+            a.session.run("file.encrypt", &json!({"password": "fixture-memo"})).unwrap();
+            for id in ["file.save", "file.saveAs"] {
+                let path = dir.join("memo.rtf");
+                let e = a.run(id, json!({"path": path.to_string_lossy()})).unwrap_err();
+                assert!(e.contains("memo.rtf") && e.contains("password"), "{e}");
+                assert_eq!(a.status_msg.clone().unwrap_or_default().0, e);
+                assert!(!path.exists() && sent.get() == 0 && a.session.dirty);
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// #196: a saved .md file showed AutoSave on, but AutoSave writes only formats that keep
     /// everything, so edits stayed unsaved. The switch is now off and blocked with a reason, and
     /// scripts turning it on get that reason as an error; a .docx saved here is covered.
@@ -9077,6 +9176,16 @@ pub(crate) mod tests {
         assert!(!a.canvas.scroll_to_caret);
         a.run("text.insert", json!({"text": "x"})).unwrap();
         assert!(a.canvas.scroll_to_caret, "typing still brings the caret into view");
+    }
+
+    #[test]
+    fn table_view_gridlines_does_not_scroll_to_caret() {
+        let mut a = typed();
+        a.canvas.scroll_to_caret = false;
+        a.run("table.viewGridlines", json!({})).unwrap();
+        assert!(!a.canvas.scroll_to_caret, "turning View Gridlines on must not scroll to caret");
+        a.run("table.viewGridlines", json!({})).unwrap();
+        assert!(!a.canvas.scroll_to_caret, "turning View Gridlines off must not scroll to caret");
     }
 
     /// #1129: with no document open (the Start screen's empty window), `document.inspect` and

@@ -14,7 +14,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Protect Sheet…",
             ["Review", "Protect"],
             None,
-            "{password?, formatCells?, formatColumns?, formatRows?, insertRows?, insertColumns?, deleteRows?, deleteColumns?, sort?, autofilter?}",
+            "{password?, formatCells?, formatColumns?, formatRows?, insertHyperlinks?, insertRows?, insertColumns?, deleteRows?, deleteColumns?, sort?, autofilter?, editObjects?, editScenarios?}",
             has_doc,
             protect_sheet
         ),
@@ -147,6 +147,8 @@ fn protect_sheet(s: &mut Session, p: &Json) -> Result<Json> {
     let current = s.doc()?.wb.sheet(sheet).and_then(|sh| sh.protection.clone());
     let select_locked = bool_param(p, "selectLockedCells").unwrap_or_else(|| current.as_ref().is_none_or(|c| c.select_locked));
     let select_unlocked = bool_param(p, "selectUnlockedCells").unwrap_or_else(|| current.as_ref().is_none_or(|c| c.select_unlocked));
+    // Permissions the dialog has no box for keep what the file gave them.
+    let keep = |k: &str, pick: fn(&SheetProtection) -> bool| bool_param(p, k).unwrap_or_else(|| current.as_ref().is_some_and(pick));
     let prot = SheetProtection {
         password: None,
         legacy_password_hash: None,
@@ -155,12 +157,15 @@ fn protect_sheet(s: &mut Session, p: &Json) -> Result<Json> {
         format_cells: b("formatCells"),
         format_columns: b("formatColumns"),
         format_rows: b("formatRows"),
+        insert_hyperlinks: keep("insertHyperlinks", |c| c.insert_hyperlinks),
         insert_columns: b("insertColumns"),
         insert_rows: b("insertRows"),
         delete_columns: b("deleteColumns"),
         delete_rows: b("deleteRows"),
         sort: b("sort"),
         autofilter: b("autofilter"),
+        edit_objects: keep("editObjects", |c| c.edit_objects),
+        edit_scenarios: keep("editScenarios", |c| c.edit_scenarios),
     };
     let d = s.doc()?;
     let what = d.wb.sheet(sheet).map(|sh| sh.name.clone()).unwrap_or_default();

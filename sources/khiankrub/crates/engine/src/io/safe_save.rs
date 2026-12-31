@@ -6,6 +6,13 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 pub(super) fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    write_checked(path, bytes, || Ok(())).map(|_| ())
+}
+
+/// [`write`], calling `check` once the new bytes are ready, just before they replace the
+/// destination: an error from it leaves the destination as it was. Returns the new file's
+/// metadata as it was put in place (a rename keeps its size and modified time).
+pub(super) fn write_checked(path: &Path, bytes: &[u8], check: impl FnOnce() -> io::Result<()>) -> io::Result<fs::Metadata> {
     let permissions = match fs::metadata(path) {
         Ok(meta) if meta.is_file() => Some(meta.permissions()),
         Ok(_) => None,
@@ -15,7 +22,7 @@ pub(super) fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     // A new document gets the usual mode (0666 less the umask); a replaced one keeps its own,
     // and its temporary file stays private until that mode is applied.
     let private = permissions.is_some();
-    replace_with(path, private, |file| {
+    replace_with(path, private, check, |file| {
         file.write_all(bytes)?;
         finish(file, permissions, |f, p| f.set_permissions(p), File::sync_all)
     })
@@ -52,9 +59,15 @@ fn unsupported_on(e: &io::Error, unix: bool, apple: bool) -> bool {
     e.kind() == io::ErrorKind::Unsupported || (unix && raw == Some(25)) || (apple && raw == Some(45))
 }
 
-fn replace_with(path: &Path, private: bool, prepare: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
+fn replace_with(
+    path: &Path,
+    private: bool,
+    check: impl FnOnce() -> io::Result<()>,
+    prepare: impl FnOnce(&mut File) -> io::Result<()>,
+) -> io::Result<fs::Metadata> {
     let mut temp = Temporary::create(path, private)?;
     prepare(temp.file()?)?;
+    check()?;
     temp.commit(path)
 }
 
@@ -98,12 +111,14 @@ impl Temporary {
         self.file.as_mut().ok_or_else(|| io::Error::other("save temporary file is closed"))
     }
 
-    fn commit(mut self, destination: &Path) -> io::Result<()> {
-        // Close before replacement, including on Windows.
+    fn commit(mut self, destination: &Path) -> io::Result<fs::Metadata> {
+        // Close before replacement, including on Windows, and before the metadata is read:
+        // Windows settles a file's last-write time once its writing handles close.
         drop(self.file.take());
+        let meta = fs::metadata(&self.path)?;
         fs::rename(&self.path, destination)?;
         self.committed = true;
-        Ok(())
+        Ok(meta)
     }
 }
 
@@ -147,10 +162,15 @@ mod tests {
             let d = Scratch::new();
             let path = d.target();
             fs::write(&path, b"Original bytes.").unwrap();
-            let err = replace_with(&path, true, |file| {
-                file.write_all(if partial { b"Partial" } else { b"Complete replacement bytes." })?;
-                Err(io::Error::other("injected preparation failure"))
-            })
+            let err = replace_with(
+                &path,
+                true,
+                || Ok(()),
+                |file| {
+                    file.write_all(if partial { b"Partial" } else { b"Complete replacement bytes." })?;
+                    Err(io::Error::other("injected preparation failure"))
+                },
+            )
             .unwrap_err();
             assert!(err.to_string().contains("injected"));
             assert_eq!(fs::read(&path).unwrap(), b"Original bytes.");
@@ -203,24 +223,34 @@ mod tests {
         let path = d.target();
         fs::write(&path, b"Original bytes.").unwrap();
         let perms = fs::metadata(&path).unwrap().permissions();
-        replace_with(&path, true, |file| {
-            file.write_all(b"Saved on a share.")?;
-            finish(file, Some(perms.clone()), |_, _| Err(unsupported()), |_| Err(unsupported()))
-        })
+        replace_with(
+            &path,
+            true,
+            || Ok(()),
+            |file| {
+                file.write_all(b"Saved on a share.")?;
+                finish(file, Some(perms.clone()), |_, _| Err(unsupported()), |_| Err(unsupported()))
+            },
+        )
         .unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"Saved on a share.");
         assert_eq!(fs::read_dir(&d.0).unwrap().count(), 1, "no temporary file is left behind");
 
         for (chmod_fails, why) in [(true, "chmod"), (false, "fsync")] {
-            let err = replace_with(&path, true, |file| {
-                file.write_all(b"Lost?")?;
-                let real = || io::Error::from(io::ErrorKind::StorageFull);
-                if chmod_fails {
-                    finish(file, Some(perms.clone()), |_, _| Err(real()), |_| Ok(()))
-                } else {
-                    finish(file, Some(perms.clone()), |_, _| Ok(()), |_| Err(real()))
-                }
-            })
+            let err = replace_with(
+                &path,
+                true,
+                || Ok(()),
+                |file| {
+                    file.write_all(b"Lost?")?;
+                    let real = || io::Error::from(io::ErrorKind::StorageFull);
+                    if chmod_fails {
+                        finish(file, Some(perms.clone()), |_, _| Err(real()), |_| Ok(()))
+                    } else {
+                        finish(file, Some(perms.clone()), |_, _| Ok(()), |_| Err(real()))
+                    }
+                },
+            )
             .unwrap_err();
             assert_eq!(err.kind(), io::ErrorKind::StorageFull, "a real {why} failure fails the save");
             assert_eq!(fs::read(&path).unwrap(), b"Saved on a share.");

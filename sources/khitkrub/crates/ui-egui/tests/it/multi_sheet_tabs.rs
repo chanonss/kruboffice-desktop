@@ -179,3 +179,152 @@ fn the_selected_sheets_badge_holds_the_group_commands() {
     press(&mut h, "Ungroup Sheets");
     assert!(group(&h).is_empty());
 }
+
+fn cell_val(h: &Harness, sheet: usize, a1: &str) -> gridcraft_engine::core::Value {
+    let c = gridcraft_engine::core::CellRef::parse(a1).unwrap();
+    h.state().session.active().unwrap().wb.sheet(sheet).unwrap().cell(c).map(|x| x.value.clone()).unwrap_or_default()
+}
+
+fn cell_style(h: &Harness, sheet: usize, a1: &str) -> gridcraft_engine::model::Style {
+    let wb = &h.state().session.active().unwrap().wb;
+    let c = gridcraft_engine::core::CellRef::parse(a1).unwrap();
+    let sid = wb.sheet(sheet).unwrap().style_id(c);
+    wb.styles.get(sid).clone()
+}
+
+/// Selecting all sheets and entering data (via the cell editor or `cell.set`) applies to every
+/// sheet in one undo step, and formulas evaluate on each sheet.
+#[test]
+fn select_all_sheets_mirrors_cell_entry_and_undoes_in_one_step() {
+    let mut h = harness();
+    // Put distinct numbers in B1 on each sheet so a formula in C1 evaluates per sheet.
+    for (i, n) in [(0, "10"), (1, "20"), (2, "30"), (3, "40")] {
+        h.state_mut().session.execute("cell.set", json!({"sheet": i, "cell": "B1", "input": n})).unwrap();
+    }
+    sheet_group::select_all(h.state_mut());
+    assert_eq!(group(&h), [0, 1, 2, 3]);
+
+    // Enter text via the interactive cell editor (editing.rs path).
+    h.state_mut().run("selection.set", json!({"cell": "B2"})).unwrap();
+    h.state_mut().begin_edit(Some("Header".into()), false);
+    assert!(h.state_mut().commit_edit(0, 0, false, false));
+    for i in 0..4 {
+        assert_eq!(cell_val(&h, i, "B2"), gridcraft_engine::core::Value::text("Header"), "sheet {i}");
+    }
+    assert_eq!(h.state().session.active().unwrap().wb.active_sheet(), 0, "active sheet stays on Jan");
+
+    // Enter a formula via `cell.set` and verify each sheet evaluates against its own B1.
+    h.state_mut().run("cell.set", json!({"cell": "C1", "input": "=B1*2"})).unwrap();
+    for (i, expected) in [(0, 20.0), (1, 40.0), (2, 60.0), (3, 80.0)] {
+        assert_eq!(cell_val(&h, i, "C1"), gridcraft_engine::core::Value::Number(expected), "sheet {i}");
+    }
+
+    // One Undo reverts C1 across all 4 sheets; Redo brings it back across all 4.
+    h.state_mut().run("edit.undo", json!({})).unwrap();
+    for i in 0..4 {
+        assert_eq!(cell_val(&h, i, "C1"), gridcraft_engine::core::Value::Empty, "sheet {i} undone");
+        assert_eq!(cell_val(&h, i, "B2"), gridcraft_engine::core::Value::text("Header"), "earlier edit kept on sheet {i}");
+    }
+    h.state_mut().run("edit.redo", json!({})).unwrap();
+    for (i, expected) in [(0, 20.0), (1, 40.0), (2, 60.0), (3, 80.0)] {
+        assert_eq!(cell_val(&h, i, "C1"), gridcraft_engine::core::Value::Number(expected), "sheet {i} redone");
+    }
+}
+
+/// Selecting all sheets and formatting cells (toggles, colors, number formats, Format Cells)
+/// applies the same formatting to every grouped sheet, even when sheets start in mixed states.
+#[test]
+fn select_all_sheets_mirrors_formatting_and_toggles_match_active_sheet() {
+    let mut h = harness();
+    // Pre-bold Feb!A1 so Jan!A1 (not bold) and Feb!A1 (bold) start in opposite states.
+    h.state_mut().session.execute("home.bold", json!({"sheet": 1, "range": "A1", "on": true})).unwrap();
+    assert!(!cell_style(&h, 0, "A1").font.bold);
+    assert!(cell_style(&h, 1, "A1").font.bold);
+
+    sheet_group::select_all(h.state_mut());
+    h.state_mut().run("selection.set", json!({"range": "A1:B2", "active": "A1"})).unwrap();
+
+    // Toggling Bold with no `on` param turns it ON on Jan and sets it ON (not flipped OFF!) on Feb.
+    h.state_mut().run("home.bold", json!({})).unwrap();
+    for i in 0..4 {
+        assert!(cell_style(&h, i, "A1").font.bold, "sheet {i} A1 bold");
+        assert!(cell_style(&h, i, "B2").font.bold, "sheet {i} B2 bold");
+    }
+
+    // Fill color and number format mirror across all sheets.
+    h.state_mut().run("home.fillColor", json!({"color": "#FFFF00"})).unwrap();
+    h.state_mut().run("home.numberFormat", json!({"code": "#,##0.00"})).unwrap();
+    for i in 0..4 {
+        assert_eq!(cell_style(&h, i, "A1").num_fmt.as_str(), "#,##0.00", "sheet {i} num_fmt");
+        assert_ne!(cell_style(&h, i, "A1").fill, gridcraft_engine::model::Fill::default(), "sheet {i} fill");
+    }
+
+    // Opening Format Cells dialog (no `style`) should open the dialog without error or mirroring.
+    h.state_mut().run("home.formatCells", json!({})).unwrap();
+    assert_eq!(h.state().dialog.as_ref().map(|d| d.name.as_str()), Some("formatCells"));
+    h.state_mut().dialog = None;
+
+    // Applying Format Cells mirrors to every sheet in one undo step.
+    h.state_mut().run("home.formatCells", json!({"style": {"font": {"italic": true}}})).unwrap();
+    for i in 0..4 {
+        assert!(cell_style(&h, i, "A1").font.italic, "sheet {i} italic");
+    }
+    h.state_mut().run("edit.undo", json!({})).unwrap();
+    for i in 0..4 {
+        assert!(!cell_style(&h, i, "A1").font.italic, "sheet {i} italic undone");
+    }
+}
+
+/// A partial tab group (⌘/Ctrl-click) mirrors only to the grouped sheets, leaving ungrouped sheets
+/// untouched; explicit cross-sheet params never mirror.
+#[test]
+fn partial_group_mirrors_only_grouped_sheets_and_respects_explicit_sheet() {
+    let mut h = harness();
+    click_tab(&mut h, "Mar", Modifiers::COMMAND);
+    assert_eq!(group(&h), [0, 2]);
+
+    h.state_mut().run("selection.set", json!({"range": "A2:B2", "active": "A2"})).unwrap();
+    h.state_mut().run("range.fill", json!({"input": "Grouped"})).unwrap();
+    h.state_mut().run("home.columnWidth", json!({"cols": "B:B", "width": 120})).unwrap();
+    h.state_mut().run("home.insertRows", json!({"rows": "1:1"})).unwrap();
+
+    // Row 1 was inserted on Jan (0) and Mar (2), pushing "Grouped" to row 3; Feb (1) and Sum (3) are untouched.
+    for i in [0, 2] {
+        assert_eq!(cell_val(&h, i, "A3"), gridcraft_engine::core::Value::text("Grouped"), "sheet {i} A3");
+        assert_eq!(cell_val(&h, i, "B3"), gridcraft_engine::core::Value::text("Grouped"), "sheet {i} B3");
+        assert_eq!(h.state().session.active().unwrap().wb.sheet(i).unwrap().col_width(1), 120.0, "sheet {i} col B");
+    }
+    for i in [1, 3] {
+        assert_eq!(cell_val(&h, i, "A2"), gridcraft_engine::core::Value::Empty, "ungrouped sheet {i} A2");
+        assert_eq!(cell_val(&h, i, "A3"), gridcraft_engine::core::Value::Empty, "ungrouped sheet {i} A3");
+        assert_ne!(h.state().session.active().unwrap().wb.sheet(i).unwrap().col_width(1), 120.0, "ungrouped sheet {i} col B");
+    }
+
+    // Clear contents mirrors only to grouped sheets.
+    h.state_mut().run("selection.set", json!({"range": "A3:B3", "active": "A3"})).unwrap();
+    h.state_mut().run("edit.clearContents", json!({})).unwrap();
+    for i in [0, 2] {
+        assert_eq!(cell_val(&h, i, "A3"), gridcraft_engine::core::Value::Empty, "sheet {i} cleared");
+    }
+
+    // Explicit sheet target does NOT mirror.
+    h.state_mut().run("cell.set", json!({"sheet": "Jan", "cell": "D1", "input": "OnlyJan"})).unwrap();
+    assert_eq!(cell_val(&h, 0, "D1"), gridcraft_engine::core::Value::text("OnlyJan"));
+    assert_eq!(cell_val(&h, 2, "D1"), gridcraft_engine::core::Value::Empty);
+}
+
+/// If any sheet in the group rejects the edit (e.g. sheet protection), the whole grouped edit rolls
+/// back cleanly and leaves the active sheet unchanged.
+#[test]
+fn protected_sheet_in_group_rolls_back_active_sheet() {
+    let mut h = harness();
+    h.state_mut().session.execute("review.protectSheet", json!({"sheet": 1})).unwrap();
+    sheet_group::select_all(h.state_mut());
+
+    let res = h.state_mut().run("cell.set", json!({"cell": "D5", "input": "Blocked"}));
+    assert!(res.is_err(), "protected Feb should reject the grouped edit");
+    assert_eq!(h.state().session.active().unwrap().wb.active_sheet(), 0, "active sheet restored to Jan");
+    for i in 0..4 {
+        assert_eq!(cell_val(&h, i, "D5"), gridcraft_engine::core::Value::Empty, "sheet {i} rolled back");
+    }
+}

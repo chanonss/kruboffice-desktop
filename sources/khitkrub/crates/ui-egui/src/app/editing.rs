@@ -200,14 +200,14 @@ impl SheetApp {
         let r = if unchanged {
             Ok(json!({}))
         } else if fill_selection {
-            self.session.run("range.fill", json!({"input": text}))
+            crate::sheet_group::run(self, "range.fill", json!({"input": text}))
         } else {
             let mut params = json!({"cell": ed.cell.a1(), "input": text, "array": array});
             // Some characters bold or italic: the text goes in with its runs.
             if !array && let Some(runs) = ed.runs_json(&text) {
                 params["runs"] = runs;
             }
-            self.session.run("cell.set", params)
+            crate::sheet_group::run(self, "cell.set", params)
         };
         match r {
             Ok(_) => {

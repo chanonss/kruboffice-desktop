@@ -51,6 +51,10 @@ pub const FILE_THEME_FONT: &str = "Calibri";
 /// The base font size: an unset size in a file, and the size [`DEFAULT_ROW_HEIGHT`] fits.
 pub const DEFAULT_FONT_SIZE: f32 = 11.0;
 
+/// The tallest a row can be made by hand or read from a file, in pixels (1500 points). Excel stops at
+/// 409.5 points and shows taller rows of a file at that height; LibreOffice keeps them.
+pub const MAX_ROW_HEIGHT: f32 = 2000.0;
+
 /// The height (pixels) a row needs for one line of `size`-point text, the default height up to
 /// [`DEFAULT_FONT_SIZE`]. Rows fitted to their text and sheets' default height both use it, so a
 /// row of Normal-size text keeps the default height.

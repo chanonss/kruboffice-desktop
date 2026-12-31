@@ -378,6 +378,10 @@ pub struct Session {
     /// Formatting picked with a collapsed caret, applied to the next typed text.
     pub pending: Option<CharProps>,
     pub path: Option<std::path::PathBuf>,
+    /// How `path` looked on disk (size and modified time) when the document was read from it or
+    /// last saved to it: AutoSave writes it only while it still looks so. `None` when the
+    /// document didn't come from that file here.
+    pub disk_stamp: Option<crate::io::FileStamp>,
     /// Name given to a document not saved yet (File › Info › Rename): what Save suggests. A file
     /// name, not document metadata, so it is not part of the document or its undo history.
     pub file_name: Option<String>,
@@ -835,6 +839,7 @@ impl Session {
             thai_defaults: false,
             read_aloud: Default::default(),
             password: None,
+            disk_stamp: None,
             #[cfg(not(target_arch = "wasm32"))]
             recovery: None,
             column: None,
@@ -1280,6 +1285,8 @@ impl Session {
         self.doc.ensure_nonempty();
         self.password = None;
         self.file_name = None;
+        // The old document's file is not this one's (file.open stamps its own).
+        self.disk_stamp = None;
         self.sel = Selection::caret(self.doc.start_of(StoryRef::Body));
         self.pending = None;
         self.also_selected.clear();
@@ -1374,8 +1381,9 @@ impl Session {
             math: _,
             math_latex: _,
             math_normal_text: _,
-            // The save password, like the file path: not an edit to the document.
+            // The save password and how the file looked, like the file path: not an edit to the document.
             password: _,
+            disk_stamp: _,
             #[cfg(not(target_arch = "wasm32"))]
                 recovery: _,
             also_selected: _,

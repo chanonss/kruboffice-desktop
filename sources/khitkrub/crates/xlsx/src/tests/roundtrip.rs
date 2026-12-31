@@ -2287,3 +2287,66 @@ fn remove_personal_information_is_kept_and_honoured() {
     assert_eq!(book.child("workbookPr").and_then(|p| p.attr("filterPrivacy")), None);
     assert!(String::from_utf8(pkg.read("docProps/core.xml").unwrap().unwrap()).unwrap().contains("Jane Example"));
 }
+
+/// The Insert hyperlinks permission survives a save: Excel reads a missing `insertHyperlinks`
+/// as "not allowed", so dropping it locks users out of inserting links on a protected sheet.
+#[test]
+fn insert_hyperlinks_permission_roundtrips() {
+    for allowed in [true, false] {
+        let mut wb = Workbook::new();
+        if let Some(s) = wb.sheet_mut(0) {
+            s.protection = Some(SheetProtection {
+                select_locked: true,
+                select_unlocked: true,
+                format_rows: true,
+                insert_hyperlinks: allowed,
+                ..Default::default()
+            });
+        }
+        let (back, _) = read_xlsx(&write_xlsx(&wb).unwrap()).unwrap();
+        let p = back.sheet(0).and_then(|s| s.protection.clone()).unwrap();
+        assert_eq!(p.insert_hyperlinks, allowed);
+        assert!(p.format_rows, "other permissions are kept");
+    }
+}
+
+#[test]
+fn protection_edit_objects_and_scenarios_roundtrip() {
+    for (objects, scenarios) in [(true, true), (true, false), (false, true), (false, false)] {
+        let mut wb = Workbook::new();
+        wb.sheet_mut(0).unwrap().protection = Some(SheetProtection {
+            select_locked: true,
+            select_unlocked: true,
+            edit_objects: objects,
+            edit_scenarios: scenarios,
+            ..Default::default()
+        });
+        let saved = write_xlsx(&wb).unwrap();
+        // In the file, `1` prohibits editing: the attribute is written only when it is not allowed.
+        let mut pkg = Package::open(&saved).unwrap();
+        let sheet = pkg.read_xml("xl/worksheets/sheet1.xml").unwrap().unwrap();
+        let prot = sheet.child("sheetProtection").unwrap();
+        assert_eq!(prot.attr("objects"), if objects { None } else { Some("1") });
+        assert_eq!(prot.attr("scenarios"), if scenarios { None } else { Some("1") });
+        let (back, _) = read_xlsx(&saved).unwrap();
+        let p = back.sheet(0).unwrap().protection.clone().unwrap();
+        assert_eq!((p.edit_objects, p.edit_scenarios), (objects, scenarios));
+    }
+}
+
+#[test]
+fn protection_reads_explicit_objects_and_scenarios() {
+    // `1` prohibits editing, `0` allows it, and an absent attribute allows it.
+    for (attrs, objects, scenarios) in [
+        (r#" objects="1" scenarios="1""#, false, false),
+        (r#" objects="0" scenarios="0""#, true, true),
+        (r#" objects="1" scenarios="0""#, false, true),
+        (r#" objects="0" scenarios="1""#, true, false),
+        ("", true, true),
+    ] {
+        let bytes = super::minimal(&format!(r#"<sheetData/><sheetProtection sheet="1"{attrs}/>"#), &[], "", "");
+        let (wb, _) = read_xlsx(&bytes).unwrap();
+        let p = wb.sheet(0).unwrap().protection.clone().unwrap();
+        assert_eq!((p.edit_objects, p.edit_scenarios), (objects, scenarios), "{attrs}");
+    }
+}

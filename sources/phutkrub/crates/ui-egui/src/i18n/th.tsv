@@ -765,6 +765,7 @@
 	Body sample  {minor}	ตัวอย่างเนื้อหา  {minor}
 	Heading sample  {major}	ตัวอย่างหัวเรื่อง  {major}
 	Compared with {}	เปรียบเทียบกับ {}
+	{name} wasn't saved: save a presentation as .pptx, .potx, .ppsx or .deckcraft. For a PDF, picture or text copy, use Export.	ยังไม่ได้บันทึก {name}: งานนำเสนอต้องบันทึกเป็น .pptx, .potx, .ppsx หรือ .deckcraft หากต้องการไฟล์ PDF รูปภาพ หรือข้อความ ให้ใช้คำสั่งส่งออก
 	Couldn't save AutoRecover information: {e}	ไม่สามารถบันทึกข้อมูลกู้คืนอัตโนมัติได้: {e}
 	DeckCraft can't export “{other}”	PhutKrub ไม่สามารถส่งออกเป็น “{other}” ได้
 	Decrease {label}	ลด{label}

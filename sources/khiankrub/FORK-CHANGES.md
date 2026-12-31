@@ -5,6 +5,13 @@ Thai-speaking audience. This file lists what differs from the original, newest f
 progress notes are in `ROADMAP.md` and `docs/`; they are not edited here. Each entry matches a commit on the
 `my-changes` branch.
 
+## 2026-12-30 (security and fixes from upstream, UP.1230)
+
+- Security updates of libraries: zbus 5.19.2, zvariant 5.15.2, serde_json 1.0.157.
+- A document with a password is not saved without it any more: a file type that can't keep the password is refused with a reason,
+  also for Finish & Merge to a file (from WordCraft #10071, #11788).
+- AutoSave does not write over a file another program changed or removed; it stops and says so (from WordCraft #9804).
+
 ## 2026-12-26 (a file opens in one window only, SAMEFILE.1)
 
 - Opening a file that another window has open brings that window to the front; it is not opened a second time. Before, the

@@ -1,4 +1,6 @@
-//! Several sheet tabs chosen together, to delete or rename at once (owner, 2026-11-30, draft approved).
+//! Several sheet tabs chosen together: edits, formatting, structure and page-setup changes made on
+//! the active sheet mirror to every sheet in the group in one undo step, and the tabs can also be
+//! deleted or renamed together (owner, 2026-11-30, draft approved).
 //!
 //! ⌘/Ctrl-click a tab adds it to the group or takes it out, Shift-click takes the run of tabs from
 //! the active sheet to the clicked one, and the tab menu's Select All Sheets takes them all. A plain
@@ -82,6 +84,219 @@ pub fn select_all(app: &mut SheetApp) {
     let Some(d) = app.session.active() else { return };
     let g: Vec<usize> = d.wb.sheets.iter().enumerate().filter(|(_, s)| s.visibility == Visibility::Visible).map(|(i, _)| i).collect();
     set(app, &g);
+}
+
+/// Whether `id` with `params` is a sheet-scoped edit, format, structure or page-setup command that
+/// should mirror to every sheet in the active tab group.
+fn mirrors_to_group(id: &str, params: &Json) -> bool {
+    if params.get("sheet").is_some_and(|v| !v.is_null()) {
+        return false;
+    }
+    // Any explicit cross-sheet reference ("Sheet2!A1") targets that single sheet only.
+    if ["range", "cell", "at", "rows", "cols", "source", "target", "apply", "to"]
+        .iter()
+        .any(|k| params.get(*k).and_then(Json::as_str).is_some_and(|s| s.contains('!')))
+    {
+        return false;
+    }
+    if id == "edit.formatPainter" {
+        return params.get("apply").is_some_and(|v| !v.is_null());
+    }
+    matches!(
+        id,
+        // Cell entry & direct range edits
+        "cell.set"
+            | "range.fill"
+            | "range.setValues"
+            | "range.move"
+            // Clear, Fill, Paste
+            | "edit.clearAll"
+            | "edit.clearFormats"
+            | "edit.clearContents"
+            | "edit.clearComments"
+            | "edit.clearHyperlinks"
+            | "edit.fillDown"
+            | "edit.fillRight"
+            | "edit.fillUp"
+            | "edit.fillLeft"
+            | "edit.autoFill"
+            | "edit.fillSeries"
+            | "edit.flashFill"
+            | "edit.paste"
+            | "edit.pasteSpecial"
+            // Font, Alignment, Number, Styles, Cells › Format
+            | "home.bold"
+            | "home.italic"
+            | "home.underline"
+            | "home.doubleUnderline"
+            | "home.strikethrough"
+            | "home.superscript"
+            | "home.subscript"
+            | "home.fontName"
+            | "home.fontSize"
+            | "home.increaseFontSize"
+            | "home.decreaseFontSize"
+            | "home.fontColor"
+            | "home.fillColor"
+            | "home.borders"
+            | "home.formatCells"
+            | "home.alignLeft"
+            | "home.alignCenter"
+            | "home.alignRight"
+            | "home.justify"
+            | "home.alignTop"
+            | "home.alignMiddle"
+            | "home.alignBottom"
+            | "home.wrapText"
+            | "home.shrinkToFit"
+            | "home.increaseIndent"
+            | "home.decreaseIndent"
+            | "home.orientation"
+            | "home.mergeCenter"
+            | "home.mergeAcross"
+            | "home.mergeCells"
+            | "home.unmergeCells"
+            | "home.numberFormat"
+            | "home.accounting"
+            | "home.percent"
+            | "home.comma"
+            | "home.increaseDecimal"
+            | "home.decreaseDecimal"
+            | "home.cellStyle"
+            | "home.conditionalFormat"
+            | "home.rowHeight"
+            | "home.columnWidth"
+            | "home.autofitRowHeight"
+            | "home.autofitColumnWidth"
+            | "home.defaultWidth"
+            | "home.hideRows"
+            | "home.hideColumns"
+            | "home.unhideRows"
+            | "home.unhideColumns"
+            | "home.lockCell"
+            // Row / Column / Cell structure
+            | "home.insertRows"
+            | "home.insertColumns"
+            | "home.deleteRows"
+            | "home.deleteColumns"
+            | "home.insertCells"
+            | "home.deleteCells"
+            | "home.insertCopiedCells"
+            | "sheet.moveColumns"
+            // Formulas, Data validation, Page Layout, Sheet view flags
+            | "formulas.autoSum"
+            | "data.validation"
+            | "pageLayout.orientation"
+            | "pageLayout.size"
+            | "pageLayout.margins"
+            | "pageLayout.printArea"
+            | "pageLayout.printTitles"
+            | "pageLayout.scaleToFit"
+            | "pageLayout.printGridlines"
+            | "pageLayout.printHeadings"
+            | "pageLayout.breaks"
+            | "pageLayout.headerFooter"
+            | "pageLayout.pageSetup"
+            | "view.gridlines"
+            | "view.headings"
+            | "view.showZeros"
+            | "view.showOutlineSymbols"
+            | "view.rightToLeft"
+            | "view.freezePanes"
+            | "view.freezeTopRow"
+            | "view.freezeFirstColumn"
+            | "view.unfreezePanes"
+    )
+}
+
+/// Runs `id` on the session, mirroring it across every sheet in the active tab group (if any) in
+/// one atomic undo step.
+pub fn run(app: &mut SheetApp, id: &str, params: Json) -> Result<Json, String> {
+    let group = grouped(app);
+    if group.len() < 2 || !mirrors_to_group(id, &params) {
+        return app.session.run(id, params);
+    }
+    let Some((active_sheet, sel_before)) = app.session.active().map(|d| (d.wb.active_sheet(), d.selection.clone())) else {
+        return app.session.run(id, params);
+    };
+    let others: Vec<usize> = group.into_iter().filter(|&i| i != active_sheet).collect();
+    if others.is_empty() {
+        return app.session.run(id, params);
+    }
+    let label = gridcraft_engine::cmd::find_command(id).map(|c| c.label).unwrap_or(id);
+    let is_fp = id == "edit.formatPainter";
+    let is_paste = matches!(id, "edit.paste" | "edit.pasteSpecial" | "home.insertCopiedCells");
+    let fp_before = is_fp.then(|| app.session.format_painter.clone()).flatten();
+    let clip_before = is_paste.then(|| app.session.clipboard.clone()).flatten();
+
+    let result = app.session.grouped(label, |s| {
+        let reqs_before = s.ui_requests.len();
+        let res = s.execute(id, params.clone())?;
+        // A menu-style call that only opened a dialog or an editor draft has nothing to mirror yet.
+        if s.ui_requests.len() > reqs_before {
+            return Ok(res);
+        }
+        let sel_after = s.doc()?.selection.clone();
+        let fp_after = is_fp.then(|| s.format_painter.clone());
+        let clip_after = is_paste.then(|| s.clipboard.clone());
+
+        // For toggles (Bold, Italic, Wrap Text, Gridlines, …), propagate the state chosen on the
+        // active sheet so every grouped sheet ends up matching it rather than flipping independently.
+        let mut mirror_params = if params.is_null() { Json::Object(Default::default()) } else { params.clone() };
+        if let Some(on) = res.get("on").and_then(Json::as_bool)
+            && let Json::Object(map) = &mut mirror_params
+            && map.get("on").is_none_or(Json::is_null)
+        {
+            map.insert("on".into(), Json::Bool(on));
+        }
+
+        for other in others {
+            {
+                let d = s.doc_mut()?;
+                d.wb.set_active_sheet(other);
+                d.selection = sel_before.clone();
+            }
+            if is_fp {
+                s.format_painter = fp_before.clone();
+            }
+            if is_paste
+                && s.clipboard.is_none()
+                && let Some(mut clip) = clip_before.clone()
+            {
+                clip.cut = false;
+                s.clipboard = Some(clip);
+            }
+            s.execute(id, mirror_params.clone())?;
+        }
+
+        {
+            let d = s.doc_mut()?;
+            d.wb.set_active_sheet(active_sheet);
+            d.selection = sel_after;
+        }
+        if let Some(fp) = fp_after {
+            s.format_painter = fp;
+        }
+        if let Some(clip) = clip_after {
+            s.clipboard = clip;
+        }
+        Ok(res)
+    });
+
+    if result.is_err() {
+        // `Workbook::set_active_sheet` uses interior mutability, so ensure the active tab is back
+        // on the original sheet even if rollback restored a shared `Arc<Workbook>`.
+        if let Some(d) = app.session.active_mut() {
+            d.wb.set_active_sheet(active_sheet);
+        }
+        if is_fp {
+            app.session.format_painter = fp_before;
+        }
+        if is_paste {
+            app.session.clipboard = clip_before;
+        }
+    }
+    result.map_err(|e| e.to_string())
 }
 
 /// The names of `sheets`, in order.

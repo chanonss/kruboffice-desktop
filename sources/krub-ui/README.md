@@ -1,6 +1,6 @@
 # krub-ui
 
-The user interface code that KhianKrub, KhitKrub and PhutKrub share. The three folders beside this one use it by path.
+The user interface code that KhianKrub, KhitKrub, PhutKrub and KaeKrub share. The program folders beside this one use it by path.
 
 | Crate | What |
 |---|---|
@@ -13,6 +13,6 @@ The user interface code that KhianKrub, KhitKrub and PhutKrub share. The three f
 
 The apps differ only in settings: KhianKrub turns on the `krub-icons` feature `egui-036` (it runs egui 0.36, the others
 0.37), and KhitKrub uses `drawingml-khit` with the default features off (its own revision of the standard shapes).
-`./check.sh` runs the checks for all three.
+`./check.sh` runs the checks for all of them.
 
 MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`); the icons and fonts it draws from are in `ATTRIBUTION.md`.

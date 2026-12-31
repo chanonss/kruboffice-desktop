@@ -320,7 +320,8 @@ fn run<S: AsRef<OsStr>>(args: &[S]) -> Result<(), Failure> {
             let r = if o.to_ascii_lowercase().ends_with(".png") {
                 s.run("file.exportPng", &json!({"path": o, "page": 1, "markup": markup}))
             } else {
-                let mut params = json!({"path": o, "markup": markup});
+                // `convert` writes a separate file: one that can't carry the password is plain.
+                let mut params = json!({"path": o, "markup": markup, "unprotected": true});
                 if let Some(f) = format {
                     params["format"] = json!(f);
                 }
@@ -401,7 +402,7 @@ fn run<S: AsRef<OsStr>>(args: &[S]) -> Result<(), Failure> {
                     }
                     s.run("file.exportPng", &v)
                 } else {
-                    s.run("file.save", &json!({"path": out}))
+                    s.run("file.save", &json!({"path": out, "unprotected": true}))
                 };
                 r.map_err(|e| e.to_string())?;
                 eprintln!("wrote {out}");
@@ -510,7 +511,7 @@ fn run<S: AsRef<OsStr>>(args: &[S]) -> Result<(), Failure> {
             }
             eprintln!("{} calls, {}", out.calls, if out.completed { "completed" } else { "ended without completing (cancelled?)" });
             if let Some(o) = arg_value(&rest, "--save") {
-                s.run("file.save", &json!({"path": o})).map_err(|e| e.to_string())?;
+                s.run("file.save", &json!({"path": o, "unprotected": true})).map_err(|e| e.to_string())?;
                 eprintln!("wrote {o}");
             }
             Ok(())

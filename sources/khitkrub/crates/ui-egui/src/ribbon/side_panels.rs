@@ -79,7 +79,7 @@ fn rows_columns(app: &mut SheetApp, ui: &mut Ui) {
         })
         .unwrap_or((15.0, 8.43));
     crate::widgets::pane_section(ui, "Size", |ui| {
-        match size_row(ui, lang, "Row height", (height, 409.0, " pt"), "AutoFit Row Height") {
+        match size_row(ui, lang, "Row height", (height, 1500.0, " pt"), "AutoFit Row Height") {
             Some(SizeEdit::Set(v)) => act(app, "home.rowHeight", json!({"points": v})),
             Some(SizeEdit::Fit) => act(app, "home.autofitRowHeight", json!({})),
             None => {}

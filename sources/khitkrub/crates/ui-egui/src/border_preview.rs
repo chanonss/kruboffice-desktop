@@ -6,6 +6,19 @@ use gridcraft_engine::model::{BorderStyle, Borders, Theme};
 use crate::grid::paint_border;
 use crate::theme::{self, Tokens};
 
+/// Active/inactive colours for KrubOffice border diagrams: navy active edges over 55% yellow
+/// guides (45% yellow + light navy on dark surfaces), staying legible on low-contrast screens.
+fn border_diagram_colors(ctx: &egui::Context, ink: Color32) -> (Color32, Color32) {
+    let dark = ctx.theme() == egui::Theme::Dark;
+    let disabled = ink == Tokens::get(ctx).text_disabled || ink.a() < 200;
+    if disabled {
+        return (ink, ink.gamma_multiply(0.45));
+    }
+    let active = if dark { Color32::from_rgb(0x7A, 0xA7, 0xFF) } else { Color32::from_rgb(0x1E, 0x3A, 0x8A) };
+    let guide = Color32::from_rgb(0xF2, 0xB7, 0x05).gamma_multiply(if dark { 0.45 } else { 0.55 });
+    (active, guide)
+}
+
 /// A labelled menu button with a two-by-two diagram to distinguish inside edges
 /// from the selection outline. Labels stay available to accessibility tools.
 pub(crate) fn preset_button(ui: &mut Ui, label: &str, preset: &str) -> Response {
@@ -13,11 +26,20 @@ pub(crate) fn preset_button(ui: &mut Ui, label: &str, preset: &str) -> Response 
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
     let t = Tokens::get(ui.ctx());
     let rect = Rect::from_center_size(pos2(response.rect.left() + 16.0, response.rect.center().y), vec2(20.0, 16.0));
-    for (points, style) in preset_lines(rect, preset) {
+    let (active_col, guide_col) = border_diagram_colors(ui.ctx(), if ui.is_enabled() { t.text } else { t.text_disabled });
+    let lines = preset_lines(rect, preset);
+    for (points, style) in lines {
         if style == BorderStyle::None {
-            ui.painter().extend(egui::Shape::dotted_line(&points, t.text_disabled, 3.0, 0.45));
-        } else {
-            paint_border(ui.painter(), points, style, t.text);
+            ui.painter().line_segment(points, Stroke::new(1.5, guide_col));
+        }
+    }
+    for (points, style) in lines {
+        match style {
+            BorderStyle::None => {}
+            BorderStyle::Thin => {
+                ui.painter().line_segment(points, Stroke::new(1.5, active_col));
+            }
+            style => paint_border(ui.painter(), points, style, active_col),
         }
     }
     ui.painter().text(pos2(response.rect.left() + 36.0, response.rect.center().y), Align2::LEFT_CENTER, label, theme::ui_font(12.5), t.text);
@@ -53,23 +75,26 @@ fn preset_lines(rect: Rect, preset: &str) -> [([egui::Pos2; 2], BorderStyle); 6]
     ]
 }
 
-/// The ribbon's Borders picture in `rect`: the lines `preset` sets in `ink`, over light guides.
+/// The ribbon's Borders picture in `rect`: active lines in navy over 55% yellow guides.
 pub(crate) fn paint_button(p: &egui::Painter, rect: Rect, preset: &str, ink: Color32) {
+    let (active_col, guide_col) = border_diagram_colors(p.ctx(), ink);
     let lines = preset_lines(rect, preset);
-    for (points, _) in lines {
-        p.line_segment(points, Stroke::new(1.0, ink.gamma_multiply(0.3)));
+    for (points, style) in lines {
+        if style == BorderStyle::None {
+            p.line_segment(points, Stroke::new(1.5, guide_col));
+        }
     }
     for (points, style) in lines {
         match style {
             BorderStyle::None => {}
             BorderStyle::Double => {
                 for dy in [-2.5, 0.0] {
-                    p.line_segment(points.map(|p| p + vec2(0.0, dy)), Stroke::new(1.2, ink));
+                    p.line_segment(points.map(|p| p + vec2(0.0, dy)), Stroke::new(1.2, active_col));
                 }
             }
             style => {
-                let width = if style == BorderStyle::Thick { 2.6 } else { 1.6 };
-                p.line_segment(points, Stroke::new(width, ink));
+                let width = if style == BorderStyle::Thick { 2.4 } else { 1.5 };
+                p.line_segment(points, Stroke::new(width, active_col));
             }
         }
     }
@@ -108,7 +133,7 @@ pub(crate) fn sample(ui: &mut Ui, borders: &Borders, theme: &Theme) {
 }
 
 /// The picture of border `kind` (a `home.borders` preset) in `rect`, as KhianKrub draws its border
-/// buttons: a two-by-two cell whose lines `kind` sets are solid and the rest light solid guides.
+/// buttons: a two-by-two cell with navy active edges over 55% yellow guides at the same weight.
 pub(crate) fn paint_kind(p: &egui::Painter, rect: Rect, kind: &str, ink: Color32) {
     let size = rect.width().min(rect.height());
     if !size.is_finite() || size <= 0.5 {
@@ -117,22 +142,37 @@ pub(crate) fn paint_kind(p: &egui::Painter, rect: Rect, kind: &str, ink: Color32
     let scale = size / 24.0;
     let origin = rect.center() - vec2(size, size) * 0.5;
     let pt = |x: f32, y: f32| origin + vec2(x, y) * scale;
-    let solid = Stroke::new((1.45 * scale).max(0.85), ink);
-    let guide = Stroke::new((1.0 * scale).max(0.8), ink.gamma_multiply(0.42));
-    let edge = |a: (f32, f32), b: (f32, f32), on: bool| {
-        p.line_segment([pt(a.0, a.1), pt(b.0, b.1)], if on { solid } else { guide });
-    };
+    let (active_col, guide_col) = border_diagram_colors(p.ctx(), ink);
+    let w = (1.8 * scale).max(1.4);
+    let solid = Stroke::new(w, active_col);
+    let guide = Stroke::new(w, guide_col);
     let outer = matches!(kind, "all" | "outside");
     let inner = matches!(kind, "all" | "inside");
-    edge((4.0, 4.0), (20.0, 4.0), outer || kind == "top");
-    edge((4.0, 20.0), (20.0, 20.0), outer || kind == "bottom");
-    edge((4.0, 4.0), (4.0, 20.0), outer || kind == "left");
-    edge((20.0, 4.0), (20.0, 20.0), outer || kind == "right");
-    edge((4.0, 12.0), (20.0, 12.0), inner || kind == "insideHorizontal");
-    edge((12.0, 4.0), (12.0, 20.0), inner || kind == "insideVertical");
+    let edges = [
+        ((4.0, 4.0), (20.0, 4.0), outer || kind == "top"),
+        ((4.0, 20.0), (20.0, 20.0), outer || kind == "bottom"),
+        ((4.0, 4.0), (4.0, 20.0), outer || kind == "left"),
+        ((20.0, 4.0), (20.0, 20.0), outer || kind == "right"),
+        ((4.0, 12.0), (20.0, 12.0), inner || kind == "insideHorizontal"),
+        ((12.0, 4.0), (12.0, 20.0), inner || kind == "insideVertical"),
+    ];
+    for (a, b, on) in edges {
+        if !on {
+            p.line_segment([pt(a.0, a.1), pt(b.0, b.1)], guide);
+        }
+    }
+    for (a, b, on) in edges {
+        if on {
+            p.line_segment([pt(a.0, a.1), pt(b.0, b.1)], solid);
+        }
+    }
     match kind {
-        "diagonalDown" => edge((4.0, 4.0), (20.0, 20.0), true),
-        "diagonalUp" => edge((4.0, 20.0), (20.0, 4.0), true),
+        "diagonalDown" => {
+            p.line_segment([pt(4.0, 4.0), pt(20.0, 20.0)], solid);
+        }
+        "diagonalUp" => {
+            p.line_segment([pt(4.0, 20.0), pt(20.0, 4.0)], solid);
+        }
         _ => {}
     }
 }

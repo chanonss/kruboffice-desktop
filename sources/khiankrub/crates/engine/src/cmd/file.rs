@@ -71,7 +71,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .pure(),
         CommandSpec::new("file.save", "Save", "File", save)
             .key("Mod+S / Shift+F12 / Alt+Shift+F2")
-            .params(r#"{"path"?: string, "password"?: string (encrypt this and later saves with it, as file.encrypt does), "markup"?: bool (Print Markup for a PDF, PNG, HTML, Markdown or text copy: comments shown; default file.printMarkup), "format"?: "wordml2003" (an .xml file as a Word 2003 XML Document) | "flatopc" (as a Word XML Document, the default; saving over a Word 2003 XML file keeps that format)}"#)
+            .params(r#"{"path"?: string, "unprotected"?: bool (allow a format that can't keep the document's password: the file is written without it), "ifUnchanged"?: bool (AutoSave: refuse, writing nothing, if another program changed or removed the document's own file), "password"?: string (encrypt this and later saves with it, as file.encrypt does), "markup"?: bool (Print Markup for a PDF, PNG, HTML, Markdown or text copy: comments shown; default file.printMarkup), "format"?: "wordml2003" (an .xml file as a Word 2003 XML Document) | "flatopc" (as a Word XML Document, the default; saving over a Word 2003 XML file keeps that format)}"#)
             .pure(),
         CommandSpec::new("file.saveAs", "Save As", "File", save_as).key(super::mac_or("F12 / Mod+Shift+S", "F12 / Alt+F2")).params(r#"{"path": string, "password"?: string, "markup"?: bool, "format"?: string (as file.save)}"#).pure(),
         // Pure: the password must not land in Repeat or a recorded macro, and it isn't an edit
@@ -242,6 +242,9 @@ fn open(s: &mut Session, v: &Value) -> CmdResult {
         return sel_result(s);
     };
     let password = p::str(v, "password");
+    // How the file looks before it is read (none for bytes passed in): one another program
+    // replaces while it is being read then no longer matches, and AutoSave leaves it.
+    let disk_stamp = if p::str(v, "data").is_none() { crate::io::file_stamp(std::path::Path::new(path)) } else { None };
     let (mut doc, encrypted) = if let Some(data) = p::str(v, "data") {
         let bytes = super::insert::base64_decode(data).ok_or_else(|| CmdError::Params("bad base64".into()))?;
         // An empty file (File Explorer's New › Microsoft Word Document makes one) opens as a new
@@ -275,6 +278,7 @@ fn open(s: &mut Session, v: &Value) -> CmdResult {
         super::view::restore_zoom(s, z);
     }
     s.path = Some(path.into());
+    s.disk_stamp = disk_stamp;
     // Like Word, a document opened with a password is saved with it again.
     if encrypted {
         s.password = password.map(crate::io::Password::new);
@@ -312,6 +316,15 @@ fn save(s: &mut Session, v: &Value) -> CmdResult {
             return Ok(json!({"saved": false}));
         }
     };
+    // AutoSave (`ifUnchanged`) never writes over the document's own file once another program has
+    // changed it since it was read or last saved here: that program's changes would be lost
+    // without a word. Checked again just before the new bytes replace the file; first here, so a
+    // changed file costs no serializing. A save the user asks for writes as before.
+    let conditional = p::bool(v, "ifUnchanged") == Some(true) && s.path.as_deref() == Some(path.as_path());
+    let unchanged = if conditional { s.disk_stamp } else { None };
+    if conditional && (unchanged.is_none() || crate::io::file_stamp(&path) != unchanged) {
+        return Err(CmdError::Failed(crate::io::changed_on_disk(&path)));
+    }
     if let Some(pw) = v.get("password").filter(|pw| !pw.is_null()) {
         let Some(pw) = pw.as_str().filter(|pw| !pw.is_empty()) else {
             return Err(CmdError::Params("`password` must be a non-empty string (file.encrypt removes a password)".into()));
@@ -322,6 +335,9 @@ fn save(s: &mut Session, v: &Value) -> CmdResult {
         wordcraft_docx::check_password(pw).map_err(|e| CmdError::Params(e.to_string()))?;
         s.clear_recovery_before_password()?;
         s.password = Some(crate::io::Password::new(pw));
+    }
+    if p::bool(v, "unprotected") != Some(true) {
+        check_keeps_password(s, &path.to_string_lossy()).map_err(CmdError::Params)?;
     }
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     let mut opts = export_options(s, v);
@@ -339,7 +355,7 @@ fn save(s: &mut Session, v: &Value) -> CmdResult {
     let password = s.password.as_ref().map(crate::io::Password::as_str);
     // A header/footer just made and left empty isn't saved (#960).
     let copy = super::insert::saved_copy(s);
-    crate::io::save_path_with(&path, copy.as_ref().unwrap_or(&s.doc), password, &opts).map_err(CmdError::Failed)?;
+    let stamp = crate::io::save_path_checked(&path, copy.as_ref().unwrap_or(&s.doc), password, &opts, unchanged).map_err(CmdError::Failed)?;
     // Fonts File › Options › Save asked to embed that couldn't be (their licence, say).
     let not_embedded = crate::embed_fonts::take_report();
     if let Some(note) = &not_embedded {
@@ -348,9 +364,24 @@ fn save(s: &mut Session, v: &Value) -> CmdResult {
     let encrypted = password.is_some() && crate::io::can_encrypt(&path.to_string_lossy());
     if ["docx", "docm", "dotx", "dotm", "odt", "rtf", "json", "xml"].contains(&ext.as_str()) {
         s.path = Some(path.clone());
+        // The file this save wrote, not whatever is there by the time it is looked at again.
+        s.disk_stamp = Some(stamp);
         s.dirty = false;
     }
     Ok(json!({"saved": true, "path": path.to_string_lossy(), "encrypted": encrypted, "notEmbedded": not_embedded}))
+}
+
+/// A save to the file `name` while the document has a password: only the formats
+/// [`crate::io::can_encrypt`] names keep it, so any other is refused, writing nothing, instead of
+/// putting the document on disk in the clear.
+pub fn check_keeps_password(s: &Session, name: &str) -> Result<(), String> {
+    if s.password.is_some() && !crate::io::can_encrypt(name) {
+        let file = std::path::Path::new(name).file_name().map_or_else(|| name.into(), |n| n.to_string_lossy());
+        return Err(format!(
+            "{file} can't keep the document's password: only Word documents (.docx, .docm, .dotx, .dotm) can. Remove the password first (File › Info › Protect Document), then save again."
+        ));
+    }
+    Ok(())
 }
 
 /// Does `path` hold a Word 2003 XML Document already (so a plain save keeps that format)?

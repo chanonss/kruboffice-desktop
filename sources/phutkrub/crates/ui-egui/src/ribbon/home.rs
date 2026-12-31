@@ -108,6 +108,75 @@ pub(super) fn layout_menu(app: &mut SlideApp, ui: &mut Ui, cmd: &str) {
     });
 }
 
+/// Compact 3-column live thumbnail grid for right-click Layout submenus (canvas and slide list),
+/// highlighting the active slide's layout in gold.
+pub(crate) fn layout_submenu_grid(app: &mut SlideApp, ui: &mut Ui) {
+    let (current, layouts): (Option<deckcraft_model::LayoutId>, Vec<(String, deckcraft_model::LayoutId)>) = app
+        .session
+        .active()
+        .map(|d| {
+            let cur = d.current_slide().map(|s| s.layout);
+            let list = d.doc.masters.first().map(|m| m.layouts.iter().map(|l| (l.name.clone(), l.id)).collect()).unwrap_or_default();
+            (cur, list)
+        })
+        .unwrap_or_default();
+    let per_row = 3;
+    let tw = 90.0;
+    let th = 50.0;
+    let pad = 4.0;
+    let cell_w = tw + pad * 2.0;
+    let cell_h = th + 18.0 + pad * 2.0;
+    let c = krub_icons::kit::Colors::of(ui);
+    let t = Tokens::get(ui.ctx());
+    let mut picked = None;
+    egui::Grid::new("context_layout_grid").spacing(vec2(6.0, 6.0)).show(ui, |ui| {
+        for (k, (name, id)) in layouts.iter().enumerate() {
+            let label = tl!(name);
+            let on = current == Some(*id);
+            let (tile, resp) = ui.allocate_exact_size(vec2(cell_w, cell_h), Sense::click());
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+            let bg = if on {
+                c.gold
+            } else if resp.hovered() {
+                t.hover
+            } else {
+                Color32::TRANSPARENT
+            };
+            if bg != Color32::TRANSPARENT {
+                ui.painter().rect_filled(tile, CornerRadius::same(6), bg);
+            }
+            if on {
+                ui.painter().rect_stroke(tile, CornerRadius::same(6), Stroke::new(1.5, c.gold_border), egui::StrokeKind::Inside);
+            }
+            let thumb = Rect::from_min_size(pos2(tile.left() + pad, tile.top() + pad), vec2(tw, th));
+            let at = paint_layout(app, ui, thumb, k).unwrap_or(thumb);
+            let border_col = if on {
+                c.gold_border
+            } else if resp.hovered() {
+                t.accent
+            } else {
+                c.border
+            };
+            ui.painter().rect_stroke(at, CornerRadius::same(2), Stroke::new(1.0, border_col), egui::StrokeKind::Outside);
+            let text_rect = Rect::from_min_max(pos2(tile.left() + pad, thumb.bottom() + 2.0), pos2(tile.right() - pad, tile.bottom() - 2.0));
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(text_rect));
+            child.with_layout(egui::Layout::centered_and_justified(egui::Direction::LeftToRight), |ui| {
+                ui.add(egui::Label::new(egui::RichText::new(label).size(11.0).color(t.text)).truncate().selectable(false));
+            });
+            if resp.on_hover_text(label).clicked() {
+                picked = Some(*id);
+            }
+            if k % per_row == per_row - 1 {
+                ui.end_row();
+            }
+        }
+    });
+    if let Some(id) = picked {
+        let _ = app.run("slide.layout", json!({"layout": id.0}));
+        ui.close();
+    }
+}
+
 /// Render the Home Slides group: New Slide, Layout, Reset, and Section controls.
 fn slides_group(app: &mut SlideApp, ui: &mut Ui) {
     group(ui, |ui| {

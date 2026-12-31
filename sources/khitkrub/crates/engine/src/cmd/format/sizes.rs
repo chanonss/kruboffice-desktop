@@ -54,14 +54,14 @@ fn resolve_lines(s: &Session, p: &Json, rows: bool) -> Result<(usize, Vec<(u32, 
 pub(super) fn row_height(s: &mut Session, p: &Json) -> Result<Json> {
     let h = match (f64_param(p, "height"), f64_param(p, "points")) {
         (Some(h), _) => {
-            if !(0.0..=546.0).contains(&h) {
-                return Err(EngineError::Other("Row height must be between 0 and 546 pixels (409.5 points).".into()));
+            if !(0.0..=f64::from(gridcraft_model::MAX_ROW_HEIGHT)).contains(&h) {
+                return Err(EngineError::Other("Row height must be between 0 and 2000 pixels (1500 points).".into()));
             }
             h
         }
         (None, Some(pt)) => {
-            if !(0.0..=409.5).contains(&pt) {
-                return Err(EngineError::Other("Row height must be between 0 and 409.5 points.".into()));
+            if !(0.0..=f64::from(gridcraft_model::MAX_ROW_HEIGHT) * 0.75).contains(&pt) {
+                return Err(EngineError::Other("Row height must be between 0 and 1500 points.".into()));
             }
             pt * 4.0 / 3.0
         }

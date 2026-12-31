@@ -357,18 +357,7 @@ pub fn slide_menu(app: &mut SlideApp, ui: &mut Ui, i: usize) {
     let at = Rect::from_center_size(pos2(layout.rect.right() - 12.0, layout.rect.center().y), vec2(12.0, 12.0));
     krub_icons::paint_named(ui.painter(), at, "chevron-right", Colors::of(ui).muted, false, false);
     egui::containers::menu::SubMenu::new().show(ui, &layout, |ui| {
-        ui.set_width(MENU_W);
-        let layouts: Vec<(String, u32)> = app
-            .session
-            .active()
-            .and_then(|d| d.doc.masters.first().map(|m| m.layouts.iter().map(|l| (l.name.clone(), l.id.0)).collect()))
-            .unwrap_or_default();
-        for (n, id) in layouts {
-            if kit::list_row(ui, tl!(&n), None, false).clicked() {
-                let _ = app.run("slide.layout", json!({"layout": id}));
-                ui.close();
-            }
-        }
+        crate::ribbon::layout_submenu_grid(app, ui);
     });
     if menu_row(ui, "reset-slide", tl!("Reset Slide")) {
         let _ = app.run("slide.reset", json!({}));

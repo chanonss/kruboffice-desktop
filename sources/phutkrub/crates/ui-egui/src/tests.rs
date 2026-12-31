@@ -2657,6 +2657,38 @@ fn save_as_offers_the_presentations_own_folder() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// UP.1230: a PDF, picture or outline name typed in Save As is refused with a reason and nothing is
+/// written; Save on a presentation an older version tied to such a file asks for a new one.
+#[test]
+fn saving_never_ties_the_presentation_to_an_export_copy() {
+    let dir = std::env::temp_dir().join(format!("deckcraft-save-copy-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let (capture, target) = (asked.clone(), dir.join("copy.pdf"));
+    let answer = target.to_string_lossy().into_owned();
+    let services = Services {
+        pick_save: Some(Box::new(move |name: &str| {
+            capture.lock().unwrap().push(name.to_string());
+            Some(answer.clone())
+        })),
+        ..Default::default()
+    };
+    let mut app = SlideApp::new(Session::with_new(), services);
+    app.run("slide.new", json!({})).unwrap();
+    app.save_as_dialog("pptx");
+    let status = app.status.clone().unwrap_or_default().0;
+    assert!(status.contains("copy.pdf") && status.contains("Export"), "{status}");
+    let old = dir.join("old.txt");
+    std::fs::write(&old, b"outline").unwrap();
+    app.session.doc_mut().unwrap().path = Some(old.to_string_lossy().into_owned());
+    app.save();
+    assert_eq!(asked.lock().unwrap().len(), 2, "Save asks for a new file");
+    assert!(asked.lock().unwrap()[1].ends_with(".pptx"));
+    assert_eq!(std::fs::read(&old).unwrap(), b"outline");
+    assert!(!target.exists() && app.session.active().unwrap().is_dirty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// SAVEDIR.2: the folder chosen in File › Settings › Save (Choose Folder… asks the host's picker)
 /// is where a new presentation's Save As opens; a saved one still opens in its own folder; `auto`
 /// forgets the choice.

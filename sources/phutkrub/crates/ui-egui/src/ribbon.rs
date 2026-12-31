@@ -18,6 +18,7 @@ mod design;
 mod draw;
 mod galleries;
 mod home;
+pub(crate) use home::layout_submenu_grid;
 mod insert;
 mod masters;
 pub(crate) mod picture_format;

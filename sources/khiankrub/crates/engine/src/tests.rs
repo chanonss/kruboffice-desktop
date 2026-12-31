@@ -9703,3 +9703,123 @@ fn a_word_toc_range_is_the_table_of_contents() {
     assert!(toc_blocks(&s).is_none(), "the table is gone");
     assert!(!text(&s).contains("ABSTRACT\t"), "no entry is left");
 }
+
+/// UP.1230 (upstream WordCraft #10071): a save to a format that can't be encrypted is refused while
+/// the document has a password, instead of writing it in the clear and dropping the changes mark.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_save_that_cannot_keep_the_password_writes_nothing() {
+    let dir = scratch_dir("password-plain-save");
+    let mut a = s();
+    run(&mut a, "document.setText", json!({"text": "Confidential memo"}));
+    run(&mut a, "file.encrypt", json!({"password": "fixture-memo"}));
+    for name in ["memo.rtf", "memo.odt", "memo.txt"] {
+        let target = dir.join(name);
+        for command in ["file.save", "file.saveAs"] {
+            let r = a.run(command, &json!({"path": target.to_string_lossy()}));
+            assert!(matches!(&r, Err(crate::CmdError::Params(m)) if m.contains("password")), "{name}: {r:?}");
+            assert!(!target.exists(), "{name} was written in the clear");
+            assert!(a.path.is_none() && a.dirty && a.password.is_some(), "{name}");
+        }
+    }
+    let docx = dir.join("memo.docx");
+    assert_eq!(run(&mut a, "file.save", json!({"path": docx.to_string_lossy()}))["encrypted"], true);
+    // A caller that asks for an unprotected file (the CLI's convert) gets one.
+    let plain = dir.join("plain.txt");
+    run(&mut a, "file.save", json!({"path": plain.to_string_lossy(), "unprotected": true}));
+    assert!(std::fs::read_to_string(&plain).unwrap().contains("Confidential memo"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// UP.1230 (upstream WordCraft #11788): Finish & Merge to a file keeps the document's password, and
+/// refuses a format that can't.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_merge_to_a_file_keeps_the_password() {
+    let dir = scratch_dir("password-merge");
+    let mut a = s();
+    run(&mut a, "document.setText", json!({"text": "Secret"}));
+    run(&mut a, "mailings.recipients", json!({"rows": [{"Name": "Ada"}]}));
+    run(&mut a, "file.encrypt", json!({"password": "fixture-pw"}));
+    for name in ["merge.rtf", "merge.txt"] {
+        let path = dir.join(name);
+        assert!(a.run("mailings.finish", &json!({"path": path.to_string_lossy()})).is_err(), "{name}");
+        assert!(!path.exists(), "{name} was written");
+    }
+    let path = dir.join("merge.docx");
+    run(&mut a, "mailings.finish", json!({"path": path.to_string_lossy()}));
+    let (doc, encrypted) = crate::io::open_path_with(&path, Some("fixture-pw")).unwrap();
+    assert!(encrypted && doc.plain_text(StoryRef::Body).contains("Secret"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// UP.1230 (upstream WordCraft #9804): AutoSave's save (`ifUnchanged`) leaves the document's own
+/// file alone once another program has changed or removed it. The user's own save still writes it.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn an_if_unchanged_save_leaves_a_file_another_program_changed() {
+    let dir = scratch_dir("autosave-changed");
+    let path = dir.join("shared.docx");
+    let p = path.to_string_lossy().to_string();
+    let theirs = crate::io::save_bytes("shared.docx", &wordcraft_doc::Document::from_text("Theirs, newer")).unwrap();
+    let ahead = std::cell::Cell::new(10u64);
+    let write_theirs = || {
+        std::fs::write(&path, &theirs).unwrap();
+        ahead.set(ahead.get() + 10);
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(ahead.get());
+        std::fs::File::options().write(true).open(&path).unwrap().set_modified(later).unwrap();
+    };
+    let mut a = s();
+    run(&mut a, "file.save", json!({"path": p}));
+    run(&mut a, "text.insert", json!({"text": "more "}));
+    run(&mut a, "file.save", json!({"ifUnchanged": true}));
+    assert!(!a.dirty);
+
+    write_theirs();
+    run(&mut a, "text.insert", json!({"text": "again "}));
+    let e = a.run("file.save", &json!({"ifUnchanged": true})).unwrap_err().to_string();
+    assert!(e.contains("shared.docx") && crate::io::is_changed_on_disk(&e), "{e}");
+    assert_eq!(std::fs::read(&path).unwrap(), theirs, "their version stays");
+    assert!(a.dirty);
+    std::fs::remove_file(&path).unwrap();
+    assert!(a.run("file.save", &json!({"ifUnchanged": true})).is_err());
+    assert!(!path.exists(), "a removed file isn't written back");
+
+    write_theirs();
+    run(&mut a, "file.save", json!({}));
+    assert_ne!(std::fs::read(&path).unwrap(), theirs);
+    run(&mut a, "text.insert", json!({"text": "on "}));
+    run(&mut a, "file.save", json!({"ifUnchanged": true}));
+
+    // Opened from the file, then renamed after another program changed it: still theirs.
+    let mut o = s();
+    run(&mut o, "file.open", json!({"path": p}));
+    write_theirs();
+    run(&mut o, "text.insert", json!({"text": "edit "}));
+    assert!(o.run("file.save", &json!({"ifUnchanged": true})).is_err());
+    run(&mut o, "file.rename", json!({"name": "renamed"}));
+    assert!(o.run("file.save", &json!({"ifUnchanged": true})).is_err());
+    assert_eq!(std::fs::read(dir.join("renamed.docx")).unwrap(), theirs);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The check a conditional save makes once its new bytes are ready, just before they replace the
+/// file; the stamp it returns is the written file's.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_checked_save_writes_only_over_the_file_it_expects() {
+    let dir = scratch_dir("autosave-checked");
+    let path = dir.join("shared.docx");
+    std::fs::write(&path, b"first").unwrap();
+    let first = crate::io::file_stamp(&path).unwrap();
+    std::fs::write(&path, b"theirs, newer").unwrap();
+    let (doc, opts) = (wordcraft_doc::Document::from_text("Mine"), crate::io::ExportOptions::default());
+    let e = crate::io::save_path_checked(&path, &doc, None, &opts, Some(first)).unwrap_err();
+    assert!(crate::io::is_changed_on_disk(&e), "{e}");
+    assert_eq!(std::fs::read(&path).unwrap(), b"theirs, newer");
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "no temporary file is left");
+    let now = crate::io::file_stamp(&path);
+    let stamp = crate::io::save_path_checked(&path, &doc, None, &opts, now).unwrap();
+    assert_eq!(crate::io::file_stamp(&path), Some(stamp));
+    let _ = std::fs::remove_dir_all(&dir);
+}

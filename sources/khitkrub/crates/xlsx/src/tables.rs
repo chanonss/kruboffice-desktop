@@ -322,6 +322,12 @@ pub fn px_to_col_width(px: f32) -> f64 {
 }
 
 /// Row height in typographic points → model px.
+/// A row's own height, up to the tallest row KhitKrub keeps (Excel's limit is 409.5 points, but
+/// LibreOffice writes taller rows).
+pub fn row_pt_to_px(pt: f64) -> f32 {
+    if !pt.is_finite() || pt <= 0.0 { 0.0 } else { ((pt * 4.0 / 3.0) as f32).min(gridcraft_model::MAX_ROW_HEIGHT) }
+}
+
 pub fn pt_to_px(pt: f64) -> f32 {
     if !pt.is_finite() || pt <= 0.0 { 0.0 } else { (pt.min(409.5) * 4.0 / 3.0) as f32 }
 }
@@ -346,6 +352,7 @@ mod tests {
         }
         assert_eq!(pt_to_px(15.0), 20.0);
         assert_eq!(px_to_pt(20.0), 15.0);
+        assert_eq!([600.0, 1500.0, 9000.0, f64::NAN, -1.0].map(row_pt_to_px), [800.0, 2000.0, 2000.0, 0.0, 0.0]);
     }
 
     #[test]

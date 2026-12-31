@@ -572,6 +572,14 @@ impl SlideApp {
         let suggested = self.save_suggestion(&format!("{name}.{ext}"));
         if let Some(pick) = self.services.pick_save.as_mut() {
             if let Some(path) = pick(&suggested) {
+                if deckcraft_engine::cmd::file::presentation_save_format(&path).is_none() {
+                    let file = std::path::Path::new(&path).file_name().map_or_else(|| path.clone(), |n| n.to_string_lossy().to_string());
+                    self.set_status(crate::i18n::fmt(
+                        tl!("{name} wasn't saved: save a presentation as .pptx, .potx, .ppsx or .deckcraft. For a PDF, picture or text copy, use Export."),
+                        &[("name", &file)],
+                    ));
+                    return;
+                }
                 match self.session.execute("file.saveAs", &json!({"path": path})) {
                     Ok(_) => {
                         self.set_status(crate::i18n::fmt(tl!("Saved {path}"), &[("path", &path.to_string())]));
@@ -620,7 +628,12 @@ impl SlideApp {
             let _ = self.save_to_host(None);
             return;
         }
-        if self.session.active().and_then(|d| d.path.clone()).is_some() {
+        // A file Save can't write as a presentation (a PDF or an outline an older version adopted) is
+        // left alone: Save asks for a new one.
+        let own = self.session.active().and_then(|d| d.path.clone());
+        if own.as_deref().is_some_and(|p| deckcraft_engine::cmd::file::presentation_save_format(p).is_none()) {
+            self.save_as_dialog("pptx");
+        } else if own.is_some() {
             match self.session.execute("file.save", &json!({})) {
                 Ok(_) => self.set_status("Saved"),
                 Err(e) => self.set_status(e.to_string()),
@@ -638,9 +651,14 @@ impl SlideApp {
     /// bytes, the presentation is saved and that name is its file. Returns the name, or why it
     /// wasn't saved (also shown in the status bar).
     pub(super) fn save_to_host(&mut self, ext: Option<&str>) -> Result<String, String> {
-        use deckcraft_engine::cmd::file::{format_for_path, mark_saved, save_bytes};
+        use deckcraft_engine::cmd::file::{format_for_path, mark_saved, presentation_save_format, save_bytes};
         let Some(d) = self.session.active() else { return Err("no presentation is open".into()) };
-        let own = d.path.as_deref().and_then(|p| std::path::Path::new(p).file_name()).map(|n| n.to_string_lossy().to_string());
+        let own = d
+            .path
+            .as_deref()
+            .and_then(|p| std::path::Path::new(p).file_name())
+            .map(|n| n.to_string_lossy().to_string())
+            .filter(|n| presentation_save_format(n).is_some());
         let (name, save_as) = match (ext, own) {
             (None, Some(own)) => (own, false),
             (ext, _) => (format!("{}.{}", d.title(), ext.unwrap_or("deckcraft")), true),

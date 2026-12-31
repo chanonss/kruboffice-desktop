@@ -1018,6 +1018,10 @@ const MAX_MERGED_BLOCKS: usize = 200_000;
 /// are merged too: with merge fields in them, each letter becomes its own section with its own
 /// header/footer copies.
 fn finish(s: &mut Session, v: &Value) -> CmdResult {
+    // Before any merging: a file that can't keep the document's password isn't written.
+    if let Some(path) = p::str(v, "path") {
+        super::file::check_keeps_password(s, path).map_err(CmdError::Params)?;
+    }
     let n = s.merge.rows.len();
     let from = (p::u64(v, "from").unwrap_or(1).max(1) as usize).saturating_sub(1);
     let to = (p::u64(v, "to").unwrap_or(n as u64).min(n as u64)) as usize;
@@ -1109,7 +1113,9 @@ fn finish(s: &mut Session, v: &Value) -> CmdResult {
     }
     out.ensure_nonempty();
     if let Some(path) = p::str(v, "path") {
-        crate::io::save_path(std::path::Path::new(path), &out).map_err(CmdError::Failed)?;
+        // The merged file keeps the document's password, as a save does.
+        let password = s.password.as_ref().map(crate::io::Password::as_str);
+        crate::io::save_path_with(std::path::Path::new(path), &out, password, &Default::default()).map_err(CmdError::Failed)?;
         return Ok(json!({"records": count, "path": path}));
     }
     let template = TemplateStash {
