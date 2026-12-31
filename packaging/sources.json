@@ -14,6 +14,11 @@
   "ref": "92b0d7a70d82d71a4d13736c5f23b063a0626b22",
   "version": "0.20.1"
  },
+ "kaekrub": {
+  "repo": "chanonss/kaekrub-web-source",
+  "ref": "e581efdbdd0b5d83666332a61fff4fc8b8c542a4",
+  "version": "0.1.1"
+ },
  "craft_fonts": {
   "repo": "storytold/craft-fonts",
   "ref": "aced4137c022f1f587624d48e81ec77e1914a9cc",

@@ -1,7 +1,7 @@
 //! The Start Center: what KrubOffice shows when it's opened without a file (owner, 2026-11-24:
 //! draft D "gallery" of `ui-experiments/welcome-screen-2026-11-24`). A top bar with the logo, a
 //! button per program, a search box, Settings and About; a strip when a new version is out; then
-//! the recent files of all three programs as cards, filtered by kind or pins, and Open File.
+//! the recent files of all the programs as cards, filtered by kind or pins, and Open File.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
@@ -16,6 +16,7 @@ use crate::updates::{self, Lang, Text, Updates};
 const NAVY: Color32 = Color32::from_rgb(0x1e, 0x3a, 0x8a);
 const TEAL: Color32 = Color32::from_rgb(0x0f, 0x6e, 0x56);
 const CORAL: Color32 = Color32::from_rgb(0x9a, 0x3a, 0x1f);
+const CINNABAR: Color32 = Color32::from_rgb(0xc0, 0x32, 0x1f);
 const GOLD: Color32 = Color32::from_rgb(0xf2, 0xb7, 0x05);
 
 fn colour(app: App) -> Color32 {
@@ -23,6 +24,7 @@ fn colour(app: App) -> Color32 {
         App::KhianKrub => NAVY,
         App::KhitKrub => TEAL,
         App::PhutKrub => CORAL,
+        App::KaeKrub => CINNABAR,
     }
 }
 
@@ -31,6 +33,7 @@ fn letter(app: App) -> &'static str {
         App::KhianKrub => "ข",
         App::KhitKrub => "ค",
         App::PhutKrub => "พ",
+        App::KaeKrub => "ก",
     }
 }
 
@@ -95,7 +98,7 @@ impl Palette {
 /// double-clicked file on macOS) before it shows the Start Center.
 pub const LAUNCH_GRACE: Duration = Duration::from_millis(600);
 
-/// The three apps' icons (their own glass artwork, placed in `icons/` by the packaging).
+/// The apps' icons (their own glass artwork, placed in `icons/` by the packaging).
 #[derive(Default)]
 struct Icons {
     loaded: bool,
@@ -244,7 +247,7 @@ impl StartCenter {
         self.keep_removed(Some(&[path.to_path_buf()]));
     }
 
-    /// Clear all: every recent file off the list and off the three programs' own lists. Pinned
+    /// Clear all: every recent file off the list and off the programs' own lists. Pinned
     /// files stay. No file is touched.
     fn clear_recent(&mut self) {
         let pins = self.pins.clone();
@@ -354,7 +357,7 @@ impl StartCenter {
         for app in App::ALL {
             all.extend(app.extensions());
         }
-        let mut dialog = rfd::FileDialog::new().set_title("เปิดไฟล์").add_filter("เอกสาร ตารางคำนวณ และงานนำเสนอ", &all);
+        let mut dialog = rfd::FileDialog::new().set_title("เปิดไฟล์").add_filter("เอกสาร ตารางคำนวณ งานนำเสนอ และ PDF", &all);
         for app in App::ALL {
             dialog = dialog.add_filter(format!("{} ({})", app.thai_name(), app.thai_kind()), app.extensions());
         }
@@ -411,7 +414,7 @@ fn logo(painter: &egui::Painter, rect: egui::Rect) {
 /// The most recent files listed (pinned ones come on top of these).
 const MAX_RECENT: usize = 40;
 
-/// The same words as KhianKrub's, KhitKrub's and PhutKrub's File › Home recent lists.
+/// The same words as the programs' File › Home recent lists.
 const REMOVE: &str = "นำออกจากรายการ";
 const CLEAR_ALL: &str = "ล้างทั้งหมด";
 const CLEAR_ALL_TIP: &str = "นำไฟล์ทั้งหมดออกจากรายการนี้ ตัวไฟล์ยังอยู่ที่เดิม ไฟล์ที่ปักหมุดไว้ยังอยู่";
@@ -437,6 +440,7 @@ fn short_kind(app: App) -> &'static str {
         App::KhianKrub => "เอกสาร",
         App::KhitKrub => "ตาราง",
         App::PhutKrub => "งานนำเสนอ",
+        App::KaeKrub => "PDF",
     }
 }
 
@@ -471,7 +475,11 @@ fn new_pill(ui: &mut egui::Ui, app: App, texture: Option<&egui::TextureHandle>, 
     paint_icon(ui.painter(), icon, app, texture);
     ui.painter().galley(egui::pos2(icon.max.x + 6.0, rect.center().y - galley.size().y / 2.0), galley, Color32::WHITE);
     named(
-        resp.on_hover_text(format!("เปิด{} เพื่อสร้าง{}ใหม่", app.thai_name(), app.thai_kind())).on_hover_cursor(egui::CursorIcon::PointingHand),
+        resp.on_hover_text(match app {
+            App::KaeKrub => format!("เปิด{} เพื่อแก้ไขหรือสร้าง PDF", app.thai_name()),
+            _ => format!("เปิด{} เพื่อสร้าง{}ใหม่", app.thai_name(), app.thai_kind()),
+        })
+        .on_hover_cursor(egui::CursorIcon::PointingHand),
         &format!("{}ใหม่", app.thai_kind()),
     )
 }
@@ -522,7 +530,7 @@ fn chip(ui: &mut egui::Ui, on: bool, text: &str, p: &Palette) -> bool {
     ui.add(b).clicked()
 }
 
-/// What a blank file of `app`'s kind looks like, in `rect`: a page of lines, a grid, a slide.
+/// What a blank file of `app`'s kind looks like, in `rect`: a page of lines, a grid, a slide, a PDF page.
 fn paint_kind(painter: &egui::Painter, rect: egui::Rect, app: App, p: &Palette) {
     let paper = p.paper;
     let rule = p.rule;
@@ -579,6 +587,24 @@ fn paint_kind(painter: &egui::Painter, rect: egui::Rect, app: App, p: &Palette) 
                 colour(app).gamma_multiply(0.45),
             );
             painter.rect_filled(egui::Rect::from_center_size(slide.center() + vec2(0.0, 8.0), vec2(slide.width() * 0.36, 4.0)), 2.0, rule);
+        }
+        App::KaeKrub => {
+            painter.rect_filled(rect, CornerRadius::same(10), p.well);
+            let h = rect.height() - 14.0;
+            let page = egui::Rect::from_min_size(egui::pos2(rect.center().x - h * 0.36, rect.min.y + 14.0), vec2(h * 0.72, h + 10.0)).intersect(rect);
+            painter.rect_filled(page, CornerRadius::same(2), paper);
+            painter.rect_stroke(page, CornerRadius::same(2), Stroke::new(1.0, p.line), egui::StrokeKind::Inside);
+            let band = egui::Rect::from_min_size(page.min + vec2(page.width() * 0.16, 12.0), vec2(34.0, 16.0));
+            painter.rect_filled(band, CornerRadius::same(3), colour(app));
+            painter.text(band.center(), Align2::CENTER_CENTER, "PDF", bold(10.5), Color32::WHITE);
+            for i in 0..8 {
+                let y = band.max.y + 10.0 + i as f32 * 8.0;
+                if y + 3.0 > page.max.y - 4.0 {
+                    break;
+                }
+                let w = if i % 4 == 3 { 0.4 } else { 0.68 };
+                painter.rect_filled(egui::Rect::from_min_size(egui::pos2(band.min.x, y), vec2(page.width() * w, 3.0)), 1.0, rule);
+            }
         }
     }
 }
@@ -718,14 +744,14 @@ impl StartCenter {
         self.pointer = pointer;
     }
 
-    /// The bar across the top: logo, the three new-file buttons, search, Settings and About.
+    /// The bar across the top: logo, the new-file buttons, search, Settings and About.
     fn top_bar(&mut self, ui: &mut egui::Ui, p: &Palette) {
         let icons = self.icons.textures.clone();
         let frame = egui::Frame::NONE.fill(p.card).inner_margin(egui::Margin::symmetric(20, 10));
         let bar = frame.show(ui, |ui| {
             ui.set_width(ui.available_width());
             // A narrow window: the logo without the word, the new-file buttons with their icons only.
-            let compact = ui.available_width() < 700.0;
+            let compact = ui.available_width() < 800.0;
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 let (r, _) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::hover());
@@ -784,7 +810,7 @@ impl StartCenter {
     /// The recent files as cards, with the heading, the filters and Open File.
     fn gallery(&mut self, ui: &mut egui::Ui, p: &Palette) {
         ui.label(RichText::new("ทำต่อจากที่ค้างไว้").font(bold(22.0)).color(p.text));
-        ui.label(RichText::new("ไฟล์ที่เปิดล่าสุดจากทั้งสามโปรแกรม คลิกขวาที่ไฟล์เพื่อปักหมุดหรือนำออกจากรายการ").size(13.0).color(p.sub));
+        ui.label(RichText::new("ไฟล์ที่เปิดล่าสุดจากทั้งสี่โปรแกรม คลิกขวาที่ไฟล์เพื่อปักหมุดหรือนำออกจากรายการ").size(13.0).color(p.sub));
         ui.add_space(12.0);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
@@ -793,6 +819,7 @@ impl StartCenter {
                 (Filter::Kind(App::KhianKrub), "เอกสาร"),
                 (Filter::Kind(App::KhitKrub), "ตาราง"),
                 (Filter::Kind(App::PhutKrub), "งานนำเสนอ"),
+                (Filter::Kind(App::KaeKrub), "PDF"),
                 (Filter::Pinned, "ปักหมุดไว้"),
             ];
             for (f, text) in choices {
@@ -826,7 +853,7 @@ impl StartCenter {
             } else if self.filter == Filter::Pinned {
                 "ยังไม่ได้ปักหมุดไฟล์ไหน คลิกขวาที่ไฟล์แล้วเลือก \u{201c}ปักหมุด\u{201d}".to_string()
             } else if self.recent.is_empty() {
-                "ไฟล์ที่เปิดล่าสุดจากทั้งสามโปรแกรมจะแสดงที่นี่".to_string()
+                "ไฟล์ที่เปิดล่าสุดจากทั้งสี่โปรแกรมจะแสดงที่นี่".to_string()
             } else {
                 "ยังไม่มีไฟล์ประเภทนี้ในรายการล่าสุด".to_string()
             };
@@ -1084,7 +1111,7 @@ fn about_body(ui: &mut egui::Ui, p: &Palette) -> bool {
         });
     });
     ui.add_space(8.0);
-    ui.label(RichText::new("เขียนครับ คิดครับ และพูดครับ รวมไว้ในแอปเดียว เปิดไฟล์ไหน KrubOffice ก็เลือกโปรแกรมให้เอง").size(13.5).color(p.text));
+    ui.label(RichText::new("เขียนครับ คิดครับ พูดครับ และแก้ครับ รวมไว้ในแอปเดียว เปิดไฟล์ไหน KrubOffice ก็เลือกโปรแกรมให้เอง").size(13.5).color(p.text));
     ui.label(RichText::new("ไฟล์ของท่านอยู่ในเครื่องของท่าน ไม่ได้อยู่ที่ผมครับ").size(13.0).color(p.sub));
     ui.label(RichText::new("โอเพนซอร์ส ใช้สัญญาอนุญาต MIT หรือ Apache-2.0").size(13.0).color(p.sub));
     ui.add_space(6.0);

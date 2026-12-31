@@ -1,5 +1,5 @@
-// Explorer's file icons: a page (lines, a grid or a slide) with the program's icon at the lower left,
-// so a .docx, .xlsx or .pptx reads as a document of that program rather than as the program itself.
+// Explorer's file icons: a page (lines, a grid, a slide or a PDF label) with the program's icon at the lower left,
+// so a .docx, .xlsx, .pptx or .pdf reads as a document of that program rather than as the program itself.
 // Writes doc-icons/<app>-file.svg and packs ../<app>.ico (PNG entries, 16-256 px) from it.
 //
 //   node packaging/windows/doc-icons/make_doc_icons.js     (needs Playwright's Chromium)
@@ -13,6 +13,7 @@ const APPS = {
   khiankrub: { c: '#2f5fb0', kind: 'doc' },
   khitkrub: { c: '#1f8a6a', kind: 'sheet' },
   phutkrub: { c: '#c0532e', kind: 'slide' },
+  kaekrub: { c: '#c0321f', kind: 'pdf' },
 };
 
 function content(a) {
@@ -28,6 +29,14 @@ function content(a) {
     let s = `<rect x="150" y="110" width="250" height="190" rx="6" fill="#fff" stroke="#b9d6cb" stroke-width="3"/><rect x="150" y="110" width="250" height="36" rx="6" fill="${a.c}" opacity=".85"/>`;
     for (let x = 233; x < 400; x += 83) s += `<line x1="${x}" y1="110" x2="${x}" y2="300" stroke="#b9d6cb" stroke-width="3"/>`;
     for (let y = 184; y < 300; y += 38) s += `<line x1="150" y1="${y}" x2="400" y2="${y}" stroke="#b9d6cb" stroke-width="3"/>`;
+    return s;
+  }
+  if (a.kind === 'pdf') {
+    // The letters P D F are drawn as shapes, so the icon needs no font.
+    let s = `<rect x="150" y="112" width="176" height="78" rx="12" fill="${a.c}"/><g fill="none" stroke="#fff" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"><path d="M176 172v-42h17a13 13 0 0 1 0 26h-17"/><path d="M225 130v42h10a21 21 0 0 0 0-42z"/><path d="M302 130h-24v42M278 151h19"/></g>`;
+    [214, 242, 270, 298].forEach((y, i) => {
+      s += `<rect x="${y > 256 ? 256 : 150}" y="${y}" width="${[250, 210, 144, 100][i]}" height="10" rx="5" fill="#e3cdc8"/>`;
+    });
     return s;
   }
   return `<rect x="140" y="112" width="270" height="170" rx="10" fill="#f6ece7" stroke="${a.c}" stroke-width="4"/><rect x="165" y="134" width="150" height="16" rx="8" fill="${a.c}"/><rect x="165" y="166" width="110" height="9" rx="4.5" fill="#d9bfb3"/><rect x="165" y="186" width="90" height="9" rx="4.5" fill="#d9bfb3"/><circle cx="345" cy="222" r="38" fill="${a.c}" opacity=".85"/><path d="M345 222V184A38 38 0 0 1 383 222Z" fill="#f2b84b"/>`;

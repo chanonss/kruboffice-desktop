@@ -71,12 +71,12 @@ def main(khian, khit, phut, kae, krub_ui):
         png(mac(im), f"{d}/{app}-macos-1024.png")
         ico(im, f"{d}/{app}.ico")
         svg(im, app, f"{khian}/packaging/web/public/icons/{app}.svg")
+        png(scaled(im, 192), f"{d}/{app}-192.png")  # the Start Center's
+        png(scaled(im, 256), f"{HERE}/renders/{app}-256.png")  # for make_doc_icons.js
+        png(mac(im), f"{DESKTOP}/packaging/macos/icons/{app}-macos-1024.png")
         if app != "kaekrub":
-            for n in (192, 512):
-                png(scaled(im, n), f"{d}/{app}-{n}.png")
+            png(scaled(im, 512), f"{d}/{app}-512.png")
             png(scaled(im, 128), f"{krub_ui}/crates/krub-icons/assets/{app}-128.png")
-            png(scaled(im, 256), f"{HERE}/renders/{app}-256.png")  # for make_doc_icons.js
-            png(mac(im), f"{DESKTOP}/packaging/macos/icons/{app}-macos-1024.png")
 
     # KhianKrub's older icon files keep their upstream names (wordcraft.*).
     im, d = images["khiankrub"], f"{khian}/assets/app-icon"

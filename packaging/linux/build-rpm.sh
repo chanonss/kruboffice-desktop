@@ -37,7 +37,7 @@ AutoProv: no
 Name:           kruboffice
 Version:        $VERSION
 Release:        1
-Summary:        KrubOffice: documents, spreadsheets and presentations in one app
+Summary:        KrubOffice: documents, spreadsheets, presentations and PDF in one app
 License:        MIT OR Apache-2.0
 URL:            https://kruboffice.app/
 BuildArch:      x86_64
@@ -48,9 +48,9 @@ Recommends:     (google-noto-sans-thai-fonts or google-noto-sans-thai-ui-fonts o
 Recommends:     (xdg-desktop-portal or zenity)
 
 %description
-KrubOffice bundles KhianKrub (documents), KhitKrub (spreadsheets) and
-PhutKrub (presentations), in Thai and English. Open any file and KrubOffice
-picks the program. Free and open source.
+KrubOffice bundles KhianKrub (documents), KhitKrub (spreadsheets), PhutKrub
+(presentations) and KaeKrub (PDF), in Thai and English. Open any file and
+KrubOffice picks the program. Free and open source.
 
 %install
 mkdir -p %{buildroot}

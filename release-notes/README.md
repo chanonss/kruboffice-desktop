@@ -1,6 +1,6 @@
 # บันทึกรุ่นของแอปบนเว็บ (Web release notes)
 
-บันทึกรุ่นของเขียนครับ คิดครับ และพูดครับบนเว็บ ย้ายมาจากหน้า Releases ของ repository เว็บเดิม (`khiankrub-web`, `khitkrub-web`, `phutkrub-web`) เมื่อ 14 พฤศจิกายน 2569 รุ่นใหม่ต่อจากนี้จะบันทึกไว้ที่นี่
+บันทึกรุ่นของเขียนครับ คิดครับ พูดครับ และแก้ครับบนเว็บ ย้ายมาจากหน้า Releases ของ repository เว็บเดิม (`khiankrub-web`, `khitkrub-web`, `phutkrub-web`) เมื่อ 14 พฤศจิกายน 2569 รุ่นใหม่ต่อจากนี้จะบันทึกไว้ที่นี่
 
 Release notes of the KrubOffice web apps, moved here from the Releases pages of the former site repositories on 14 November 2026.
 
@@ -76,3 +76,7 @@ Release notes of the KrubOffice web apps, moved here from the Releases pages of 
 - [0.3.0](phutkrub/v0.3.0.md) · 31 ต.ค. 2569
 - [0.2.0](phutkrub/v0.2.0.md) · 31 ต.ค. 2569
 - [0.1.0](phutkrub/v0.1.0.md) · 31 ต.ค. 2569
+
+## แก้ครับ (KaeKrub)
+
+- [0.1.1](kaekrub/v0.1.1.md) · 31 ธ.ค. 2569

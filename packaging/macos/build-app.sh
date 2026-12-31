@@ -1,18 +1,20 @@
 #!/usr/bin/env bash
-# Build KrubOffice.app for macOS: the launcher with KhianKrub, KhitKrub and PhutKrub inside.
+# Build KrubOffice.app for macOS: the launcher with KhianKrub, KhitKrub, PhutKrub and KaeKrub inside.
 #
 #   KrubOffice.app/Contents/MacOS/kruboffice            the launcher (Start Center, file dispatch)
 #   KrubOffice.app/Contents/Helpers/KhianKrub.app       documents      (from ../khiankrub)
 #   KrubOffice.app/Contents/Helpers/KhitKrub.app        spreadsheets   (from ../khitkrub)
 #   KrubOffice.app/Contents/Helpers/PhutKrub.app        presentations  (from ../phutkrub)
+#   KrubOffice.app/Contents/Helpers/KaeKrub.app         PDF            (from ../kaekrub)
 #
-# KrubOffice.app declares every file type the three programs open, so Finder sends those files to
+# KrubOffice.app declares every file type the programs open, so Finder sends those files to
 # KrubOffice, which passes each to its program. The helpers declare no file types of their own,
 # so Finder doesn't offer them separately.
 #
 # Usage: packaging/macos/build-app.sh [--skip-build] [--universal] [--out DIR]
 #   --universal                                 one app for Apple silicon and Intel (needs both Rust targets)
-#   KHIANKRUB_SRC, KHITKRUB_SRC, PHUTKRUB_SRC   source folders (default: siblings of this repo)
+#   KHIANKRUB_SRC, KHITKRUB_SRC, PHUTKRUB_SRC, KAEKRUB_SRC   source folders (default: siblings of this repo)
+#   KAEKRUB_INPUTS                              what packaging/kaekrub-inputs.sh made (default: ../kaekrub-inputs)
 #   MACOS_SIGN_IDENTITY                         codesign identity; default "-" (ad-hoc)
 # Without --universal it builds for this Mac's architecture only.
 set -euo pipefail
@@ -22,6 +24,8 @@ SUITE_ROOT="$(cd "$ROOT/.." && pwd)"
 KHIANKRUB_SRC="${KHIANKRUB_SRC:-$SUITE_ROOT/khiankrub}"
 KHITKRUB_SRC="${KHITKRUB_SRC:-$SUITE_ROOT/khitkrub}"
 PHUTKRUB_SRC="${PHUTKRUB_SRC:-$SUITE_ROOT/phutkrub}"
+KAEKRUB_SRC="${KAEKRUB_SRC:-$SUITE_ROOT/kaekrub}"
+KAEKRUB_INPUTS="${KAEKRUB_INPUTS:-$SUITE_ROOT/kaekrub-inputs}"
 OUT="$ROOT/dist"
 BUILD=1
 UNIVERSAL=0
@@ -37,12 +41,16 @@ done
 SIGN="${MACOS_SIGN_IDENTITY:--}"
 VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/Cargo.toml" | head -1)"
 
-# The three programs' own version numbers (the web releases they come from).
+# The programs' own version numbers (the web releases they come from).
 khian_version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$KHIANKRUB_SRC/Cargo.toml" | head -1)"
 khit_version="$(sed -n 's/^pub const APP_VERSION: &str = "\(.*\)";$/\1/p' "$KHITKRUB_SRC/crates/ui-egui/src/lib.rs")"
 phut_version="$(sed -n 's/^pub const APP_VERSION: &str = "\(.*\)";$/\1/p' "$PHUTKRUB_SRC/crates/ui-egui/src/lib.rs")"
-for v in "$VERSION" "$khian_version" "$khit_version" "$phut_version"; do
+kae_version="$(sed -n 's/^pub(crate) const VERSION: &str = "\(.*\)";$/\1/p' "$KAEKRUB_SRC/crates/ui-egui/src/dialogs/about.rs")"
+for v in "$VERSION" "$khian_version" "$khit_version" "$phut_version" "$kae_version"; do
     [ -n "$v" ] || { echo "error: a version number is missing" >&2; exit 1; }
+done
+for d in craft-fonts/fonts craft-i18n/locales fonts; do
+    test -d "$KAEKRUB_INPUTS/$d" || { echo "error: $KAEKRUB_INPUTS/$d is missing; run packaging/kaekrub-inputs.sh first" >&2; exit 1; }
 done
 
 # Each program's About shows its source commit (instead of "development build").
@@ -72,7 +80,11 @@ LAUNCHER="$(build_bin "$ROOT" kruboffice kruboffice "${CARGO_TARGET_DIR:-$ROOT/t
 KHIAN_BIN="$(build_bin "$KHIANKRUB_SRC" wordcraft wordcraft)"
 KHIT_BIN="$(build_bin "$KHITKRUB_SRC" gridcraft gridcraft)"
 PHUT_BIN="$(build_bin "$PHUTKRUB_SRC" deckcraft deckcraft)"
-for f in "$LAUNCHER" "$KHIAN_BIN" "$KHIT_BIN" "$PHUT_BIN"; do
+# KaeKrub embeds its own font and translation folders, and its C code must be told the oldest macOS it runs on.
+KAE_BIN="$(export CRAFT_FONTS_DIR="$KAEKRUB_INPUTS/craft-fonts" CRAFT_FONTS_REQUIRED=1 CRAFT_I18N_DIR="$KAEKRUB_INPUTS/craft-i18n" MACOSX_DEPLOYMENT_TARGET=11.0
+    KAEKRUB_BUILD="$(git -C "$KAEKRUB_SRC" rev-parse --short=7 HEAD 2>/dev/null || true)"; export KAEKRUB_BUILD
+    build_bin "$KAEKRUB_SRC" pdfcraft pdfcraft)"
+for f in "$LAUNCHER" "$KHIAN_BIN" "$KHIT_BIN" "$PHUT_BIN" "$KAE_BIN"; do
     test -x "$f" || { echo "error: $f is missing; build first" >&2; exit 1; }
 done
 
@@ -132,7 +144,7 @@ make_icns "$MAC_ICONS/kruboffice-macos-1024.png" "$APP/Contents/Resources/KrubOf
 # KhianKrub's web build when it has them, else from their source, Google Fonts' OFL repository.
 mkdir -p "$APP/Contents/Resources/icons" "$APP/Contents/Resources/fonts"
 cp "$KHIANKRUB_SRC/assets/app-icon/khiankrub-192.png" "$KHITKRUB_SRC/assets/app-icon/khitkrub-192.png" \
-   "$PHUTKRUB_SRC/assets/app-icon/phutkrub-192.png" "$APP/Contents/Resources/icons/"
+   "$PHUTKRUB_SRC/assets/app-icon/phutkrub-192.png" "$KAEKRUB_SRC/assets/app-icon/kaekrub-192.png" "$APP/Contents/Resources/icons/"
 for f in Sarabun-Regular.ttf Sarabun-SemiBold.ttf OFL.txt; do
     if [ -f "$KHIANKRUB_SRC/dist/web/fonts/$f" ]; then
         cp "$KHIANKRUB_SRC/dist/web/fonts/$f" "$APP/Contents/Resources/fonts/$f"
@@ -147,7 +159,7 @@ add_helper() {
     mkdir -p "$h/Contents/MacOS" "$h/Contents/Resources"
     cp "$bin" "$h/Contents/MacOS/$exe"
     make_icns "$icon" "$h/Contents/Resources/$name.icns"
-    # KrubOffice.app's Info.plist names CFBundleTypeIconFile = $name for .docx/.xlsx/.pptx, which
+    # KrubOffice.app's Info.plist names CFBundleTypeIconFile = $name for .docx/.xlsx/.pptx/.pdf, which
     # macOS looks for in the main bundle's Contents/Resources/.
     cp "$h/Contents/Resources/$name.icns" "$APP/Contents/Resources/$name.icns"
     helper_plist "$name" "$exe" "app.kruboffice.$(echo "$name" | tr '[:upper:]' '[:lower:]')" "$version" > "$h/Contents/Info.plist"
@@ -155,17 +167,27 @@ add_helper() {
 add_helper KhianKrub "$KHIAN_BIN" khiankrub "$MAC_ICONS/khiankrub-macos-1024.png" "$khian_version"
 add_helper KhitKrub "$KHIT_BIN" khitkrub "$MAC_ICONS/khitkrub-macos-1024.png" "$khit_version"
 add_helper PhutKrub "$PHUT_BIN" phutkrub "$MAC_ICONS/phutkrub-macos-1024.png" "$phut_version"
+add_helper KaeKrub "$KAE_BIN" kaekrub "$MAC_ICONS/kaekrub-macos-1024.png" "$kae_version"
+
+# KaeKrub's text recognition (Scan & OCR) reads its models from Contents/Resources/models, with their licences.
+# It embeds Lomaputta, whose licence (GPL-2+ with the font exception) asks for its source beside it.
+KAE_RES="$APP/Contents/Helpers/KaeKrub.app/Contents/Resources"
+(cd "$KAEKRUB_SRC" && cargo xtask models "$KAE_RES/models" >&2)
+rm -f "$KAE_RES"/models/*.part
+mkdir -p "$KAE_RES/fonts"
+cp "$KAEKRUB_INPUTS/fonts/LICENSE-Lomaputta.txt" "$KAEKRUB_INPUTS/fonts/LICENSE-GPL-2.0.txt" \
+   "$KAEKRUB_INPUTS/fonts/Lomaputta-src-20100602.tar.gz" "$KAE_RES/fonts/"
 
 # KrubOffice's Info.plist: one document type per program, with the extensions from the
 # launcher's own table (packaging/types.txt, which a unit test keeps equal to it).
-python3 -I "$ROOT/packaging/macos/info_plist.py" "$VERSION" "$khian_version" "$khit_version" "$phut_version" \
+python3 -I "$ROOT/packaging/macos/info_plist.py" "$VERSION" "$khian_version" "$khit_version" "$phut_version" "$kae_version" \
     < "$ROOT/packaging/types.txt" > "$APP/Contents/Info.plist"
 plutil -lint "$APP/Contents/Info.plist" >/dev/null
 
 # KrubOffice's licence (MIT OR Apache-2.0) and the notices of the open-source parts in this build.
 cp "$ROOT/LICENSE-MIT" "$APP/Contents/Resources/LICENSE-MIT.txt"
 cp "$ROOT/LICENSE-APACHE" "$APP/Contents/Resources/LICENSE-APACHE.txt"
-notice_args=("$APP/Contents/Resources/THIRD-PARTY-NOTICES.txt" aarch64-apple-darwin "$ROOT:kruboffice" "$KHIANKRUB_SRC:wordcraft" "$KHITKRUB_SRC:gridcraft" "$PHUTKRUB_SRC:deckcraft" --fonts "$APP/Contents/Resources/fonts")
+notice_args=("$APP/Contents/Resources/THIRD-PARTY-NOTICES.txt" aarch64-apple-darwin "$ROOT:kruboffice" "$KHIANKRUB_SRC:wordcraft" "$KHITKRUB_SRC:gridcraft" "$PHUTKRUB_SRC:deckcraft" "$KAEKRUB_SRC:pdfcraft" --fonts "$KAEKRUB_INPUTS/craft-fonts/fonts" --fonts "$APP/Contents/Resources/fonts")
 if [ -d "$KHIANKRUB_SRC/../craft-fonts/fonts" ]; then notice_args+=(--fonts "$KHIANKRUB_SRC/../craft-fonts/fonts"); fi
 python3 -I "$ROOT/packaging/notices.py" "${notice_args[@]}"
 
@@ -185,4 +207,4 @@ for h in "$APP"/Contents/Helpers/*.app; do
 done
 codesign "${sign_args[@]}" "$APP"
 codesign --verify --deep --strict "$APP"
-echo "Built $APP (KrubOffice $VERSION: KhianKrub $khian_version, KhitKrub $khit_version, PhutKrub $phut_version)"
+echo "Built $APP (KrubOffice $VERSION: KhianKrub $khian_version, KhitKrub $khit_version, PhutKrub $phut_version, KaeKrub $kae_version)"

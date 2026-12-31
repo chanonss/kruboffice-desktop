@@ -28,6 +28,7 @@ MIME = {
     "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
     "potx": "application/vnd.openxmlformats-officedocument.presentationml.template",
     "ppsx": "application/vnd.openxmlformats-officedocument.presentationml.slideshow",
+    "pdf": "application/pdf",
 }
 
 mimes = []
@@ -46,8 +47,8 @@ Type=Application
 Name=KrubOffice
 Name[th]=ครับออฟฟิศ
 GenericName=Office suite
-Comment=Documents, spreadsheets and presentations (KhianKrub, KhitKrub, PhutKrub)
-Comment[th]=เขียนครับ คิดครับ พูดครับ ในแอปเดียว
+Comment=Documents, spreadsheets, presentations and PDF (KhianKrub, KhitKrub, PhutKrub, KaeKrub)
+Comment[th]=เขียนครับ คิดครับ พูดครับ แก้ครับ ในแอปเดียว
 Exec=kruboffice %F
 Icon=kruboffice
 Terminal=false
@@ -57,12 +58,13 @@ StartupWMClass=app.kruboffice.desktop
 StartupNotify=true
 """)
 
-# Hidden entries for the three programs' own windows (each is its own process with its own window class), so the
+# Hidden entries for the programs' own windows (each is its own process with its own window class), so the
 # panel shows their name and icon instead of a generic one. They stay out of the menu; files open through KrubOffice.
 HIDDEN = [
     ("khiankrub", "KhianKrub", "เขียนครับ", "ai.storyteller.wordcraft"),
     ("khitkrub", "KhitKrub", "คิดครับ", "ai.storyteller.gridcraft"),
     ("phutkrub", "PhutKrub", "พูดครับ", "ai.storyteller.deckcraft"),
+    ("kaekrub", "KaeKrub", "แก้ครับ", "ai.storyteller.pdfcraft"),
 ]
 out_dir = sys.argv[2].rsplit("/", 1)[0]
 for exe, name, thai, wm_class in HIDDEN:

@@ -23,9 +23,9 @@
 # merge commit keeps the tree), and the release is made from that run's artifacts without building
 # again. With no such run, the tag run builds as before.
 #
-# The three programs come from private repositories at the commits in packaging/sources.json, read
+# The four programs come from private repositories at the commits in packaging/sources.json, read
 # with the SOURCES_TOKEN secret: a fine-grained token with read-only Contents access to
-# khiankrub-web-source, khitkrub-web-source, phutkrub-web-source and krub-ui (the user interface code they share, at
+# khiankrub-web-source, khitkrub-web-source, phutkrub-web-source, kaekrub-web-source and krub-ui (the user interface code they share, at
 # the revision in their Cargo.lock; packaging/krub-ui.sh downloads it before the build, and only that step sees the
 # token). After a release, their desktop-only files and a copy of krub-ui are written to sources/
 # (packaging/export-sources.sh) and committed to main: the web-only parts stay private.
@@ -93,13 +93,13 @@ jobs:
     needs: reuse
     if: ${{ !cancelled() && !needs.reuse.outputs.run_id && (!inputs.only || inputs.only == 'macos') }}
     runs-on: macos-latest
-    timeout-minutes: 150
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Read the pinned sources
         id: src
         run: |
-          for app in khiankrub khitkrub phutkrub craft_fonts; do
+          for app in khiankrub khitkrub phutkrub kaekrub craft_fonts; do
             echo "${app}_repo=$(jq -r ".${app}.repo" packaging/sources.json)" >> "$GITHUB_OUTPUT"
             echo "${app}_ref=$(jq -r ".${app}.ref" packaging/sources.json)" >> "$GITHUB_OUTPUT"
           done
@@ -110,6 +110,8 @@ jobs:
         with: { repository: "${{ steps.src.outputs.khitkrub_repo }}", ref: "${{ steps.src.outputs.khitkrub_ref }}", token: "${{ secrets.SOURCES_TOKEN }}", path: src/khitkrub-web, persist-credentials: false }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { repository: "${{ steps.src.outputs.phutkrub_repo }}", ref: "${{ steps.src.outputs.phutkrub_ref }}", token: "${{ secrets.SOURCES_TOKEN }}", path: src/phutkrub-web, persist-credentials: false }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { repository: "${{ steps.src.outputs.kaekrub_repo }}", ref: "${{ steps.src.outputs.kaekrub_ref }}", token: "${{ secrets.SOURCES_TOKEN }}", path: src/kaekrub-web, persist-credentials: false }
       # The programs embed fonts from a craft-fonts checkout next to their sources (../craft-fonts), as on the
       # development Mac; without it PhutKrub builds with no bundled slide fonts.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -120,7 +122,10 @@ jobs:
         shell: bash
         env:
           SOURCES_TOKEN: ${{ secrets.SOURCES_TOKEN }}
-        run: packaging/krub-ui.sh fetch src/khiankrub-web src/khitkrub-web src/phutkrub-web
+        run: packaging/krub-ui.sh fetch src/khiankrub-web src/khitkrub-web src/phutkrub-web src/kaekrub-web
+      - name: KaeKrub's fonts and translations
+        shell: bash
+        run: packaging/kaekrub-inputs.sh src/kaekrub-inputs src/khiankrub-web src/kaekrub-web
       - name: Import the Developer ID certificate
         id: sign
         env:
@@ -151,6 +156,8 @@ jobs:
           KHIANKRUB_SRC: ${{ github.workspace }}/src/khiankrub-web
           KHITKRUB_SRC: ${{ github.workspace }}/src/khitkrub-web
           PHUTKRUB_SRC: ${{ github.workspace }}/src/phutkrub-web
+          KAEKRUB_SRC: ${{ github.workspace }}/src/kaekrub-web
+          KAEKRUB_INPUTS: ${{ github.workspace }}/src/kaekrub-inputs
           MACOS_SIGN_IDENTITY: ${{ steps.sign.outputs.identity }}
         run: packaging/macos/build-app.sh --universal
       - name: Check the app
@@ -164,7 +171,8 @@ jobs:
           test "$("$app/Contents/MacOS/kruboffice" --list-types)" = "$(cat packaging/types.txt)"
           plutil -lint "$app/Contents/Info.plist"
           ls "$app/Contents/Resources/fonts/Sarabun-Regular.ttf" "$app/Contents/Resources/icons/khiankrub-192.png" \
-             "$app/Contents/Resources/KhianKrub.icns" "$app/Contents/Resources/KhitKrub.icns" "$app/Contents/Resources/PhutKrub.icns"
+             "$app/Contents/Resources/KhianKrub.icns" "$app/Contents/Resources/KhitKrub.icns" "$app/Contents/Resources/PhutKrub.icns" \
+             "$app/Contents/Resources/KaeKrub.icns" "$app/Contents/Helpers/KaeKrub.app/Contents/Resources/models/openthai/rec.onnx"
       - name: Notarize and staple the app
         if: ${{ steps.sign.outputs.identity != '-' }}
         env:
@@ -201,7 +209,7 @@ jobs:
     needs: reuse
     if: ${{ !cancelled() && !needs.reuse.outputs.run_id && (!inputs.only || inputs.only == 'windows') }}
     runs-on: windows-latest
-    timeout-minutes: 150
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Read the pinned sources
@@ -209,7 +217,7 @@ jobs:
         shell: pwsh
         run: |
           $s = Get-Content packaging/sources.json | ConvertFrom-Json
-          foreach ($app in 'khiankrub', 'khitkrub', 'phutkrub', 'craft_fonts') {
+          foreach ($app in 'khiankrub', 'khitkrub', 'phutkrub', 'kaekrub', 'craft_fonts') {
             "${app}_repo=$($s.$app.repo)" >> $env:GITHUB_OUTPUT
             "${app}_ref=$($s.$app.ref)" >> $env:GITHUB_OUTPUT
           }
@@ -221,6 +229,8 @@ jobs:
         with: { repository: "${{ steps.src.outputs.khitkrub_repo }}", ref: "${{ steps.src.outputs.khitkrub_ref }}", token: "${{ secrets.SOURCES_TOKEN }}", path: src/khitkrub-web, persist-credentials: false }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { repository: "${{ steps.src.outputs.phutkrub_repo }}", ref: "${{ steps.src.outputs.phutkrub_ref }}", token: "${{ secrets.SOURCES_TOKEN }}", path: src/phutkrub-web, persist-credentials: false }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { repository: "${{ steps.src.outputs.kaekrub_repo }}", ref: "${{ steps.src.outputs.kaekrub_ref }}", token: "${{ secrets.SOURCES_TOKEN }}", path: src/kaekrub-web, persist-credentials: false }
       # The programs embed fonts from a craft-fonts checkout next to their sources (../craft-fonts), as on the
       # development Mac; without it PhutKrub builds with no bundled slide fonts.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -230,7 +240,10 @@ jobs:
         shell: bash
         env:
           SOURCES_TOKEN: ${{ secrets.SOURCES_TOKEN }}
-        run: packaging/krub-ui.sh fetch src/khiankrub-web src/khitkrub-web src/phutkrub-web
+        run: packaging/krub-ui.sh fetch src/khiankrub-web src/khitkrub-web src/phutkrub-web src/kaekrub-web
+      - name: KaeKrub's fonts and translations
+        shell: bash
+        run: packaging/kaekrub-inputs.sh src/kaekrub-inputs src/khiankrub-web src/kaekrub-web
       - name: Install WiX 5.0.2 and its UI and Util extensions
         shell: pwsh
         run: |
@@ -239,7 +252,7 @@ jobs:
           wix extension add -g WixToolset.Util.wixext/5.0.2
       - name: Build the installer
         shell: pwsh
-        run: packaging/windows/package.ps1 -KhianKrub src/khiankrub-web -KhitKrub src/khitkrub-web -PhutKrub src/phutkrub-web
+        run: packaging/windows/package.ps1 -KhianKrub src/khiankrub-web -KhitKrub src/khitkrub-web -PhutKrub src/phutkrub-web -KaeKrub src/kaekrub-web -KaeKrubInputs src/kaekrub-inputs
       - name: Install, check, and uninstall on the runner
         shell: pwsh
         run: |
@@ -247,14 +260,14 @@ jobs:
           $p = Start-Process msiexec -ArgumentList "/i `"$msi`" /qn /l*v install.log" -Wait -PassThru
           if ($p.ExitCode -ne 0) { Get-Content install.log -Tail 60; throw "install failed: $($p.ExitCode)" }
           $dir = Join-Path $env:ProgramFiles 'KrubOffice'
-          foreach ($f in 'kruboffice.exe', 'khiankrub.exe', 'khitkrub.exe', 'phutkrub.exe', 'LICENSE-MIT.txt', 'LICENSE-APACHE.txt', 'THIRD-PARTY-NOTICES.txt', 'fonts\Sarabun-Regular.ttf', 'fonts\Lomaputta.ttf', 'icons\khitkrub-192.png') {
+          foreach ($f in 'kruboffice.exe', 'khiankrub.exe', 'khitkrub.exe', 'phutkrub.exe', 'kaekrub.exe', 'models\ATTRIBUTION.txt', 'models\openthai\rec.onnx', 'icons\kaekrub.ico', 'LICENSE-MIT.txt', 'LICENSE-APACHE.txt', 'THIRD-PARTY-NOTICES.txt', 'fonts\Sarabun-Regular.ttf', 'fonts\Lomaputta.ttf', 'icons\khitkrub-192.png') {
             if (-not (Test-Path (Join-Path $dir $f))) { throw "missing after install: $f" }
           }
           if (-not (Get-ItemProperty 'HKLM:\Software\RegisteredApplications' -Name KrubOffice -ErrorAction SilentlyContinue)) { throw 'KrubOffice is not in Default apps' }
           $cmd = (Get-ItemProperty 'HKLM:\Software\Classes\KrubOffice.KhitKrub.xlsx\shell\open\command').'(default)'
           if ($cmd -notlike '*kruboffice.exe*') { throw "xlsx opens with: $cmd" }
           # Each file type shows its program's icon in Explorer.
-          foreach ($t in @(@('KhianKrub.docx', 'khiankrub.ico'), @('KhitKrub.xlsx', 'khitkrub.ico'), @('PhutKrub.pptx', 'phutkrub.ico'))) {
+          foreach ($t in @(@('KhianKrub.docx', 'khiankrub.ico'), @('KhitKrub.xlsx', 'khitkrub.ico'), @('PhutKrub.pptx', 'phutkrub.ico'), @('KaeKrub.pdf', 'kaekrub.ico'))) {
             $icon = (Get-ItemProperty "HKLM:\Software\Classes\KrubOffice.$($t[0])\DefaultIcon").'(default)'
             if ($icon -notlike "*icons\$($t[1])*") { throw "$($t[0]) icon: $icon" }
           }
@@ -268,7 +281,7 @@ jobs:
           $out = Join-Path $env:RUNNER_TEMP 'portable-check'
           Expand-Archive -Path $zip -DestinationPath $out -Force
           $dir = Join-Path $out 'KrubOffice'
-          foreach ($f in 'portable', 'kruboffice.exe', 'khiankrub.exe', 'khitkrub.exe', 'phutkrub.exe', 'LICENSE-MIT.txt', 'THIRD-PARTY-NOTICES.txt', 'fonts\Sarabun-Regular.ttf', 'fonts\Lomaputta.ttf', 'icons\khitkrub-192.png') {
+          foreach ($f in 'portable', 'kruboffice.exe', 'khiankrub.exe', 'khitkrub.exe', 'phutkrub.exe', 'kaekrub.exe', 'models\ATTRIBUTION.txt', 'models\openthai\rec.onnx', 'icons\kaekrub.ico', 'LICENSE-MIT.txt', 'THIRD-PARTY-NOTICES.txt', 'fonts\Sarabun-Regular.ttf', 'fonts\Lomaputta.ttf', 'icons\khitkrub-192.png') {
             if (-not (Test-Path (Join-Path $dir $f))) { throw "missing in the portable zip: $f" }
           }
           if (-not (Test-Path (Join-Path $dir 'portable') -PathType Leaf)) { throw 'the portable marker is not a file' }
@@ -286,13 +299,13 @@ jobs:
     needs: reuse
     if: ${{ !cancelled() && !needs.reuse.outputs.run_id && (!inputs.only || inputs.only == 'linux') }}
     runs-on: ubuntu-22.04
-    timeout-minutes: 150
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Read the pinned sources
         id: src
         run: |
-          for app in khiankrub khitkrub phutkrub craft_fonts; do
+          for app in khiankrub khitkrub phutkrub kaekrub craft_fonts; do
             echo "${app}_repo=$(jq -r ".${app}.repo" packaging/sources.json)" >> "$GITHUB_OUTPUT"
             echo "${app}_ref=$(jq -r ".${app}.ref" packaging/sources.json)" >> "$GITHUB_OUTPUT"
           done
@@ -304,13 +317,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { repository: "${{ steps.src.outputs.phutkrub_repo }}", ref: "${{ steps.src.outputs.phutkrub_ref }}", token: "${{ secrets.SOURCES_TOKEN }}", path: src/phutkrub-web, persist-credentials: false }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { repository: "${{ steps.src.outputs.kaekrub_repo }}", ref: "${{ steps.src.outputs.kaekrub_ref }}", token: "${{ secrets.SOURCES_TOKEN }}", path: src/kaekrub-web, persist-credentials: false }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { repository: "${{ steps.src.outputs.craft_fonts_repo }}", ref: "${{ steps.src.outputs.craft_fonts_ref }}", path: src/craft-fonts }
       - uses: dtolnay/rust-toolchain@stable
       - name: Download krub-ui and the other Rust dependencies
         shell: bash
         env:
           SOURCES_TOKEN: ${{ secrets.SOURCES_TOKEN }}
-        run: packaging/krub-ui.sh fetch src/khiankrub-web src/khitkrub-web src/phutkrub-web
+        run: packaging/krub-ui.sh fetch src/khiankrub-web src/khitkrub-web src/phutkrub-web src/kaekrub-web
+      - name: KaeKrub's fonts and translations
+        shell: bash
+        run: packaging/kaekrub-inputs.sh src/kaekrub-inputs src/khiankrub-web src/kaekrub-web
       - name: Install build libraries
         run: |
           sudo apt-get update
@@ -320,6 +338,8 @@ jobs:
           KHIANKRUB_SRC: ${{ github.workspace }}/src/khiankrub-web
           KHITKRUB_SRC: ${{ github.workspace }}/src/khitkrub-web
           PHUTKRUB_SRC: ${{ github.workspace }}/src/phutkrub-web
+          KAEKRUB_SRC: ${{ github.workspace }}/src/kaekrub-web
+          KAEKRUB_INPUTS: ${{ github.workspace }}/src/kaekrub-inputs
         run: packaging/linux/build-deb.sh
       - name: Install, check, and remove on the runner
         run: |
@@ -329,7 +349,7 @@ jobs:
           sudo apt-get install -y "./$deb"
           kruboffice --version
           test "$(kruboffice --list-types)" = "$(cat packaging/types.txt)"
-          for f in khiankrub khitkrub phutkrub fonts/Sarabun-Regular.ttf fonts/Lomaputta.ttf icons/khitkrub-192.png; do test -e "/usr/lib/kruboffice/$f"; done
+          for f in khiankrub khitkrub phutkrub kaekrub models/openthai/rec.onnx fonts/Sarabun-Regular.ttf fonts/Lomaputta.ttf icons/khitkrub-192.png; do test -e "/usr/lib/kruboffice/$f"; done
           for d in /usr/share/applications/kruboffice*.desktop; do desktop-file-validate "$d" || echo "::warning::$d did not validate"; done
           sudo apt-get remove -y kruboffice
           test ! -e /usr/lib/kruboffice
@@ -343,7 +363,7 @@ jobs:
           "./$app" --appimage-extract-and-run --version
           test "$("./$app" --appimage-extract-and-run --list-types)" = "$(cat packaging/types.txt)"
           (cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/$app" --appimage-extract >/dev/null)
-          for f in AppRun kruboffice.desktop kruboffice.png usr/lib/kruboffice/khiankrub usr/lib/kruboffice/khitkrub usr/lib/kruboffice/phutkrub usr/lib/kruboffice/fonts/Sarabun-Regular.ttf usr/lib/kruboffice/fonts/Lomaputta.ttf; do test -e "$RUNNER_TEMP/squashfs-root/$f"; done
+          for f in AppRun kruboffice.desktop kruboffice.png usr/lib/kruboffice/khiankrub usr/lib/kruboffice/khitkrub usr/lib/kruboffice/phutkrub usr/lib/kruboffice/kaekrub usr/lib/kruboffice/models/openthai/rec.onnx usr/lib/kruboffice/fonts/Sarabun-Regular.ttf usr/lib/kruboffice/fonts/Lomaputta.ttf; do test -e "$RUNNER_TEMP/squashfs-root/$f"; done
       - name: Build the .rpm
         run: packaging/linux/build-rpm.sh
       - name: Install, check, and remove the .rpm on Fedora
@@ -357,7 +377,7 @@ jobs:
               dnf install -y --setopt=install_weak_deps=False /dist/$rpm
               kruboffice --version
               test \"\$(kruboffice --list-types)\" = \"\$(cat /types.txt)\"
-              for f in khiankrub khitkrub phutkrub fonts/Sarabun-Regular.ttf fonts/Lomaputta.ttf icons/khitkrub-192.png; do test -e /usr/lib/kruboffice/\$f; done
+              for f in khiankrub khitkrub phutkrub kaekrub models/openthai/rec.onnx fonts/Sarabun-Regular.ttf fonts/Lomaputta.ttf icons/khitkrub-192.png; do test -e /usr/lib/kruboffice/\$f; done
               test -e /usr/share/applications/kruboffice.desktop
               dnf remove -y kruboffice
               test ! -e /usr/lib/kruboffice"
@@ -394,7 +414,7 @@ jobs:
       - name: Read the pinned sources
         id: src
         run: |
-          for app in khiankrub khitkrub phutkrub; do
+          for app in khiankrub khitkrub phutkrub kaekrub; do
             echo "${app}_repo=$(jq -r ".${app}.repo" packaging/sources.json)" >> "$GITHUB_OUTPUT"
             echo "${app}_ref=$(jq -r ".${app}.ref" packaging/sources.json)" >> "$GITHUB_OUTPUT"
           done
@@ -404,10 +424,14 @@ jobs:
         with: { repository: "${{ steps.src.outputs.khitkrub_repo }}", ref: "${{ steps.src.outputs.khitkrub_ref }}", token: "${{ secrets.SOURCES_TOKEN }}", path: _private/khitkrub, persist-credentials: false }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { repository: "${{ steps.src.outputs.phutkrub_repo }}", ref: "${{ steps.src.outputs.phutkrub_ref }}", token: "${{ secrets.SOURCES_TOKEN }}", path: _private/phutkrub, persist-credentials: false }
-      - name: Read krub-ui
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { repository: "${{ steps.src.outputs.kaekrub_repo }}", ref: "${{ steps.src.outputs.kaekrub_ref }}", token: "${{ secrets.SOURCES_TOKEN }}", path: _private/kaekrub, persist-credentials: false }
+      - name: Read krub-ui and craft-libs
         env:
           SOURCES_TOKEN: ${{ secrets.SOURCES_TOKEN }}
-        run: packaging/krub-ui.sh clone _private/krub-ui _private/khiankrub _private/khitkrub _private/phutkrub
+        run: |
+          packaging/krub-ui.sh clone _private/krub-ui _private/khiankrub _private/khitkrub _private/phutkrub _private/kaekrub
+          packaging/krub-ui.sh clone-craft-libs _private/craft-libs-kae _private/kaekrub
       - uses: actions/download-artifact@v4
         with:
           path: out
@@ -446,7 +470,7 @@ jobs:
               "version": v,
               "date": datetime.date.today().isoformat(),
               "notes": f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/tag/{tag}",
-              "includes": {k.capitalize().replace("krub", "Krub"): src[k]["version"] for k in ("khiankrub", "khitkrub", "phutkrub")},
+              "includes": {k.capitalize().replace("krub", "Krub"): src[k]["version"] for k in ("khiankrub", "khitkrub", "phutkrub", "kaekrub")},
               "files": files,
           }
           json.dump(info, open("latest.json", "w"), ensure_ascii=False, indent=1)
@@ -466,6 +490,8 @@ jobs:
           KHIANKRUB_SRC: ${{ github.workspace }}/_private/khiankrub
           KHITKRUB_SRC: ${{ github.workspace }}/_private/khitkrub
           PHUTKRUB_SRC: ${{ github.workspace }}/_private/phutkrub
+          KAEKRUB_SRC: ${{ github.workspace }}/_private/kaekrub
+          CRAFT_LIBS_KAE_SRC: ${{ github.workspace }}/_private/craft-libs-kae
           KRUB_UI_SRC: ${{ github.workspace }}/_private/krub-ui
         run: |
           packaging/export-sources.sh sources

@@ -1,7 +1,8 @@
-//! Recent files of all three programs, for the Start Center.
+//! Recent files of all the programs, for the Start Center.
 //!
 //! Each program keeps its own list in `ui.json` (`"recent": [paths…]`, newest first) in its
-//! settings folder. KrubOffice reads the three lists, keeps the files that still exist, and orders
+//! settings folder; KaeKrub keeps it in `config.toml` (`[recent]`, whose `recent` is JSON text:
+//! `[{"path": …}, …]`). KrubOffice reads the lists, keeps the files that still exist, and orders
 //! them by when each was last changed. Taking a file off the Start Center (or Clear all) also takes
 //! it off its program's own list, as each program's File › Home does, and KrubOffice remembers it
 //! in its own `settings.json` (`"removedRecent"`), so a program that was running and writes its
@@ -35,8 +36,8 @@ pub fn settings_root() -> Option<PathBuf> {
 }
 
 /// Portable mode (Windows, the portable zip): with a file named `portable` next to
-/// `kruboffice.exe`, the three programs beside it keep their settings in `data\KhianKrub`,
-/// `data\KhitKrub` and `data\PhutKrub`, and KrubOffice its own in `data\KrubOffice`, instead of
+/// `kruboffice.exe`, the programs beside it keep their settings in `data\KhianKrub`,
+/// `data\KhitKrub`, `data\PhutKrub` and `data\KaeKrub`, and KrubOffice its own in `data\KrubOffice`, instead of
 /// `%APPDATA%`. The installed version has no marker and is unchanged.
 pub fn portable_root() -> Option<PathBuf> {
     if !cfg!(windows) {
@@ -58,18 +59,42 @@ pub fn settings_dir(root: &Path, app: App) -> PathBuf {
     folders.iter().map(|f| named(f)).find(|d| d.join("ui.json").is_file()).unwrap_or_else(|| named(folders.first().copied().unwrap_or_default()))
 }
 
-/// The largest `ui.json` read; a bigger one is ignored rather than loaded.
+/// The file that holds a program's recent list, in its settings folder.
+fn list_file(root: &Path, app: App) -> PathBuf {
+    settings_dir(root, app).join(match app {
+        App::KaeKrub => "config.toml",
+        _ => "ui.json",
+    })
+}
+
+/// Whether `file` is KaeKrub's `config.toml` rather than a `ui.json`.
+fn is_toml(file: &Path) -> bool {
+    file.extension().is_some_and(|e| e == "toml")
+}
+
+/// KaeKrub's recent entries (`{"path": …, "name": …, …}`) in its parsed `config.toml`.
+fn toml_entries(doc: &toml_edit::DocumentMut) -> Option<Vec<serde_json::Value>> {
+    serde_json::from_str(doc.get("recent")?.get("recent")?.as_str()?).ok()
+}
+
+/// The largest settings file read; a bigger one is ignored rather than loaded.
 const MAX_SETTINGS_BYTES: u64 = 8 * 1024 * 1024;
 /// Entries taken from each program's list.
 const PER_APP: usize = 50;
 
 /// The paths in one program's recent list, newest first. Anything unreadable gives an empty list.
-pub fn read_list(ui_json: &Path) -> Vec<PathBuf> {
-    let Ok(meta) = std::fs::metadata(ui_json) else { return Vec::new() };
+pub fn read_list(file: &Path) -> Vec<PathBuf> {
+    let Ok(meta) = std::fs::metadata(file) else { return Vec::new() };
     if meta.len() > MAX_SETTINGS_BYTES {
         return Vec::new();
     }
-    let Ok(bytes) = std::fs::read(ui_json) else { return Vec::new() };
+    if is_toml(file) {
+        let Some(doc) = std::fs::read_to_string(file).ok().and_then(|t| t.parse::<toml_edit::DocumentMut>().ok()) else { return Vec::new() };
+        let entries = toml_entries(&doc).unwrap_or_default();
+        let paths = entries.iter().filter_map(|e| e.get("path")?.as_str());
+        return paths.filter(|p| !p.is_empty()).take(PER_APP).map(PathBuf::from).collect();
+    }
+    let Ok(bytes) = std::fs::read(file) else { return Vec::new() };
     let Ok(v) = serde_json::from_slice::<serde_json::Value>(&bytes) else { return Vec::new() };
     v.get("recent")
         .and_then(|r| r.as_array())
@@ -77,13 +102,13 @@ pub fn read_list(ui_json: &Path) -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
-/// Recent files of all three programs under `root`, newest first, at most `limit`. A file that
+/// Recent files of all the programs under `root`, newest first, at most `limit`. A file that
 /// no longer exists, that was taken off the list (`removed`), or that the program listing it isn't
 /// the one KrubOffice would open it with, is left out.
 pub fn collect(root: &Path, limit: usize, removed: &[PathBuf]) -> Vec<Recent> {
     let mut out: Vec<Recent> = Vec::new();
     for app in App::ALL {
-        for path in read_list(&settings_dir(root, app).join("ui.json")) {
+        for path in read_list(&list_file(root, app)) {
             if app_for(&path) != Some(app) || out.iter().any(|r| r.path == path) || removed.contains(&path) {
                 continue;
             }
@@ -124,13 +149,13 @@ pub fn save_removed(settings: &Path, removed: &[PathBuf]) -> Result<(), String> 
     save_key(settings, "removedRecent", serde_json::Value::Array(list))
 }
 
-/// Take `paths` off the recent lists of all three programs under `root` (`ui.json`'s `"recent"`),
-/// keeping every other setting. `None` takes every file off (Clear all). A `ui.json` that can't be
+/// Take `paths` off the recent lists of all the programs under `root`, keeping every other
+/// setting. `None` takes every file off (Clear all). A settings file that can't be
 /// read as settings is left alone. The files themselves are never touched.
 pub fn remove_from_lists(root: &Path, paths: Option<&[PathBuf]>) -> Result<(), String> {
     let mut first_error = None;
     for app in App::ALL {
-        let file = settings_dir(root, app).join("ui.json");
+        let file = list_file(root, app);
         if let Err(e) = remove_from_list(&file, paths) {
             first_error.get_or_insert(e);
         }
@@ -143,6 +168,9 @@ fn remove_from_list(ui_json: &Path, paths: Option<&[PathBuf]>) -> Result<(), Str
     if meta.len() > MAX_SETTINGS_BYTES {
         return Ok(());
     }
+    if is_toml(ui_json) {
+        return remove_from_toml(ui_json, paths);
+    }
     let Ok(bytes) = std::fs::read(ui_json) else { return Ok(()) };
     let Ok(mut v) = serde_json::from_slice::<serde_json::Value>(&bytes) else { return Ok(()) };
     let Some(list) = v.get_mut("recent").and_then(serde_json::Value::as_array_mut) else { return Ok(()) };
@@ -154,10 +182,33 @@ fn remove_from_list(ui_json: &Path, paths: Option<&[PathBuf]>) -> Result<(), Str
     if list.len() == before {
         return Ok(());
     }
-    let tmp = ui_json.with_extension("json.kruboffice-tmp");
-    let text = serde_json::to_string(&v).map_err(|e| e.to_string())?;
+    replace_file(ui_json, &serde_json::to_string(&v).map_err(|e| e.to_string())?)
+}
+
+/// [`remove_from_list`] for KaeKrub's `config.toml`.
+fn remove_from_toml(file: &Path, paths: Option<&[PathBuf]>) -> Result<(), String> {
+    let Some(mut doc) = std::fs::read_to_string(file).ok().and_then(|t| t.parse::<toml_edit::DocumentMut>().ok()) else { return Ok(()) };
+    let Some(mut entries) = toml_entries(&doc) else { return Ok(()) };
+    let before = entries.len();
+    match paths {
+        None => entries.clear(),
+        Some(paths) => entries.retain(|e| !e.get("path").and_then(|p| p.as_str()).is_some_and(|p| paths.iter().any(|q| q.as_os_str() == p))),
+    }
+    if entries.len() == before {
+        return Ok(());
+    }
+    let text = serde_json::to_string(&entries).map_err(|e| e.to_string())?;
+    if let Some(list) = doc.get_mut("recent").and_then(|r| r.get_mut("recent")) {
+        *list = toml_edit::value(text);
+    }
+    replace_file(file, &doc.to_string())
+}
+
+/// Write a program's settings through a temporary file, so a crash never leaves half a file.
+fn replace_file(file: &Path, text: &str) -> Result<(), String> {
+    let tmp = file.with_extension("kruboffice-tmp");
     std::fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, ui_json).map_err(|e| format!("{}: {e}", ui_json.display()))
+    std::fs::rename(&tmp, file).map_err(|e| format!("{}: {e}", file.display()))
 }
 
 /// A list of paths kept in `settings.json` under `key`, without blanks or repeats, at most `max`.
@@ -369,6 +420,36 @@ mod tests {
         std::fs::remove_file(&khit).unwrap();
         remove_from_lists(root, None).unwrap();
         assert_eq!(std::fs::read(&khian).unwrap(), b"not json");
+    }
+
+    #[test]
+    fn kaekrub_s_list_is_read_from_its_config_toml_and_edited_in_place() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, b) = (tmp.path().join("ใบเสร็จ.pdf"), tmp.path().join("b's.pdf"));
+        std::fs::write(&a, b"x").unwrap();
+        std::fs::write(&b, b"x").unwrap();
+        let file = list_file(tmp.path(), App::KaeKrub);
+        assert!(file.ends_with("config.toml"));
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        // As KaeKrub writes it: JSON text in a TOML string.
+        let list = serde_json::json!([{"name": "a", "path": a, "pages": 2, "size": 10}, {"name": "b", "path": b, "pages": 1, "size": 5}]).to_string();
+        let mut doc =
+            "# kept\nschema_version = 1\n\n[layout]\ntheme = \"system\"\n\n[recent]\nrecent_limit = 12\n".parse::<toml_edit::DocumentMut>().unwrap();
+        doc["recent"]["recent"] = toml_edit::value(list);
+        std::fs::write(&file, doc.to_string()).unwrap();
+        assert_eq!(read_list(&file), [a.clone(), b.clone()]);
+        assert!(collect(tmp.path(), 10, &[]).iter().all(|r| r.app == App::KaeKrub));
+        remove_from_lists(tmp.path(), Some(std::slice::from_ref(&a))).unwrap();
+        assert_eq!(read_list(&file), [b]);
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains("# kept") && text.contains("theme = \"system\"") && text.contains("recent_limit = 12"), "{text}");
+        assert!(text.contains("\"pages\":1"), "the entry keeps its other fields: {text}");
+        remove_from_lists(tmp.path(), None).unwrap();
+        assert!(read_list(&file).is_empty());
+        std::fs::write(&file, "not = [toml").unwrap();
+        assert!(read_list(&file).is_empty());
+        remove_from_lists(tmp.path(), None).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "not = [toml", "an unreadable file is left alone");
     }
 
     #[test]

@@ -6,7 +6,7 @@
 # Run after build-deb.sh: it packs the same files the .deb installs (dist/deb/kruboffice_<version>_amd64/usr), so
 # both packages hold identical programs. Writes dist/KrubOffice-<version>-x86_64.AppImage.
 #
-# Inside the AppImage the launcher runs from usr/lib/kruboffice and finds the three programs, fonts/ and icons/
+# Inside the AppImage the launcher runs from usr/lib/kruboffice and finds the programs, fonts/, icons/ and models/
 # next to itself, as in the .deb. Graphics drivers (Vulkan/OpenGL) and the C library come from the system, so the
 # AppImage runs on distributions at least as new as the build machine (Ubuntu 22.04, glibc 2.35).
 #
@@ -46,12 +46,12 @@ mkdir -p "$APPDIR"
 cp -a "$STAGE/usr" "$APPDIR/usr"
 rm -f "$APPDIR/usr/bin/kruboffice"            # the .deb's symlink to /usr/lib; AppRun starts the launcher instead
 rmdir "$APPDIR/usr/bin" 2>/dev/null || true
-# The three programs' hidden menu entries name /usr/lib/kruboffice, which does not exist outside the .deb.
+# The programs' hidden menu entries name /usr/lib/kruboffice, which does not exist outside the .deb.
 rm -f "$APPDIR"/usr/share/applications/kruboffice-*.desktop
 
 cat > "$APPDIR/AppRun" <<'APPRUN'
 #!/bin/sh
-# Start the KrubOffice launcher from inside the AppImage; it finds the three programs next to itself.
+# Start the KrubOffice launcher from inside the AppImage; it finds the programs next to itself.
 HERE="$(dirname "$(readlink -f "$0")")"
 exec "$HERE/usr/lib/kruboffice/kruboffice" "$@"
 APPRUN

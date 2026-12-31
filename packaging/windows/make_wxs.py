@@ -1,8 +1,9 @@
 """Write kruboffice.wxs (WiX Toolset v5) from `kruboffice --list-types` on stdin.
 
 One per-machine install in Program Files\\KrubOffice: the launcher (kruboffice.exe, with the
-only Start Menu shortcut), the three programs (khiankrub.exe, khitkrub.exe, phutkrub.exe), the licence
-(LICENSE-MIT.txt, LICENSE-APACHE.txt), THIRD-PARTY-NOTICES.txt, the Start Center's fonts and icons and KhianKrub's interface font (Lomaputta).
+only Start Menu shortcut), the four programs (khiankrub.exe, khitkrub.exe, phutkrub.exe, kaekrub.exe), the licence
+(LICENSE-MIT.txt, LICENSE-APACHE.txt), THIRD-PARTY-NOTICES.txt, the Start Center's fonts and icons, KhianKrub's interface
+font (Lomaputta) and KaeKrub's text recognition models (models\\).
 Every file type opens through the launcher, which starts the right program. Like KhianKrub's
 installer, nothing takes over an extension's default: KrubOffice is listed under "Open with" and in
 Settings › Default apps, where people choose it.
@@ -20,6 +21,7 @@ UPGRADE_CODE = "6221FC76-15E1-4A38-8646-CE856C4F7779"
 GUID_APP = "0A41C885-D116-424A-8BE1-0AFA74164F0A"
 GUID_TYPES = "BF9E9411-BDCE-432D-A7E2-B30E3DC0E4A7"
 GUID_PROGRAMS = "98C017C3-022C-49D3-8035-E367E907CA6D"
+GUID_KAEKRUB = "0973F722-99F7-4C23-B27C-F3CE460B9312"
 
 # English: an MSI's strings use its code page (Windows-1252 here), which has no Thai letters. Explorer
 # shows these as the file type ("Type" column).
@@ -27,6 +29,7 @@ DESCRIPTION = {
     "KhianKrub": "Document (KrubOffice)",
     "KhitKrub": "Spreadsheet (KrubOffice)",
     "PhutKrub": "Presentation (KrubOffice)",
+    "KaeKrub": "PDF (KrubOffice)",
 }
 
 programs = []
@@ -35,8 +38,8 @@ for line in sys.stdin:
     if line:
         name, exts = line.split("\t")
         programs.append((name, [e for e in exts.split(",") if e]))
-if len(programs) != 3:
-    sys.exit(f"expected 3 programs from --list-types, got {len(programs)}")
+if len(programs) != 4:
+    sys.exit(f"expected 4 programs from --list-types, got {len(programs)}")
 
 cmd = '&quot;[#KrubOfficeExe]&quot; &quot;%1&quot;'
 types = []
@@ -57,7 +60,7 @@ wxs = (f'''<?xml version="1.0" encoding="utf-8"?>
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
   <Package Name="KrubOffice" Manufacturer="Chanon Sarasuk" Version="$(var.Version)" UpgradeCode="{UPGRADE_CODE}"
       Scope="perMachine" Compressed="yes" Language="1033">
-    <SummaryInformation Description="KrubOffice: KhianKrub, KhitKrub and PhutKrub" Manufacturer="Chanon Sarasuk" />
+    <SummaryInformation Description="KrubOffice: KhianKrub, KhitKrub, PhutKrub and KaeKrub" Manufacturer="Chanon Sarasuk" />
     <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of KrubOffice is already installed." />
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
     <Icon Id="KrubOffice.ico" SourceFile="$(var.IconPath)" />
@@ -79,11 +82,13 @@ wxs = (f'''<?xml version="1.0" encoding="utf-8"?>
       <Directory Id="INSTALLFOLDER" Name="KrubOffice">
         <Directory Id="KrubOfficeFontsDir" Name="fonts" />
         <Directory Id="KrubOfficeIconsDir" Name="icons" />
+        <Directory Id="KrubOfficeModelsDir" Name="models" />
       </Directory>
     </StandardDirectory>
     <StandardDirectory Id="ProgramMenuFolder" />
     <Feature Id="Main" Title="KrubOffice" Level="1">
       <ComponentGroupRef Id="KrubOfficeFiles" />
+      <ComponentGroupRef Id="KaeKrubModels" />
     </Feature>
   </Package>
   <Fragment>
@@ -91,7 +96,7 @@ wxs = (f'''<?xml version="1.0" encoding="utf-8"?>
       <Component Id="KrubOfficeApp" Guid="{GUID_APP}">
         <File Id="KrubOfficeExe" Source="$(var.BinDir)\\kruboffice.exe" KeyPath="yes">
           <Shortcut Id="StartMenuShortcut" Directory="ProgramMenuFolder" Name="KrubOffice"
-              Description="Documents, spreadsheets and presentations" WorkingDirectory="INSTALLFOLDER" Advertise="yes" Icon="KrubOffice.ico" IconIndex="0" />
+              Description="Documents, spreadsheets, presentations and PDF" WorkingDirectory="INSTALLFOLDER" Advertise="yes" Icon="KrubOffice.ico" IconIndex="0" />
         </File>
         <RegistryValue Root="HKLM" Key="Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\kruboffice.exe" Value="[#KrubOfficeExe]" Type="string" />
       </Component>
@@ -100,13 +105,20 @@ wxs = (f'''<?xml version="1.0" encoding="utf-8"?>
         <File Id="KhitKrubExe" Source="$(var.BinDir)\\khitkrub.exe" />
         <File Id="PhutKrubExe" Source="$(var.BinDir)\\phutkrub.exe" />
       </Component>
+      <Component Id="KaeKrubProgram" Guid="{GUID_KAEKRUB}">
+        <File Id="KaeKrubExe" Source="$(var.BinDir)\\kaekrub.exe" KeyPath="yes" />
+      </Component>
+      <Component Id="KaeKrubIcons" Directory="KrubOfficeIconsDir" Guid="D9340A28-E435-41D9-9774-5ADD4EFE52DE">
+        <File Id="KaeKrubIcon" Source="$(var.BinDir)\\icons\\kaekrub-192.png" KeyPath="yes" />
+        <File Id="KaeKrubFileIcon" Source="$(var.BinDir)\\icons\\kaekrub.ico" />
+      </Component>
       <!-- KrubOffice's licence (MIT OR Apache-2.0) and the notices of the parts it is built on. -->
       <Component Id="KrubOfficeLicences" Guid="75EF0564-6780-4B6E-A16A-D2CF0E5DDCAE">
         <File Id="LicenseMit" Source="$(var.BinDir)\\LICENSE-MIT.txt" KeyPath="yes" />
         <File Id="LicenseApache" Source="$(var.BinDir)\\LICENSE-APACHE.txt" />
         <File Id="NoticesTxt" Source="$(var.BinDir)\\THIRD-PARTY-NOTICES.txt" />
       </Component>
-      <!-- Sarabun (SIL OFL 1.1), the Start Center's Thai fallback; Lomaputta (GPL-2+ with the font exception, with its source), KhianKrub's interface font; and the apps' icons. -->
+      <!-- Sarabun (SIL OFL 1.1), the Start Center's Thai fallback; Lomaputta (GPL-2+ with the font exception, with its source), KhianKrub's and KaeKrub's interface font; and the apps' icons. -->
       <Component Id="KrubOfficeFonts" Directory="KrubOfficeFontsDir" Guid="58547059-F83A-4D64-8BAF-D8E5F81A2A9A">
         <File Id="SarabunRegular" Source="$(var.BinDir)\\fonts\\Sarabun-Regular.ttf" KeyPath="yes" />
         <File Id="SarabunSemiBold" Source="$(var.BinDir)\\fonts\\Sarabun-SemiBold.ttf" />
@@ -129,12 +141,16 @@ wxs = (f'''<?xml version="1.0" encoding="utf-8"?>
       <Component Id="KrubOfficeFileTypes" Guid="{GUID_TYPES}">
         <RegistryValue Root="HKLM" Key="Software\\RegisteredApplications" Name="KrubOffice" Value="Software\\KrubOffice\\Capabilities" Type="string" KeyPath="yes" />
         <RegistryValue Root="HKLM" Key="Software\\KrubOffice\\Capabilities" Name="ApplicationName" Value="KrubOffice" Type="string" />
-        <RegistryValue Root="HKLM" Key="Software\\KrubOffice\\Capabilities" Name="ApplicationDescription" Value="Thai documents, spreadsheets and presentations" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\\KrubOffice\\Capabilities" Name="ApplicationDescription" Value="Thai documents, spreadsheets, presentations and PDF" Type="string" />
         <RegistryValue Root="HKLM" Key="Software\\KrubOffice\\Capabilities" Name="ApplicationIcon" Value="&quot;[#KrubOfficeExe]&quot;,0" Type="string" />
         <RegistryValue Root="HKLM" Key="Software\\Classes\\Applications\\kruboffice.exe" Name="FriendlyAppName" Value="KrubOffice" Type="string" />
         <RegistryValue Root="HKLM" Key="Software\\Classes\\Applications\\kruboffice.exe\\shell\\open\\command" Value="{cmd}" Type="string" />
 ''' + "\n".join(types) + '''
       </Component>
+    </ComponentGroup>
+    <!-- KaeKrub's text recognition models with their licences, one component for each file (models\openthai too). -->
+    <ComponentGroup Id="KaeKrubModels" Directory="KrubOfficeModelsDir">
+      <Files Include="$(var.BinDir)\\models\\**" />
     </ComponentGroup>
   </Fragment>
 </Wix>''')

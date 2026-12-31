@@ -3,10 +3,10 @@
 //! Usage: `kruboffice [FILE...]`
 //!
 //! - With files (a double-click on Windows, `kruboffice งาน.docx`), each file opens in the program
-//!   that handles it (KhianKrub, KhitKrub or PhutKrub) and the launcher exits.
+//!   that handles it (KhianKrub, KhitKrub, PhutKrub or KaeKrub) and the launcher exits.
 //! - On macOS, Finder sends files as an open-documents event instead; the launcher waits a moment
 //!   for it before deciding whether to show the Start Center.
-//! - Otherwise it shows the Start Center: the three programs, Open File and recent files.
+//! - Otherwise it shows the Start Center: the programs, Open File and recent files.
 //!
 //! `kruboffice --version` prints the version; `--help` this usage.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
@@ -20,7 +20,7 @@ use eframe::egui;
 mod graphics;
 use kruboffice::{dispatch, fonts, start, updates};
 
-const USAGE: &str = "Usage: kruboffice [FILE...]\n\nOpens each file in KhianKrub (documents), KhitKrub (spreadsheets) or PhutKrub (presentations).\nWith no file, shows the KrubOffice Start Center.";
+const USAGE: &str = "Usage: kruboffice [FILE...]\n\nOpens each file in KhianKrub (documents), KhitKrub (spreadsheets), PhutKrub (presentations) or KaeKrub (PDF).\nWith no file, shows the KrubOffice Start Center.";
 
 /// The app's resources folder (macOS bundle `Contents/Resources`, else the launcher's folder).
 fn resources_dir() -> Option<std::path::PathBuf> {

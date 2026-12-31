@@ -1,14 +1,14 @@
 //! Which app opens a file, where that app is, and how to hand it the file.
 //!
-//! KrubOffice is one app to the person using it, with three programs inside: KhianKrub (documents),
-//! KhitKrub (spreadsheets) and PhutKrub (presentations). Each is built from its own web repository
+//! KrubOffice is one app to the person using it, with four programs inside: KhianKrub (documents),
+//! KhitKrub (spreadsheets), PhutKrub (presentations) and KaeKrub (PDF). Each is built from its own web repository
 //! and installed next to this launcher:
 //!
-//! - macOS: `KrubOffice.app/Contents/Helpers/{KhianKrub,KhitKrub,PhutKrub}.app`. Files go through
+//! - macOS: `KrubOffice.app/Contents/Helpers/{KhianKrub,KhitKrub,PhutKrub,KaeKrub}.app`. Files go through
 //!   LaunchServices (`open -a`), so a program that is already running gets the file in its open
 //!   window instead of a second copy starting.
-//! - Windows and others: `khiankrub.exe`, `khitkrub.exe`, `phutkrub.exe` in the launcher's folder,
-//!   started with the file's path.
+//! - Windows and others: `khiankrub.exe`, `khitkrub.exe`, `phutkrub.exe`, `kaekrub.exe` in the launcher's
+//!   folder, started with the file's path.
 //!
 //! `KRUBOFFICE_APPS_DIR` points at another folder of programs (development builds).
 
@@ -16,17 +16,18 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// The three programs inside KrubOffice.
+/// The four programs inside KrubOffice.
 #[allow(clippy::enum_variant_names)] // they are the programs' names
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum App {
     KhianKrub,
     KhitKrub,
     PhutKrub,
+    KaeKrub,
 }
 
 impl App {
-    pub const ALL: [App; 3] = [App::KhianKrub, App::KhitKrub, App::PhutKrub];
+    pub const ALL: [App; 4] = [App::KhianKrub, App::KhitKrub, App::PhutKrub, App::KaeKrub];
 
     /// The name people see, in Latin letters (also the bundle and settings folder name).
     pub fn name(self) -> &'static str {
@@ -34,6 +35,7 @@ impl App {
             App::KhianKrub => "KhianKrub",
             App::KhitKrub => "KhitKrub",
             App::PhutKrub => "PhutKrub",
+            App::KaeKrub => "KaeKrub",
         }
     }
 
@@ -43,6 +45,7 @@ impl App {
             App::KhianKrub => "เขียนครับ",
             App::KhitKrub => "คิดครับ",
             App::PhutKrub => "พูดครับ",
+            App::KaeKrub => "แก้ครับ",
         }
     }
 
@@ -52,6 +55,7 @@ impl App {
             App::KhianKrub => "เอกสาร",
             App::KhitKrub => "ตารางคำนวณ",
             App::PhutKrub => "งานนำเสนอ",
+            App::KaeKrub => "PDF",
         }
     }
 
@@ -65,10 +69,11 @@ impl App {
             }
             App::KhitKrub => &["xlsx", "xlsm", "xltx", "xltm", "xls", "xlt", "xlsb", "ods", "csv", "tsv", "slk"],
             App::PhutKrub => &["pptx", "potx", "ppsx", "deckcraft"],
+            App::KaeKrub => &["pdf"],
         }
     }
 
-    /// The folder names of this program's settings, which hold its recent files (`ui.json`),
+    /// The folder names of this program's settings, which hold its recent files ([`crate::recent`]),
     /// in the order they are looked for. KhianKrub moved from WordCraft's folder to its own in
     /// 0.19; WordCraft's is read only while KhianKrub's doesn't exist yet.
     pub fn settings_folders(self) -> &'static [&'static str] {
@@ -76,6 +81,7 @@ impl App {
             App::KhianKrub => &["KhianKrub", "WordCraft"],
             App::KhitKrub => &["KhitKrub"],
             App::PhutKrub => &["PhutKrub"],
+            App::KaeKrub => &["KaeKrub"],
         }
     }
 
@@ -93,7 +99,7 @@ pub fn app_for(path: &Path) -> Option<App> {
     App::ALL.into_iter().find(|a| a.extensions().contains(&ext.as_str()))
 }
 
-/// Where the three programs are installed.
+/// Where the programs are installed.
 #[derive(Clone, Debug)]
 pub struct Installation {
     dir: PathBuf,
@@ -215,6 +221,7 @@ mod tests {
         assert_eq!(app_for(Path::new("data.csv")), Some(App::KhitKrub));
         assert_eq!(app_for(Path::new("talk.pptx")), Some(App::PhutKrub));
         assert_eq!(app_for(Path::new("notes.txt")), Some(App::KhianKrub));
+        assert_eq!(app_for(Path::new("ใบเสร็จ.PDF")), Some(App::KaeKrub));
         assert_eq!(app_for(Path::new("photo.jpg")), None);
         assert_eq!(app_for(Path::new("no-extension")), None);
         assert_eq!(app_for(Path::new(".docx")), None, "a hidden file named .docx has no extension");

@@ -11,6 +11,7 @@ are KrubOffice's own `packaging/macos/icons/kruboffice-macos.svg`, rendered by
 | KhianKrub | `packaging/logo/renders/khiankrub-1024.png` | this repository | MIT OR Apache-2.0 (Thai outline: Sarabun, SIL OFL 1.1) |
 | KhitKrub | `packaging/logo/renders/khitkrub-1024.png` | this repository | MIT OR Apache-2.0 (Thai outline: Sarabun, SIL OFL 1.1) |
 | PhutKrub | `packaging/logo/renders/phutkrub-1024.png` | this repository | MIT OR Apache-2.0 (Thai outline: Sarabun, SIL OFL 1.1) |
+| KaeKrub | `packaging/logo/renders/kaekrub-1024.png` | this repository | MIT OR Apache-2.0 (Thai outline: Sarabun, SIL OFL 1.1) |
 
 `packaging/logo/` holds the four apps' logos (KaeKrub's too): `outlines/<app>.svg`, the flat drawings (Chanon Sarasuk with
 Claude, with the Thai letter's outline from Sarabun Bold, SIL OFL 1.1), and `renders/*.png`, the same letters as gold 3D glass
@@ -28,8 +29,9 @@ Built apps also carry, in their resources:
 | File | Author | Source | Licence |
 |---|---|---|---|
 | `fonts/Sarabun-Regular.ttf`, `fonts/Sarabun-SemiBold.ttf`, `fonts/OFL.txt` | Cadson Demak | google/fonts `ofl/sarabun` (as used by the web apps; the Start Center's Thai fallback) | SIL OFL 1.1 |
-| `fonts/Lomaputta.ttf`, `fonts/Lomaputta-Bold.ttf`, `fonts/LICENSE-Lomaputta.txt`, `fonts/LICENSE-GPL-2.0.txt`, `fonts/Lomaputta-src-20100602.tar.gz` (Windows and Linux only) | wd, thaitux.info; based on Loma by Sirichai Lerdvorawut, © NECTEC 2003, modified by TLWG | [thaitux.info/node/582](https://www.thaitux.info/node/582), pinned by khiankrub-web `packaging/web/lomaputta-fonts.json`, put in place by `packaging/lomaputta.py` (KhianKrub's interface font; the macOS app uses the system font) | GNU GPL 2 or later, with the font exception (source shipped beside the fonts) |
-| `icons/khiankrub-192.png`, `khitkrub-192.png`, `phutkrub-192.png` | Chanon Sarasuk | the apps' repositories (`assets/app-icon`) | MIT OR Apache-2.0 (Thai outline: Sarabun, SIL OFL 1.1) |
+| `fonts/Lomaputta.ttf`, `fonts/Lomaputta-Bold.ttf`, `fonts/LICENSE-Lomaputta.txt`, `fonts/LICENSE-GPL-2.0.txt`, `fonts/Lomaputta-src-20100602.tar.gz` (Windows and Linux only) | wd, thaitux.info; based on Loma by Sirichai Lerdvorawut, © NECTEC 2003, modified by TLWG | [thaitux.info/node/582](https://www.thaitux.info/node/582), pinned by khiankrub-web `packaging/web/lomaputta-fonts.json`, put in place by `packaging/lomaputta.py` (KhianKrub's and KaeKrub's interface font; KaeKrub embeds it on macOS too, with the licence and source in its `Resources/fonts`) | GNU GPL 2 or later, with the font exception (source shipped beside the fonts) |
+| `icons/khiankrub-192.png`, `khitkrub-192.png`, `phutkrub-192.png`, `kaekrub-192.png` | Chanon Sarasuk | the apps' repositories (`assets/app-icon`) | MIT OR Apache-2.0 (Thai outline: Sarabun, SIL OFL 1.1) |
+| `models/` (in KaeKrub's resources on macOS): text recognition models | iApp Technology (Thai) and the ocrs project (English) | fetched by KaeKrub's `cargo xtask models`, SHA-256 checked | in `models/ATTRIBUTION.txt`, with each licence beside its model |
 
 Mouse pointer pictures (`src/pointer.rs`; the same files are in the three apps' repositories):
 

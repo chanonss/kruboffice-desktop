@@ -5,7 +5,7 @@ made the default, but doesn't take a file type over from an app the person alrea
 import plistlib
 import sys
 
-version, khian, khit, phut = sys.argv[1:5]
+version, khian, khit, phut, kae = sys.argv[1:6]
 
 # Uniform type identifiers macOS knows for the common extensions; other extensions are matched
 # by extension alone.
@@ -28,8 +28,9 @@ UTI = {
     "pptx": "org.openxmlformats.presentationml.presentation",
     "ppsx": "org.openxmlformats.presentationml.slideshow",
     "potx": "org.openxmlformats.presentationml.template",
+    "pdf": "com.adobe.pdf",
 }
-KIND = {"KhianKrub": "เอกสาร (KhianKrub)", "KhitKrub": "ตารางคำนวณ (KhitKrub)", "PhutKrub": "งานนำเสนอ (PhutKrub)"}
+KIND = {"KhianKrub": "เอกสาร (KhianKrub)", "KhitKrub": "ตารางคำนวณ (KhitKrub)", "PhutKrub": "งานนำเสนอ (PhutKrub)", "KaeKrub": "PDF (KaeKrub)"}
 
 types = []
 for line in sys.stdin:
@@ -49,8 +50,8 @@ for line in sys.stdin:
     if utis:
         entry["LSItemContentTypes"] = utis
     types.append(entry)
-if len(types) != 3:
-    sys.exit(f"expected 3 programs from --list-types, got {len(types)}")
+if len(types) != 4:
+    sys.exit(f"expected 4 programs from --list-types, got {len(types)}")
 
 plist = {
     "CFBundleName": "KrubOffice",
@@ -66,7 +67,7 @@ plist = {
     "LSMinimumSystemVersion": "11.0",
     "LSApplicationCategoryType": "public.app-category.productivity",
     "NSHighResolutionCapable": True,
-    "NSHumanReadableCopyright": f"KrubOffice {version}: KhianKrub {khian}, KhitKrub {khit}, PhutKrub {phut}. MIT OR Apache-2.0.",
+    "NSHumanReadableCopyright": f"KrubOffice {version}: KhianKrub {khian}, KhitKrub {khit}, PhutKrub {phut}, KaeKrub {kae}. MIT OR Apache-2.0.",
     "CFBundleDocumentTypes": types,
 }
 sys.stdout.buffer.write(plistlib.dumps(plist))

@@ -3,7 +3,7 @@ name = "kruboffice"
 version = "0.14.1"
 edition = "2024"
 license = "MIT OR Apache-2.0"
-description = "KrubOffice for the desktop: one app that opens documents, spreadsheets and presentations in KhianKrub, KhitKrub or PhutKrub"
+description = "KrubOffice for the desktop: one app that opens documents, spreadsheets, presentations and PDF files in KhianKrub, KhitKrub, PhutKrub or KaeKrub"
 publish = false
 
 [[bin]]
@@ -14,6 +14,8 @@ path = "src/main.rs"
 eframe = { version = "0.36", default-features = false, features = ["default_fonts", "wgpu", "accesskit", "wayland", "x11", "links"] }
 serde = "1"
 serde_json = "1"
+# KaeKrub keeps its recent files in a TOML file (`src/recent.rs`); this edits it without touching the rest.
+toml_edit = "0.25"
 log = "0.4"
 rfd = "0.17"
 image = { version = "0.25", default-features = false, features = ["png"] }
