@@ -2291,6 +2291,18 @@ unsafe fn public_window_callback_inner(
             let new_physical_inner_size = *new_inner_size.lock().unwrap();
             drop(new_inner_size);
 
+            // KrubOffice WINMIN.1: a minimized window's client area is 0x0, so the size computed
+            // above is too, and moving the window to it made it come back as an empty frame a few
+            // pixels wide. Keep the new scale factor, but leave the window's place and size (and
+            // its maximized state) to Windows.
+            if util::is_minimized(window)
+                || new_physical_inner_size.width == 0
+                || new_physical_inner_size.height == 0
+            {
+                result = ProcResult::Value(0);
+                return;
+            }
+
             let dragging_window: bool;
 
             {

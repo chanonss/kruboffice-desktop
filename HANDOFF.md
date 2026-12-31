@@ -4,6 +4,12 @@
 > `claude/upstream-1230`, merged into `main` the same day (owner: "Merge"), not on beta, not released. zbus 5.19.2, zvariant 5.15.2 and serde_json 1.0.157 (RustSec); only `Cargo.lock`
 > changed. The three apps have branches of the same name; `sources/` is untouched until the next release. Checks: RustSec database of 2026-12-29 (only
 > "unmaintained" notices left), `cargo check` on macOS. Not built for Windows or Linux.
+> **2026-12-30 (a minimized window came back as a small empty frame, WINMIN.1; user report, Windows, KhianKrub 0.27.0; owner: "Go", then "Yes" to the commit)** Branch
+> `claude/minimized-window`, not merged, not released. The Start Center's `vendor/winit` skips the resize when the display scale changed while the
+> window was minimized (`WINMIN.patch`, why in `README.krub.md`). The same commit is in KhianKrub. KhitKrub and PhutKrub don't have the bug.
+> Checks: a small winit test program on GitHub's windows-2022 and windows-2025 runners, with a real scale change from 100% to 125%: on windows-2025
+> the old copy came back 18x47 pixels, the fixed one whole; plain minimize, maximized windows and a scale change while open pass on both. winit type-checked
+> for Windows. Not tried: the full programs, two real monitors, the reporter's computer.
 
 > **2026-12-23, krub-ui in the release and in `sources/` (owner chose "แนบสำเนาโค้ด": krub-ui stays private, a copy of its code is published with the programs; branch `claude/project-thread-b1zgej`, PR, not merged, not released):** the three programs now take their shared user interface code from the private `chanonss/krub-ui`, at the revision in their Cargo.lock. `packaging/krub-ui.sh` reads that revision (and stops when the programs differ) and, before each platform's build, downloads the dependencies with `SOURCES_TOKEN`; only that step sees the token. `packaging/export-sources.sh` copies krub-ui to `sources/krub-ui` and points the programs' Cargo.toml and Cargo.lock at it; `KRUB_UI_SRC` overrides the sibling `../krub-ui`. The release job reads the private sources before it publishes. Pins from before krub-ui (0.13.0) still work. **Before the next release the owner must give `SOURCES_TOKEN` read-only Contents access to `krub-ui`**, or every build stops with a message that says so. Something new at the top of krub-ui stops the export until it is allowed there.
 
