@@ -43,18 +43,17 @@ menu bar; and new 3D gold glass app logos across all apps.
 อ่านเรื่องเต็มได้ที่[โพสต์ "เบื้องหลังการปรับโฉม UI ของเขียนครับ"](https://www.facebook.com/kruboffice/posts/pfbid0JYxWJ2qMRvrrLbYC7cQuk8UEQNhVnPg2Jj4LTX7wWSUexGQCzdhYcdQm9iknfMxkl) บนเพจ Facebook ·
 The full story (in Thai) is in the Facebook post above.
 
-## มีอะไรใหม่ · What's new (0.14.0)
+## มีอะไรใหม่ · What's new (0.14.1)
 
-- **โลโก้แก้วสีทอง 3 มิติ + Krub UI โฉมใหม่ทุกโปรแกรม:** เมนูไฟล์แบบดรอปดาวน์, หน้าต่างลอยปุ่มปิดสีแดง, แถบเลื่อนไม่ทะลุมุมโค้ง, คลิกไอคอนปรับความโปร่งใสทีละ 10%, แถบเมนู macOS ภาษาไทย และรองรับ `Ctrl + คลิก` เป็นคลิกขวาบน macOS ครบทุกแอป
-- **กล้องถ่ายรูปตาราง (คิดครับ 0.20.0):** คลุมช่วงเซลล์แล้วกดปุ่มกล้องบนแถบเครื่องมือด่วน (หรือคลิกขวา) เพื่อคัดลอกช่วงตารางเป็นภาพคมชัด 2× ส่งแชตได้ทันที หรือบันทึกเป็นไฟล์ `.png` พร้อมลากรูปภาพวางและคำสั่ง **พอดีเซลล์ (ขอบ 1 มม.)**
-- **แก้สระ “ำ” + ระยะขอบตารางตรง Word (เขียนครับ 0.27.0):** แก้สระอาในสระ “ำ” หายและตำแหน่งเคอร์เซอร์, ตาราง `TableGrid` ใช้ระยะขอบซ้าย/ขวา 5.4 pt เหมือน Word, แปลเมนูไทยเพิ่มเกือบ 300 รายการ, ลบความคิดเห็นทั้งหมด และไฮไลต์คำค้นหาจากแผงนำทาง
-- **บันทึกอัตโนมัติ + แท็บการเล่นใหม่ (พูดครับ 0.20.0):** สวิตช์ **AutoSave** สำหรับเดสก์ท็อป, แท็บการเล่น (Playback) 2 แถวพร้อมเมนูเสียงภาษาไทย, หัวข้อย่อยรูปภาพ และ PDF แม่นยำขึ้น
-- **แก้ครับ (KaeKrub Beta บนเว็บ):** แก้การตัดคำสระอัวลดรูป, พัฒนา OCR ภาษาไทย (วรรณยุกต์ด้านบน + เว้นวรรคอังกฤษ) และแก้ปุ่ม End ท้ายบรรทัด
+- **กันงานหายและกันรหัสผ่านหลุด (เขียนครับ 0.27.1):** เอกสารที่ตั้งรหัสผ่านไม่ถูกบันทึกเป็น `.rtf` `.odt` หรือ `.txt` แบบไม่มีรหัส, บันทึกอัตโนมัติไม่เขียนทับไฟล์ที่โปรแกรมอื่นเพิ่งแก้ และแก้หน้าต่างบน Windows ที่ย่อแล้วเปิดกลับมาเหลือเป็นกล่องเล็ก ๆ
+- **แถวสูงได้ถึง 2,000 พิกเซล + แก้หลายชีตพร้อมกัน (คิดครับ 0.20.1):** ข้อความยาวไม่ถูกตัด, พิมพ์และจัดรูปแบบครั้งเดียวได้ทุกชีตที่เลือก และชีตที่ล็อกกันการแก้ได้ครบขึ้น
+- **บันทึกปลอดภัยขึ้น (พูดครับ 0.20.1):** คำสั่งบันทึกใช้กับไฟล์งานนำเสนอเท่านั้น ส่วน PDF และรูปภาพใช้คำสั่งส่งออก, เมนูเค้าโครงมีภาพตัวอย่าง และเลื่อนสไลด์ที่ซูมอยู่ได้ลื่นขึ้น
+- **อัปเดตความปลอดภัย** ของไลบรารีในทุกโปรแกรม
 
-Highlights: 3D gold glass logos and the refreshed shared **Krub UI** (Liquid Glass floating panels, red close button, inset scrollbars, ±10% transparency icons, dropdown File menu, macOS menu bar & Ctrl+Click); **Camera tool** in KhitKrub (2× HiDPI range snapshot to clipboard/PNG) plus drag-drop images & Fit to Cell; **Thai Sara Am (`ำ`) fix**, Word-matching 5.4 pt table cell margins and ~300 new Thai translations in KhianKrub; **desktop AutoSave** and 2-row Playback tab in PhutKrub.
-Full notes: [KrubOffice 0.14.0](packaging/release-notes/v0.14.0.md) ·
-[เขียนครับ 0.27.0](release-notes/khiankrub/v0.27.0.md) · [คิดครับ 0.20.0](release-notes/khitkrub/v0.20.0.md) ·
-[พูดครับ 0.20.0](release-notes/phutkrub/v0.20.0.md) · [ทุกรุ่น / all versions](release-notes/)
+Highlights: password-protected documents are never saved unprotected and AutoSave leaves files changed by other programs alone (KhianKrub); rows up to 2,000 px and edits across grouped sheets (KhitKrub); Save no longer turns into an export copy, Layout thumbnails, smoother zoomed panning (PhutKrub); a Windows fix for windows that came back tiny after minimizing; library security updates.
+Full notes: [KrubOffice 0.14.1](packaging/release-notes/v0.14.1.md) ·
+[เขียนครับ 0.27.1](release-notes/khiankrub/v0.27.1.md) · [คิดครับ 0.20.1](release-notes/khitkrub/v0.20.1.md) ·
+[พูดครับ 0.20.1](release-notes/phutkrub/v0.20.1.md) · [ทุกรุ่น / all versions](release-notes/)
 
 ## kruboffice.app
 
