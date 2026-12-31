@@ -1,42 +1,43 @@
 {
- "version": "0.14.0",
- "date": "2026-12-26",
- "notes": "https://github.com/chanonss/kruboffice-desktop/releases/tag/v0.14.0",
+ "version": "0.14.1",
+ "date": "2026-12-31",
+ "notes": "https://github.com/chanonss/kruboffice-desktop/releases/tag/v0.14.1",
  "includes": {
-  "KhianKrub": "0.27.0",
-  "KhitKrub": "0.20.0",
-  "PhutKrub": "0.20.0"
+  "KhianKrub": "0.27.1",
+  "KhitKrub": "0.20.1",
+  "PhutKrub": "0.20.1",
+  "KaeKrub": "0.1.1"
  },
  "files": {
   "macos": {
-   "name": "KrubOffice-0.14.0-macos-universal.dmg",
-   "url": "https://github.com/chanonss/kruboffice-desktop/releases/download/v0.14.0/KrubOffice-0.14.0-macos-universal.dmg",
-   "size": 247407109
+   "name": "KrubOffice-0.14.1-macos-universal.dmg",
+   "url": "https://github.com/chanonss/kruboffice-desktop/releases/download/v0.14.1/KrubOffice-0.14.1-macos-universal.dmg",
+   "size": 468643080
   },
   "windows": {
-   "name": "KrubOffice-0.14.0-windows-x64.msi",
-   "url": "https://github.com/chanonss/kruboffice-desktop/releases/download/v0.14.0/KrubOffice-0.14.0-windows-x64.msi",
-   "size": 101642240
+   "name": "KrubOffice-0.14.1-windows-x64.msi",
+   "url": "https://github.com/chanonss/kruboffice-desktop/releases/download/v0.14.1/KrubOffice-0.14.1-windows-x64.msi",
+   "size": 199712768
   },
   "windows_portable": {
-   "name": "KrubOffice-0.14.0-windows-x64-portable.zip",
-   "url": "https://github.com/chanonss/kruboffice-desktop/releases/download/v0.14.0/KrubOffice-0.14.0-windows-x64-portable.zip",
-   "size": 129779487
+   "name": "KrubOffice-0.14.1-windows-x64-portable.zip",
+   "url": "https://github.com/chanonss/kruboffice-desktop/releases/download/v0.14.1/KrubOffice-0.14.1-windows-x64-portable.zip",
+   "size": 255078997
   },
   "linux": {
-   "name": "kruboffice_0.14.0_amd64.deb",
-   "url": "https://github.com/chanonss/kruboffice-desktop/releases/download/v0.14.0/kruboffice_0.14.0_amd64.deb",
-   "size": 101273318
+   "name": "kruboffice_0.14.1_amd64.deb",
+   "url": "https://github.com/chanonss/kruboffice-desktop/releases/download/v0.14.1/kruboffice_0.14.1_amd64.deb",
+   "size": 194225872
   },
   "linux_appimage": {
-   "name": "KrubOffice-0.14.0-x86_64.AppImage",
-   "url": "https://github.com/chanonss/kruboffice-desktop/releases/download/v0.14.0/KrubOffice-0.14.0-x86_64.AppImage",
-   "size": 125946360
+   "name": "KrubOffice-0.14.1-x86_64.AppImage",
+   "url": "https://github.com/chanonss/kruboffice-desktop/releases/download/v0.14.1/KrubOffice-0.14.1-x86_64.AppImage",
+   "size": 240749048
   },
   "linux_rpm": {
-   "name": "kruboffice-0.14.0-1.x86_64.rpm",
-   "url": "https://github.com/chanonss/kruboffice-desktop/releases/download/v0.14.0/kruboffice-0.14.0-1.x86_64.rpm",
-   "size": 134566756
+   "name": "kruboffice-0.14.1-1.x86_64.rpm",
+   "url": "https://github.com/chanonss/kruboffice-desktop/releases/download/v0.14.1/kruboffice-0.14.1-1.x86_64.rpm",
+   "size": 257715091
   }
  }
 }
