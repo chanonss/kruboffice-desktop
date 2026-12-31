@@ -1,9 +1,12 @@
 # KrubOffice launcher: handoff for the next session
 
+> **2026-12-31, KrubOffice 0.14.1 prepared (REL.13; owner: "We'll release KrubOffice 0.14.1 … with a minor update"; no tag, no release, no web deploy yet):** pins the heads of the release branches KhianKrub 0.27.1 (claude/release-0.27.1), KhitKrub 0.20.1 and PhutKrub 0.20.1 (claude/release-0.20.1); refs in `packaging/sources.json`. New since 0.14.0: UP.1230, ROWTALL.1, edits across grouped sheets, PhutKrub's Layout thumbnails and smoother zoomed panning, border icons (krub-ui e4d5910). WINMIN.1 (KhianKrub and the Start Center) is merged on these branches only; the owner was asked whether to ship it. KaeKrub is not in the installers and has nothing newer than its beta (f59f6f3e). WijaiKrub is released on its own. Left out: khian#103 (mail merge in text boxes, open). Next: manual Release run, the owner tries that build, their go, merge the release branches, tag `v0.14.1` on the same tree so the run is reused, deploy the three web apps from the same commits, republish kruboffice.app from a branch that has the WijaiKrub page.
+
 > **2026-12-30 (security and fixes from upstream, UP.1230; the owner chose items 1–7 and 17 of the 2026-12-30 upstream review)** Branch
 > `claude/upstream-1230`, merged into `main` the same day (owner: "Merge"), not on beta, not released. zbus 5.19.2, zvariant 5.15.2 and serde_json 1.0.157 (RustSec); only `Cargo.lock`
 > changed. The three apps have branches of the same name; `sources/` is untouched until the next release. Checks: RustSec database of 2026-12-29 (only
 > "unmaintained" notices left), `cargo check` on macOS. Not built for Windows or Linux.
+
 > **2026-12-30 (a minimized window came back as a small empty frame, WINMIN.1; user report, Windows, KhianKrub 0.27.0; owner: "Go", then "Yes" to the commit)** Branch
 > `claude/minimized-window`, not merged, not released. The Start Center's `vendor/winit` skips the resize when the display scale changed while the
 > window was minimized (`WINMIN.patch`, why in `README.krub.md`). The same commit is in KhianKrub. KhitKrub and PhutKrub don't have the bug.

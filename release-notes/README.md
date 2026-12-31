@@ -6,6 +6,9 @@ Release notes of the KrubOffice web apps, moved here from the Releases pages of 
 
 ## เขียนครับ (KhianKrub)
 
+- [0.27.1](khiankrub/v0.27.1.md) · 31 ธ.ค. 2569
+- [0.27.0](khiankrub/v0.27.0.md) · 26 ธ.ค. 2569
+- [0.26.0](khiankrub/v0.26.0.md) · 19 ธ.ค. 2569
 - [0.25.0](khiankrub/v0.25.0.md) · 15 ธ.ค. 2569
 - [0.24.0](khiankrub/v0.24.0.md) · 7 ธ.ค. 2569
 - [0.23.0](khiankrub/v0.23.0.md) · 3 ธ.ค. 2569
@@ -32,6 +35,8 @@ Release notes of the KrubOffice web apps, moved here from the Releases pages of 
 
 ## คิดครับ (KhitKrub)
 
+- [0.20.1](khitkrub/v0.20.1.md) · 31 ธ.ค. 2569
+- [0.20.0](khitkrub/v0.20.0.md) · 26 ธ.ค. 2569
 - [0.12.0](khitkrub/v0.12.0.md) · 15 ธ.ค. 2569
 - [0.11.0](khitkrub/v0.11.0.md) · 7 ธ.ค. 2569
 - [0.10.0](khitkrub/v0.10.0.md) · 3 ธ.ค. 2569
@@ -51,6 +56,8 @@ Release notes of the KrubOffice web apps, moved here from the Releases pages of 
 
 ## พูดครับ (PhutKrub)
 
+- [0.20.1](phutkrub/v0.20.1.md) · 31 ธ.ค. 2569
+- [0.20.0](phutkrub/v0.20.0.md) · 26 ธ.ค. 2569
 - [0.14.0](phutkrub/v0.14.0.md) · 15 ธ.ค. 2569
 - [0.13.0](phutkrub/v0.13.0.md) · 7 ธ.ค. 2569
 - [0.12.0](phutkrub/v0.12.0.md) · 3 ธ.ค. 2569
